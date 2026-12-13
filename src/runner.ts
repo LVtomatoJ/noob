@@ -26,6 +26,7 @@ export type Result = {
   wait_until?: string;
   summary: string;
   question?: string;
+  owner_approval_required?: boolean;
   options?: string[];
   recommendation?: string;
   lessons?: string[];
@@ -75,6 +76,7 @@ const RESULT_SPEC = () => `Finish the work, then end your final reply with EXACT
   "wait_check": "waiting only: a quick read-only shell command whose exit code changes when the wait is over, e.g. gh pr checks 123 -R o/r (exits 8 while pending); the daemon runs it every few minutes and wakes you as soon as it changes",
   "summary": "1-3 sentences: what you did / found (links to PRs, commits, files). For needs_decision this is all the owner reads before choosing: say what the PR / change does and what is at stake, the facts they need to choose (not why it needs them, they know)",
   "question": "needs_decision only: one short sentence (under 30 characters) naming what to decide, e.g. Merge gpui-fast #97 now?; name PRs/issues with their full URL in summary and options",
+  "owner_approval_required": true,   // needs_decision only: set true when policy requires the owner to answer this card
   "options": ["A: <recommended> — consequence", "B: ... — consequence"],
   "recommendation": "A",
   "lessons": ["durable lesson for your own memory (optional)"],
