@@ -1,12 +1,17 @@
 import { expect, test } from "bun:test";
-import { resolve } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { delimiter, resolve } from "node:path";
 
 test("planning and soft-pin recovery use eligible workers even while the coordinator is online", () => {
+  const bin = resolve(process.env.NOOP_HOME!, "bin");
+  mkdirSync(bin, { recursive: true });
+  const claude = resolve(bin, process.platform === "win32" ? "claude.cmd" : "claude");
+  writeFileSync(claude, process.platform === "win32" ? "@exit /b 1\r\n" : "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+
   const proc = Bun.spawnSync([process.execPath, "--preload", "./test/preload.ts", "--eval", `
     import { mock } from "bun:test";
     import assert from "node:assert/strict";
-    import { delimiter, resolve } from "node:path";
-    import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+    import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
     import { heartbeat, P, now, pickTask, readDoc, writeDoc } from "./src/core";
     const runner = { ...await import("./src/runner") };
     const accounts = { ...await import("./src/accounts") };
@@ -30,10 +35,7 @@ test("planning and soft-pin recovery use eligible workers even while the coordin
     }));
     mock.module("./src/resources", () => ({ ...resources, ensureDisk: async () => {} }));
     const { tick } = await import("./src/cli");
-    const bin = P("..", "bin");
-    mkdirSync(bin, { recursive: true });
-    symlinkSync(process.execPath, resolve(bin, "claude"));
-    process.env.PATH = bin + delimiter + process.env.PATH;
+    assert.equal(Bun.which("claude"), ${JSON.stringify(claude)});
     const cloudWorker = { host: { name: "cloud-worker", caps: ["cli:cloud"] } };
     heartbeat(cloudWorker, 0);
     heartbeat({ host: { name: "general-worker" } }, 0);
@@ -85,7 +87,8 @@ test("planning and soft-pin recovery use eligible workers even while the coordin
     assert.equal(pickTask(cloudWorker), path("T-0006"));
   `], {
     cwd: resolve(import.meta.dir, ".."),
-    env: { ...process.env, HUB_HOST: "" },
+    // Bun.which uses the PATH inherited at process startup.
+    env: { ...process.env, HUB_HOST: "", PATH: `${bin}${delimiter}${process.env.PATH}` },
     stdout: "pipe",
     stderr: "pipe",
     timeout: 20_000,
