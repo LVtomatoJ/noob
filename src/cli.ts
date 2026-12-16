@@ -13,7 +13,7 @@ import {
 import { amendDecision, closeDecision, IGNORE, ignoreDecision, openDecision, overrideJudge, ownerPickedMenu, recentJudgeIds, routeDecision } from "./decisions";
 import { notify, openDecisionIds, pollReplies } from "./notify";
 import { type Brief, briefFor } from "./briefing";
-import { RUN_LIMIT, STALLED, type Result, agentProcs, ask, buildPrompt, parseResult, quickAsk, runAgent, runLimits } from "./runner";
+import { RUN_LIMIT, STALLED, type Result, agentProcs, ask, atFollowupLimit, buildPrompt, parseResult, quickAsk, runAgent, runLimits } from "./runner";
 import { maybeCompactMemory, writeRules } from "./rules";
 import { backoffMinutes, CHECKED_FALLBACK_MIN, HOLD_MAX_HOURS, holdForVerification, isNoChangeRoutine, MAX_WAKES, sameWaitAgain, tooManyWakes, waitMeta } from "./waits";
 import { allowedParallel, budget, canRunHeavy, ensureDisk, pressureOf, sample } from "./resources";
@@ -351,14 +351,14 @@ async function processTask(path: string, cfg: Cfg, host: string) {
 
   remember(agent, res.lessons, meta.id);
   const depth = Number(meta.depth ?? 0) + 1;
-  const maxDepth = cfg.fleet?.max_followup_depth ?? 4;
+  const capped = atFollowupLimit(meta, cfg);
   const ownerWork = meta.origin === "owner" || /^owner/.test(meta.source ?? "") || ownerPickedMenu(meta);
   // the owner added to the request while it ran: run again with the additions instead of reporting a stale result
   const latest = existsSync(path) ? readDoc(path).body : body;
   keepTitle();
   const added = latest.length > body.length && latest.startsWith(body) ? latest.slice(body.length) : "";
   // a done owner request that spawned its own device check waits for it, then reports once, verified
-  const held = !added.includes(FOLLOW_UP) && depth <= maxDepth && holdForVerification(meta, res, followupsOf(res, 8), ownerWork);
+  const held = !added.includes(FOLLOW_UP) && !capped && holdForVerification(meta, res, followupsOf(res, 8), ownerWork);
   const delegated = (res.status === "delegated" || held) && (res.followups?.length ?? 0) > 0;
   const children: string[] = [];
   // followups are real work topics, so they still get the result's picks even when the task itself takes none
@@ -366,7 +366,9 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   const followChans = chans ?? (resolveChannels(res.channels).join(",") || undefined);
   // a rerun of the same task (woken from waiting, requeued) re-emits the followup it already spawned: reuse the open one
   const openKids = openFollowups(meta.id);
-  for (const f of followupsOf(res, depth > maxDepth ? 0 : 8)) {
+  const asked = followupsOf(res, Infinity);
+  const spawn = asked.slice(0, capped ? 0 : 8);
+  for (const f of spawn) {
     const twin = sameFollowup(openKids, f.agent ?? agent, asText(f.requires));
     if (twin) {
       writeFileSync(twin.path, readFileSync(twin.path, "utf8") + `\n\n## Re-requested by ${meta.id} (${now()})\n${f.title}\n${f.body ?? ""}\n`);
@@ -380,7 +382,14 @@ async function processTask(path: string, cfg: Cfg, host: string) {
     journal(host, `  ↳ ${id} → ${f.agent ?? agent}: ${f.title}`);
   }
   const done = { ...meta, channels: chans, cli_used: cli, finished: now(), status: res.status, gate_override: undefined, requeue_note: undefined, stalls: undefined };
-  const runNote = `\n\n## Run ${now()} · ${host} · ${cli}\n**${res.status}** — ${res.summary}\n`;
+  // followups asked for but not created are recorded, never dropped silently; a rerun re-emitting them is not news
+  const left = asked.slice(spawn.length);
+  const dropped = droppedFollowups(left, capped);
+  const reported = !dropped || body.includes(dropped.trim());
+  const titles = (sep: string) => left.slice(0, 5).map((f) => f.title).join(sep) + (left.length > 5 ? `${sep}…` : "");
+  if (!reported) journal(host, L(`⚠ ${meta.id}: ${left.length} followups not created (${capped ? "follow-up depth limit reached" : "over 8 per result"}): ${titles("; ")}`,
+    `⚠ ${meta.id} 的 ${left.length} 条 followups 未建（${capped ? "已到跟进深度上限" : "超过每次 8 条"}）：${titles("；")}`));
+  const runNote = `\n\n## Run ${now()} · ${host} · ${cli}\n**${res.status}** — ${res.summary}\n${reported ? "" : dropped}`;
   if (existsSync(path)) unlinkSync(path);
   if (added.includes(FOLLOW_UP) && !delegated) {
     writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, claimed_by: undefined }, body + runNote + added +
@@ -492,6 +501,16 @@ export const followupsOf = (res: ReturnType<typeof parseResult>, limit: number):
     .slice(0, limit)
     .map((f) => ({ ...f, title: asText(f.title).trim() }));
 };
+
+/** The record of followups a result asked for that were not created, with their full text so someone can create them.
+ *  It sits in the run section after the summary, one line per item and indented body lines, never a blank line. */
+export const droppedFollowups = (dropped: NonNullable<Result["followups"]>, capped: boolean): string =>
+  dropped.length ? `\n### Followups not created (${capped ? "follow-up depth limit reached" : "over 8 per result"})\n` +
+    dropped.map((f) => `- **${f.title.replace(/\n/g, " ")}** → ${f.agent ?? "(same agent)"}${f.body ? `\n  ${String(f.body).trim().replace(/\n/g, "\n  ")}` : ""}`).join("\n") + "\n" : "";
+
+/** A run section without that record, so a long one cannot push the summary out of what consolidation reads;
+ *  notes after it (waiting on, closed by the supervisor) stay. */
+export const withoutDropped = (section: string): string => section.replace(/\n### Followups not created[^\n]*(?:\n(?:- \*\*|  )[^\n]*)*\n?/, "");
 
 const FOLLOW_UP = "## Owner follow-up";
 
@@ -771,7 +790,7 @@ function wakeParents(host: string, ready = new Set<string>()) {
       const f = where(id);
       if (!f) return `### ${id} — ${L(`not run yet after ${HOLD_MAX_HOURS} hours: report this check as still open`, `${HOLD_MAX_HOURS} 小时仍未运行：按尚未验证报告`)}`;
       const k = readDoc(P("tasks", f, `${id}.md`));
-      const last = k.body.split("## Run ").pop() ?? "";
+      const last = withoutDropped(k.body.split("## Run ").pop() ?? "");
       return `### ${id} [${k.meta.agent}] ${k.meta.title} — ${f}\n${last.slice(-1500)}`;
     }).join("\n\n");
     writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, children: undefined, held: undefined, status: undefined, claimed_by: undefined, consolidating: "yes", priority: "high" },
