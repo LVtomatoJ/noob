@@ -143,8 +143,17 @@ Priority: ${meta.priority}   Source: ${meta.source}
 
 ${body}
 
-${RESULT_SPEC()}`;
+${RESULT_SPEC()}${atFollowupLimit(meta, cfg) ? FOLLOWUP_LIMIT_NOTE : ""}`;
 }
+
+/** Past max_followup_depth a result's followups are not created (it stops runaway chains); the run is told up front. */
+export const atFollowupLimit = (meta: Record<string, string | undefined>, cfg: Cfg): boolean =>
+  Number(meta.depth ?? 0) + 1 > (cfg.fleet?.max_followup_depth ?? 4);
+
+const FOLLOWUP_LIMIT_NOTE = `
+
+# Follow-up limit
+This task is at the fleet's follow-up depth limit: followups you return (verification checks included) are not created, and "delegated" has nothing to wait for. Finish the work in this run. Name anything left that needs its own task in the summary instead of returning it as a followup, and never tell anyone a follow-up task was created.`;
 
 function rosterLine(): string {
   return readdirSync(P("agents"), { withFileTypes: true }).filter((d) => d.isDirectory())
