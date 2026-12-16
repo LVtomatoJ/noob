@@ -4,14 +4,15 @@
  * Look in ReUI / shadcn's: flat fills, no decorative edges, the radius ladder of `tokens.ts`.
  *
  * States, the same on every control: hover is a whisper of the text color (`fill.hover`), a press a step more
- * (`fill.press`), keyboard focus the field's ring (`focusRing`), disabled half strength with no hover or press.
+ * (`fill.press`), keyboard focus a ring (`focusRing`; a text field's focus only strengthens its edge, `fieldFocus`),
+ * disabled half strength with no hover or press.
  */
 import type { JSX, ViewStyle } from "nsh";
 import { signal, Text, View } from "nsh";
 import { Input as BaseInput, NumberInput as BaseNumberInput, OtpInput, type OtpInputRef, Switch as BaseSwitch } from "nsh/base";
 import { Icon, type IconName } from "./icons";
-import { alpha, colors, focusRing, motion, tints } from "./theme";
-import { controlMetrics, corner, duration, edge, fill, font, leading, press as give, size, space, touch } from "./tokens";
+import { alpha, colors, fieldFocus, focusRing, motion, tints } from "./theme";
+import { controlFont, controlMetrics, corner, duration, edge, fill, font, leading, press as give, size, space, touch } from "./tokens";
 import { follow, Spinner } from "./index";
 import { Tooltip } from "./tooltip";
 
@@ -71,15 +72,18 @@ export function Button(props: {
     }
   };
   const look = (): ViewStyle => {
-    if (props.checked) return { ...wash(fill.selected), borderColor: "transparent" };
+    // the picked option: a light tint of its check's blue and a blue edge, so it reads as chosen (a grey wash read as
+    // a pressed or disabled button)
+    if (props.checked) return { backgroundColor: alpha(colors.info, 0.08), borderColor: alpha(colors.info, 0.35) };
     switch (variant()) {
       case "primary":
-        return { backgroundColor: colors.accentFill, borderColor: "transparent", boxShadow: "0 1px 2px rgba(0,0,0,0.12)" };
-      // a raised control: a hairline edge and a soft drop, on the field's fill
+        return { backgroundColor: colors.accentFill, borderColor: "transparent" };
+      // flat, as every control: the field's fill and a hairline edge (a drop under a button reads as a smudge on the
+      // see-through surfaces it sits on)
       case "secondary":
-        return { backgroundColor: colors.field, borderColor: alpha(colors.text, edge.rest), boxShadow: "0 1px 2px rgba(0,0,0,0.06)" };
+        return { backgroundColor: colors.field, borderColor: alpha(colors.text, edge.rest) };
       case "outline":
-        return { backgroundColor: "transparent", borderColor: toned() ? alpha(toned()!, 0.45) : alpha(colors.text, edge.rest), boxShadow: "0 1px 2px rgba(0,0,0,0.04)" };
+        return { backgroundColor: "transparent", borderColor: toned() ? alpha(toned()!, 0.45) : alpha(colors.text, edge.rest) };
       case "ghost":
         return { backgroundColor: "transparent", borderColor: "transparent" };
       case "danger":
@@ -471,7 +475,7 @@ export function Input(props: {
       onChange={({ value }) => props.onChange(value)}
       onSubmit={() => props.onSubmit?.()}
       hoverStyle={{ borderColor: alpha(colors.text, 0.28) }}
-      focusStyle={focusRing()}
+      focusStyle={fieldFocus()}
       style={{
         minHeight: size.field,
         paddingHorizontal: space.lg,
@@ -481,7 +485,7 @@ export function Input(props: {
         borderColor: colors.fieldBorder,
         backgroundColor: colors.field,
         color: colors.text,
-        fontSize: font.md,
+        fontSize: controlFont,
         transitionProperty: "border-color",
         transitionDuration: duration.quick,
         ...props.style,
@@ -515,7 +519,7 @@ export function SearchField(props: {
   return (
     <View
       hoverStyle={{ borderColor: alpha(colors.text, 0.28) }}
-      focusWithinStyle={focusRing()}
+      focusWithinStyle={fieldFocus()}
       style={{
         minHeight: size.field,
         flexDirection: "row",
@@ -547,7 +551,7 @@ export function SearchField(props: {
         class="placeholder:text-faint"
         onChange={({ value }) => props.onChange(value)}
         onSubmit={() => props.onSubmit()}
-        style={{ flex: 1, alignSelf: "stretch", color: colors.text, fontSize: font.md, backgroundColor: "transparent", borderWidth: 0 }}
+        style={{ flex: 1, alignSelf: "stretch", color: colors.text, fontSize: controlFont, backgroundColor: "transparent", borderWidth: 0 }}
       />
       {props.loading ? (
         <View style={{ width: 24, alignItems: "center" }}><Spinner size={14} tint={colors.faint} /></View>
@@ -613,7 +617,7 @@ export function NumberField(props: {
       disabled={props.disabled}
       onChange={({ value }) => value != null && props.onChange(value)}
       hoverStyle={{ borderColor: alpha(colors.text, edge.hover) }}
-      focusStyle={focusRing()}
+      focusStyle={fieldFocus()}
       style={{
         flexDirection: "row", alignItems: "stretch", height: h, overflow: "hidden",
         borderRadius: corner.field, borderCurve: "continuous", borderWidth: 1, borderColor: alpha(colors.text, edge.rest),
@@ -621,7 +625,7 @@ export function NumberField(props: {
         opacity: props.disabled ? DISABLED : 1,
         transitionProperty: "border-color", transitionDuration: duration.quick,
       }}
-      inputStyle={{ width: 44, textAlign: "center", fontSize: font.md, color: colors.text, fontVariant: ["tabular-nums"] }}
+      inputStyle={{ width: 44, textAlign: "center", fontSize: controlFont, color: colors.text, fontVariant: ["tabular-nums"] }}
       decrementButtonClass={steps}
       incrementButtonClass={steps}
       decrementButtonStyle={stepStyle(true)}
