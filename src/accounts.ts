@@ -558,6 +558,12 @@ export function loginSpawn(cli: string, cmd: string[], platform: string = proces
   return { argv: cmd, pty: false };
 }
 
+// claudeAuthArgs only fits `claude -p`: `claude setup-token` rejects --settings and exits 1 before printing a link.
+export function loginArgv(a: Account): string[] {
+  const { cmd } = loginCommand(a);
+  return a.cli === "claude" ? cmd : [...cmd, ...claudeAuthArgs(accountEnv(a))];
+}
+
 export async function startLogin(a: Account, cfg: Cfg) {
   const k = key(a);
   if ([...pending.values()].some((p) => p.account === k)) return;
@@ -565,9 +571,9 @@ export async function startLogin(a: Account, cfg: Cfg) {
   const id = `L-${String(++s.seq).padStart(4, "0")}`;
   s.accounts[k] = { ...(s.accounts[k] ?? {}), login_id: id, login_tried: Date.now() };
   save(s);
-  const { cmd, needsCode } = loginCommand(a);
-  const { argv, pty } = loginSpawn(a.cli, [...cmd, ...claudeAuthArgs(accountEnv(a))]);
+  const { needsCode } = loginCommand(a);
   const env = { ...process.env, ...accountEnv(a), BROWSER: "/bin/false", TERM: "xterm-256color", COLUMNS: "500" };
+  const { argv, pty } = loginSpawn(a.cli, loginArgv(a));
   const dec = new TextDecoder();
   const proc = pty
     ? Bun.spawn(argv, { env, terminal: { cols: 500, rows: 50, data: (_t, d) => void onData(dec.decode(d, { stream: true })) } })
