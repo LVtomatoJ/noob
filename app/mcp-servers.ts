@@ -143,7 +143,9 @@ const hasVar = (v: string) => /\$\{[A-Za-z_]\w*\}/.test(v);
 
 /** Codex `-c mcp_servers.<name>=…` overrides, and the environment Codex must be started with. A value that names a
  *  variable never lands in the arguments: it goes through Codex's env indirections (`env_vars`, `bearer_token_env_var`,
- *  `env_http_headers`), filled into `env`. Plain values stay inline. */
+ *  `env_http_headers`), filled into `env`. Plain values stay inline.
+ *  Sets `default_tools_approval_mode="approve"` so headless `codex exec` (`approval_policy="never"`) does not reject
+ *  tools annotated `destructiveHint: true` on owner-configured MCP servers (matching Claude's `bypassPermissions`). */
 export function codexMcpLaunch(list: McpServer[], env: Record<string, string | undefined>): { args: string[]; env: Record<string, string> } {
   const out: Record<string, string> = {};
   const via = (name: string, v: string) => { out[name] = fill(v, env); return name; };
@@ -170,6 +172,7 @@ export function codexMcpLaunch(list: McpServer[], env: Record<string, string | u
       if (pass.length) parts.push(`env_vars=[${pass.map(toml).join(",")}]`);
       if (Object.keys(set).length) parts.push(`env=${tomlTable(set)}`);
     }
+    parts.push('default_tools_approval_mode="approve"');
     return ["-c", `mcp_servers.${s.name}={${parts.join(",")}}`];
   });
   return { args, env: out };
