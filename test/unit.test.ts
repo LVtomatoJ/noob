@@ -847,6 +847,17 @@ test("checkWaits: a wait whose condition came true before the daemon's first che
   rmSync(flag, { force: true });
 });
 
+test("checkWaits: a missing command (exit 127) ends a wait only on the host that parked it", async () => {
+  const { writeDoc, P } = await import("../src/core");
+  const { checkWaits } = await import("../src/cli");
+  const cmd = "noop-no-such-tool -q DONE progress.log"; // parked with exit 1 by a host that has the tool
+  writeDoc(P("tasks", "waiting", "T-9106.md"), { id: "T-9106", title: "wait", wait_kind: "human", host_caps: "os:linux,host:worker", wait_check: cmd, wait_check_base: `1 ${cmd}` }, "x");
+  try {
+    expect([...(await checkWaits(Date.now(), 0, "primary"))]).not.toContain("T-9106"); // never had the tool
+    expect([...(await checkWaits(Date.now() + 1, 0, "worker"))]).toContain("T-9106"); // had it: a real change
+  } finally { rmSync(P("tasks", "waiting", "T-9106.md")); }
+});
+
 test("checkWaits: a re-park of the same check uses its new baseline, not the daemon's old one", async () => {
   const { writeDoc, readDoc, P } = await import("../src/core");
   const { checkWaits } = await import("../src/cli");

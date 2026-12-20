@@ -885,7 +885,8 @@ export async function checkWaits(now = Date.now(), everyMs?: number, host?: stri
     const base = saved && saved[2] === cmd ? Number(saved[1]) : undefined;
     if (base === undefined && doc) writeDoc(path, { ...doc.meta, wait_check_base: `${code} ${cmd}` }, doc.body);
     waitChecks.set(id, { cmd, next: now + (everyMs ?? backoffMinutes(n) * 60_000), n });
-    if (base !== undefined && code !== base) {
+    // 127 on a host that did not park the wait: it lacks the command, which says nothing about the wait
+    if (base !== undefined && code !== base && !(code === 127 && waitHost(doc!.meta) !== host)) {
       ready.add(id); waitChecks.delete(id);
     }
   }));
