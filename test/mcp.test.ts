@@ -134,7 +134,7 @@ test("initialize, tools/list, resources", async () => {
   expect((await rpc(mcp, "notifications/initialized", {}, init.sid, null)).status).toBe(202);
   const names = (await rpc(mcp, "tools/list", {}, init.sid)).body.result.tools.map((t: any) => t.name);
   expect(names).toEqual(["get_status", "list_tasks", "get_task", "list_decisions", "get_feed", "wait_for_events", "list_agents", "list_routines", "read_memory",
-    "search_journal", "search", "fetch", "send_message", "create_task", "amend_task", "cancel_task", "rename_task", "set_priority", "reassign_task", "remember", "edit_memory", "answer_decision"]);
+    "search_journal", "search", "fetch", "send_message", "create_task", "amend_task", "cancel_task", "set_priority", "reassign_task", "remember", "edit_memory", "answer_decision"]);
   expect(names.some((n: string) => /merge|release|setting/.test(n))).toBe(false);
   const res = (await rpc(mcp, "resources/list")).body.result.resources.map((r: any) => r.uri);
   expect(res).toContain("noop://tasks/T-0184");
@@ -374,6 +374,10 @@ test("task history: every task in pages, newest first, and any one of them on it
   expect(taskHistory(st, { query: "T-0204" }).tasks.map((t) => t.id)).toEqual(["T-0204"]);
   expect(taskInfo(st, "T-0204")).toMatchObject({ state: "done", request: "fix it", runs: [{ status: "done", summary: "fixed" }] });
   expect(taskInfo(st, "T-9999")).toBeNull();
+  // sort=created puts the newest task first, whatever changed last
+  files["tasks/done/T-0300.md"] = doc("T-0300", "created: 2026-12-01T00:00:00Z\nfinished: 2026-07-01T00:00:00Z");
+  expect(taskHistory(st, { sort: "created", limit: 1 }).tasks[0].id).toBe("T-0300");
+  expect(taskHistory(st, { limit: 1 }).tasks[0].id).toBe("T-0201");
 });
 
 test("task listings patch changed rows instead of re-reading the directory", () => {

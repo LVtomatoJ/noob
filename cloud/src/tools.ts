@@ -15,7 +15,6 @@ export type WriteOp =
   | { tool: "create_task"; title: string; details?: string; repo?: string; agent?: string; follows?: string; channels?: unknown[]; new_work?: boolean }
   | { tool: "amend_task"; id: string; text: string }
   | { tool: "cancel_task"; id: string }
-  | { tool: "rename_task"; id: string; title: string }
   | { tool: "set_priority"; id: string; priority: Priority }
   | { tool: "reassign_task"; id: string; agent: string }
   | { tool: "remember"; text: string; file: string }
@@ -34,11 +33,11 @@ export interface ToolStore {
   lastSeq(): number;
   /** Performs (local) or forwards (cloud) a write; returns what happened. */
   act(op: WriteOp): Promise<Record<string, unknown>>;
+  /** Live state of a GitHub PR or issue (only where `gh` runs: the daemon). */
+  github?(repo: string, number: number): Promise<Record<string, unknown>>;
 }
 
 export const TASK_STATES = ["inbox", "active", "waiting", "blocked", "failed", "done"] as const;
-/** Every folder a task file can be in, open or closed. */
-export const TASK_DIRS = ["proposed", "inbox", "active", "waiting", "blocked", "done", "failed", "rejected"];
 export const TASK_ID = /^T-[\w-]*\d{4}$/, DECISION_ID = /^[DP]-[\w]*\d{4}$/;
 export const PRIORITIES = ["urgent", "high", "normal", "low"] as const;
 type Priority = (typeof PRIORITIES)[number];
@@ -116,19 +115,34 @@ const historyRow = (f: FileRow, folder: string) => {
   const { meta: m } = parseDoc(f.text);
   const state = folder === "waiting" && m.wake_at ? "parked" : folder === "inbox" && m.parked && m.requires ? "nohost" : folder === "rejected" ? "cancelled" : folder;
   return { id: m.id || f.path.split("/").pop()!.replace(/\.md$/, ""), title: m.title ?? "", agent: m.agent, host: m.claimed_by, state, needs: state === "nohost" ? m.requires : undefined,
-    started: m.started, created: m.created, finished: m.finished ?? m.cancelled, updated: m.finished ?? m.cancelled ?? m.started ?? m.created ?? f.updated, attempt: m.attempt, cli: m.cli_used, model: m.model };
+    started: m.started, created: m.created, finished: m.finished ?? m.cancelled, updated: m.finished ?? m.cancelled ?? m.started ?? m.created ?? f.updated, attempt: m.attempt, cli: m.cli_used, model: m.model, summary: lastRunSummary(f.text) };
 };
 
+/** The task's latest run summary, one line: what the history row reads under the title. */
+function lastRunSummary(text: string): string | undefined {
+  let last: string | undefined;
+  for (const r of text.matchAll(/\n## Run [^\n]*\n\*\*\w+\*\* — ([^\n]*)/g)) last = r[1];
+  return last ? last.trim().slice(0, 200) : undefined;
+}
+
 /** Every task the fleet has, newest first, a page at a time. */
-export function taskHistory(st: ToolStore, opts: { query?: string; offset?: number; limit?: number } = {}) {
+/** The history's status filter: each choice and the task states it covers. */
+export const HISTORY_FILTERS: Record<string, string[]> = {
+  active: ["active"], waiting: ["inbox", "waiting", "nohost", "parked"], blocked: ["blocked"], done: ["done"], failed: ["failed", "cancelled"],
+};
+
+export function taskHistory(st: ToolStore, opts: { query?: string; offset?: number; limit?: number; state?: string; sort?: string } = {}) {
+  const key = opts.sort === "created" ? "created" : "updated"; // newest last change, or newest first created
   const q = (opts.query ?? "").trim().toLowerCase();
+  const states = HISTORY_FILTERS[opts.state ?? ""];
   const seen = new Set<string>();
   const all = HISTORY_STATES.flatMap((s) => st.list(`tasks/${s}/`)
     .filter((f) => /^tasks\/[^/]+\/T-[^/]*\.md$/.test(f.path) && (s !== "rejected" || /^cancelled:/m.test(f.text)))
     .map((f) => historyRow(f, s)))
     .filter((t) => !seen.has(t.id) && !!seen.add(t.id)) // a task copied in two folders mid-sync shows once
     .filter((t) => !q || `${t.id} ${t.title} ${t.agent ?? ""}`.toLowerCase().includes(q))
-    .sort((a, b) => String(b.updated ?? "").localeCompare(String(a.updated ?? "")));
+    .filter((t) => !states || states.includes(String(t.state ?? "")))
+    .sort((a, b) => String(b[key] ?? b.updated ?? "").localeCompare(String(a[key] ?? a.updated ?? "")));
   const offset = Math.max(0, Number(opts.offset) || 0), limit = Math.max(1, Math.min(Number(opts.limit) || 50, 200));
   return { tasks: all.slice(offset, offset + limit), total: all.length };
 }
@@ -280,6 +294,9 @@ export const TOOLS: Tool[] = [
     description: "Search Noop tasks and decisions. Returns {results:[{id, title, url}]}; use fetch with an id for the full text." },
   { name: "fetch", title: "Fetch", annotations: RO, inputSchema: obj({ id: str("An id from search: a task (T-…) or decision (D-…)") }, ["id"]),
     description: "Full text of a task or decision found by search. Returns {id, title, text, url, metadata}." },
+  { name: "github_status", title: "GitHub PR/issue state", annotations: RO, only: "brain",
+    inputSchema: obj({ ref: str("A PR or issue: URL, owner/repo#123, or #123 with repo"), repo: str("owner/repo when ref is only a number") }, ["ref"]),
+    description: "Live state of a GitHub PR or issue (state, merged, review decision, checks, last commits/comments). Use it for any status question about a PR or issue." },
   // ---- write
   { name: "send_message", title: "Message the fleet", annotations: RW, write: true, only: "mcp",
     inputSchema: obj({ text: str("The message, as the owner would type it in chat"), reply_to: str("Optional: task id (T-…) or event id this replies to") }, ["text"]),
@@ -297,9 +314,6 @@ export const TOOLS: Tool[] = [
   { name: "cancel_task", title: "Cancel a task", annotations: DESTRUCTIVE, write: true,
     inputSchema: obj({ id: str("Task id, e.g. T-0184") }, ["id"]),
     description: "Cancel a task (queued, waiting, blocked or running; its sub-tasks too). Only when the owner clearly asks to stop or drop it." },
-  { name: "rename_task", title: "Rename a task", annotations: RW_IDEM, write: true,
-    inputSchema: obj({ id: str("Task id, open or finished, e.g. T-0184"), title: str("The new title: short, one line") }, ["id", "title"]),
-    description: "Change a task's title (open or finished), when the owner asks to rename it or to drop a word from it. Only the title changes; the work and its request stay as they are." },
   { name: "set_priority", title: "Reprioritise a task", annotations: RW_IDEM, write: true,
     inputSchema: obj({ id: str("Task id"), priority: str("New priority", { enum: [...PRIORITIES] }) }, ["id", "priority"]),
     description: "Change an open task's priority (urgent, high, normal, low); the scheduler picks higher priority first." },
@@ -352,12 +366,6 @@ export function writeOp(name: string, a: any, st: ToolStore): WriteOp | string {
       if (!open(id, ["inbox", "active", "waiting", "blocked", "proposed"])) return `${id} is not open`;
       return { tool: name, id };
     }
-    case "rename_task": {
-      const id = s(a.id), title = s(a.title).replace(/\s+/g, " ").slice(0, 120);
-      if (!TASK_ID.test(id) || !title) return "id (T-…) and title required";
-      if (!open(id, TASK_DIRS)) return `task ${id} not found`;
-      return { tool: name, id, title };
-    }
     case "set_priority": {
       const id = s(a.id), priority = s(a.priority) as Priority;
       if (!TASK_ID.test(id) || !PRIORITIES.includes(priority)) return `id and priority (${PRIORITIES.join("|")}) required`;
@@ -397,6 +405,14 @@ export function writeOp(name: string, a: any, st: ToolStore): WriteOp | string {
   return `unknown tool: ${name}`;
 }
 
+/** `https://github.com/o/r/pull/1`, `o/r#1`, or `#1`/`1` with `repo` → {repo, number}. */
+export function parseGithubRef(ref: string, repo = ""): { repo: string; number: number } | null {
+  const m = ref.match(/github\.com\/([\w.-]+\/[\w.-]+)\/(?:pull|issues)\/(\d+)/) ?? ref.match(/^([\w.-]+\/[\w.-]+)#(\d+)$/);
+  if (m) return { repo: m[1], number: Number(m[2]) };
+  const n = ref.match(/^#?(\d+)$/);
+  return n && /^[\w.-]+\/[\w.-]+$/.test(repo) ? { repo, number: Number(n[1]) } : null;
+}
+
 /** Runs one tool (everything but the transport-bound wait_for_events). `base`: the hub's public URL, for links. */
 export async function runTool(st: ToolStore, name: string, a: any, base = ""): Promise<ToolResult> {
   a ??= {};
@@ -409,6 +425,12 @@ export async function runTool(st: ToolStore, name: string, a: any, base = ""): P
   }
   switch (name) {
     case "get_status": return ok(statusView(st));
+    case "github_status": {
+      const r = parseGithubRef(s(a.ref), s(a.repo));
+      if (!r) return bad("ref must be a PR/issue URL, owner/repo#N, or #N with repo");
+      if (!st.github) return bad("GitHub is not reachable here");
+      try { return ok(await st.github(r.repo, r.number)); } catch (e) { return bad(`github_status failed: ${e instanceof Error ? e.message : e}`); }
+    }
     case "list_tasks": return ok({ tasks: listTasks(st, s(a.state) || "open", s(a.query), Number(a.limit) || 50, Number(a.offset) || 0) });
     case "get_task": {
       const id = s(a.id);

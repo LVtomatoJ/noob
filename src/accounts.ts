@@ -395,10 +395,10 @@ const AUTH = /not logged in|please run \/login|invalid api key|authentication[_ 
 
 export type Failure = "quota" | "auth" | null;
 
-/** Anthropic's edge refusing this machine's egress IP: a VPN, proxy or hosting network, or an unsupported
+/** The model API's edge refusing this machine's egress IP: a VPN, proxy or hosting network, or an unsupported
  *  region. It is not an account problem — "signing in again won't change this" — so it must never park the
  *  account behind a login link, and the medic cannot repair it either: only the owner's network can. */
-const NETWORK = /blocked before it reached [^.\n]*API|network this request came from isn't allowed|supported-countries|not eligible for Antigravity|not currently available in your location/i;
+const NETWORK = /blocked before it reached [^.\n]*API|network this request came from isn't allowed|supported-countries|not eligible for Antigravity|not currently available in your location|a web page, not an API reply[^\n]*?(?:Unable to load site|using a VPN)|Unable to load site[^\n]*?using a VPN/i;
 
 export function networkBlocked(output: string): boolean {
   return NETWORK.test(output.slice(-4000));
@@ -430,12 +430,14 @@ export function statedReset(output: string, now = new Date()): Date | null {
   const back = (d: Date) => new Date(d.getTime() + shift);
   // A weekly limit names a date: "resets Dec 1, 4pm (Asia/Singapore)". Without this the account got a 1h cooldown
   // and every hour another run was spent finding out the subscription was still out.
-  const day = text.match(/resets?\s+(?:on\s+)?([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
+  // Codex names the date and year on this machine's clock: "try again at Dec 10th, 2026 3:38 PM". Unparsed, a Codex
+  // out for two days was retried, and the owner told it was "back in an hour", after every task.
+  const day = text.match(/(?:resets?|again\s+at)\s+(?:on\s+)?([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(?:(\d{4}),?\s+)?(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
   const mon = day ? MONTHS.indexOf(day[1].toLowerCase()) : -1;
   if (day && mon >= 0) {
-    const h = day[5] ? +day[3] % 12 + (day[5].toLowerCase() === "pm" ? 12 : 0) : +day[3];
-    const d = new Date(wall); d.setMonth(mon, +day[2]); d.setHours(h, +(day[4] ?? 0) + 2, 0, 0);
-    if (d.getTime() < wall.getTime() - 86_400_000) d.setFullYear(d.getFullYear() + 1);
+    const h = day[6] ? +day[4] % 12 + (day[6].toLowerCase() === "pm" ? 12 : 0) : +day[4];
+    const d = new Date(wall); d.setFullYear(day[3] ? +day[3] : wall.getFullYear(), mon, +day[2]); d.setHours(h, +(day[5] ?? 0) + 2, 0, 0);
+    if (!day[3] && d.getTime() < wall.getTime() - 86_400_000) d.setFullYear(d.getFullYear() + 1);
     if (d > wall) return back(d);
   }
   // The API gateway's daily budget: "今日 Claude 模型的用量已达上限 $600（分组 vip），明天 0 点恢复". Unparsed it fell to a 1h
@@ -492,9 +494,14 @@ export async function reportFailure(a: Account, kind: Failure, output: string, c
       st.told = st.cooldown_until;
       const same = accounts(cfg, a.cli).filter((other) => key(other) !== key(a) && usable(other)).map((other) => `${other.cli}/${other.name}`);
       const others = [...same, ...(cfg.clis?.preference ?? [...AGENT_CLIS]).filter((c: string) => c !== a.cli && Bun.which(c) && accounts(cfg, c).some(usable))];
-      const at = new Date(st.cooldown_until).toLocaleTimeString(L("en-US", "zh-CN"), { hour: "2-digit", minute: "2-digit" });
-      void notify([L(`${cliName(a.cli)} (${host}) is out of quota, back around ${at}.`, `${cliName(a.cli)}（${host}）额度用完了，约 ${at} 恢复。`),
-        others.length ? L(`Until then tasks go to ${others.join(", ")}.`, `这期间任务先交给 ${others.join("、")} 做。`) : L("No AI is available until then, tasks will queue.", "这期间没有可用的 AI，任务会排队等着。"),
+      const until = new Date(st.cooldown_until), loc = L("en-US", "zh-CN");
+      // Include the date when the cooldown ends on a different day.
+      const day = until.toDateString() === new Date().toDateString() ? "" : `${until.toLocaleDateString(loc, { month: "short", day: "numeric" })} `;
+      const at = day + until.toLocaleTimeString(loc, { hour: "2-digit", minute: "2-digit" });
+      void notify([L(`${cliName(a.cli)} (${host}) is out of quota. This account is on cooldown until ${at}.`, `${cliName(a.cli)}（${host}）额度用完了。此账号冷却至 ${at}。`),
+        others.length
+          ? L(`This machine can use ${others.join(", ")} where the member's CLI settings allow it.`, `本机的其他可用选项为 ${others.join("、")}，任务仍按角色配置分配。`)
+          : L("No other configured account is available on this machine.", "本机配置的其他账号当前均不可用。"),
         L(`To recover now: run ${loginHint(a.cli)} on this machine to switch account; it is picked up automatically.`, `想马上恢复：在这台机器上运行 ${loginHint(a.cli)} 换个账号，登录后会自动接着用，不用等。`)].join("\n"),
         cfg, { kind: "notice" });
     }
@@ -602,6 +609,12 @@ export function loginSpawn(cli: string, cmd: string[], platform: string = proces
   return { argv: cmd, pty: false };
 }
 
+// claudeAuthArgs only fits `claude -p`: `claude setup-token` rejects --settings and exits 1 before printing a link.
+export function loginArgv(a: Account): string[] {
+  const { cmd } = loginCommand(a);
+  return a.cli === "claude" ? cmd : [...cmd, ...claudeAuthArgs(accountEnv(a))];
+}
+
 export async function startLogin(a: Account, cfg: Cfg) {
   const k = key(a);
   if ([...pending.values()].some((p) => p.account === k)) return;
@@ -609,9 +622,9 @@ export async function startLogin(a: Account, cfg: Cfg) {
   const id = `L-${String(++s.seq).padStart(4, "0")}`;
   s.accounts[k] = { ...(s.accounts[k] ?? {}), login_id: id, login_tried: Date.now() };
   save(s);
-  const { cmd, needsCode } = loginCommand(a);
-  const { argv, pty } = loginSpawn(a.cli, [...cmd, ...claudeAuthArgs(accountEnv(a))]);
+  const { needsCode } = loginCommand(a);
   const env = { ...process.env, ...accountEnv(a), BROWSER: "/bin/false", TERM: "xterm-256color", COLUMNS: "500" };
+  const { argv, pty } = loginSpawn(a.cli, loginArgv(a));
   const dec = new TextDecoder();
   const proc = pty
     ? Bun.spawn(argv, { env, terminal: { cols: 500, rows: 50, data: (_t, d) => void onData(dec.decode(d, { stream: true })) } })

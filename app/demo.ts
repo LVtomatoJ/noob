@@ -294,9 +294,11 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       }
       case "GET /api/tasks": {
         const needle = q("q").toLowerCase(), offset = Number(q("offset")) || 0, limit = Number(q("limit")) || 30;
+        const states = ({ active: ["active"], waiting: ["inbox", "waiting", "nohost", "parked"], blocked: ["blocked"], done: ["done"], failed: ["failed", "cancelled"] } as Record<string, string[]>)[q("state")];
         const all = tasks.filter((t) => !needle || `${t.id} ${t.title} ${t.agent}`.toLowerCase().includes(needle))
-          .sort((a, c) => String(c.updated ?? "").localeCompare(String(a.updated ?? "")));
-        return ok({ tasks: all.slice(offset, offset + limit), total: all.length });
+          .filter((t) => !states || states.includes(String(t.state ?? "")))
+          .sort((a, c) => { const k = q("sort") === "created" ? "created" : "updated"; return String(c[k] ?? c.updated ?? "").localeCompare(String(a[k] ?? a.updated ?? "")); });
+        return ok({ tasks: all.slice(offset, offset + limit).map((t) => ({ ...t, summary: t.runs?.at(-1)?.summary })), total: all.length });
       }
       case "GET /api/tasks/get": {
         const t = tasks.find((x) => x.id === q("id"));
@@ -312,14 +314,6 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         delete t.activity;
         later(600, () => { say({ from: "hub", kind: "notice", ref: t.id, text: b.done ? L(`Marked ${t.id} as done.`, `已把 ${t.id} 标为完成。`) : L(`Cancelled ${t.id}.`, `已取消 ${t.id}。`) }); pushStatus(); });
         return ok();
-      }
-      case "POST /api/tasks/rename": {
-        const t = tasks.find((x) => x.id === b.id);
-        const title = typeof b.title === "string" ? b.title.trim().replace(/\s+/g, " ").slice(0, 120) : "";
-        if (!t || !title) return { status: 400, data: { error: "id and title required" } };
-        t.title = title;
-        pushStatus();
-        return ok({ id: t.id, title });
       }
       case "GET /api/channels": return ok(channelsView());
       case "GET /api/channels/feed": {

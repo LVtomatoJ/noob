@@ -288,7 +288,7 @@ export const setApprovalGate = (fn: (source: string) => boolean) => { approvalGa
 
 /** Like asText, for the option fields of a task made from model output: absent stays absent, and a list (an agent
  *  told "leave requires empty" sent `[]`) joins into the comma-separated form the card stores. */
-const optText = (v: unknown): string | undefined =>
+export const optText = (v: unknown): string | undefined =>
   v === undefined || v === null ? undefined : Array.isArray(v) ? v.map(asText).join(",") : asText(v);
 
 export function newTask(title: string, body = "", o: TaskOpts = {}): string {
@@ -375,7 +375,12 @@ export function chooseCli(meta: Record<string, string>, cfg: Cfg): string | null
 }
 
 // ------------------------------------------------------------------ fleet presence (heartbeats)
+/** A coordinator can keep scheduling and judging without claiming any work. */
+export const workerDisabled = (cfg: Cfg): boolean =>
+  (cfg.host?.max_parallel ?? 1) <= 0;
+
 export type HostBeat = { host: string; caps: string[]; seen: string; busy: number; version: string; stats?: any;
+  /** True when this host has disabled task execution; older heartbeats omit it. */ worker_disabled?: boolean;
   /** The noop code this host runs: its commit and that commit's page. */ rev?: string; rev_url?: string;
   /** Its private IPv4 address on the local network; absent when none can be found. */ lan?: string;
   /** How this host is doing with the owner's latest "update every machine". */ update?: UpdateState;
@@ -384,7 +389,10 @@ export type HostBeat = { host: string; caps: string[]; seen: string; busy: numbe
 
 /** A running agent's latest sign of life: any output; for Claude also the step it took ("Bash · gh pr checks 814"). */
 export type Activity = { at: string; step?: string; steps: number;
-  /** The model actually answering (Claude reports it in its stream; Codex: the one it was started with). */ model?: string };
+  /** The model actually answering (Claude reports it in its stream; Codex: the one it was started with). */ model?: string;
+  /** Claude's own plan for the run, from its latest TodoWrite: each item and whether it is done, in progress or not started. */
+  plan?: PlanItem[] };
+export type PlanItem = { text: string; state: "done" | "active" | "todo" };
 /** This process's running agents (written by runAgent, published in the heartbeat). */
 export const agentActivity = new Map<string, Activity>();
 
@@ -454,7 +462,7 @@ export function heartbeat(cfg: Cfg, busy: number, stats?: unknown) {
   const host = hostName(cfg);
   const f = P("fleet", "hosts", `${host}.json`);
   mkdirSync(dirname(f), { recursive: true });
-  writeFileSync(f, JSON.stringify({ host, caps: hostCaps(cfg), seen: new Date(Date.now() + sync.clockSkewMs()).toISOString().replace(/\.\d+Z$/, "Z"), busy, version: "1", stats, ...runningRev(), lan: lanAddress(), update: updateState(), activity: agentActivity.size ? Object.fromEntries(agentActivity) : undefined, accounts } satisfies HostBeat, null, 2));
+  writeFileSync(f, JSON.stringify({ host, caps: hostCaps(cfg), seen: new Date(Date.now() + sync.clockSkewMs()).toISOString().replace(/\.\d+Z$/, "Z"), busy, version: "1", worker_disabled: workerDisabled(cfg) || undefined, stats, ...runningRev(), lan: lanAddress(), update: updateState(), activity: agentActivity.size ? Object.fromEntries(agentActivity) : undefined, accounts } satisfies HostBeat, null, 2));
 }
 
 /** Caps of every machine that has ever written a heartbeat. Offline hosts stay listed, so a routine pinned to a
@@ -468,6 +476,12 @@ export function onlineHosts(cfg: Cfg): HostBeat[] {
   const staleMs = Math.max(cfg.fleet?.offline_after_minutes ?? 0, OFFLINE_AFTER_MINUTES) * 60_000;
   return list(P("fleet", "hosts"), /\.json$/).map((p) => JSON.parse(readFileSync(p, "utf8")) as HostBeat)
     .filter((h) => Date.now() - Date.parse(h.seen) < staleMs);
+}
+
+/** Online hosts with task execution enabled. Use the local config even if our last heartbeat is stale. */
+export function onlineWorkers(cfg: Cfg): HostBeat[] {
+  const local = hostName(cfg);
+  return onlineHosts(cfg).filter((h) => h.host === local ? !workerDisabled(cfg) : !h.worker_disabled);
 }
 
 const reqList = (s?: string) => (s ?? "").split(",").map((x) => x.trim()).filter(Boolean);
@@ -525,14 +539,27 @@ function yieldHeavy(meta: Record<string, string>, cfg: Cfg, myLoad: number, heav
     && heartPressure(h.stats) + 0.2 < myLoad && h.busy === 0);
 }
 
-/** `weight: exclusive` is for benchmarks that must run undisturbed. It starts only on a host with 0 running tasks, and
- *  while it runs the host starts nothing else (see `exclusiveRunning`). Anti-starvation is kept simple and priority-based:
- *  when the best candidate this host could run is exclusive and the host is busy, the host starts nothing and drains;
- *  a lower-ranked exclusive task never holds the queue, it waits behind the others like any task.
- *  A task that requires the `bench` capability is a measurement and is exclusive too, whatever its weight says: agents'
- *  followups cannot set a weight, and parallel benchmark tasks on one host skewed each other's numbers (owner, T-13698). */
-export const isExclusive = (meta: Record<string, string>): boolean =>
-  meta.weight === "exclusive" || reqList(meta.requires).includes("bench");
+/** `weight: exclusive` starts only on a host with 0 running tasks, and while it runs the host starts nothing else (see
+ *  `exclusiveRunning`). Anti-starvation is kept simple and priority-based: when the best candidate this host could run is
+ *  exclusive and the host is busy, the host starts nothing and drains; a lower-ranked exclusive task never holds the
+ *  queue, it waits behind the others like any task.
+ *  A task that requires `bench` is NOT exclusive any more (T-15718): it held the host for its whole run while it mostly
+ *  read code and built, and every Linux/Windows-VM task queued behind it. Bench tasks run one at a time per host
+ *  (`benchRunning`, so measurements never overlap, T-13698) beside ordinary tasks, and isolate each measurement with
+ *  `noop bench -- <cmd>` (src/bench.ts), which pauses the other agents for that command only. */
+export const isExclusive = (meta: Record<string, string>): boolean => meta.weight === "exclusive";
+
+/** A measurement task: needs the quiet `bench` host and runs one at a time there. */
+export const isBench = (meta: Record<string, string>): boolean => reqList(meta.requires).includes("bench");
+
+/** The bench task currently running on this host, if any: no second one starts beside it. */
+export function benchRunning(host: string, ids?: Set<string>): string | null {
+  for (const p of list(P("tasks", "active"), /^T-.*\.md$/)) {
+    const m = readDoc(p).meta;
+    if (m.claimed_by === host && isBench(m) && (!ids || ids.has(m.id))) return m.id;
+  }
+  return null;
+}
 
 /** The exclusive task currently running on this host, if any (the tick loop starts nothing else while it runs). */
 export function exclusiveRunning(host: string, ids?: Set<string>): string | null {
@@ -546,13 +573,13 @@ export function exclusiveRunning(host: string, ids?: Set<string>): string | null
 /** `canStart` is asked last, for a task that passes every other gate: the daemon passes "this host has a usable account
  *  for it" (accounts.ts taskAccount), so a task no account here can run now stays in the inbox for another host instead
  *  of being claimed and put back — each such round trip is two commits to the Durable Object. */
-export function pickTask(cfg: Cfg, myLoad = 0, heavyOk = true, running = 0, canStart: (meta: Record<string, string>) => boolean = () => true): string | null {
+export function pickTask(cfg: Cfg, myLoad = 0, heavyOk = true, running = 0, canStart: (meta: Record<string, string>) => boolean = () => true, benchBusy = false): string | null {
   const caps = hostCaps(cfg);
   const rank: Record<string, number> = { urgent: 0, high: 1, normal: 2, low: 3 };
   const cands = list(P("tasks", "inbox"), /^T-.*\.md$/)
     .map((p) => ({ p, m: readDoc(p).meta }))
     // the planner decides where a task runs first; unplanned tasks wait for it (at most plan_wait_minutes)
-    .filter(({ m }) => (m.planned || Date.now() - Date.parse(m.created ?? "") > (cfg.fleet?.plan_wait_minutes ?? 3) * 60_000) && matches(m, caps) && chooseCli(m, cfg) && !yieldToPreferred(m, caps, cfg) && !yieldToPriority(m, cfg) && !yieldHeavy(m, cfg, myLoad, heavyOk) && canStart(m))
+    .filter(({ m }) => (m.planned || Date.now() - Date.parse(m.created ?? "") > (cfg.fleet?.plan_wait_minutes ?? 3) * 60_000) && matches(m, caps) && chooseCli(m, cfg) && !yieldToPreferred(m, caps, cfg) && !yieldToPriority(m, cfg) && !yieldHeavy(m, cfg, myLoad, heavyOk) && !(benchBusy && isBench(m)) && canStart(m))
     .sort((a, b) => (rank[a.m.priority] ?? 2) - (rank[b.m.priority] ?? 2) || a.p.localeCompare(b.p));
   const top = cands[0];
   if (!top) return null;
