@@ -793,6 +793,30 @@ test("checkWaits: a waiting task wakes early once its wait_check exit code chang
   rmSync(flag, { force: true });
 });
 
+// A release in many batches finished one batch after another, yet its early timer wakes stayed on the count and parked it
+// as blocked: only wakes in a row without progress may trip the cap.
+test("wakeParents: a changed wait_check restarts the no-progress count; seven timer wakes in a row still block", async () => {
+  const { P, readDoc, writeDoc } = await import("../src/core");
+  const { wakeParents } = await import("../src/cli");
+  mkdirSync(P("journal"), { recursive: true });
+  const id = "T-9105", at = (f: string) => P("tasks", f, `${id}.md`);
+  const meta = { id, title: "publish in batches", waiting_on: "batch", stuck_notified: "yes" }; // stuck_notified: no owner notice from a test
+  // park like finishTask does (it carries `wakes` over), then let the clock or the changed check wake it
+  const wake = (wakes: string | undefined, flipped = false) => {
+    writeDoc(at("waiting"), { ...meta, wait_kind: "ci", wake_at: new Date(Date.now() - 1000).toISOString(), wakes }, "x");
+    wakeParents("pc", new Set(flipped ? [id] : []));
+    const to = ["inbox", "blocked"].find((f) => existsSync(at(f)))!;
+    const { wakes: n } = readDoc(at(to)).meta;
+    rmSync(at(to));
+    return { to, n };
+  };
+  let r: { to: string; n?: string } = { to: "inbox" };
+  for (let i = 1; i <= 6; i++) expect(r = wake(r.n)).toEqual({ to: "inbox", n: String(i) });
+  expect(r = wake(r.n, true)).toEqual({ to: "inbox", n: "0" }); // a batch finished
+  for (let i = 1; i <= 6; i++) expect(r = wake(r.n)).toEqual({ to: "inbox", n: String(i) });
+  expect(wake(r.n)).toEqual({ to: "blocked", n: "7" });
+});
+
 test("checkWaits: a wait that finished while the daemon was down still wakes after a restart", async () => {
   const { writeDoc, P } = await import("../src/core");
   const { checkWaits } = await import("../src/cli");
