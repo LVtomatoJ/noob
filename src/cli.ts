@@ -759,7 +759,7 @@ async function handleFailure(meta: Record<string, string>, body: string, summary
 const GH_HEAVY = new Set(["dispatcher", "reviewer", "ops-watcher", "oss-triage", "release-manager"]);
 
 /** Parent tasks waiting on delegated children: when every child is finished, requeue the parent to consolidate. */
-function wakeParents(host: string, ready = new Set<string>()) {
+export function wakeParents(host: string, ready = new Set<string>()) {
   let newest: ReturnType<typeof newestParkedCopies> | undefined;
   for (const p of list(P("tasks", "waiting"), /^T-.*\.md$/)) {
     const { meta, body } = readDoc(p);
@@ -783,8 +783,8 @@ function wakeParents(host: string, ready = new Set<string>()) {
         journal(host, L(`⏰ ${meta.id} retired: ${newer} waits on the same ${meta.waiting_on}`, `⏰ ${meta.id} 已退役：${newer} 在等同一件事 ${meta.waiting_on}`));
         continue;
       }
-      // Only wakes without progress count toward parking it as blocked; a changed wait_check is progress.
-      const wakes = Number(meta.wakes ?? 0) + (ready.has(meta.id) ? 0 : 1);
+      // Only wakes in a row without progress count toward parking it as blocked; a changed wait_check is progress and starts over.
+      const wakes = ready.has(meta.id) ? 0 : Number(meta.wakes ?? 0) + 1;
       if (tooManyWakes(wakes)) { // cycling without progress: stop waking it, tell the owner once what blocks it
         writeDoc(P("tasks", "blocked", `${meta.id}.md`), { ...meta, wake_at: undefined, wakes: String(wakes), status: "blocked", stuck_notified: "yes" },
           `${body}\nBlocked after ${wakes} wake-ups, still waiting on: ${meta.waiting_on ?? "?"}\n`);
@@ -885,7 +885,8 @@ export async function checkWaits(now = Date.now(), everyMs?: number, host?: stri
     const base = saved && saved[2] === cmd ? Number(saved[1]) : undefined;
     if (base === undefined && doc) writeDoc(path, { ...doc.meta, wait_check_base: `${code} ${cmd}` }, doc.body);
     waitChecks.set(id, { cmd, next: now + (everyMs ?? backoffMinutes(n) * 60_000), n });
-    if (base !== undefined && code !== base) {
+    // 127 on a host that did not park the wait: it lacks the command, which says nothing about the wait
+    if (base !== undefined && code !== base && !(code === 127 && waitHost(doc!.meta) !== host)) {
       ready.add(id); waitChecks.delete(id);
     }
   }));
