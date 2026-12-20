@@ -19,7 +19,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { b64dec, b64enc, handleFiles, handleReadFiles, initFilesSchema } from "./files";
 import { FREE, LEAN, SHED, TARGET, latestOnly } from "./budget";
-import { CHANNEL_SLUG, channelDigest, channelsView, TASK_ID, taskHistory, taskInfo } from "./tools";
+import { CHANNEL_SLUG, channelDigest, channelsView, taskHistory, taskInfo } from "./tools";
 import { CODE_RE, newCode, normCode } from "./authcode";
 import { newSecret, otpauthUri, totpMatch } from "./totp";
 import { mediaResponse, ownerAttachments, sniffImage, uploadId, uploadProblem } from "./uploads";
@@ -980,25 +980,9 @@ export class Hub extends DurableObject<Env> {
       this.sql.exec("DELETE FROM mcp_oauth WHERE name = ?", url.searchParams.get("name") ?? "");
       return json({ servers: await this.mcpOAuthList() });
     }
-    if (p === "/api/insights" && m === "GET") return json(this.get("insights") ?? null);
-    if (p === "/api/insights/dismiss" && m === "POST") { // owner: "finished, no check needed"; the primary writes the tasks
-      if (who === "machine") return json({ error: "forbidden" }, 403);
-      const { ids: raw } = (await req.json().catch(() => ({}))) as { ids?: unknown };
-      const ids = Array.isArray(raw) ? raw.map(String).filter((id) => /^T-[\w]*\d{4}$/.test(id)).slice(0, 500) : [];
-      if (!ids.length) return json({ error: "ids required" }, 400);
-      this.toInbox({ type: "dismiss_verify", ids });
-      // drop them from the stored copy now, so a reload before the primary's next push doesn't bring them back
-      const cur = this.get("insights") as { verify?: { ids: string[]; oldest?: { id: string }[]; tasks?: { id: string }[] }[] } | null;
-      if (cur?.verify) {
-        const gone = new Set(ids);
-        cur.verify = cur.verify.map((g) => ({ ...g, ids: g.ids.filter((i) => !gone.has(i)), oldest: g.oldest?.filter((t) => !gone.has(t.id)), tasks: g.tasks?.filter((t) => !gone.has(t.id)) })).filter((g) => g.ids.length);
-        this.set("insights", cur);
-      }
-      return json({ ok: true, ids });
-    }
     if (p === "/api/settings" && m === "GET") return json(this.get("settings") ?? { current: {}, effective: {}, options: {} });
     if (p === "/api/tasks" && m === "GET") {
-      return json(taskHistory(this.mcp.store(), { query: url.searchParams.get("q") ?? "", offset: Number(url.searchParams.get("offset")), limit: Number(url.searchParams.get("limit")) }));
+      return json(taskHistory(this.mcp.store(), { query: url.searchParams.get("q") ?? "", offset: Number(url.searchParams.get("offset")), limit: Number(url.searchParams.get("limit")), state: url.searchParams.get("state") ?? "", sort: url.searchParams.get("sort") ?? "" }));
     }
     if (p === "/api/tasks/get" && m === "GET") {
       const t = taskInfo(this.mcp.store(), url.searchParams.get("id") ?? "");
@@ -1014,18 +998,6 @@ export class Hub extends DurableObject<Env> {
       if (!id || !/^T-[\w]*\d{4}$/.test(id)) return json({ error: "id required" }, 400);
       this.toInbox({ type: "cancel", id, done: done === true });
       return json({ ok: true });
-    }
-    if (p === "/api/tasks/rename" && m === "POST") { // owner: a task's new title; the primary writes the task file
-      if (who === "machine") return json({ error: "forbidden" }, 403);
-      const { id, title: raw } = (await req.json().catch(() => ({}))) as { id?: unknown; title?: unknown };
-      const title = typeof raw === "string" ? raw.trim().replace(/\s+/g, " ").slice(0, 120) : "";
-      if (typeof id !== "string" || !TASK_ID.test(id) || !title) return json({ error: "id and title required" }, 400);
-      this.toInbox({ type: "op", op: { tool: "rename_task", id, title } });
-      // the stored dashboard shows it at once; the primary's next push carries the same title
-      const st = this.get("status") as { active?: { id: string; title: string }[]; recent?: { id: string; title: string }[] } | null;
-      const hit = [...(st?.active ?? []), ...(st?.recent ?? [])].filter((t) => t.id === id);
-      if (st && hit.length) { for (const t of hit) t.title = title; this.set("status", st); this.pushStatus(); }
-      return json({ ok: true, id, title });
     }
     if (p === "/api/channels" && m === "GET") return json(channelsView(this.mcp.store()));
     if (p === "/api/channels/feed" && m === "GET") { // the channel's digest, however far back the app's feed doesn't reach
@@ -1108,12 +1080,11 @@ export class Hub extends DurableObject<Env> {
       return json(this.append(e));
     }
     if (p === "/api/host/state" && m === "PUT") {
-      const { status, settings, insights } = (await req.json()) as { status?: unknown; settings?: unknown; insights?: unknown };
+      const { status, settings } = (await req.json()) as { status?: unknown; settings?: unknown };
       // over budget the dashboard refreshes at most every 10 minutes
       const shed = this.level() === "shed" && Date.now() - (this.flushed.get("status_at") ?? 0) < 10 * 60_000;
       if (status && !shed) { this.flushed.set("status_at", Date.now()); this.set("status", status); this.mcp.onChanged(["noop://status"]); this.pushStatus(); }
       if (settings) this.set("settings", settings);
-      if (insights) this.set("insights", insights);
       this.touchHost();
       // watchers: owner clients connected right now. With none, the primary skips live-activity-only refreshes.
       return json({ ok: true, watchers: this.ctx.getWebSockets("owner").length, level: this.level() });

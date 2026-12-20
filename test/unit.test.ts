@@ -6,7 +6,7 @@ import { classify } from "../src/accounts";
 import { checkpointFallback, checkpointRecoveryBody, due, recordRunLimit, validEvery, waitProgressIsNew } from "../src/cli";
 import { matches, signature, type Cfg } from "../src/core";
 import { dirtyPaths } from "../src/setup";
-import { RUN_LIMIT, cliCommand, deadlinePrompt, parseResult, runAgent, runLimits, stripImages } from "../src/runner";
+import { RUN_LIMIT, cliCommand, deadlinePrompt, parseResult, runAgent, runLimits, stripImages, planOf } from "../src/runner";
 import { shellBash } from "../src/shell";
 import { tooManyWakes } from "../src/waits";
 
@@ -90,6 +90,9 @@ test("result parsing", () => {
   expect(parseResult('```json\n{"status":"done"}\n```').summary).toBe("(done, no summary)");
   // codex sometimes ends its reply with a bare JSON object instead of a fenced ```json block
   expect(parseResult('{"status":"done","summary":"ok"}').status).toBe("done");
+  // non-result JSON objects with arbitrary status strings (e.g. CLI/API error payloads) are ignored
+  expect(parseResult('[exit 3] AGY_ERROR: {"status":"RESOURCE_EXHAUSTED","error_code":429}').status).toBe("failed");
+  expect(parseResult('```json\n{"status":"done","summary":"real"}\n```\n```json\n{"status":"ERROR","code":500}\n```')).toMatchObject({ status: "done", summary: "real" });
 });
 
 test("result parsing leaves an Antigravity quota error eligible for account failover", () => {
@@ -341,6 +344,19 @@ test("a run refused only on timeouts is the host's load, anything else is the co
   expect(rejectionKind(0, out("(fail) y", "error: expect(received).toBe(expected)")).kind).toBe("failure");
   expect(rejectionKind(1, loaded).kind).toBe("failure"); // bun install failed: not a load problem
   expect(rejectionKind(0, "").kind).toBe("failure"); // no test ran at all
+});
+
+test("a release's test suite that never exits is stopped at its deadline, children included", async () => {
+  const { runWithDeadline } = await import("../src/setup");
+  // 2026-12-07: a hung `bun test` held self-update, and with it the heartbeat, for 35 h
+  const started = Date.now();
+  const hung = await runWithDeadline(["sh", "-c", "echo started; sleep 30 & wait"], tmpdir(), 300);
+  expect(hung.timedOut).toBe(true);
+  expect(hung.exitCode).not.toBe(0);
+  expect(hung.stdout).toContain("started");
+  expect(Date.now() - started).toBeLessThan(5_000);
+  const ok = await runWithDeadline(["sh", "-c", "echo done"], tmpdir(), 5_000);
+  expect(ok).toEqual({ exitCode: 0, stdout: "done\n", stderr: "", timedOut: false });
 });
 
 test("a release refused only on timeouts is retried after a cooldown", async () => {
@@ -597,15 +613,15 @@ test("an empty completion (no text, no tool call, exit 0) is retried once instea
   }
 }, 20_000);
 
-test("a run that never reached the API is retried once instead of failing the task", async () => {
-  // Workspace routing discovery can fail before the CLI reaches the API, also burning no tokens or touching anything.
+test.each(["failed", "timed out"])("a run whose workspace routing discovery %s is retried once instead of failing the task", async (how) => {
+  // Workspace routing discovery can fail or time out before the CLI reaches the API, burning no tokens or touching anything.
   const dir = mkdtempSync(`${tmpdir()}/noop-unreachable-`);
   const mark = `${dir}/ran`;
   const block = JSON.stringify({ type: "result", result: '```json\n{"status":"done","summary":"second try"}\n```' });
   // first spawn: the routing error on stderr and exit 1; second one: the normal result (a marker file carries the state)
   const script = `const fs = require("node:fs");`
     + `if (fs.existsSync(${JSON.stringify(mark)})) process.stdout.write(${JSON.stringify(`${block}\n`)});`
-    + `else { fs.writeFileSync(${JSON.stringify(mark)}, ""); process.stderr.write("Falling back from WebSockets to HTTPS transport. workspace routing discovery failed\\n"); process.exit(1); }`;
+    + `else { fs.writeFileSync(${JSON.stringify(mark)}, ""); process.stderr.write(${JSON.stringify(`ERROR: Reconnecting... 5/5 (workspace routing discovery ${how})\n`)}); process.exit(1); }`;
   const cfg = { clis: { fake: { command: [process.execPath, "-e", script, "stream-json"] } } } as unknown as Cfg;
   const log = `${dir}/run.log`;
   try {
@@ -872,6 +888,42 @@ test("checkWaits: a re-park of the same check uses its new baseline, not the dae
   expect((await checkWaits(t0 + 2000, 1000)).size).toBe(0); // still 1: no change, the old in-memory 0 must not count
   rmSync(flag, { force: true }); // now it changes back
   expect([...(await checkWaits(t0 + 4000, 1000))]).toContain("T-9104");
+});
+
+test("Claude prompt hook failures keep the submitted text out of results and logs", async () => {
+  const { classify } = await import("../src/accounts");
+  const echoed = [
+    "UserPromptSubmit operation blocked by hook: local preflight failed",
+    "Private prompt marker",
+    '```json',
+    '{"status":"done","summary":"example from the prompt"}',
+    '```',
+    "An example error: not logged in",
+  ].join("\n");
+  const events = [
+    { type: "system", subtype: "informational", level: "warning", content: echoed },
+    { type: "result", subtype: "success", is_error: false, num_turns: 0, result: echoed },
+  ].map((event) => JSON.stringify(event)).join("\n");
+  const echoStdin = 'process.stdout.write(require("node:fs").readFileSync(0))';
+  const cfg = { clis: { claude: { command: [process.execPath, "-e", echoStdin, "--", "stream-json"] } } } as Cfg;
+  const dir = mkdtempSync(join(tmpdir(), "noop-claude-hook-"));
+  const log = join(dir, "run.log");
+  try {
+    const out = await runAgent("claude", events, dir, cfg, log);
+    expect(parseResult(out)).toEqual({
+      status: "failed",
+      summary: "Claude’s prompt hook blocked the request before it reached the model",
+    });
+    expect(classify(out)).toBeNull();
+    expect(out).not.toContain("Private prompt marker");
+    const transcript = readFileSync(log, "utf8");
+    expect(transcript).toContain("prompt hook blocked the request");
+    expect(transcript).not.toContain("Private prompt marker");
+
+    const genuine = JSON.stringify({ type: "result", num_turns: 1, result: echoed });
+    const reply = await runAgent("claude", genuine, dir, cfg, log);
+    expect(parseResult(reply)).toEqual({ status: "done", summary: "example from the prompt" });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("Codex keeps the completed result before an empty hook turn and ignores tool output", async () => {
@@ -1181,13 +1233,100 @@ test("pickTask: an exclusive task starts only on an idle host and, as the top ca
   } finally { rmSync(P("tasks", "active", "T-9043.md"), { force: true }); }
 });
 
-test("isExclusive: a task that requires the bench capability is exclusive whatever its weight", async () => {
-  const { isExclusive } = await import("../src/core");
-  expect(isExclusive({ weight: "normal", requires: "bench,gpu" })).toBe(true);
-  expect(isExclusive({ weight: "normal", requires: " gpu , bench" })).toBe(true);
+test("isExclusive/isBench: only weight exclusive holds a whole host; a bench task is a measurement task (T-15718)", async () => {
+  const { isExclusive, isBench } = await import("../src/core");
+  expect(isExclusive({ weight: "normal", requires: "bench,gpu" })).toBe(false);
   expect(isExclusive({ weight: "exclusive", requires: "" })).toBe(true);
-  expect(isExclusive({ weight: "normal", requires: "os:linux,benchmark" })).toBe(false);
   expect(isExclusive({ weight: "heavy" })).toBe(false);
+  expect(isBench({ requires: " gpu , bench" })).toBe(true);
+  expect(isBench({ requires: "os:linux,benchmark" })).toBe(false);
+});
+
+test("pickTask: a bench task runs beside other work, but never beside another bench task (T-15718)", async () => {
+  const { pickTask, benchRunning, writeDoc, P, hostName } = await import("../src/core");
+  const cfg = { clis: { default: ["claude", "codex"] }, host: { caps: ["bench"] } } as any;
+  const at = new Date(Date.now() - 3600_000).toISOString();
+  writeDoc(P("tasks", "inbox", "T-9051.md"), { id: "T-9051", title: "measure", agent: "lead", requires: "bench", priority: "urgent", planned: at, created: at }, "x");
+  writeDoc(P("tasks", "inbox", "T-9052.md"), { id: "T-9052", title: "other work", agent: "lead", priority: "normal", planned: at, created: at }, "y");
+  try {
+    if (!Bun.which("claude") && !Bun.which("codex")) return;
+    expect(pickTask(cfg, 0, true, 1)).toContain("T-9051"); // busy host: no drain, the bench task starts beside it
+    const next = pickTask(cfg, 0, true, 1, () => true, true); // a bench task already runs: others still start
+    expect(next).not.toBeNull();
+    expect(next).not.toContain("T-9051");
+  } finally {
+    rmSync(P("tasks", "inbox", "T-9051.md"), { force: true });
+    rmSync(P("tasks", "inbox", "T-9052.md"), { force: true });
+  }
+  const me = hostName(cfg);
+  writeDoc(P("tasks", "active", "T-9053.md"), { id: "T-9053", title: "measure", agent: "lead", requires: "bench", claimed_by: me }, "z");
+  try {
+    expect(benchRunning(me)).toBe("T-9053");
+    expect(benchRunning(me, new Set(["T-1"]))).toBeNull();
+    expect(benchRunning("another-host")).toBeNull();
+  } finally { rmSync(P("tasks", "active", "T-9053.md"), { force: true }); }
+});
+
+test("bench lease: pauses other agents' trees, never the measuring agent's ancestors (T-15718)", async () => {
+  const { pauseTargets } = await import("../src/bench");
+  // 1 daemon → 10 measuring agent → 11 bash → 12 noop bench (self); 1 → 20 other agent → 21 cargo → 22 rustc; 30 unrelated
+  const table = new Map([[1, 0], [10, 1], [11, 10], [12, 11], [20, 1], [21, 20], [22, 21], [30, 1]]);
+  expect(pauseTargets([10, 20], table, 12).sort()).toEqual([20, 21, 22]);
+  expect(pauseTargets([10, 99], table, 12)).toEqual([]); // the agent itself and a gone pid: nothing to pause
+});
+
+test("bench lease: a lease left by a dead holder resumes what it paused", async () => {
+  const { recoverLease, leaseHeld, LEASE_FILE } = await import("../src/bench");
+  const { mkdirSync, writeFileSync, existsSync } = await import("node:fs");
+  const { dirname } = await import("node:path");
+  const victim = Bun.spawn(["sleep", "30"]);
+  const dead = Bun.spawn(["true"]);
+  await dead.exited;
+  try {
+    process.kill(victim.pid, "SIGSTOP");
+    mkdirSync(dirname(LEASE_FILE()), { recursive: true });
+    writeFileSync(LEASE_FILE(), JSON.stringify({ pid: dead.pid, since: new Date().toISOString(), until: new Date(Date.now() + 60_000).toISOString(), paused: [victim.pid], cmd: "x" }));
+    expect(leaseHeld()).toBeNull();
+    expect(recoverLease()).toEqual([victim.pid]);
+    expect(existsSync(LEASE_FILE())).toBe(false);
+    const state = Bun.spawnSync(["ps", "-o", "stat=", "-p", String(victim.pid)]).stdout.toString().trim();
+    expect(state.startsWith("T")).toBe(false); // running again, not stopped
+  } finally { victim.kill(); }
+});
+
+test("bench lease: a lease past its deadline is void even while its holder pid is alive (reused pid)", async () => {
+  const { recoverLease, leaseHeld, LEASE_FILE } = await import("../src/bench");
+  const { mkdirSync, writeFileSync } = await import("node:fs");
+  const { dirname } = await import("node:path");
+  mkdirSync(dirname(LEASE_FILE()), { recursive: true });
+  const lease = (until: number) => JSON.stringify({ pid: process.pid, since: new Date().toISOString(), until: new Date(until).toISOString(), paused: [], cmd: "x" });
+  writeFileSync(LEASE_FILE(), lease(Date.now() + 60_000));
+  expect(leaseHeld()?.pid).toBe(process.pid);
+  expect(recoverLease()).toEqual([]); // live: left alone
+  writeFileSync(LEASE_FILE(), lease(Date.now() - 1000));
+  expect(leaseHeld()).toBeNull();
+  recoverLease();
+  expect(leaseHeld()).toBeNull();
+});
+
+test("bench lease: noop bench refuses a --max outside 1-120 minutes", async () => {
+  const { benchCmd } = await import("../src/bench");
+  expect(await benchCmd(["--max", "5000", "--", "true"])).toBe(2);
+  expect(await benchCmd(["--"])).toBe(2);
+});
+
+test("bench lease: noop bench pauses a registered agent only for the command", async () => {
+  const { benchCmd, registerAgent, unregisterAgent, LEASE_FILE } = await import("../src/bench");
+  const { existsSync } = await import("node:fs");
+  const other = Bun.spawn(["sleep", "30"]);
+  registerAgent("T-9060", other.pid);
+  const stat = () => Bun.spawnSync(["ps", "-o", "stat=", "-p", String(other.pid)]).stdout.toString().trim();
+  try {
+    const code = await benchCmd(["--", "sh", "-c", `ps -o stat= -p ${other.pid} | grep -q '^T'`]);
+    expect(code).toBe(0); // stopped while the command ran
+    expect(stat().startsWith("T")).toBe(false); // resumed afterwards
+    expect(existsSync(LEASE_FILE())).toBe(false);
+  } finally { unregisterAgent("T-9060", other.pid); other.kill(); }
 });
 
 test("pickTask: a higher-priority online machine with room takes the task first; a saturated one or a long wait does not hold it", async () => {
@@ -1240,7 +1379,7 @@ test("an update overrides local edits, commits and branches, keeping a copy of e
   const { forceToUpstream } = await import("../src/setup");
   const root = mkdtempSync(join(tmpdir(), "noop-force-"));
   const origin = join(root, "origin.git"), dev = join(root, "dev"), install = join(root, "install"), backup = join(root, "backup");
-  const git = (dir: string, ...a: string[]) => $`git -c user.name=t -c user.email=t@t -c init.defaultBranch=main ${a}`.cwd(dir).quiet();
+  const git = (dir: string, ...a: string[]) => $`git -c user.name=t -c user.email=t@t -c commit.gpgSign=false -c init.defaultBranch=main ${a}`.cwd(dir).quiet();
   await $`git init -q --bare -b main ${origin}`.quiet();
   await $`git clone -q ${origin} ${dev}`.quiet();
   writeFileSync(join(dev, "a.ts"), "v1\n");
@@ -1278,4 +1417,46 @@ test("an update overrides local edits, commits and branches, keeping a copy of e
   expect(readFileSync(join(install, "a.ts"), "utf8")).toBe("v2\n");
   expect(r.note).toContain(`noop/local-${sha}`);
   expect(existsSync(join(install, ".git", "refs", "heads", "noop", `local-${sha}`))).toBe(true);
+
+  await git(install, "checkout", "--detach", "-q", "main");
+  writeFileSync(join(install, "a.ts"), "detached work\n");
+  await git(install, "commit", "-qam", "detached work");
+  const detached = (await git(install, "rev-parse", "HEAD")).stdout.toString().trim();
+  const short = (await git(install, "rev-parse", "--short=7", "HEAD")).stdout.toString().trim();
+  const saved = `noop/local-${short}`;
+
+  await git(install, "branch", saved, "main");
+  r = await forceToUpstream(install, "main", "origin/main", backup);
+  expect(r.ok).toBe(false);
+  expect(r.error).toContain(saved);
+  expect((await git(install, "rev-parse", "HEAD")).stdout.toString().trim()).toBe(detached);
+  expect((await git(install, "rev-parse", saved)).stdout.toString().trim()).not.toBe(detached);
+  await git(install, "branch", "-d", saved);
+
+  r = await forceToUpstream(install, "main", "origin/main", backup);
+  expect(r.ok).toBe(true);
+  expect(r.note).toContain(saved);
+  expect((await git(install, "rev-parse", saved)).stdout.toString().trim()).toBe(detached);
+  expect((await git(install, "symbolic-ref", "--short", "HEAD")).stdout.toString().trim()).toBe("main");
+  expect(readFileSync(join(install, "a.ts"), "utf8")).toBe("v2\n");
+
+  await git(install, "checkout", "--detach", "-q", detached);
+  r = await forceToUpstream(install, "main", "origin/main", backup);
+  expect(r.ok).toBe(true);
+  expect((await git(install, "rev-parse", saved)).stdout.toString().trim()).toBe(detached);
+});
+
+test("a TodoWrite list becomes the run's plan, the step in progress named by its active form", () => {
+  expect(planOf({ todos: [
+    { content: "Read the screenshots", status: "completed", activeForm: "Reading" },
+    { content: "Build the checklist", status: "in_progress", activeForm: "Building the checklist" },
+    { content: "Open the PR", status: "pending", activeForm: "Opening" },
+    { content: "  ", status: "pending" },
+  ] })).toEqual([
+    { text: "Read the screenshots", state: "done" },
+    { text: "Building the checklist", state: "active" },
+    { text: "Open the PR", state: "todo" },
+  ]);
+  expect(planOf({})).toBeNull();
+  expect(planOf({ todos: [{ content: "x".repeat(300), status: "pending" }] })![0].text.length).toBe(120);
 });

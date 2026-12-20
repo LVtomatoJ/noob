@@ -1,5 +1,8 @@
-// Helpers for Antigravity CLI (`agy`) headless stream-json protocol.
+// Antigravity CLI (`agy --input-format stream-json --output-format stream-json`) protocol helpers.
 // Docs: https://antigravity.google/docs/cli/headless.md
+// Each stdin line is `{"event":"user","message":{"content":"..."}}`; stdout emits NDJSON events:
+//   init → step_update (tool / subagent / agent_response text_delta) → result
+// A failed turn (quota, sign-in, region) carries the reason in `result.error`, which must reach classify().
 
 export const AGY_DEFAULT_MODEL = "gemini-4-neon-high";
 export const AGY_FAST_MODEL = "gemini-4-carbon-low";
@@ -72,47 +75,36 @@ export function agyTextDelta(event: any): string | undefined {
   return undefined;
 }
 
-export type AgyResult = {
-  ok: boolean;
-  status: string;
-  response: string;
-  error?: string;
-};
-
-/** Terminal `result` event of one turn. */
-export function agyResult(event: any): AgyResult | undefined {
-  if (event?.event !== "result" || !event.result || typeof event.result !== "object") return undefined;
-  const r = event.result;
-  const status = String(r.status ?? "");
-  const response = typeof r.response === "string" ? r.response : "";
-  const rawErr = typeof r.error === "string" ? r.error.trim() : "";
-  const ok = status === "SUCCESS" || status === "OK";
-  const error = rawErr || (!ok && status === "ERROR" ? `agy turn failed (${r.finished_reason ?? "error"})` : undefined);
-  return { ok, status, response, error };
+/** The reply of a finished turn, undefined for any other event. */
+export function agyResult(event: any): string | undefined {
+  if (event?.event !== "result") return;
+  const text = event.result?.response;
+  return typeof text === "string" ? text : "";
 }
 
-/** A failed turn's reason, undefined when the turn succeeded or the event is not a result. */
+/** A turn that failed, with its reason. */
 export function agyError(event: any): string | undefined {
-  const res = agyResult(event);
-  return res && !res.ok ? res.error : undefined;
+  if (event?.event !== "result") return;
+  const r = event.result ?? {};
+  const err = typeof r.error === "string" ? r.error.trim() : "";
+  return err || (r.status === "ERROR" ? `agy turn failed (${r.finished_reason ?? "error"})` : undefined);
 }
 
-/** Batch-extract assistant text (and terminal errors for classify) from `agy --output-format stream-json` stdout. */
+/** Every reply and error in a whole stream, for callers that read the output after the process exits. */
 export function agyMessages(raw: string): string {
   const results: string[] = [];
   let deltas = "";
-  let errors = "";
+  const errors: string[] = [];
   for (const line of raw.split("\n")) {
     let e: any;
     try { e = JSON.parse(line); } catch { continue; }
     const d = agyTextDelta(e);
     if (d !== undefined) deltas += d;
-    const r = agyResult(e);
-    if (r) {
-      if (r.response) results.push(r.response);
-      if (!r.ok && r.error) errors += `ERROR: ${r.error}\n`;
-    }
+    const text = agyResult(e);
+    if (text) results.push(text);
+    const err = agyError(e);
+    if (err) errors.push(`ERROR: ${err}`);
   }
   const text = results.length ? results.join("\n\n") : deltas;
-  return errors ? `${text}${text && !text.endsWith("\n") ? "\n" : ""}${errors}` : text;
+  return [...(text ? [text] : []), ...errors].join("\n\n");
 }
