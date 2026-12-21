@@ -82,6 +82,20 @@ export function agyResult(event: any): string | undefined {
   return typeof text === "string" ? text : "";
 }
 
+export function agyEligibilityEOF(error: string): boolean {
+  return /^Eligibility check failed: (?:Get|Post) "https:\/\/[^"\s]+": EOF$/.test(error);
+}
+
+/** An EOF during startup is safe to replay only when the entire stream is one unused error result. */
+export function agyStartupDisconnect(raw: string): boolean {
+  try {
+    const e = JSON.parse(raw);
+    const r = e?.result;
+    return e?.event === "result" && r?.status === "ERROR" && r.response === "" && r.num_turns === 0
+      && r.usage?.total_tokens === 0 && typeof r.error === "string" && agyEligibilityEOF(r.error);
+  } catch { return false; }
+}
+
 /** A turn that failed, with its reason. */
 export function agyError(event: any): string | undefined {
   if (event?.event !== "result") return;

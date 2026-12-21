@@ -115,3 +115,13 @@ test("a ChatGPT web-page 403 is the network, not the medic", () => {
   expect(networkBlocked("unexpected status 403 Forbidden: forbidden")).toBe(false);
   expect(networkBlocked("page says Unable to load site for our status check")).toBe(false);
 });
+
+test("an interrupted agy eligibility request is a transient gateway failure", () => {
+  const message = 'Eligibility check failed: Get "https://api.example.org/user": EOF';
+  const out = `ERROR: ${message}\n\n[exit 1] error: ${message}\n`;
+  expect(failureKind("agent returned no result block", out)).toBe("gateway");
+  expect(classify(out)).toBeNull();
+  expect(failureKind("agent returned no result block", out.replaceAll("EOF", "401"))).toBe("tooling");
+  expect(failureKind("agent returned no result block", "ERROR: parsing workspace: EOF")).toBe("tooling");
+  expect(failureKind("the task failed", out)).toBe("task");
+});

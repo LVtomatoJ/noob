@@ -181,6 +181,66 @@ test("runAgent streams large prompts over agy stream-json stdin with no temp fil
   expect(existsSync(run) ? readdirSync(run).filter((f) => f.startsWith("agy-prompt-")) : []).toEqual([]);
 });
 
+const eligibilityEOF = 'Eligibility check failed: Post "https://api.example.org/check": EOF';
+const startupFailure = { status: "ERROR", response: "", num_turns: 0, usage: { total_tokens: 0 }, error: eligibilityEOF };
+
+async function runWithStartupFailure(events: unknown[], recover = true, stderr = "") {
+  const dir = mkdtempSync(join(tmpdir(), "agy-start-"));
+  const script = join(dir, "fake-agy.ts");
+  const log = join(dir, "run.log");
+  writeFileSync(script, `
+    await Bun.stdin.text();
+    if (${recover} && await Bun.file("tried").exists()) {
+      console.log(${JSON.stringify(RESULT_OK)});
+    } else {
+      await Bun.write("tried", "1");
+      for (const e of ${JSON.stringify(events)}) console.log(JSON.stringify(e));
+      console.error(${JSON.stringify(stderr)});
+      process.exitCode = 1;
+    }
+  `);
+  const cfg = { clis: { agy: { command: [process.execPath, script, "stream-json"] } } } as any;
+  const out = await runAgent("agy", "prompt", dir, cfg, log);
+  return { out, log: readFileSync(log, "utf8") };
+}
+
+test("agy retries an eligibility request that disconnected before the first turn", async () => {
+  const { out, log } = await runWithStartupFailure([{ event: "result", result: startupFailure }]);
+  expect(parseResult(out).status).toBe("done");
+  expect(log).toContain(JSON.stringify(eligibilityEOF));
+  expect(log).toContain(RESULT_OK);
+});
+
+test("a persistent agy eligibility EOF exhausts the inline retry and keeps both failures", async () => {
+  const { out, log } = await runWithStartupFailure([{ event: "result", result: startupFailure }], false);
+  expect(parseResult(out).status).toBe("failed");
+  expect(out).toContain(eligibilityEOF);
+  expect(log.match(/\(exit 1\)/g)).toHaveLength(2);
+});
+
+test("an unrelated connection warning cannot trigger replay after a turn", async () => {
+  const used = { ...startupFailure, num_turns: 1 };
+  const { out } = await runWithStartupFailure([{ event: "result", result: used }], true, "ECONNRESET");
+  expect(parseResult(out).status).toBe("failed");
+});
+
+test("agy does not replay a used, ambiguous or ineligible session", async () => {
+  const failure = { event: "result", result: startupFailure };
+  for (const events of [
+    [{ event: "step_update", step_update: { step_type: "tool", state: "ACTIVE" } }, failure],
+    [{ event: "result", result: { ...startupFailure, response: "started" } }, failure],
+    [{ ...failure, result: { ...startupFailure, num_turns: 1 } }],
+    [{ ...failure, result: { ...startupFailure, usage: { total_tokens: 1 } } }],
+    [{ ...failure, result: { ...startupFailure, usage: undefined } }],
+    [{ ...failure, result: { ...startupFailure, error: "read file: EOF" } }],
+    [{ ...failure, result: { ...startupFailure, error: JSON.parse(RESULT_REGION).result.error } }],
+  ]) {
+    const { out, log } = await runWithStartupFailure(events);
+    expect(parseResult(out).status).toBe("failed");
+    expect(log).not.toContain(RESULT_OK);
+  }
+});
+
 test("agy failures, accounts and failover support region block, auth, quota, and named accounts", () => {
   expect(classify(agyMessages(RESULT_REGION))).toBeNull();
   expect(networkBlocked(agyMessages(RESULT_REGION))).toBe(true);
