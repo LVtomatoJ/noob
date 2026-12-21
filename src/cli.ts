@@ -38,7 +38,7 @@ import { cloudDeploy, startCloudBridge } from "./cloud";
 import { adoptCloudUrl, clockSkewMs, readHubToml } from "./sync";
 import { judgeAccuracy, level, needsApproval, newerParkedCopy, newestParkedCopies, noteStuckRoutine, proposeBatch, resolveProposals, retireParkedCopy, retireUnrunnableCopy, retireUnrunnableProposed, routineParkedOnDecision, routineQueued, routinesAwaitingApproval, supersedeProposed } from "./autonomy";
 import { AGENT_CLIS, CODE, L, UPDATE_REQUEST, type UpdateState, setUpdateState, updateState, allowedClis, failoverAllowed, cliHintPatch, fleetClis, capOk, idTagFor, isAgentCli, isPrimary, isCloudDeployHost, knownHostCaps, runningRev, setApprovalGate, setIdTag, normalizeRequires, TAG_GLOSSARY } from "./core";
-import { AGY_DEFAULT_MODEL } from "./agy-output";
+import { AGY_DEFAULT_MODEL, agyEligibilityEOF } from "./agy-output";
 import { accountEnv, accountsStatus, classify, failoverAccount, networkBlocked, pendingLoginIds, pickAccount, reportFailure, reportNetworkBlock, retryLogins, submitLoginCode, taskAccount } from "./accounts";
 import { channelPrompt, channels, resolveChannels, taskChannels, updateChannel } from "./channels";
 import { shellBash } from "./shell";
@@ -728,6 +728,7 @@ export function failureKind(summary: string, out: string): "network" | "gateway"
   // The model API or its gateway answered 5xx ("a server-side issue, usually temporary", "No available accounts"):
   // nothing on this machine is broken, and a medic sent to look at it hits the same outage. Just retry.
   const tail = out.slice(-4000);
+  if (agyEligibilityEOF(out.split("\n", 1)[0]!.replace(/^ERROR: /, "")) && classify(tail) === null) return "gateway";
   if (/API Error: 5\d\d\b/.test(tail) && classify(tail) === null) return "gateway";
   return "tooling";
 }

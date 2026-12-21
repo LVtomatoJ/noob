@@ -3,7 +3,7 @@ import { leaseHeld, registerAgent, unregisterAgent } from "./bench";
 import { stallCheck } from "./stall";
 import { FLAGS_PER_DAY } from "./briefing";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { AGY_DEFAULT_MODEL, AGY_FAST_MODEL, agyError, agyInitModel, agyMessages, agyResult, agySettingsJson, agyTextDelta, agyToolStep, agyUserMessage } from "./agy-output";
+import { AGY_DEFAULT_MODEL, AGY_FAST_MODEL, agyEligibilityEOF, agyError, agyInitModel, agyMessages, agyResult, agySettingsJson, agyStartupDisconnect, agyTextDelta, agyToolStep, agyUserMessage } from "./agy-output";
 import { codexExec, codexMessage, codexTurnError } from "./codex-output";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -393,7 +393,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   const act = { at: Date.now(), step: undefined as string | undefined, steps: 0, model: startModel(cli, cmd, extraEnv.CODEX_HOME), plan: undefined as PlanItem[] | undefined };
   const inFlight = new Map<string, string>(); // tool_use id → tool name, until its result comes back
   let resultText: string | undefined, assistantText = "", turnErrors = "", seenTurnError = "";
-  let promptBlocked = false;
+  let promptBlocked = false, eligibilityEOF = false;
   const touch = () => {
     act.at = Date.now();
     if (tid) agentActivity.set(tid, { at: new Date(act.at).toISOString(), step: act.step, steps: act.steps, model: act.model, plan: act.plan });
@@ -445,6 +445,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
       const text = agyResult(e);
       if (text) resultText = resultText === undefined ? text : `${resultText}\n\n${text}`;
       const failure = agyError(e);
+      if (failure && agyEligibilityEOF(failure)) eligibilityEOF = true;
       if (failure && failure !== seenTurnError) { seenTurnError = failure; turnErrors += `ERROR: ${failure}\n`; }
       return line;
     }
@@ -543,7 +544,8 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   // that moment, and the CLI exits non-zero having burnt no tokens and touched nothing, so replaying is free of side
   // effects. The second spawn re-resolves DNS and walks the CLI's own connect retries again.
   const nothingRan = !act.steps && !assistantText.trim();
-  const unreachable = nothingRan && !!code && UNREACHABLE.test(`${out}\n${err}`);
+  // A separate transport warning must not override evidence that an agy session already ran.
+  const unreachable = nothingRan && !!code && (eligibilityEOF ? agyStartupDisconnect(raw) : UNREACHABLE.test(`${out}\n${err}`));
   if (retryEmpty && nothingRan && (unreachable || (!out.trim() && !code))) {
     const first = readFileSync(logFile, "utf8");
     const again = await runAgent(cli, prompt, cwd, cfg, logFile, gateOverride, extraEnv, false);
