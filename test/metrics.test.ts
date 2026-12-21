@@ -218,3 +218,23 @@ test("metrics say which code produced them, and when that code is behind or dirt
 }, 120_000); // ~13 synchronous git spawns: 3 read the real checkout, 10 build the throwaway repo. Each runs 0.2-1 s on a
 // busy Mac (load 60+ here) but 63.9 s in total at load 200-370, so the 30 s guard failed on load rather than on a
 // regression — that blocked a daemon update.
+
+// The owner answers with a lower-case letter ("a", "1") while cards recommend "A" / "1"; the acceptance counter
+// must normalize both sides the same way decisions.ts does, or lower-case "a" reads as a rejection.
+test("owner accepted recommendation counts lower-case answers and option labels", () => {
+  const agent = "chief-of-staff";
+  const closed = (id: string, recommendation: string, answer: string) =>
+    writeDoc(P("decisions", "closed", `${id}.md`), {
+      id, task: `T-${id}`, agent, kind: "menu", created: at(30), answered: at(5),
+      answered_by: "owner(chat)", recommendation, answer,
+    }, "q");
+  closed("D-0001", "A", "a");
+  closed("D-0002", "A", "B");
+  closed("D-0003", "1", "1");
+  closed("D-0004", "A", "superseded (refreshed)");
+  writeDoc(P("decisions", "closed", "D-0005.md"), {
+    id: "D-0005", task: "T-0005", agent, kind: "menu", answered: at(5), answered_by: "system", recommendation: "A", answer: "A",
+  }, "q");
+  const m = M.computeMetrics(7);
+  expect(m.decisions.owner_accepted_recommendation).toEqual({ [agent]: 2 });
+});
