@@ -306,8 +306,9 @@ export function sendBack(id: string, reason: string) {
   closeDecision(id, `SENT BACK by judge: ${reason}`, "judge");
 }
 
-export async function routeDecision(id: string, cfg: Cfg, host: string) {
-  let v = await judge(id, cfg);
+/** `verdict`: the judge's, when the caller already asked it (outside the sync lock). */
+export async function routeDecision(id: string, cfg: Cfg, host: string, verdict?: Verdict | null) {
+  let v = verdict === undefined ? await judge(id, cfg) : verdict;
   const f = P("decisions", "open", `${id}.md`);
   let { meta, body } = readDoc(f);
   // Every judge run is recorded (hold included) so closeDecision can score it against the owner's answer.

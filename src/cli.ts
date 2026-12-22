@@ -10,12 +10,12 @@ import {
   type Cfg, type HostBeat, P, ROOT, _commitPush, _pull, agentName, asText, chooseCli, claim, commitPush, guardMemory, heartbeat, hostCaps, hostName, journal,
   list, loadConfig, locked, lastSeen, matches, newTask, now, onlineHosts, onlineWorkers, optText, pickTask, exclusiveRunning, benchRunning, isBench, pull, readDoc, remember, workerDisabled, writeDoc,
 } from "./core";
-import { amendDecision, closeDecision, IGNORE, ignoreDecision, openDecision, overrideJudge, ownerPickedMenu, recentJudgeIds, routeDecision } from "./decisions";
+import { amendDecision, closeDecision, IGNORE, ignoreDecision, judge, openDecision, overrideJudge, ownerPickedMenu, recentJudgeIds, routeDecision } from "./decisions";
 import { notify, openDecisionIds, pollReplies } from "./notify";
 import { type Brief, briefFor } from "./briefing";
 import { RUN_LIMIT, STALLED, type Result, agentProcs, ask, atFollowupLimit, buildPrompt, parseResult, quickAsk, runAgent, runLimits } from "./runner";
 import { maybeCompactMemory, writeRules } from "./rules";
-import { backoffMinutes, CHECKED_FALLBACK_MIN, isNoChangeRoutine, MAX_WAKES, sameWaitAgain, tooManyWakes, VERIFY_CAP, waitMeta } from "./waits";
+import { backoffMinutes, CHECKED_FALLBACK_MIN, isLocalCheck, isNoChangeRoutine, LOCAL_CHECK_MS, MAX_WAKES, sameWaitAgain, tooManyWakes, VERIFY_CAP, waitMeta } from "./waits";
 import { benchCmd, leaseHeld, recoverLease, resetAgents } from "./bench";
 import { allowedParallel, budget, canRunHeavy, ensureDisk, pressureOf, sample } from "./resources";
 import { homedir } from "node:os";
@@ -816,6 +816,7 @@ export function wakeParents(host: string, ready = new Set<string>()) {
   let newest: ReturnType<typeof newestParkedCopies> | undefined;
   for (const p of list(P("tasks", "waiting"), /^T-.*\.md$/)) {
     const { meta, body } = readDoc(p);
+    if (meta.wait_ready === "yes") ready.add(meta.id); // the flag may have come with this tick's pull, after checkWaits
     if (meta.wait_kind === "human" && !meta.wake_at) { // waits on a person: only an event wakes it, never the clock
       if (!ready.has(meta.id)) continue;
     }
@@ -874,7 +875,7 @@ const runningIds = new Set<string>();
 /** The claim time of each run alive here: tells its claim from another host's claim of the same task. */
 const runStarted = new Map<string, string>();
 
-/** Waits with a wait_check: the daemon runs it itself (no agent) with backoff 5 → 10 → 20 → 40 minutes; once its exit
+/** Waits with a wait_check: the daemon runs it itself (no agent) with backoff 5 → 10 → 20 → 40 minutes, or every time it looks when the check only reads local state; once its exit
  * code differs from the first run, the wait is over. Human waits are checked too: that is how an event (PR merged) wakes them. */
 const waitChecks = new Map<string, { cmd: string; next: number; n: number }>();
 /** The host that parked a wait (it ran there), from the host_caps it recorded. */
@@ -913,33 +914,37 @@ export async function parkedWaitBase(cmd: string | undefined, timeoutMs = 20_000
   const code = await runWaitCheck(cmd, timeoutMs);
   return code === undefined ? undefined : `${code} ${cmd}`;
 }
-export async function checkWaits(now = Date.now(), everyMs?: number, host?: string, primary = true): Promise<Set<string>> {
+export async function checkWaits(now = Date.now(), everyMs?: number, host?: string, primary = true, localOnly = false): Promise<Set<string>> {
   const ready = new Set<string>();
   const due: [string, string, string][] = [];
   const waiting = new Set<string>();
   for (const p of list(P("tasks", "waiting"), /^T-.*\.md$/)) {
     const { meta } = readDoc(p);
-    if (meta.wait_ready === "yes") { ready.add(meta.id); continue; } // another host saw its check change
+    if (meta.wait_ready === "yes") { if (primary) ready.add(meta.id); continue; } // its check changed: the primary wakes it
     if (!(meta.wake_at || meta.wait_kind) || !meta.wait_check) continue;
     if (host !== undefined && !runsCheckHere(meta, host, primary)) continue;
     waiting.add(meta.id);
+    if (localOnly && !isLocalCheck(meta.wait_check)) continue;
     const c = waitChecks.get(meta.id);
     if (c && c.cmd === meta.wait_check && c.next > now) continue;
     due.push([meta.id, meta.wait_check, p]);
   }
   await Promise.all(due.map(async ([id, cmd, path]) => {
     const code = await runWaitCheck(cmd);
-    if (code === undefined) return; // timed out: no answer this round
     const prev = waitChecks.get(id);
     const same = prev && prev.cmd === cmd;
     const n = same ? prev.n + 1 : 0;
+    if (code === undefined) { // timed out: no answer this round, and a check that hangs a tick for a minute backs off too
+      waitChecks.set(id, { cmd, next: now + (everyMs ?? backoffMinutes(n) * 60_000), n });
+      return;
+    }
     // The baseline lives in the task file only: parking writes it (parkedWaitBase), so neither a daemon restart nor an
     // in-memory baseline left from an earlier park of the same check can stand in for it.
     const doc = existsSync(path) ? readDoc(path) : undefined;
     const saved = doc?.meta.wait_check_base?.match(/^(-?\d+) ([\s\S]*)$/);
     const base = saved && saved[2] === cmd ? Number(saved[1]) : undefined;
     if (base === undefined && doc) writeDoc(path, { ...doc.meta, wait_check_base: `${code} ${cmd}` }, doc.body);
-    waitChecks.set(id, { cmd, next: now + (everyMs ?? backoffMinutes(n) * 60_000), n });
+    waitChecks.set(id, { cmd, next: now + (everyMs ?? (isLocalCheck(cmd) ? 0 : backoffMinutes(n) * 60_000)), n });
     // 127 on a host that did not park the wait: it lacks the command, which says nothing about the wait
     if (base !== undefined && code !== base && !(code === 127 && waitHost(doc!.meta) !== host)) {
       ready.add(id); waitChecks.delete(id);
@@ -1079,14 +1084,12 @@ export async function tick(cfg: Cfg, background = false) {
   pruneMediaHourly(cfg);
   await retryLogins(cfg);
   if (primary || pendingLoginIds().size) await handleReplies(cfg, host);
-  if (primary) await planInbox(cfg, host);
   if (primary) {
-    const toRoute = [...pendingRoute.splice(0), ...list(P("decisions", "open")).map((p) => readDoc(p).meta)
-      .filter((m) => !m.held && m.kind !== "proposals").map((m) => m.id)];
-    for (const id of new Set(toRoute)) {
-      if (!require("node:fs").existsSync(P("decisions", "open", `${id}.md`))) continue;
-      await locked(async () => { await _pull(); await routeDecision(id, cfg, host); await _commitPush(`[${host}] route ${id}`); });
-    }
+    // Both wait on a model for up to minutes: in the daemon they run beside the tick, which must keep its pace.
+    const plan = planInbox(cfg, host).then((planned) => { if (planned) wakeDaemon(); });
+    const route = routeCards(cfg, host);
+    if (background) for (const p of [plan, route]) p.catch((e) => console.error(e));
+    else await Promise.all([plan, route]);
   }
   // resource governor: disk first, then adaptive parallelism
   const busyRepos = new Set(list(P("tasks", "active"), /^T-.*\.md$/).map((p) => readDoc(p).meta)
@@ -1172,21 +1175,54 @@ function noteStall(host: string, stall: string, queued: number) {
 
 /** AI placement for new tasks: which host capabilities a task needs (e.g. os:macos for iOS screenshots), which CLI
  *  fits it (Claude for hard engineering, Codex for routine work), and how hard it is. One call for the whole batch. */
-let planning: Promise<void> | null = null;
+let planning: Promise<boolean> | null = null;
 /** One planner run at a time (a chat task plans at once, the tick plans the rest): a second caller waits for the first. */
-function planInbox(cfg: Cfg, host: string): Promise<void> {
+function planInbox(cfg: Cfg, host: string): Promise<boolean> {
   planning ??= planNow(cfg, host).finally(() => { planning = null; });
   return planning;
+}
+
+/** The judge looks at every card not yet held for the owner, one at a time; a pass already running covers this tick. */
+let routing: Promise<void> | null = null;
+function routeCards(cfg: Cfg, host: string): Promise<void> {
+  routing ??= routeNow(cfg, host).finally(() => { routing = null; });
+  return routing;
+}
+async function routeNow(cfg: Cfg, host: string) {
+  const toRoute = [...pendingRoute.splice(0), ...list(P("decisions", "open")).map((p) => readDoc(p).meta)
+    .filter((m) => !m.held && m.kind !== "proposals").map((m) => m.id)];
+  for (const id of new Set(toRoute)) {
+    const f = P("decisions", "open", `${id}.md`);
+    if (!existsSync(f)) continue;
+    const asked = readFileSync(f, "utf8");
+    const verdict = await judge(id, cfg); // not under the lock: everything else that syncs would wait for the model
+    await locked(async () => {
+      await _pull();
+      // answered, or asked again with other content, while the judge was thinking: its verdict is about the old card
+      if (!existsSync(f) || readFileSync(f, "utf8") !== asked) return;
+      await routeDecision(id, cfg, host, verdict);
+      await _commitPush(`[${host}] route ${id}`);
+    });
+  }
 }
 
 /** The daemon's sleep between ticks; `wakeDaemon` ends it early (a chat task just planned: claim it now, not next minute). */
 let wakeUp: (() => void) | null = null;
 const wakeDaemon = () => wakeUp?.();
-const nap = (ms: number) => Promise.race([Bun.sleep(ms), new Promise<void>((r) => { wakeUp = r; })]).finally(() => { wakeUp = null; });
+/** true when woken early */
+const nap = (ms: number) => Promise.race([Bun.sleep(ms).then(() => false), new Promise<boolean>((r) => { wakeUp = () => r(true); })]).finally(() => { wakeUp = null; });
+/** Sleep until the next tick is due, or until woken or a local wait_check of this host changes. */
+async function rest(until: number, cfg: Cfg, host: string) {
+  for (let left; (left = until - Date.now()) > 0;) {
+    if (await nap(Math.min(LOCAL_CHECK_MS, left))) return;
+    if ((await checkWaits(Date.now(), undefined, host, isPrimary(cfg, host), true).catch(() => new Set())).size) return; // the tick finds it again
+  }
+}
 
-async function planNow(cfg: Cfg, host: string) {
+/** true when it planned something */
+async function planNow(cfg: Cfg, host: string): Promise<boolean> {
   const todo = list(P("tasks", "inbox"), /^T-.*\.md$/).map((p) => ({ p, ...readDoc(p) })).filter((t) => !t.meta.planned).slice(0, 12);
-  if (!todo.length) return;
+  if (!todo.length) return false;
   const workers = onlineWorkers(cfg);
   const hosts = workers.map((h) => `- ${h.host}: ${h.caps.join(",")}`).join("\n");
   const clis = fleetClis([...workers.map((h) => h.caps), ...(!workerDisabled(cfg) ? [hostCaps(cfg)] : [])]);
@@ -1218,7 +1254,8 @@ ${todo.map((t) => `- ${t.meta.id} [agent ${t.meta.agent}${t.meta.requires ? `, a
 
 Reply with exactly one fenced json block: {"<task id>": {"requires": "", "cli": "claude" or omitted, "difficulty": "normal", "channels": []}, ...}`,
     cfg, P("logs", "runs", `plan-${Date.now()}.log`));
-  if (!r || typeof r !== "object") return; // planner unavailable: tasks run unplanned after plan_wait_minutes
+  if (!r || typeof r !== "object") return false; // planner unavailable: tasks run unplanned after plan_wait_minutes
+  let planned = 0;
   await locked(async () => {
     await _pull();
     const currentWorkers = onlineWorkers(cfg);
@@ -1240,12 +1277,14 @@ Reply with exactly one fenced json block: {"<task id>": {"requires": "", "cli": 
       writeDoc(t.p, { ...meta, channels: channelSlugs, requires: req, ...(soft.length ? { soft_pins: soft.join(",") } : {}),
         ...cliHintPatch(meta, per, v.cli, clis),
         ...(v.difficulty === "hard" ? { difficulty: "hard" } : {}), planned: now() }, body);
+      planned++;
       // what will actually run — plus the planner's raw answer when the owner's policy overruled it, so it stays traceable
       const run = allowedClis(readDoc(t.p).meta, cfg);
       journal(host, `🧭 ${t.meta.id} planned: ${req || "any host"} · ${run.join(" → ")}${hint && hint !== run[0] ? ` (planner said ${hint})` : ""}`);
     }
     await _commitPush(`[${host}] plan ${todo.length} tasks`);
   });
+  return planned > 0; // an answer that placed nothing must not wake the daemon into asking again at once
 }
 
 /** `noop start --foreground`, and what the service manager runs. A person starting a second copy by hand next to the
@@ -1445,6 +1484,7 @@ async function daemon(cfg: Cfg) {
   process.on("uncaughtException", (e) => console.error("uncaught exception", e));
   let lastUpdate = 0, failures = 0;
   for (;;) {
+    const started = Date.now();
     const c = loadConfig();
     // restore the sleep block if its helper was killed; report only a change, never every tick
     const was = awake;
@@ -1471,7 +1511,7 @@ async function daemon(cfg: Cfg) {
         void drainAndExit("self-update", host); // service manager restarts us on the new code
       }
     }
-    await nap(every);
+    await rest(Math.max(started + every, Date.now() + Math.min(every, LOCAL_CHECK_MS)), c, host); // a slow tick does not push the next one back
   }
 }
 
