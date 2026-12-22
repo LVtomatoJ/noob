@@ -16,7 +16,7 @@
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Cfg, HOME_DIR, journal, loadConfig, newTask, now, P, readDoc, writeDoc } from "./core";
+import { type Cfg, HOME_DIR, journal, loadConfig, newTask, now, P, readDoc, writeDoc, watchCli } from "./core";
 import { cachedSecrets, sharedSecrets } from "./secrets";
 import { COMMIT_RE, modelLabel } from "./slack";
 
@@ -25,10 +25,12 @@ export type DiscordEvent = {
   id: string; author: string; name: string; bot: boolean; text: string; at: string; /** message it replies to */ ref?: string;
 };
 export type DiscordGuild = { id: string; name?: string; channels: string[] };
-export type DiscordRules = { enabled: boolean; guilds: DiscordGuild[]; daily_limit: number; signature: string };
+export type DiscordRules = { enabled: boolean; guilds: DiscordGuild[]; daily_limit: number; signature: string; cli?: string };
 
 export const TOKEN_KEY = "DISCORD_BOT_TOKEN";
 const API = "https://discord.com/api/v10";
+/** Discord message flag: no link previews under the message. */
+export const SUPPRESS_EMBEDS = 1 << 2;
 /** GUILDS (1<<0) | GUILD_MESSAGES (1<<9) | MESSAGE_CONTENT (1<<15) */
 export const INTENTS = (1 << 0) | (1 << 9) | (1 << 15);
 /** View Channels (1<<10) | Send Messages (1<<11) | Read Message History (1<<16) | Send Messages in Threads (1<<38) */
@@ -47,6 +49,7 @@ export function discordRules(v: any, full = false): Partial<DiscordRules> {
   if (v?.daily_limit !== undefined && Number.isFinite(Number(v.daily_limit))) o.daily_limit = Math.max(0, Math.min(100, Math.round(Number(v.daily_limit))));
   else if (full) o.daily_limit = 20;
   if (typeof v?.signature === "string") o.signature = v.signature.slice(0, 120); else if (full) o.signature = "";
+  if (v?.cli !== undefined) o.cli = watchCli(v.cli);
   return o;
 }
 export const discordOn = (cfg: Cfg) => cfg.discord?.enabled === true;
@@ -163,16 +166,17 @@ export function flush(host: string): string | null {
   const events = lines.slice(s.acked).filter((e) => !e.bot);
   if (!events.length) { if (s.acked !== lines.length) { s.acked = lines.length; writeState(s); } return null; }
   let id: string;
-  if (!dir) id = newTask(title(events.length), batchBody(events), { agent: "lead", source: DISCORD_SOURCE, priority: "normal", host }) // the spool is local to this (primary) machine;
+  const cli = watchCli(loadConfig().discord?.cli);
+  if (!dir) id = newTask(title(events.length), batchBody(events), { agent: "lead", cli, source: DISCORD_SOURCE, priority: "normal", host }) // the spool is local to this (primary) machine;
   else {
     id = s.task!;
     const f = P("tasks", dir, `${id}.md`);
     const { meta, body } = readDoc(f);
     if (dir === "inbox" || dir === "proposed" || dir === "blocked") {
       const n = Number(meta.title?.match(/(\d+) 条/)?.[1] ?? 0) + events.length;
-      writeDoc(f, { ...meta, title: title(n) }, `${body}\n\n## More Discord messages ${now()}\n${rows(events).join("\n")}\n`);
+      writeDoc(f, { ...meta, title: title(n), cli }, `${body}\n\n## More Discord messages ${now()}\n${rows(events).join("\n")}\n`);
     } else {
-      writeDoc(P("tasks", "inbox", `${id}.md`), { ...meta, title: title(events.length), claimed_by: undefined, status: undefined, finished: undefined, wake_at: undefined, decision: undefined, attempt: undefined, resumed: "yes" },
+      writeDoc(P("tasks", "inbox", `${id}.md`), { ...meta, title: title(events.length), cli, claimed_by: undefined, status: undefined, finished: undefined, wake_at: undefined, decision: undefined, attempt: undefined, resumed: "yes" },
         `${batchBody(events)}\n\nThis is the standing Discord task: its earlier runs handled earlier messages. Handle only the messages above.\n`);
       unlinkSync(f);
     }
@@ -222,9 +226,9 @@ export function checkReply(r: ReplyReq, s: DiscordState, cfg: Cfg, today: string
   return null;
 }
 
-/** The text that goes out: the reply, then the signature; Discord caps a message at 2000 characters. */
+/** The text that goes out: the reply, then the signature on the next line (no blank line, owner 2026-12-23); Discord caps a message at 2000 characters. */
 export function replyContent(text: string, sig: string): string {
-  const tail = `\n\n-# ${sig}`; // -# = Discord's small muted text
+  const tail = `\n-# ${sig}`; // -# = Discord's small muted text
   const body = text.trim();
   return (body.length + tail.length > 2000 ? body.slice(0, 1997 - tail.length) + "…" : body) + tail;
 }
@@ -273,6 +277,7 @@ export async function replyCmd(cfg: Cfg, r: ReplyReq, host: string, fetcher: typ
     content: replyContent(r.text, signature(cfg, process.env.NOOP_MODEL)),
     message_reference: { message_id: r.message, fail_if_not_exists: false },
     allowed_mentions: { parse: [], replied_user: true }, // never ping @everyone or roles
+    flags: SUPPRESS_EMBEDS, // links stay plain: link previews make a short reply noisy (owner, T-16637)
   }, fetcher).catch((e) => { undo(); throw e; });
   const s2 = readState();
   s2.seen[r.message] = { ...s2.seen[r.message]!, replied: String(sent.id) };

@@ -1083,7 +1083,8 @@ export async function tick(cfg: Cfg, background = false) {
   const queuedNow = list(P("tasks", "inbox"), /^T-.*\.md$/).length;
   if (queuedNow) await sharedSecrets(cfg, fetch, 15 * 60_000).catch(() => {});
   const jobs: Promise<void>[] = [];
-  const tried = new Set<string>();
+  const tried = new Set<string>(); // ids whose claim failed this tick: the next pick skips them
+  let failedClaims = 0;
   const queued = queuedNow;
   const coordinatorOnly = workerDisabled(cfg);
   let stall = ""; // why this tick started nothing, for the journal below
@@ -1108,17 +1109,27 @@ export async function tick(cfg: Cfg, background = false) {
     };
     const benchBusy = running > 0 && !!benchRunning(host, runningIds);
     // a task still running here can be queued again by a host that thinks this one is offline: never start it twice
-    const t = pickTask(cfg, pressureOf(s), canRunHeavy(s, cfg, running), running, (m) => !runningIds.has(m.id) && canStart(m), benchBusy);
+    // An excluded exclusive task waits until the tasks started after it finish; its claim just failed anyway.
+    const untried = (m: Record<string, string>) => !tried.has(m.id);
+    const t = pickTask(cfg, pressureOf(s), canRunHeavy(s, cfg, running), running, (m) => !runningIds.has(m.id) && untried(m) && canStart(m), benchBusy);
+    if (!t && tried.size) break; // keep the "could not claim" stall below
     if (!t && running === 0 && pickTask(cfg, pressureOf(s), canRunHeavy(s, cfg, running), running)) { stall = L("no usable AI account for the queued tasks' CLIs", "排队任务允许的 CLI 在本机都没有可用账户"); break; }
     if (!t) { stall = running > 0 ? L("no queued task this host can run now (an exclusive task may be waiting for this host to drain)", "队列里没有本机现在能跑的任务（可能有独占任务在等本机空闲）") : L("no queued task this host can run now", "队列里没有本机现在能跑的任务"); break; }
     const active = await claim(t, host);
-    if (!active) { if (tried.has(t)) { stall = L(`could not claim ${t}`, `无法领取 ${t}`); break; } tried.add(t); continue; } // e.g. offline: don't spin on the same task
+    if (!active) {
+      // One task that cannot be claimed must not hold up the rest of the queue. When the Hub itself is failing every
+      // claim fails, so stop after two to keep the request count of such a tick where it was.
+      tried.add(basename(t, ".md"));
+      stall = L(`could not claim ${[...tried].join(", ")}`, `无法领取 ${[...tried].join("、")}`);
+      if (++failedClaims >= 2) break; // counted apart from tried: a file named apart from its id is picked again
+      continue;
+    }
     running++;
     const tid = basename(active, ".md");
     runningIds.add(tid);
     const job = processTask(active, cfg, host)
       .catch((e) => { console.error(e); journal(host, `💥 worker crashed on ${active}: ${e}`); })
-      .finally(() => { running--; runningIds.delete(tid); runStarted.delete(tid); });
+      .finally(() => { running--; runningIds.delete(tid); runStarted.delete(tid); cancelled.delete(tid); });
     jobs.push(job);
   }
   // A fleet that holds work and starts none must leave a trace: on 2026-11-24 four tasks waited 10 h while every tick
@@ -1238,6 +1249,41 @@ async function foreground(cfg: Cfg) {
   return daemon(cfg);
 }
 
+/** The owner cancelled a task or marked it done: stop its run here, close it with its sub-tasks and open cards. */
+export const closeTask = (host: string, tid: string, done = false) => locked(async () => {
+  await _pull();
+  const where = ["inbox", "waiting", "blocked", "proposed", "active"].find((d) => existsSync(P("tasks", d, `${tid}.md`)));
+  if (!where) return "not found";
+  const f = P("tasks", where, `${tid}.md`);
+  const { meta, body } = readDoc(f);
+  if (where === "active" && meta.claimed_by && meta.claimed_by !== host) return `running on ${meta.claimed_by}`;
+  if (runningIds.has(tid)) cancelled.add(tid); // with no run alive the mark would drop the next one after a reopen
+  agentProcs.get(tid)?.kill("SIGTERM");
+  if (done) writeDoc(P("tasks", "done", `${tid}.md`), { ...meta, claimed_by: undefined, finished: now(), wake_at: undefined },
+    `${body}\n\n## Done ${now()}\nThe owner marked this task done (finished it himself).\n`);
+  else writeDoc(P("tasks", "rejected", `${tid}.md`), { ...meta, claimed_by: undefined, cancelled: now(), wake_at: undefined },
+    `${body}\n\n## Cancelled ${now()}\nThe owner cancelled this task.\n`);
+  unlinkSync(f);
+  for (const kid of (meta.children ?? "").split(",").filter(Boolean)) { // its sub-tasks go with it
+    const k = ["inbox", "waiting", "blocked", "proposed"].find((d) => existsSync(P("tasks", d, `${kid}.md`)));
+    if (!k) continue;
+    const kd = readDoc(P("tasks", k, `${kid}.md`));
+    if (done) writeDoc(P("tasks", "done", `${kid}.md`), { ...kd.meta, finished: now() }, `${kd.body}\n\n## Done ${now()}\nParent ${tid} was marked done by the owner.\n`);
+    else writeDoc(P("tasks", "rejected", `${kid}.md`), { ...kd.meta, cancelled: now() }, `${kd.body}\n\n## Cancelled ${now()}\nParent ${tid} was cancelled.\n`);
+    unlinkSync(P("tasks", k, `${kid}.md`));
+  }
+  for (const d of list(P("decisions", "open"))) { // its open cards go too: nothing is left to answer
+    const dd = readDoc(d);
+    if (dd.meta.task !== tid) continue;
+    writeDoc(P("decisions", "closed", basename(d)), { ...dd.meta, answer: done ? L("Done", "已完成") : L("Cancelled", "已取消"), answered_by: "owner(app)", answered: now() },
+      `${dd.body}\n## Closed (owner)\nTask ${tid} was ${done ? "marked done" : "cancelled"} by the owner.\n`);
+    unlinkSync(d);
+  }
+  journal(host, done ? L(`✅ ${tid} marked done by you`, `✅ ${tid} 你已标记为完成`) : L(`🛑 ${tid} cancelled as you asked`, `🛑 ${tid} 已按你的要求取消`));
+  await _commitPush(`[${host}] ${done ? "finish" : "cancel"} ${tid}`);
+  return done ? "done" : "cancelled";
+});
+
 async function daemon(cfg: Cfg) {
   const host = hostName(cfg);
   const every = (cfg.host?.tick_seconds ?? 60) * 1000;
@@ -1286,39 +1332,7 @@ async function daemon(cfg: Cfg) {
     await _commitPush(`[${host}] update requested`);
     return onlineHosts(cfg).length;
   }));
-  setCancelTask((tid, done) => locked(async () => {
-    await _pull();
-    const where = ["inbox", "waiting", "blocked", "proposed", "active"].find((d) => existsSync(P("tasks", d, `${tid}.md`)));
-    if (!where) return "not found";
-    const f = P("tasks", where, `${tid}.md`);
-    const { meta, body } = readDoc(f);
-    if (where === "active" && meta.claimed_by && meta.claimed_by !== host) return `running on ${meta.claimed_by}`;
-    cancelled.add(tid);
-    agentProcs.get(tid)?.kill("SIGTERM");
-    if (done) writeDoc(P("tasks", "done", `${tid}.md`), { ...meta, claimed_by: undefined, finished: now(), wake_at: undefined },
-      `${body}\n\n## Done ${now()}\nThe owner marked this task done (finished it himself).\n`);
-    else writeDoc(P("tasks", "rejected", `${tid}.md`), { ...meta, claimed_by: undefined, cancelled: now(), wake_at: undefined },
-      `${body}\n\n## Cancelled ${now()}\nThe owner cancelled this task.\n`);
-    unlinkSync(f);
-    for (const kid of (meta.children ?? "").split(",").filter(Boolean)) { // its sub-tasks go with it
-      const k = ["inbox", "waiting", "blocked", "proposed"].find((d) => existsSync(P("tasks", d, `${kid}.md`)));
-      if (!k) continue;
-      const kd = readDoc(P("tasks", k, `${kid}.md`));
-      if (done) writeDoc(P("tasks", "done", `${kid}.md`), { ...kd.meta, finished: now() }, `${kd.body}\n\n## Done ${now()}\nParent ${tid} was marked done by the owner.\n`);
-      else writeDoc(P("tasks", "rejected", `${kid}.md`), { ...kd.meta, cancelled: now() }, `${kd.body}\n\n## Cancelled ${now()}\nParent ${tid} was cancelled.\n`);
-      unlinkSync(P("tasks", k, `${kid}.md`));
-    }
-    for (const d of list(P("decisions", "open"))) { // its open cards go too: nothing is left to answer
-      const dd = readDoc(d);
-      if (dd.meta.task !== tid) continue;
-      writeDoc(P("decisions", "closed", basename(d)), { ...dd.meta, answer: done ? L("Done", "已完成") : L("Cancelled", "已取消"), answered_by: "owner(app)", answered: now() },
-        `${dd.body}\n## Closed (owner)\nTask ${tid} was ${done ? "marked done" : "cancelled"} by the owner.\n`);
-      unlinkSync(d);
-    }
-    journal(host, done ? L(`✅ ${tid} marked done by you`, `✅ ${tid} 你已标记为完成`) : L(`🛑 ${tid} cancelled as you asked`, `🛑 ${tid} 已按你的要求取消`));
-    await _commitPush(`[${host}] ${done ? "finish" : "cancel"} ${tid}`);
-    return done ? "done" : "cancelled";
-  }));
+  setCancelTask((tid, done) => closeTask(host, tid, done));
   // A new task from the owner's chat (created by the chat brain, or by create_task over MCP). It carries the channel's
   // recent conversation and the task it continues, so terse follow-ups ("不行，…", "这个细节记下来") keep their meaning.
   let chatNow: { text: string; chat: string[]; reply?: string; thread?: boolean; channel?: string } | null = null; // the owner message the brain is handling
