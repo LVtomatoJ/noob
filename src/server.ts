@@ -171,12 +171,32 @@ export async function forwardEvent(e: Omit<Event, "id" | "ts">, cfg: Cfg) {
   }
 }
 
-/** The last journal lines, for each task's timeline. */
-function journalLines(): string[] {
+/** The last journal lines of each task, for its timeline: every line under each T- id it names. */
+function journalLines(): Map<string, string[]> {
+  const by = new Map<string, string[]>();
   const dir = P("journal");
-  if (!existsSync(dir)) return [];
+  if (!existsSync(dir)) return by;
   const files = readdirSync(dir).filter((f) => JOURNAL_DAY.test(f)).sort().slice(-2);
-  return files.flatMap((f) => readFileSync(`${dir}/${f}`, "utf8").split("\n").filter((l) => l.startsWith("- ")).map((l) => `${f.slice(0, 10)} ${l.slice(2)}`));
+  for (const f of files) for (const raw of readFileSync(`${dir}/${f}`, "utf8").split("\n")) {
+    if (!raw.startsWith("- ")) continue;
+    const l = `${f.slice(0, 10)} ${raw.slice(2)}`;
+    for (const id of new Set(l.split(" "))) if (id.startsWith("T-")) by.set(id, [...(by.get(id) ?? []), l]);
+  }
+  return by;
+}
+
+/** Parsed task files by path, re-read only when the file changes. The cloud bridge builds status() every few seconds on
+ *  the primary: re-reading thousands of finished tasks each time took longer than the gap between two calls and starved
+ *  the daemon tick that shares this thread. */
+const parsedTasks = new Map<string, { m: number; s: number; meta: Record<string, string>; request: string; runs: ReturnType<typeof parseTaskBody>["runs"] }>();
+function parsedTask(path: string) {
+  const { mtimeMs: m, size: s } = statSync(path);
+  const hit = parsedTasks.get(path);
+  if (hit && hit.m === m && hit.s === s) return hit;
+  const { meta, body } = readDoc(path);
+  const t = { m, s, meta, ...parseTaskBody(meta.title, body) };
+  parsedTasks.set(path, t);
+  return t;
 }
 
 /** Journal lines' leading marks → a step kind the app draws with its own icon. */
@@ -186,10 +206,9 @@ const STEP_KINDS: [string[], string][] = [
 ];
 
 /** What the app shows for a task: its request, state, timeline and results. */
-export function taskView(path: string, state: string, log: string[]) {
-  const { meta: m, body } = readDoc(path);
-  const { request, runs } = parseTaskBody(m.title, body);
-  const steps = log.filter((l) => l.includes(` ${m.id} `) || l.endsWith(` ${m.id}`)).slice(-12)
+export function taskView(path: string, state: string, log = new Map<string, string[]>()) {
+  const { meta: m, request, runs } = parsedTask(path);
+  const steps = (log.get(m.id) ?? []).slice(-12)
     .map((l) => {
       const x = l.match(/^(\S+) (\d\d:\d\d) `([^`]+)` (.*)$/);
       if (!x) return { text: l };

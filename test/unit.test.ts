@@ -384,11 +384,11 @@ test("taskView shows the original ask, not daemon requeue notes", async () => {
   const dir = mkdtempSync(join(tmpdir(), "noop-tv-"));
   const old = join(dir, "T-1.md"); // legacy body: note appended as a quote, no owner quote
   writeDoc(old, { id: "T-1", title: "Fix build" }, "Fix the Rust build on CI.\n\n> Requeued after daemon restart on pc; check for partial work.\n");
-  expect(taskView(old, "inbox", []).request).toBe("Fix the Rust build on CI.");
+  expect(taskView(old, "inbox").request).toBe("Fix the Rust build on CI.");
   const chat = join(dir, "T-2.md");
   writeDoc(chat, { id: "T-2", title: "x", requeue_note: "Requeued after daemon restart on pc; check for partial work." },
     "The owner (CEO) said in chat:\n\n> ship the release\n\nHandle it.\n\n> Attempt 1 failed: boom. Try a different approach.\n");
-  expect(taskView(chat, "inbox", []).request).toBe("ship the release");
+  expect(taskView(chat, "inbox").request).toBe("ship the release");
 });
 
 test("uploads: the real image type comes from the bytes", async () => {

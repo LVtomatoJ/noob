@@ -26,6 +26,26 @@ export const EVENT_FALLBACK_MIN = 24 * 60;
 /** Poll interval for a CI wait_check after `checks` earlier polls: 5 → 10 → 20 → 40 minutes, then stays at 40. */
 export const backoffMinutes = (checks: number) => 5 * 2 ** Math.min(3, Math.max(0, checks));
 
+/** Commands that only look at this machine: a check made of nothing else costs no request. */
+const LOCAL_CMDS = new Set(["", "[", "[[", "test", "true", "false", "exit", "uname", "date", "grep", "egrep", "cat", "head", "tail", "wc", "ls", "stat", "pgrep", "systemctl"]);
+const SHELL_WORDS = /^(?:(?:if|then|elif|else|fi|!|[A-Za-z_]\w*=\S*)(?:\s+|$))+/;
+/** Does this wait_check only read local files, processes and the clock? Such a check needs no backoff. Anything it cannot
+ *  tell (a script, an interpreter, gh, curl, a remote systemctl) counts as external and keeps backing off. */
+export function isLocalCheck(cmd: string): boolean {
+  if (/\s(-H|--host\b)|\/dev\/(tcp|udp)\//.test(cmd)) return false;
+  // quoted text is an argument, unless it runs something itself; then drop redirections and split at every command position
+  const bare = cmd.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, (q) => (q[0] === '"' && /\$\(|`/.test(q) ? q.slice(1, -1) : "x"));
+  const flat = bare.replace(/\d?>>?\s*(&\d|[^\s;|&)]+)/g, "");
+  // `$(…)` leaves its value behind as an argument, so check the inside and put a plain word in its place
+  const inner: string[] = [];
+  let s = flat;
+  for (let p = ""; p !== s;) { p = s; s = s.replace(/\$\(([^()]*)\)/g, (_, c) => { inner.push(c); return "x"; }); }
+  return [s, ...inner].flatMap((c) => c.split(/[;|&\n(){}`]/)).every((c) => LOCAL_CMDS.has(c.trim().replace(SHELL_WORDS, "").split(/\s/)[0]!));
+}
+
+/** How often the daemon looks at local wait_checks between two ticks. */
+export const LOCAL_CHECK_MS = 20_000;
+
 /** A CI wait whose wait_check the daemon polls wakes its agent on the clock only after this long without a change. */
 export const CHECKED_FALLBACK_MIN = 120;
 
