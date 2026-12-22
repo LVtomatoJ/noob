@@ -315,12 +315,12 @@ test("resolveRouterChain preserves Claude and Agy routing without Codex", () => 
   // Default: claude primary + sonnet + agy safety net when installed
   expect(resolveRouterChain({} as any, both)).toEqual([
     { cli: "claude", model: "claude-haiku-5-5" },
-    { cli: "claude", model: "claude-sonnet-5-5" },
+    { cli: "claude", model: "claude-sonnet-5-6" },
     { cli: "agy", model: AGY_FAST_MODEL },
   ]);
   expect(resolveRouterChain({} as any, onlyClaude)).toEqual([
     { cli: "claude", model: "claude-haiku-5-5" },
-    { cli: "claude", model: "claude-sonnet-5-5" },
+    { cli: "claude", model: "claude-sonnet-5-6" },
   ]);
 
   // Opt-in agy primary
@@ -335,12 +335,12 @@ test("resolveRouterChain preserves Claude and Agy routing without Codex", () => 
     router: {
       cli: "agy",
       model: "gemini-4-neon-low",
-      fallback: ["agy:gemini-4-carbon-low", { cli: "claude", model: "claude-sonnet-5-5" }, "claude"],
+      fallback: ["agy:gemini-4-carbon-low", { cli: "claude", model: "claude-sonnet-5-6" }, "claude"],
     },
   } as any, both)).toEqual([
     { cli: "agy", model: "gemini-4-neon-low" },
     { cli: "agy", model: "gemini-4-carbon-low" },
-    { cli: "claude", model: "claude-sonnet-5-5" },
+    { cli: "claude", model: "claude-sonnet-5-6" },
     { cli: "claude", model: "claude-haiku-5-5" },
   ]);
 

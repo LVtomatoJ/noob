@@ -948,7 +948,7 @@ describe("channel", () => {
 
   test("a machine page on a phone keeps a long latest step inside the screen", async () => {
     const step = "Bash · Capture phone screenshots and compare every page with the desktop layout";
-    const host = { ...status.hosts[0], running: [{ ...status.hosts[0].running[0], activity: { at: new Date().toISOString(), step, model: "claude-opus-5-5" } }] };
+    const host = { ...status.hosts[0], running: [{ ...status.hosts[0].running[0], activity: { at: new Date().toISOString(), step, model: "claude-opus-5-6" } }] };
     const app = await open("./App.tsx", {
       storage: STORAGE, width: 390, height: 844, platform: "ios",
       network: { ...hub([]), [`GET ${URL}/api/status`]: { body: { ...status, hosts: [host] } } },
@@ -3237,7 +3237,7 @@ describe("commands", () => {
     await app.press("id:slack-check-summary");
     await app.waitFor("id:slack-check-item-app_token");
     // the signature: Noop's own by default, previewed as the muted line under a reply
-    await app.waitFor("text:🤖 Noop (lead) · Opus 5.5 acting for @you");
+    await app.waitFor("text:🤖 Noop (lead) · Opus 5.6 acting for @you");
     await app.type("id:slack-signature", "Sent by my assistant");
     await app.waitFor("text:Sent by my assistant");
     await app.press("id:slack-save");

@@ -53,9 +53,9 @@ test("the daily limit counts automatic replies", () => {
 });
 
 test("every reply is signed, as small text, within Discord's 2000 characters", () => {
-  expect(signature({}, "claude-opus-5-5")).toBe("🤖 Noop · Opus 5.5 acting for the maintainers");
+  expect(signature({}, "claude-opus-5-6")).toBe("🤖 Noop · Opus 5.6 acting for the maintainers");
   expect(signature({ discord: { signature: "— NSH bot" } })).toBe("— NSH bot");
-  expect(signature({ discord: { signature: "  " } }, "claude-sonnet-5-5")).toContain("Sonnet 5.5");
+  expect(signature({ discord: { signature: "  " } }, "claude-sonnet-5-6")).toContain("Sonnet 5.6");
   expect(replyContent("hi", "sig")).toBe("hi\n\n-# sig");
   const long = replyContent("x".repeat(5000), "sig");
   expect(long.length).toBeLessThanOrEqual(2000);
@@ -119,7 +119,7 @@ beforeAll(() => {
     return Response.json({ message: "Unknown" }, { status: 404 });
   }) as typeof fetch;
   process.env.NOOP_DISCORD_BOT_TOKEN = "test-token";
-  process.env.NOOP_MODEL = "claude-opus-5-5";
+  process.env.NOOP_MODEL = "claude-opus-5-6";
   mkdirSync(P("journal"), { recursive: true });
   writeFileSync(P("settings.json"), JSON.stringify({ discord: { enabled: true, guilds: [{ id: G, name: "NSH", channels: [CH, FORUM] }], daily_limit: 5 } }));
   stop = superviseDiscord("test-host", async (fn) => fn(), 60_000);
@@ -163,7 +163,7 @@ test("Discord end to end: connected, watched messages → one standing task → 
   const live = JSON.parse(readFileSync(P("settings.json"), "utf8"));
   const id = await replyCmd(live, { channel: CH, message: q, text: "Use `Window.setTitle(...)`: https://nsh.dev/docs/window", evidence: "https://nsh.dev/docs/window" }, "test-host");
   expect(posted).toHaveLength(1);
-  expect(posted[0]!.body.content).toContain("-# 🤖 Noop · Opus 5.5 acting for the maintainers");
+  expect(posted[0]!.body.content).toContain("-# 🤖 Noop · Opus 5.6 acting for the maintainers");
   expect(posted[0]!.body.message_reference.message_id).toBe(q);
   expect(posted[0]!.body.allowed_mentions.parse).toEqual([]);
   expect(readState().seen[q]?.replied).toBe(id);

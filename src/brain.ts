@@ -440,7 +440,7 @@ export function resolveRouterChain(cfg: Cfg, installed: (cli: string) => boolean
   } else {
     const otherClis: AgentCli[] = ["claude", "agy", "codex"];
     fallbacks = otherClis.filter((other) => other !== cli && installed(other)).map((other) => ({ cli: other, model: routerModels[other] }));
-    if (cli === "claude") fallbacks.unshift({ cli, model: "claude-sonnet-5-5" });
+    if (cli === "claude") fallbacks.unshift({ cli, model: "claude-sonnet-5-6" });
     if (cli === "agy") fallbacks.unshift({ cli, model: AGY_FAST_FALLBACK_MODEL });
   }
   const seen = new Set<string>();

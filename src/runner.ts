@@ -187,13 +187,18 @@ export function sharedMcp(cfg: Cfg, env: Record<string, string | undefined> = pr
   return usableMcp(withOAuth(mcpServers((cfg as { mcp_servers?: unknown }).mcp_servers), env), env).use;
 }
 
+const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+const claudeEffort = (v: unknown) => (typeof v === "string" && CLAUDE_EFFORTS.includes(v) ? v : undefined);
+
 /** `mcpArgs`: the MCP flags of this run (see `mcpLaunch`); none when left out (status views, model lookups). */
 export function cliCommand(cli: string, cfg: Cfg, gateOverride = false, mcpArgs: string[] = [], extraEnv: Record<string, string | undefined> = {}): string[] {
   const c = cfg.clis?.[cli] ?? {};
   if (Array.isArray(c.command)) return c.command;
   if (cli === "claude") {
     const cmd = ["claude", "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", c.permission_mode ?? "bypassPermissions"];
-    cmd.push("--model", c.model ?? "claude-opus-5-5");
+    cmd.push("--model", c.model ?? "claude-opus-5-6");
+    const effort = claudeEffort(c.effort);
+    if (effort) cmd.push("--effort", effort);
     // the agent signature is the only attribution; drop Claude Code's own "Generated with" / co-author lines
     cmd.push("--settings", JSON.stringify({ attribution: { commit: "", pr: "" }, includeCoAuthoredBy: false }));
     const deny = claudeDisallowed(cfg, gateOverride);
@@ -686,9 +691,10 @@ export async function ask(prompt: string, cfg: Cfg, logFile: string): Promise<an
     result = await onAccounts(cfg, cli, async (a) => {
       const env = accountEnv(a);
       const isAgy = cli === "agy";
-      const model = cli === primary && cfg.judge?.model ? cfg.judge.model : isAgy ? AGY_DEFAULT_MODEL : "claude-opus-5-5";
+      const model = cli === primary && cfg.judge?.model ? cfg.judge.model : isAgy ? AGY_DEFAULT_MODEL : "claude-opus-5-6";
+      const effort = cli === primary ? claudeEffort(cfg.judge?.effort) : undefined;
       const cmd = cli === "claude"
-        ? ["claude", "-p", "--output-format", "text", "--model", model, "--tools", "", ...claudeAuthArgs(env)]
+        ? ["claude", "-p", "--output-format", "text", "--model", model, ...(effort ? ["--effort", effort] : []), "--tools", "", ...claudeAuthArgs(env)]
         : isAgy
           ? ["agy", "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands", "--model", model, "--settings", agySettingsJson([], { readOnly: true, apiKey: env.NOOP_AGY_AUTH === "api" })]
           : [...codexExec(cfg), "-"];

@@ -79,7 +79,7 @@ fi
       assert.equal(res?.verdict, "hold");
       assert.equal(res?.reason, "fallback claude ran");
       const args = readFileSync(${JSON.stringify(claude + ".args")}, "utf8");
-      assert.match(args, /--model claude-opus-5-5/);
+      assert.match(args, /--model claude-opus-5-6/);
       assert.doesNotMatch(args, /gemini-4-neon-high/);
     `], {
       cwd: resolve(import.meta.dir, ".."),
@@ -123,7 +123,7 @@ printf '\`\`\`json\\n{"verdict":"hold","answer":"A","reason":"fallback claude ra
       assert.equal(res?.verdict, "hold");
       assert.equal(res?.reason, "fallback claude ran");
       const args = readFileSync(${JSON.stringify(claude + ".args")}, "utf8");
-      assert.match(args, /--model claude-opus-5-5/);
+      assert.match(args, /--model claude-opus-5-6/);
       assert.doesNotMatch(args, /gpt-custom-judge/);
     `], {
       cwd: resolve(import.meta.dir, ".."),

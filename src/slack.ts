@@ -28,7 +28,7 @@ export const MARK = "<https://huacnlee.github.io/noop|Noop>";
 export const OLD_MARK = "— sent by Noop for the owner";
 const marked = (text: string) => text.includes(MARK) || text.includes(OLD_MARK);
 
-/** The signature under Noop's replies, the line Noop signs its GitHub comments with: "🤖 Noop (lead) · Opus 5.5 acting
+/** The signature under Noop's replies, the line Noop signs its GitHub comments with: "🤖 Noop (lead) · Opus 5.6 acting
  *  for @owner", the owner as a Slack mention. A signature set in Settings → Slack replaces it. */
 export function signature(cfg: Cfg, self: string, agent = "lead", model?: string): string {
   const own = cfg.slack?.signature?.trim();
@@ -37,7 +37,7 @@ export function signature(cfg: Cfg, self: string, agent = "lead", model?: string
   return `🤖 ${MARK} (${agent}) · ${modelLabel(model)} acting for ${self ? `<@${self}>` : "the owner"}`;
 }
 
-/** "claude-opus-5-5" → "Opus 5.5"; other models by their id; none known → "AI agent". */
+/** "claude-opus-5-6" → "Opus 5.6"; other models by their id; none known → "AI agent". */
 export function modelLabel(model?: string): string {
   const m = model?.trim().match(/^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/);
   if (m) return `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}`;
