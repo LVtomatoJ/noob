@@ -48,6 +48,11 @@ cli = "claude"
 batch_minutes = 0
 [idle]
 enabled = false
+# HOME is on the temp filesystem, often a small one: no low-disk cleanup (it deletes old files in the shared temp directory)
+[resources]
+disk_min_gb = 0
+disk_min_pct = 0
+disk_hard_min_gb = 0
 F
 # judge uses 'claude' binary directly → shim PATH
 mkdir -p "$W/bin"; ln -s "$W/fake-agent" "$W/bin/claude"; export PATH="$W/bin:$PATH"
