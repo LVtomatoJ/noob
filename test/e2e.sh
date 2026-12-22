@@ -5,6 +5,8 @@ set -euo pipefail
 trap 'echo "FAIL: e2e.sh line $LINENO: $BASH_COMMAND" >&2' ERR
 SRC=$(cd "$(dirname "$0")/.." && pwd)
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+# ticks scan and clean ~/.noop/work: never the real one. Git still reads the caller's ~/.gitconfig (CI sets its identity there)
+export GIT_CONFIG_GLOBAL="${GIT_CONFIG_GLOBAL:-$HOME/.gitconfig}" HOME="$W/home"; mkdir "$HOME"
 export NOOP_HOME="$W" HUB_DATA="$W/data" HUB_HOST=pc HUB_SYNC_FAKE="$W/worker.sqlite"
 cd "$SRC"; hub() { bun "$SRC/src/cli.ts" "$@"; }
 hub init --primary >/dev/null
@@ -46,6 +48,11 @@ cli = "claude"
 batch_minutes = 0
 [idle]
 enabled = false
+# HOME is on the temp filesystem, often a small one: no low-disk cleanup (it deletes old files in the shared temp directory)
+[resources]
+disk_min_gb = 0
+disk_min_pct = 0
+disk_hard_min_gb = 0
 F
 # judge uses 'claude' binary directly → shim PATH
 mkdir -p "$W/bin"; ln -s "$W/fake-agent" "$W/bin/claude"; export PATH="$W/bin:$PATH"
