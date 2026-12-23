@@ -38,6 +38,7 @@ class ReleaseMetadataTest(unittest.TestCase):
             self.assertEqual((config['id'], config['version'], config['build']), ('com.lvtomatoj.noop', '1.0.1', 3))
             self.assertEqual(config['capabilities'], original['capabilities'])
             self.assertNotIn('updater', config)
+            self.assertIs(config['ios']['infoPlist']['ITSAppUsesNonExemptEncryption'], False)
 
     def test_bad_metadata_does_not_mutate_files(self):
         with tempfile.TemporaryDirectory() as directory:
