@@ -28,6 +28,17 @@ class ReleaseMetadataTest(unittest.TestCase):
                 self.assertEqual(sandboxed, channel == 'store')
                 (app / 'nsh.json').write_text(json.dumps(original))
 
+    def test_testflight_is_its_own_app_without_an_updater(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app = Path(directory)
+            original = json.loads(CONFIG.read_text())
+            (app / 'nsh.json').write_text(json.dumps(original))
+            subprocess.run(['python3', str(SCRIPT), '--app', directory, '--config', str(app / 'nsh.json'), '--version', '1.0.1', '--build', '3', '--channel', 'testflight'], check=True)
+            config = json.loads((app / 'nsh.json').read_text())
+            self.assertEqual((config['id'], config['version'], config['build']), ('com.lvtomatoj.noop', '1.0.1', 3))
+            self.assertEqual(config['capabilities'], original['capabilities'])
+            self.assertNotIn('updater', config)
+
     def test_bad_metadata_does_not_mutate_files(self):
         with tempfile.TemporaryDirectory() as directory:
             app = Path(directory)

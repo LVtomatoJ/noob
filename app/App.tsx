@@ -5436,6 +5436,8 @@ function VersionRows(props: { hub: Hub; onMachine?: (host: string) => void }) {
   // The installed app around that code (on iOS its CFBundleShortVersionString / CFBundleVersion) and its NSH runtime.
   const info = (nshUpdater as { shellInfo?: () => ShellInfo }).shellInfo?.();
   const shell = shellLine(info, platform.os);
+  // Built without "updater" (release.yml's TestFlight app): no check here can find anything.
+  const testflight = platform.os === "ios" && info?.version === null;
   // Settings' manual check: the same OTA flow as the hourly one, with an answer either way.
   const checking = signal(false);
   const checked = signal<"" | "ready" | "shell" | "latest" | "failed">("");
@@ -5463,7 +5465,8 @@ function VersionRows(props: { hub: Hub; onMachine?: (host: string) => void }) {
   return (
     <>
       <SetRow first label={L("This app", "本机客户端")} value={client} testID="version-client"
-        trailing={<Button label={checking() ? L("Checking…", "检查中…") : L("Check for updates", "检查更新")} size="sm" variant="secondary" loading={checking()} disabled={checking()} onPress={() => void checkNow()} testID="check-update" />}
+        detail={testflight ? L("Updated by TestFlight", "由 TestFlight 更新") : undefined}
+        trailing={testflight ? undefined : <Button label={checking() ? L("Checking…", "检查中…") : L("Check for updates", "检查更新")} size="sm" variant="secondary" loading={checking()} disabled={checking()} onPress={() => void checkNow()} testID="check-update" />}
         below={<If when={checked()}><Text testID="check-update-result" style={{ fontSize: 13, lineHeight: 18, color: checked() === "failed" ? colors.danger : colors.muted }}>{checkedText()}</Text></If>} />
       <If when={shell}>
         <SetRow label={L("App shell", "外壳")} value={shell?.tone === "ok" ? shellText : undefined} detail={shell?.tone === "bad" ? shellText : undefined} tone={shell?.tone === "bad" ? "danger" : undefined} testID="version-shell" below={<ShellUpdate state={shellUpdate()} onUpdate={() => void (promptForUpdate ? askForUpdate(false) : updates.installShell())} />} />
