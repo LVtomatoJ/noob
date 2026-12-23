@@ -34,5 +34,8 @@ elif args.channel == 'testflight':
     # This fork's own iPhone app. TestFlight updates it, and the package certificate covers only dev.noop.app.
     config['id'] = 'com.lvtomatoj.noop'
     del config['updater']
+    # Answered in the package: the upload-only key of the release job may not answer it in App Store Connect.
+    uses = config['store']['ios']['usesNonExemptEncryption']
+    config.setdefault('ios', {}).setdefault('infoPlist', {})['ITSAppUsesNonExemptEncryption'] = uses
 path.write_text(json.dumps(config, indent=2) + '\n')
 (args.app / 'version.ts').write_text(f'export const CLIENT_VERSION = "{args.version}";\n')
