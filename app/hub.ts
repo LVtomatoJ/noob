@@ -171,6 +171,8 @@ export const isHub = (from: string) => /^hub/.test(from);
 export const displayName = (from: string) => from.replace(/@.*/, "");
 export const initials = (from: string) => (from || "?").replace(/@.*/, "").slice(0, 2).toUpperCase();
 export const isVideo = (url: string) => /\.(mp4|webm|mov)(\?|$)/i.test(url);
+/** A sound file: played inline in its message by an audio card, never handed to the image decoder or the browser. */
+export const isAudio = (url: string) => /\.(wav|mp3|m4a|aac|ogg|oga|opus|flac)(\?|$)/i.test(url);
 
 const pad = (n: number) => String(n).padStart(2, "0");
 export const dayKey = (iso: string) => {
@@ -462,7 +464,7 @@ export const slackChannels = (text: string): string[] => [...new Set((text.toUpp
 export const slackSignature = (user?: string) => `🤖 Noop (lead) · Opus 5.6 acting for @${user || "you"}`;
 
 export type DiscordGuildRule = { id: string; name?: string; channels: string[] };
-export type DiscordRules = { enabled: boolean; guilds: DiscordGuildRule[]; daily_limit: number; signature: string };
+export type DiscordRules = { enabled: boolean; guilds: DiscordGuildRule[]; daily_limit: number; signature: string; keywords?: string[] };
 export type DiscordView = {
   state: "off" | "setup" | "connecting" | "connected" | "error";
   bot?: string; app?: string; error?: string;

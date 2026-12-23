@@ -1118,10 +1118,10 @@ export async function tick(cfg: Cfg, background = false) {
       return startable.get(k)!;
     };
     const benchBusy = running > 0 && !!benchRunning(host, runningIds);
+    // a task still running here can be queued again by a host that thinks this one is offline: never start it twice
     // An excluded exclusive task waits until the tasks started after it finish; its claim just failed anyway.
-    // A task still running here can be queued again by a host that thinks this one is offline: never start it twice.
-    const untried = (m: Record<string, string>) => !tried.has(m.id) && !runningIds.has(m.id);
-    const t = pickTask(cfg, pressureOf(s), canRunHeavy(s, cfg, running), running, (m) => untried(m) && canStart(m), benchBusy);
+    const untried = (m: Record<string, string>) => !tried.has(m.id);
+    const t = pickTask(cfg, pressureOf(s), canRunHeavy(s, cfg, running), running, (m) => !runningIds.has(m.id) && untried(m) && canStart(m), benchBusy);
     if (!t && tried.size) break; // keep the "could not claim" stall below
     if (!t && running === 0 && pickTask(cfg, pressureOf(s), canRunHeavy(s, cfg, running), running)) { stall = L("no usable AI account for the queued tasks' CLIs", "排队任务允许的 CLI 在本机都没有可用账户"); break; }
     if (!t) { stall = running > 0 ? L("no queued task this host can run now (an exclusive task may be waiting for this host to drain)", "队列里没有本机现在能跑的任务（可能有独占任务在等本机空闲）") : L("no queued task this host can run now", "队列里没有本机现在能跑的任务"); break; }

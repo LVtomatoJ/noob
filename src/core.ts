@@ -360,6 +360,10 @@ export function cliHintPatch(meta: Record<string, string>, per: unknown, suggest
   return { cli_hint: hint };
 }
 
+/** The CLI a community/DM watch task (Settings → Slack / Discord `cli`) runs on: an agent CLI, or "auto" (the
+ *  member's own policy). A setting, so the owner can move the watches between models without a code change. */
+export const watchCli = (v: unknown): string => (isAgentCli(v) ? v : "auto");
+
 /** How a CLI is called in the app and in notices. */
 export const cliName = (cli: string) => (cli === "claude" ? "Claude" : cli === "codex" ? "Codex" : cli === "agy" ? "Antigravity" : cli);
 
