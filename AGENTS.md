@@ -136,7 +136,9 @@ above disagree, this one applies here: those describe upstream's stores, keys an
 ### What a merge of upstream must keep
 
 Merge `upstream/main` with `git merge --no-ff` (never rebase, never force-push). Fetch it with `--no-tags` and never push
-an upstream tag here: a `v*` tag starts a client release. After resolving conflicts, check that all of these survive:
+an upstream tag here: a `v*` tag starts a client release. Land the pull request with a merge commit, not a squash, or the
+next merge meets the same conflicts again. Files that merge without a conflict can lose fork code too, so check that all
+of these survive:
 
 - Antigravity (`agy`): upstream removed it in #672 (`a5f267a`). Keep the CLI, its accounts, hard gates and output
   parser, `ask()`/`quickAsk()` support, the CLI choices the server offers, and its rows and labels in the client
@@ -145,7 +147,7 @@ an upstream tag here: a `v*` tag starts a client release. After resolving confli
 - The update chain below: `updater` in `nsh.json`, the direct URL in `scripts/prepare-client-release.py`, the redirect in
   the Worker's `/api/updates/direct/`, `routes` in `cloud/wrangler.toml`, `LATEST` in `webclient.ts`, the base URL in
   `install-client.sh` and `install-client.ps1`, and `release.yml` (targets, `BUILD_BASE`, the Intel macOS runner, no
-  Store steps). `git grep allsum.io -- ':!AGENTS.md'` must find nothing.
+  Store steps). `git grep -F allsum.io -- ':!AGENTS.md'` must find nothing.
 
 ### Client releases
 
@@ -153,7 +155,7 @@ an upstream tag here: a `v*` tag starts a client release. After resolving confli
   repository's latest GitHub release. Both the URL and the keys are built into the installed app: changing either means
   reinstalling every client by hand.
 - Tag a commit of `origin/main` as `v<major>.<minor>.<upstream patch × 100 + n>`: the first release on top of upstream
-  1.2.15 is `v1.2.1501`. It must be higher than the fork's last tag. The workflow builds macOS, Linux, Windows and web.
+  1.2.16 is `v1.2.1601`. It must be higher than the fork's last tag. The workflow builds macOS, Linux, Windows and web.
 - A release that changes only TypeScript reaches installed apps as a signed package. GitHub rarely has an Apple silicon
   runner for this repository, so macOS is built on `macos-15-intel`; the macOS job of `ci` is often cancelled unstarted.
 - The secrets `NSH_PACKAGE_KEY` and `NSH_PACKAGE_CERT` hold the release key and its certificate. The root key is kept by
