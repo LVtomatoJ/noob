@@ -1233,6 +1233,23 @@ describe("channel", () => {
     expect(calls).not.toContain("install");
   });
 
+  test("the TestFlight app says who updates it, with no check and no warning", async () => {
+    const app = await open("./App.tsx", {
+      storage: STORAGE, width: 1200, height: 800, platform: "ios",
+      network: { ...hub([]), [`GET ${URL}/api/settings`]: { status: 500 } },
+      modules: { "nsh/updater": {
+        shellInfo: { version: null, build: null, nshVersion: "0.10.0", packages: false },
+        runningPackage: null, checkForPackage: () => null, checkForUpdate: () => null,
+      } },
+    });
+    await app.press("id:user-menu");
+    await app.press("id:settings");
+    await app.press("id:settings-tab-version");
+    await app.waitFor("Updated by TestFlight");
+    expect(app.shows("id:check-update")).toBe(false);
+    expect(app.shows("id:version-shell")).toBe(false);
+  });
+
   test("machines show the code they run, and settings updates them all after a confirm", async () => {
     let updates = 0;
     const app = await open("./App.tsx", {

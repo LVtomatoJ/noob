@@ -220,6 +220,7 @@ export type ShellInfo = { version: string | null; build: number | null; nshVersi
 export function shellLine(info: ShellInfo | undefined, os: string): { text: string; tone: "ok" | "bad" } | null {
   const phone = os === "ios" || os === "android";
   if (!info) return null;
-  if (phone && !info.packages) return { text: "no-packages", tone: "bad" };
+  // No version: the app has no "updater" at all (the TestFlight one), so nothing is wrong with its shell.
+  if (phone && !info.packages) return info.version ? { text: "no-packages", tone: "bad" } : null;
   return { text: `${info.version ?? "dev"}${info.build != null ? ` (${info.build})` : ""} · NSH ${info.nshVersion}`, tone: "ok" };
 }

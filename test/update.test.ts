@@ -204,6 +204,8 @@ test("shell line: version, build and NSH; a phone shell without packages says to
   expect(shellLine(undefined, "ios")).toBeNull();
   expect(shellLine(undefined, "macos")).toBeNull();
   expect(shellLine({ ...info, packages: false }, "android")).toEqual({ text: "no-packages", tone: "bad" });
+  // the TestFlight app has no updater, by design
+  expect(shellLine({ ...info, version: null, build: null, packages: false }, "ios")).toBeNull();
 });
 
 test("a failed shell check preserves the verified OTA for the next launch", async () => {
