@@ -12,6 +12,7 @@ on:
       - scripts/test-prepare-client-release.py
       - scripts/prepare-client-release.py
       - scripts/check-ios-sdk.sh
+      - scripts/release-ios-testflight.sh
       - scripts/check-macos-websocket.py
       - scripts/check-linux-runtime.sh
       - scripts/fixtures/linux-runtime/**
@@ -198,6 +199,81 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  # The iPhone app, for the owner through TestFlight. It is apart from `package`, so a failure here does not hold back the
+  # desktop release, and it builds without secrets: only `testflight` below sees the signing key.
+  ios:
+    runs-on: macos-26-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: native-shell/setup-nsh@v1
+        with:
+          version: ${{ env.NSH_REF }}
+          components: ios
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.nsh/nshms
+            ~/.nsh/builds
+            ~/.nsh/target
+          key: nsh-ios-${{ env.NSH_REF }}-${{ hashFiles('nsh.lock') }}
+          restore-keys: nsh-ios-${{ env.NSH_REF }}-
+      - name: Package
+        env:
+          IOS_SDK_MIN: 26
+        run: |
+          version=$(python3 -c 'import json; print(json.load(open("nsh.json"))["version"])')
+          [ "$GITHUB_REF_TYPE" != tag ] || version="${GITHUB_REF_NAME#v}"
+          build=$((BUILD_BASE + GITHUB_RUN_NUMBER))
+          python3 scripts/prepare-client-release.py --version "$version" --build "$build" --channel testflight
+          out="$RUNNER_TEMP/out"
+          nsh package --target ios --build "$build" --app-version "$version" -o "$out"
+          bash scripts/check-ios-sdk.sh "$out/Noop.app/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$out/Noop.app/Info.plist")"
+          mkdir "$out/Payload" && mv "$out/Noop.app" "$out/Payload/"
+          (cd "$out" && zip -qry "$GITHUB_WORKSPACE/noop-ios-unsigned.ipa" Payload)
+      - uses: actions/upload-artifact@v4
+        with:
+          # `publish` puts every `noop-*` artifact on the public release: this one stays off it.
+          name: ios-unsigned
+          path: noop-ios-unsigned.ipa
+          if-no-files-found: error
+          compression-level: 0
+
+  testflight:
+    if: github.ref_type == 'tag'
+    needs: ios
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    # Holds the Apple signing key and an upload-only App Store Connect key, for `v*` tags alone.
+    environment: testflight
+    steps:
+      - uses: actions/checkout@v4
+      - uses: native-shell/setup-nsh@v1
+        with:
+          version: ${{ env.NSH_REF }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: ios-unsigned
+      - name: Sign and upload to TestFlight
+        env:
+          IOS_SDK_MIN: 26
+          IOS_CERT_P12: ${{ secrets.IOS_CERT_P12 }}
+          IOS_CERT_PASSWORD: ${{ secrets.IOS_CERT_PASSWORD }}
+          IOS_PROFILE: ${{ secrets.IOS_PROFILE }}
+          APP_STORE_KEY: ${{ secrets.APP_STORE_KEY }}
+          NSH_APP_STORE_KEY_ID: ${{ secrets.APP_STORE_KEY_ID }}
+          NSH_APP_STORE_ISSUER_ID: ${{ secrets.APP_STORE_ISSUER_ID }}
+          NSH_APP_STORE_APP_ID: ${{ vars.IOS_APP_ID }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          python3 scripts/prepare-client-release.py --version "$version" --build "$((BUILD_BASE + GITHUB_RUN_NUMBER))" --channel testflight
+          bash scripts/release-ios-testflight.sh noop-ios-unsigned.ipa
+
   publish:
     if: github.ref_type == 'tag'
     needs: package
@@ -211,6 +287,7 @@ jobs:
           version: ${{ env.NSH_REF }}
       - uses: actions/download-artifact@v4
         with:
+          pattern: noop-*
           path: assets
           merge-multiple: true
       # Release file names are lowercase on every project (nsh names its OTA archives after the app, Noop-<version>-...).

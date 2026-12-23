@@ -10,7 +10,7 @@ parser.add_argument('--app', type=Path, default=Path('app'))
 parser.add_argument('--config', type=Path, default=Path('nsh.json'))
 parser.add_argument('--version', required=True)
 parser.add_argument('--build', type=int, required=True)
-parser.add_argument('--channel', choices=['direct', 'store'], default='direct')
+parser.add_argument('--channel', choices=['direct', 'store', 'testflight'], default='direct')
 args = parser.parse_args()
 if not re.fullmatch(r'\d+\.\d+\.\d+', args.version) or args.build < 3:
     parser.error('use a stable semantic version and a build greater than the existing Store build 2')
@@ -30,5 +30,9 @@ if args.channel == 'store':
         'com.apple.security.device.audio-input': True,
         'com.apple.security.files.user-selected.read-only': True,
     }
+elif args.channel == 'testflight':
+    # This fork's own iPhone app. TestFlight updates it, and the package certificate covers only dev.noop.app.
+    config['id'] = 'com.lvtomatoj.noop'
+    del config['updater']
 path.write_text(json.dumps(config, indent=2) + '\n')
 (args.app / 'version.ts').write_text(f'export const CLIENT_VERSION = "{args.version}";\n')

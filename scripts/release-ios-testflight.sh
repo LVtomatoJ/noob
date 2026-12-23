@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Sign this fork's unsigned iPhone package and upload it to TestFlight. The `testflight` job of release.yml runs it, on a
+# macOS runner, after prepare-client-release.py --channel testflight:
+#
+#   scripts/release-ios-testflight.sh <unsigned.ipa>
+#
+# IOS_CERT_P12 and IOS_PROFILE (base64), IOS_CERT_PASSWORD: the Apple Distribution identity and App Store profile.
+# APP_STORE_KEY (the .p8 text), NSH_APP_STORE_KEY_ID, NSH_APP_STORE_ISSUER_ID, NSH_APP_STORE_APP_ID: the upload.
+set -euo pipefail
+umask 077
+
+ipa="${1:?usage: release-ios-testflight.sh <unsigned.ipa>}"
+: "${IOS_CERT_P12:?}" "${IOS_CERT_PASSWORD:?}" "${IOS_PROFILE:?}" "${APP_STORE_KEY:?}"
+: "${NSH_APP_STORE_KEY_ID:?}" "${NSH_APP_STORE_ISSUER_ID:?}" "${NSH_APP_STORE_APP_ID:?}"
+repo=$(cd "$(dirname "$0")/.." && pwd)
+bundle=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$repo/nsh.json")
+
+work=$(mktemp -d)
+keychain="$work/sign.keychain-db"
+trap 'security delete-keychain "$keychain" > /dev/null 2>&1 || true; rm -rf "$work"' EXIT
+
+plist() { /usr/libexec/PlistBuddy -c "Print :$1" "$2"; }
+
+unzip -q "$ipa" -d "$work/ipa"
+app=$(echo "$work"/ipa/Payload/*.app)
+[ "$(plist CFBundleIdentifier "$app/Info.plist")" = "$bundle" ] || { echo "the package is not $bundle" >&2; exit 1; }
+
+# The entitlements come from the profile, with the keychain group narrowed to this app.
+base64 --decode <<< "$IOS_PROFILE" > "$app/embedded.mobileprovision"
+security cms -D -i "$app/embedded.mobileprovision" > "$work/profile.plist"
+team=$(plist TeamIdentifier:0 "$work/profile.plist")
+[ "$(plist Entitlements:application-identifier "$work/profile.plist")" = "$team.$bundle" ] || { echo "the profile is not for $bundle" >&2; exit 1; }
+echo "profile expires $(plist ExpirationDate "$work/profile.plist")"
+cat > "$work/entitlements.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>application-identifier</key><string>$team.$bundle</string>
+  <key>com.apple.developer.team-identifier</key><string>$team</string>
+  <key>beta-reports-active</key><true/>
+  <key>get-task-allow</key><false/>
+  <key>keychain-access-groups</key><array><string>$team.$bundle</string></array>
+</dict>
+</plist>
+EOF
+
+base64 --decode <<< "$IOS_CERT_P12" > "$work/cert.p12"
+password=$(openssl rand -hex 16)
+security create-keychain -p "$password" "$keychain"
+security set-keychain-settings -t 3600 "$keychain"
+security unlock-keychain -p "$password" "$keychain"
+security import "$work/cert.p12" -k "$keychain" -P "$IOS_CERT_PASSWORD" -T /usr/bin/codesign > /dev/null
+security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+# codesign finds the certificate's Apple intermediate through the search list.
+security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+identity=$(security find-identity -v -p codesigning "$keychain" | awk '/Apple Distribution/ { print $2; exit }')
+[ -n "$identity" ] || { echo "no valid Apple Distribution identity in IOS_CERT_P12" >&2; exit 1; }
+
+# What the app embeds first, then the app.
+find "$app" -mindepth 1 \( -name '*.framework' -o -name '*.dylib' -o -name '*.appex' \) -print0 |
+  xargs -0 -I{} codesign -f -s "$identity" --keychain "$keychain" {}
+codesign -f -s "$identity" --keychain "$keychain" --entitlements "$work/entitlements.plist" --generate-entitlement-der "$app"
+codesign --verify --strict "$app"
+bash "$repo/scripts/check-ios-sdk.sh" "$app/$(plist CFBundleExecutable "$app/Info.plist")"
+
+(cd "$work/ipa" && zip -qry "$work/noop.ipa" Payload)
+printf '%s\n' "$APP_STORE_KEY" > "$work/key.p8"
+NSH_APP_STORE_PRIVATE_KEY="$work/key.p8" nsh publish ios --entry "$repo" --testflight-only "$work/noop.ipa"
