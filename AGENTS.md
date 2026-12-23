@@ -143,9 +143,9 @@ an upstream tag here: a `v*` tag starts a client release. After resolving confli
   (Settings › AI accounts, Members). `bun test agy` and the accounts page test in the app must pass.
 - Approvals held for the owner (`owner_approval_required`, fork #6), which upstream reverted in #669.
 - The update chain below: `updater` in `nsh.json`, the direct URL in `scripts/prepare-client-release.py`, the redirect in
-  the Worker's `/api/updates/direct/`, `routes` in `cloud/wrangler.toml`, `LATEST` in `webclient.ts`, the base URL in `install-client.sh` and
-  `install-client.ps1`, and `release.yml` (targets, `BUILD_BASE`, no Store steps). `git grep allsum.io` must find nothing
-  but a test's sample name.
+  the Worker's `/api/updates/direct/`, `routes` in `cloud/wrangler.toml`, `LATEST` in `webclient.ts`, the base URL in
+  `install-client.sh` and `install-client.ps1`, and `release.yml` (targets, `BUILD_BASE`, the Intel macOS runner, no
+  Store steps). `git grep allsum.io -- ':!AGENTS.md'` must find nothing.
 
 ### Client releases
 
@@ -154,8 +154,8 @@ an upstream tag here: a `v*` tag starts a client release. After resolving confli
   reinstalling every client by hand.
 - Tag a commit of `origin/main` as `v<major>.<minor>.<upstream patch × 100 + n>`: the first release on top of upstream
   1.2.15 is `v1.2.1501`. It must be higher than the fork's last tag. The workflow builds macOS, Linux, Windows and web.
-- A release that changes only TypeScript reaches installed apps as a signed package. GitHub often has no macOS runner
-  for this repository: re-run the failed job (`gh run rerun <run> --failed`), as `publish` waits for every platform.
+- A release that changes only TypeScript reaches installed apps as a signed package. GitHub rarely has an Apple silicon
+  runner for this repository, so macOS is built on `macos-15-intel`; the macOS job of `ci` is often cancelled unstarted.
 - The secrets `NSH_PACKAGE_KEY` and `NSH_PACKAGE_CERT` hold the release key and its certificate. The root key is kept by
   the owner, outside every repository. The certificate ends on 2027-12-23: certify the release key again before then
   (`nsh certify --root root.secret --key release.pub --apps dev.noop.app -o release.cert`) and replace the secret.
