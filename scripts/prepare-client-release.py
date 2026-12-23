@@ -18,7 +18,7 @@ path = args.config
 config = json.loads(path.read_text())
 config.update(id='dev.noop.app', version=args.version, build=args.build)
 config['updater'].pop('github', None)
-config['updater']['url'] = 'https://noop.allsum.io/api/updates/direct/latest.json'
+config['updater']['url'] = 'https://noop.lvtomatoj.stream/api/updates/direct/latest.json'
 if args.channel == 'store':
     config['id'] = 'dev.huacnlee.noop'
     config['updater']['url'] = 'https://github.com/huacnlee/noop/releases/latest/download/store-latest.json'
