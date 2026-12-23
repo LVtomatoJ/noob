@@ -147,7 +147,10 @@ of these survive:
 - The update chain below: `updater` in `nsh.json`, the direct URL in `scripts/prepare-client-release.py`, the redirect in
   the Worker's `/api/updates/direct/`, `routes` in `cloud/wrangler.toml`, `LATEST` in `webclient.ts`, the base URL in
   `install-client.sh` and `install-client.ps1`, and `release.yml` (targets, `BUILD_BASE`, the Intel macOS runner, no
-  Store steps, the `ios` and `testflight` jobs, `noop-*` in `publish`). `git grep -F allsum.io -- ':!AGENTS.md'` must find nothing.
+  Store steps). `git grep -F allsum.io -- ':!AGENTS.md'` must find nothing.
+- The iPhone app: the `ios` and `testflight` jobs and `noop-*` in `publish` (`release.yml`), `--channel testflight` in
+  `scripts/prepare-client-release.py`, `IOS_SDK_MIN` in `scripts/check-ios-sdk.sh`, and 「Updated by TestFlight」 in
+  Settings › Version.
 
 ### Client releases
 
@@ -163,7 +166,8 @@ of these survive:
   (`nsh certify --root root.secret --key release.pub --apps dev.noop.app -o release.cert`) and replace the secret.
 - The iPhone app is the owner's own, through TestFlight, and is never submitted to the App Store: `com.lvtomatoj.noop`,
   team `TR2THPC68T`. The same tag builds it: `ios` compiles without secrets and `testflight` signs and uploads
-  (`scripts/release-ios-testflight.sh`). A failure there does not hold back the desktop release; rerun the failed job.
+  (`scripts/release-ios-testflight.sh`). A failure there does not hold back the desktop release. Rerun the failed job
+  only if Apple has not taken the upload yet: it takes a build number once, so after that, tag the next version.
   It has no `updater`: every change reaches the phone as a new TestFlight build, and a build expires after 90 days.
 - GitHub's Intel runner has iOS SDK 26, so these jobs set `IOS_SDK_MIN=26`; upstream's 27 needs an Apple silicon runner.
 - The `testflight` environment gives its secrets only to `v*` tags: the distribution certificate and profile, which end on
