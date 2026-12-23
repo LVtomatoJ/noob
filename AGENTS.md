@@ -127,3 +127,37 @@ Python `xattr` does not take the `-r` that packaging uses. Write the release's n
   the repository).
 - macOS: the Mac App Store build is `scripts/release-mac-app-store.sh` (above), in the same App Store Connect app
   as iOS; the signed, notarized direct download ships from the Release run.
+
+## This fork (LVtomatoJ/noop)
+
+This repository is a fork of huacnlee/noop with its own client releases. Where this section and the release sections
+above disagree, this one applies here: those describe upstream's stores, keys and accounts, which this fork cannot use.
+
+### What a merge of upstream must keep
+
+Merge `upstream/main` with `git merge --no-ff` (never rebase, never force-push). Fetch it with `--no-tags` and never push
+an upstream tag here: a `v*` tag starts a client release. Land the pull request with a merge commit, not a squash, or the
+next merge meets the same conflicts again. Files that merge without a conflict can lose fork code too, so check that all
+of these survive:
+
+- Antigravity (`agy`): upstream removed it in #672 (`a5f267a`). Keep the CLI, its accounts, hard gates and output
+  parser, `ask()`/`quickAsk()` support, the CLI choices the server offers, and its rows and labels in the client
+  (Settings › AI accounts, Members). `bun test agy` and the accounts page test in the app must pass.
+- Approvals held for the owner (`owner_approval_required`, fork #6), which upstream reverted in #669.
+- The update chain below: `updater` in `nsh.json`, the direct URL in `scripts/prepare-client-release.py`, the redirect in
+  the Worker's `/api/updates/direct/`, `routes` in `cloud/wrangler.toml`, `LATEST` in `webclient.ts`, the base URL in
+  `install-client.sh` and `install-client.ps1`, and `release.yml` (targets, `BUILD_BASE`, the Intel macOS runner, no
+  Store steps). `git grep -F allsum.io -- ':!AGENTS.md'` must find nothing.
+
+### Client releases
+
+- Installed apps read `https://noop.lvtomatoj.stream/api/updates/direct/latest.json`; the Worker redirects it to this
+  repository's latest GitHub release. Both the URL and the keys are built into the installed app: changing either means
+  reinstalling every client by hand.
+- Tag a commit of `origin/main` as `v<major>.<minor>.<upstream patch × 100 + n>`: the first release on top of upstream
+  1.2.16 is `v1.2.1601`. It must be higher than the fork's last tag. The workflow builds macOS, Linux, Windows and web.
+- A release that changes only TypeScript reaches installed apps as a signed package. GitHub rarely has an Apple silicon
+  runner for this repository, so macOS is built on `macos-15-intel`; the macOS job of `ci` is often cancelled unstarted.
+- The secrets `NSH_PACKAGE_KEY` and `NSH_PACKAGE_CERT` hold the release key and its certificate. The root key is kept by
+  the owner, outside every repository. The certificate ends on 2027-12-23: certify the release key again before then
+  (`nsh certify --root root.secret --key release.pub --apps dev.noop.app -o release.cert`) and replace the secret.

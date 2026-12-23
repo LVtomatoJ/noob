@@ -37,7 +37,7 @@ import { isWrite, runTool } from "../cloud/src/tools";
 import { cloudDeploy, startCloudBridge } from "./cloud";
 import { adoptCloudUrl, clockSkewMs, readHubToml } from "./sync";
 import { judgeAccuracy, level, needsApproval, newerParkedCopy, newestParkedCopies, noteStuckRoutine, proposeBatch, resolveProposals, retireParkedCopy, retireUnrunnableCopy, retireUnrunnableProposed, routineParkedOnDecision, routineQueued, routinesAwaitingApproval, supersedeProposed } from "./autonomy";
-import { AGENT_CLIS, CODE, L, UPDATE_REQUEST, type UpdateState, setUpdateState, updateState, allowedClis, failoverAllowed, cliHintPatch, fleetClis, capOk, idTagFor, isAgentCli, isPrimary, isCloudDeployHost, knownHostCaps, runningRev, setApprovalGate, setIdTag, normalizeRequires, TAG_GLOSSARY } from "./core";
+import { AGENT_CLIS, CODE, L, UPDATE_REQUEST, type UpdateState, setUpdateState, updateState, allowedClis, failoverAllowed, cliHintPatch, fleetClis, idTagFor, isAgentCli, isPrimary, isCloudDeployHost, knownHostCaps, unrunnableReason, runningRev, setApprovalGate, setIdTag, normalizeRequires, TAG_GLOSSARY } from "./core";
 import { AGY_DEFAULT_MODEL, agyEligibilityEOF } from "./agy-output";
 import { accountEnv, accountsStatus, classify, failoverAccount, networkBlocked, pendingLoginIds, pickAccount, reportFailure, reportNetworkBlock, retryLogins, submitLoginCode, taskAccount } from "./accounts";
 import { channelPrompt, channels, resolveChannels, taskChannels, updateChannel } from "./channels";
@@ -111,14 +111,7 @@ export function signalChanged(r: { name: string; signal?: string }, state: Recor
   return true;
 }
 
-/** The first requirement no known host satisfies, or "" when some machine could still run it. A routine pinned to
- *  a capability the fleet does not have (pr-review requires os:linux; this fleet is macOS-only) used to mint a copy
- *  every interval that no host could claim, each run superseding the last: 4 files a day into tasks/rejected, and the
- *  agent never ran once. With no heartbeats at all the fleet cannot judge, so the scheduler keeps parking it. */
-export function unrunnableReason(reqs: string[], hostCapsList: string[][]): string {
-  if (!hostCapsList.length) return "";
-  return reqs.find((r) => !hostCapsList.some((caps) => capOk(r, caps))) ?? "";
-}
+export { unrunnableReason } from "./core";
 
 function runRoutines(cfg: Cfg, host: string, primary: boolean) {
   const state: Record<string, string> = existsSync(STATE) ? JSON.parse(readFileSync(STATE, "utf8")) : {};
@@ -1125,10 +1118,10 @@ export async function tick(cfg: Cfg, background = false) {
       return startable.get(k)!;
     };
     const benchBusy = running > 0 && !!benchRunning(host, runningIds);
+    // a task still running here can be queued again by a host that thinks this one is offline: never start it twice
     // An excluded exclusive task waits until the tasks started after it finish; its claim just failed anyway.
-    // A task still running here can be queued again by a host that thinks this one is offline: never start it twice.
-    const untried = (m: Record<string, string>) => !tried.has(m.id) && !runningIds.has(m.id);
-    const t = pickTask(cfg, pressureOf(s), canRunHeavy(s, cfg, running), running, (m) => untried(m) && canStart(m), benchBusy);
+    const untried = (m: Record<string, string>) => !tried.has(m.id);
+    const t = pickTask(cfg, pressureOf(s), canRunHeavy(s, cfg, running), running, (m) => !runningIds.has(m.id) && untried(m) && canStart(m), benchBusy);
     if (!t && tried.size) break; // keep the "could not claim" stall below
     if (!t && running === 0 && pickTask(cfg, pressureOf(s), canRunHeavy(s, cfg, running), running)) { stall = L("no usable AI account for the queued tasks' CLIs", "排队任务允许的 CLI 在本机都没有可用账户"); break; }
     if (!t) { stall = running > 0 ? L("no queued task this host can run now (an exclusive task may be waiting for this host to drain)", "队列里没有本机现在能跑的任务（可能有独占任务在等本机空闲）") : L("no queued task this host can run now", "队列里没有本机现在能跑的任务"); break; }

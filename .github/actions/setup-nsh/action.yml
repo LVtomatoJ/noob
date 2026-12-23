@@ -126,8 +126,8 @@ runs:
           ios) targets=aarch64-apple-ios ;;
           android) targets=aarch64-linux-android,armv7-linux-androideabi ;;
           web) targets=wasm32-unknown-unknown ;;
-          # The Intel package's runner is built from source next to the native one.
-          macos) targets=x86_64-apple-darwin ;;
+          # The Apple silicon package is cross-built on an Intel runner.
+          macos) targets=aarch64-apple-darwin ;;
           *) targets="" ;;
         esac
         echo "targets=$targets" >> "$GITHUB_OUTPUT"

@@ -34,7 +34,10 @@ env:
   # build from source), so switching needs no commit: `gh variable set NSH_VERSION -R huacnlee/noop -b v0.10.0`.
   # A release tag reuses that release's prebuilt CLI and runtimes, so a release does not compile NSH.
   # Every job resolves it the same way, so all client runtimes and the OTA package share one commit.
-  NSH_REF: ${{ vars.NSH_VERSION || 'nightly' }}
+  NSH_REF: ${{ vars.NSH_VERSION || 'v0.10.0' }}
+  # Installed apps refuse a build older than any they ran, across reinstalls too, and upstream's builds are in the
+  # hundreds: this fork's start above them.
+  BUILD_BASE: 1000
 
 defaults:
   run:
@@ -49,12 +52,9 @@ jobs:
         include:
           - { target: linux, os: ubuntu-24.04, asset: noop-linux-x86_64.tar.gz, installer: install-client.sh }
           - { target: windows, os: windows-latest, asset: noop-windows-x86_64.zip, installer: install-client.ps1 }
-          # The Microsoft Store build (Store channel): an unsigned MSIX, signed by the Store; uploaded with `nsh publish windows`.
-          - { target: windows, os: windows-latest, asset: noop-windows-store-x86_64.msix, channel: store }
-          - { target: macos, os: macos-15, asset: noop-macos-arm64.zip, installer: install-client.sh }
-          - { target: ios, os: xcode-27, asset: noop-ios-unsigned.ipa }
-          - { target: ios, os: xcode-27, asset: noop-ios-store-unsigned.ipa, channel: store }
-          - { target: android, os: ubuntu-24.04, asset: noop-android.apk }
+          # GitHub rarely gives this repository an Apple silicon runner, and an Intel one at once. The Apple silicon app is
+          # cross-built there, so only the Intel one is started, and the installer, which needs Apple silicon, is not tried.
+          - { target: macos, os: macos-15-intel, asset: noop-macos-arm64.zip }
           - { target: web, os: ubuntu-24.04, asset: noop-web.tar.gz }
     runs-on: ${{ matrix.os }}
     steps:
@@ -78,8 +78,8 @@ jobs:
         run: |
           version=$(python3 -c 'import json; print(json.load(open("nsh.json"))["version"])')
           [ "$GITHUB_REF_TYPE" != tag ] || version="${GITHUB_REF_NAME#v}"
-          python3 scripts/prepare-client-release.py --version "$version" --build "$GITHUB_RUN_NUMBER" --channel "$CHANNEL"
-          args=(--build "$GITHUB_RUN_NUMBER")
+          python3 scripts/prepare-client-release.py --version "$version" --build "$((BUILD_BASE + GITHUB_RUN_NUMBER))" --channel "$CHANNEL"
+          args=(--build "$((BUILD_BASE + GITHUB_RUN_NUMBER))")
           [ "$GITHUB_REF_TYPE" != tag ] || args+=(--app-version "${GITHUB_REF_NAME#v}")
           # Settings › Version shows the release the app was built for.
           [ "$GITHUB_REF_TYPE" != tag ] || printf 'export const CLIENT_VERSION = "%s";\n' "${GITHUB_REF_NAME#v}" > app/version.ts
@@ -104,7 +104,7 @@ jobs:
           fi
           [ "$TARGET.$CHANNEL" != windows.store ] || args+=(--format msix)
           # NSH 0.10 signs a macOS app only with --sign; ad hoc keeps the signature and the update archive.
-          [ "$TARGET" != macos ] || args+=(--sign -)
+          [ "$TARGET" != macos ] || args+=(--arch arm64 --sign -)
           nsh package --target "$TARGET" -o "$out" "${args[@]}"
           case "$TARGET" in
             linux) mv "$out/Noop.tar.gz" "assets/$ASSET"; mv "$out"/Noop-*.tar.gz assets/ ;;
@@ -132,7 +132,6 @@ jobs:
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
           lipo "$app/Contents/MacOS/$executable" -verify_arch arm64
           codesign --verify --deep --strict "$app"
-          python3 scripts/check-macos-websocket.py "$app"
 
       - name: Try the installer on this package
         if: matrix.installer != ''
@@ -162,17 +161,15 @@ jobs:
           esac
           rm assets/sha256sums
 
-      # Reuse this ARM runner and its nsh for Intel after packaging and testing the native app: the app's Rust
-      # (nsh-extra) builds the Intel runner from source. The installer currently supports only Apple silicon; Intel
+      # Reuse this runner and its nsh for Intel after packaging the Apple silicon app. The installer currently supports only Apple silicon; Intel
       # users download the archive.
       - name: Package and verify Intel macOS
         if: matrix.target == 'macos'
         run: |
-          args=(--build "$GITHUB_RUN_NUMBER")
+          args=(--build "$((BUILD_BASE + GITHUB_RUN_NUMBER))")
           [ "$GITHUB_REF_TYPE" != tag ] || args+=(--app-version "${GITHUB_REF_NAME#v}")
           out="$RUNNER_TEMP/out-x86_64"
           mkdir -p assets-intel
-          # Name the processor: without --arch the CLI packages for the machine it runs on (arm64).
           nsh package --target macos --arch x86_64 --sign - -o "$out" "${args[@]}"
           ditto -c -k --keepParent "$out/Noop.app" assets-intel/noop-macos-x86_64.zip
           mv "$out"/Noop-*-macos-x86_64.tar.gz assets-intel/
@@ -183,6 +180,7 @@ jobs:
           find "$app/Contents/MacOS" -type f -exec file {} +
           lipo "$app/Contents/MacOS/$executable" -verify_arch x86_64 || { echo "::error::$executable is not x86_64"; exit 1; }
           codesign --verify --deep --strict --verbose=4 "$app" || { echo "::error::codesign verification failed"; exit 1; }
+          python3 scripts/check-macos-websocket.py "$app"
 
       - name: Upload Intel macOS package
         if: matrix.target == 'macos'
@@ -244,7 +242,6 @@ jobs:
           NSH_PACKAGE_KEY: ${{ secrets.NSH_PACKAGE_KEY }}
           NSH_PACKAGE_CERT: ${{ secrets.NSH_PACKAGE_CERT }}
           IOS_UPDATE_URL: ${{ vars.IOS_UPDATE_URL }}
-          NSH_STORE_PACKAGE_CERT: ${{ secrets.NSH_STORE_PACKAGE_CERT }}
         run: |
           version="${GITHUB_REF_NAME#v}"
           printf 'export const CLIENT_VERSION = "%s";\n' "$version" > app/version.ts
@@ -253,20 +250,8 @@ jobs:
           (umask 077 && mkdir -p "$keys" && printf '%s\n' "$NSH_PACKAGE_KEY" > "$keys/release.secret")
           printf '%s\n' "$NSH_PACKAGE_CERT" > "$keys/release.cert"
           (nsh publish --key "$keys/release.secret" --cert "$keys/release.cert" \
-            --build "$GITHUB_RUN_NUMBER" --app-version "$version" -o "$GITHUB_WORKSPACE/assets/noop-$version.nshpkg")
-          # The Store bundle ID needs its own root-certified package certificate.
-          test -n "$NSH_STORE_PACKAGE_CERT" || { echo "NSH_STORE_PACKAGE_CERT is required" >&2; exit 1; }
-          printf '%s\n' "$NSH_STORE_PACKAGE_CERT" > "$keys/store.cert"
-          python3 scripts/prepare-client-release.py --version "$version" --build "$GITHUB_RUN_NUMBER" --channel store
-          (nsh publish --key "$keys/release.secret" --cert "$keys/store.cert" \
-            --build "$GITHUB_RUN_NUMBER" --app-version "$version" -o "$GITHUB_WORKSPACE/assets/noop-store-$version.nshpkg")
-          nsh update-manifest --entry . --out "$RUNNER_TEMP/store-manifest" \
-            --package "assets/noop-store-$version.nshpkg" --key "$keys/release.secret" \
-            --link "ios=https://apps.apple.com/app/id6835723652"
-          mv "$RUNNER_TEMP/store-manifest/latest.json" assets/store-latest.json
-          # NSH resolves the detached signature as latest.json.sig next to any manifest URL.
-          mv "$RUNNER_TEMP/store-manifest/latest.json.sig" assets/latest.json.sig
-          python3 scripts/prepare-client-release.py --version "$version" --build "$GITHUB_RUN_NUMBER" --channel direct
+            --build "$((BUILD_BASE + GITHUB_RUN_NUMBER))" --app-version "$version" -o "$GITHUB_WORKSPACE/assets/noop-$version.nshpkg")
+          python3 scripts/prepare-client-release.py --version "$version" --build "$((BUILD_BASE + GITHUB_RUN_NUMBER))" --channel direct
 
           # iOS offers a shell update only after a real App Store / TestFlight destination is configured.
           links=()
@@ -279,10 +264,9 @@ jobs:
           nsh update-manifest assets/noop-"$version"-*.tar.gz assets/noop-"$version"-*.zip --entry . --out "$RUNNER_TEMP/direct-manifest" --key "$RUNNER_TEMP/keys/release.secret" \
             --notes "$RUNNER_TEMP/notes.md" \
             --package assets/noop-"$version".nshpkg \
-            --link "android=https://github.com/$GITHUB_REPOSITORY/releases/latest/download/noop-android.apk" "${links[@]}"
+            "${links[@]}"
           mv "$RUNNER_TEMP/direct-manifest/latest.json" assets/direct-latest.json
           mv "$RUNNER_TEMP/direct-manifest/latest.json.sig" assets/direct-latest.json.sig
-          cp assets/store-latest.json assets/latest.json
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}

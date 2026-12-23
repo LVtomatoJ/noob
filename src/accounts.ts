@@ -544,9 +544,12 @@ export async function reportFailure(a: Account, kind: Failure, output: string, c
     if (!st.needs_login) {
       st.login_tried = undefined;
       st.login_fails = undefined;
+      // Once per episode: with every account parked, onAccounts still retries the first one on each router and judge
+      // call, so journaling every refusal wrote this line ~1,400 times in a 25-hour outage and crowded every other
+      // event out of the recent-journal block in agent prompts. Login attempts and their failures are journaled apart.
+      journal(host, `🔑 ${key(a)} needs login`);
     }
     st.needs_login = true;
-    journal(host, `🔑 ${key(a)} needs login`);
   }
   save(s);
   if (kind === "auth" && !gateway && !sharedToken && !agy && loginRetryDue(st)) await startLogin(a, cfg);
@@ -678,13 +681,20 @@ export async function startLogin(a: Account, cfg: Cfg) {
 
 export const pendingLoginIds = () => new Set(pending.keys());
 
+/** Type a pasted login code, then press Enter in a separate write. `claude setup-token` (an Ink TUI) reads one
+ *  multi-character chunk as a paste and drops the "\r" inside it: the code sat in the field unsubmitted until the
+ *  30-minute kill (exit 143), so every code the owner replied with was lost. */
+export function typeLoginCode(write: (s: string) => void, code: string, enterDelayMs = 500): void {
+  write(code.trim());
+  setTimeout(() => write("\r"), enterDelayMs);
+}
+
 export function submitLoginCode(id: string, code: string): boolean {
   const p = pending.get(id);
   if (!p) return false;
-  if (p.proc.terminal) { p.proc.terminal.write(code.trim() + "\r"); return true; }
+  if (p.proc.terminal) { const t = p.proc.terminal; typeLoginCode((s) => t.write(s), code); return true; }
   const stdin = p.proc.stdin as import("bun").FileSink;
-  stdin.write(code.trim() + "\r");
-  stdin.flush();
+  typeLoginCode((s) => { stdin.write(s); stdin.flush(); }, code);
   return true;
 }
 
