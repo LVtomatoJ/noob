@@ -390,15 +390,17 @@ export function accountEnv(a: Account): Record<string, string> {
 const QUOTA = /usage limit|rate[ -]?limit|limit reached|quota|resource[_ ]exhausted|credit balance is too low|no credits remaining|insufficient credits|purchase more credits|out of credits|\b402\b|add credits to continue|payment is past due|too many requests|\b429\b|overloaded|hit your .*limit|try again (at|in)(?! (?:a|a few|some) (?:moments?|bit|while|seconds?|minutes?)\b)/i;
 // "login reached its time limit" is Claude Code's wording for a subscription login that expired and cannot be renewed.
 // "authentication required" is Antigravity CLI's headless auth error when no cached keyring / ADC / API key session exists.
+// "not eligible for Antigravity" without a location/region refusal (e.g. "Verify your account to continue") is an account
+// verification/eligibility wall, not a network block — park that account and fail over to another account or CLI.
 // Unrecognised, it is not an auth failure: the account is never parked and chat never fails over to the next account.
-const AUTH = /not logged in|please run \/login|invalid api key|authentication[_ ]error|authentication required|unauthenticated|not authenticated|\b401\b|oauth (token|session) (has )?expired|login reached its time limit|login required|unauthorized|codex login|no valid authentication found|please sign in|matches no signed-in account/i;
+const AUTH = /not logged in|please run \/login|invalid api key|authentication[_ ]error|authentication required|unauthenticated|not authenticated|\b401\b|oauth (token|session) (has )?expired|login reached its time limit|login required|unauthorized|codex login|no valid authentication found|please sign in|matches no signed-in account|not eligible for Antigravity|eligibility check failed[^\n]*verify your account/i;
 
 export type Failure = "quota" | "auth" | null;
 
 /** The model API's edge refusing this machine's egress IP: a VPN, proxy or hosting network, or an unsupported
  *  region. It is not an account problem — "signing in again won't change this" — so it must never park the
  *  account behind a login link, and the medic cannot repair it either: only the owner's network can. */
-const NETWORK = /blocked before it reached [^.\n]*API|network this request came from isn't allowed|supported-countries|not eligible for Antigravity|not currently available in your location|a web page, not an API reply[^\n]*?(?:Unable to load site|using a VPN)|Unable to load site[^\n]*?using a VPN/i;
+const NETWORK = /blocked before it reached [^.\n]*API|network this request came from isn't allowed|supported-countries|not eligible for Antigravity[^\n]*(?:location|region|country)|not currently available in your location|a web page, not an API reply[^\n]*?(?:Unable to load site|using a VPN)|Unable to load site[^\n]*?using a VPN/i;
 
 export function networkBlocked(output: string): boolean {
   return NETWORK.test(output.slice(-4000));
@@ -521,15 +523,24 @@ export async function reportFailure(a: Account, kind: Failure, output: string, c
         `${cliName(a.cli)}（${host}）使用 API 网关鉴权，网关拒绝了令牌，任务暂时交给 ${other}。这里不适用 OAuth 登录，不会再发登录链接；请更换 ${where} 里的令牌。`)].join("\n"), cfg, { kind: "notice" });
     }
   } else if (agy) {
-    // No headless login exists: retry in an hour (the owner may sign in meanwhile) and say how, once a day.
+    // No headless login exists: retry in an hour (the owner may sign in or verify meanwhile) and say how, once a day.
     st.needs_login = false;
     st.cooldown_until = new Date(Date.now() + 60 * 60_000).toISOString();
     const day = new Date().toISOString().slice(0, 10);
-    if (st.told !== `agy:${day}`) {
-      st.told = `agy:${day}`;
-      journal(host, `🔑 ${key(a)} is not signed in → cooldown 1h`);
-      void notify(L(`Antigravity (${host}) is not signed in${a.default ? "" : ` as "${a.name}"`}. Run \`agy\` on that machine once and sign in (or set GEMINI_API_KEY / AGY_ADC_AUTH); tasks retry within an hour.`,
-        `Antigravity（${host}）${a.default ? "" : `的账号「${a.name}」`}没有登录。请在那台机器上运行一次 \`agy\` 完成登录（或配置 GEMINI_API_KEY / AGY_ADC_AUTH），任务会在一小时内重试。`), cfg, { kind: "notice" });
+    const verify = /verify your account/i.test(output);
+    const ineligible = !verify && /not eligible for Antigravity/i.test(output);
+    const tag = `agy:${verify ? "verify" : ineligible ? "ineligible" : "login"}:${day}`;
+    if (st.told !== tag) {
+      st.told = tag;
+      journal(host, `🔑 ${key(a)} ${verify ? "needs account verification" : ineligible ? "is not eligible for Antigravity" : "is not signed in"} → cooldown 1h`);
+      void notify(verify
+        ? L(`Antigravity (${host})${a.default ? "" : ` ("${a.name}")`} requires Google account verification. Run \`agy\` on that machine to verify or switch account (or set GEMINI_API_KEY / AGY_ADC_AUTH); tasks retry within an hour.`,
+            `Antigravity（${host}）${a.default ? "" : `的账号「${a.name}」`}需要完成 Google 账号验证。请在那台机器上运行一次 \`agy\` 按提示验证或切换账号（或配置 GEMINI_API_KEY / AGY_ADC_AUTH），任务会在一小时内重试。`)
+        : ineligible
+        ? L(`Antigravity (${host})${a.default ? "" : ` ("${a.name}")`} rejected this account as ineligible. Run \`agy\` on that machine to verify or switch account (or set GEMINI_API_KEY / AGY_ADC_AUTH); tasks retry within an hour.`,
+            `Antigravity（${host}）${a.default ? "" : `的账号「${a.name}」`}提示当前账号不可用。请在那台机器上运行一次 \`agy\` 验证或切换账号（或配置 GEMINI_API_KEY / AGY_ADC_AUTH），任务会在一小时内重试。`)
+        : L(`Antigravity (${host}) is not signed in${a.default ? "" : ` as "${a.name}"`}. Run \`agy\` on that machine once and sign in (or set GEMINI_API_KEY / AGY_ADC_AUTH); tasks retry within an hour.`,
+            `Antigravity（${host}）${a.default ? "" : `的账号「${a.name}」`}没有登录。请在那台机器上运行一次 \`agy\` 完成登录（或配置 GEMINI_API_KEY / AGY_ADC_AUTH），任务会在一小时内重试。`), cfg, { kind: "notice" });
     }
   } else if (sharedToken) {
     st.needs_login = true;

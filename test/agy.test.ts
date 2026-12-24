@@ -1,5 +1,5 @@
-import { expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { expect, spyOn, test } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -8,13 +8,15 @@ import {
 } from "../src/agy-output";
 import { agyDenied, toAgyDenyRule } from "../src/gates";
 import { cliCommand, mcpLaunch, parseResult, runAgent, startModel } from "../src/runner";
-import { AGENT_CLIS, HOME_DIR, P, allowedClis, cliHintPatch, cliName, fleetClis } from "../src/core";
-import { accountEnv, classify, failoverAccount, networkBlocked } from "../src/accounts";
+import { AGENT_CLIS, HOME_DIR, P, allowedClis, cliHintPatch, cliName, fleetClis, today } from "../src/core";
+import { accountEnv, classify, failoverAccount, networkBlocked, reportFailure, usable, type Account } from "../src/accounts";
 import { resolveRouterChain } from "../src/brain";
 import { guestCommand } from "../src/guest";
+import * as notifications from "../src/notify";
 
 const RESULT_OK = '{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"done ```json\\n{\\"status\\":\\"done\\"}\\n```","error":"","finished_reason":"stop"}}';
 const RESULT_REGION = '{"event":"result","result":{"conversation_id":"","status":"ERROR","response":"","error":"Eligibility check failed: Your current account is not eligible for Antigravity, because it is not currently available in your location.","finished_reason":"error"}}';
+const RESULT_VERIFY = '{"event":"result","result":{"conversation_id":"","status":"ERROR","response":"","error":"Eligibility check failed: Your current account is not eligible for Antigravity. Verify your account to continue.\\n\\nAlternatively, try signing in with another personal Google account.\\n\\nPlease verify your account in your browser to continue:\\nhttps://accounts.google.com/v3/signin/continue?plt=SECRET_PLT_TOKEN&continue=https://developers.google.com/gemini-code-assist/auth/auth_success_gemini&sarp=1&scc=1&flowName=GlifWebSignIn&authuser","finished_reason":"error"}}';
 
 test("toAgyDenyRule and agyDenied enforce hard gates and relax approvable gates on override", () => {
   const translate = (rule: string) => toAgyDenyRule(rule, "linux");
@@ -241,9 +243,22 @@ test("agy does not replay a used, ambiguous or ineligible session", async () => 
   }
 });
 
-test("agy failures, accounts and failover support region block, auth, quota, and named accounts", () => {
+test("agy failures, accounts and failover support region block, account verification, auth, quota, and named accounts", () => {
   expect(classify(agyMessages(RESULT_REGION))).toBeNull();
   expect(networkBlocked(agyMessages(RESULT_REGION))).toBe(true);
+  expect(networkBlocked("Eligibility check failed: Your current account is not eligible for Antigravity in your region.")).toBe(true);
+  expect(classify("Eligibility check failed: Your current account is not eligible for Antigravity in your region.")).toBeNull();
+
+  // T-6049: Google account verification carries "not eligible for Antigravity" without a location block.
+  // It is an account-level auth wall, not a network block, so Noop must park agy and fail over.
+  const verifyOut = agyMessages(RESULT_VERIFY);
+  expect(networkBlocked(verifyOut)).toBe(false);
+  expect(classify(verifyOut)).toBe("auth");
+  expect(parseResult(verifyOut).status).toBe("failed");
+  expect(networkBlocked("Eligibility check failed: Your current account is not eligible for Antigravity. Contact your administrator.")).toBe(false);
+  expect(classify("Eligibility check failed: Your current account is not eligible for Antigravity. Contact your administrator.")).toBe("auth");
+  expect(classify("Eligibility check failed: Verify your account to continue.")).toBe("auth");
+
   expect(classify("ERROR: authentication required")).toBe("auth");
   expect(classify("Error: No valid authentication found (none). Starting login...")).toBe("auth");
   expect(classify('AGY_ACCOUNT="work" matches no signed-in account')).toBe("auth");
@@ -257,6 +272,40 @@ test("agy failures, accounts and failover support region block, auth, quota, and
   // or cli.ts skips classify() and kills the task instead of parking the account on cooldown.
   expect(parseResult(quotaOut).status).toBe("failed");
   expect(classify(quotaOut)).toBe("quota");
+});
+
+test("agy account verification parks the account on cooldown, notifies without the sign-in token, and allows failover", async () => {
+  const dir = join(HOME_DIR, "accounts");
+  const stateFile = join(dir, "state.json");
+  mkdirSync(dir, { recursive: true });
+  mkdirSync(P("journal"), { recursive: true });
+  const previous = existsSync(stateFile) ? readFileSync(stateFile) : undefined;
+  const agyAcct: Account = { cli: "agy", name: "verify-test", dir: mkdtempSync(join(dir, "agy-verify-")), auth: "oauth" };
+  const codexAcct: Account = { cli: "codex", name: "verify-fallback", dir: "" };
+  const cfg = { clis: { preference: ["agy", "codex"] }, accounts: [agyAcct, codexAcct] } as any;
+  const notices: string[] = [];
+  const which = spyOn(Bun, "which").mockImplementation((cli) => cli === "agy" || cli === "codex" ? `/fake/${cli}` : null);
+  const notify = spyOn(notifications, "notify").mockImplementation(async (text) => { notices.push(text); return []; });
+  const journalFile = P("journal", `${today()}.md`);
+  try {
+    writeFileSync(stateFile, JSON.stringify({ seq: 0, accounts: {} }));
+    const verifyOut = agyMessages(RESULT_VERIFY);
+    await reportFailure(agyAcct, classify(verifyOut), verifyOut, cfg);
+    await reportFailure(agyAcct, classify(verifyOut), verifyOut, cfg); // deduped once per day
+
+    expect(usable(agyAcct)).toBe(false);
+    expect(failoverAccount(cfg, agyAcct, ["agy", "codex"], (c) => c === "agy" || c === "codex")?.cli).toBe("codex");
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatch(/verification|账号验证/i);
+    expect(notices[0]).not.toContain("SECRET_PLT_TOKEN");
+    expect(readFileSync(journalFile, "utf8")).toContain("agy-verify-test needs account verification → cooldown 1h");
+  } finally {
+    which.mockRestore();
+    notify.mockRestore();
+    rmSync(agyAcct.dir, { recursive: true, force: true });
+    if (previous) writeFileSync(stateFile, previous);
+    else rmSync(stateFile, { force: true });
+  }
 });
 
 test("agy command: stream-json stdin/stdout, session-only --settings with hard gates, model from config", () => {
