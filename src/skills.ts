@@ -26,7 +26,7 @@ const CHECK_MS = 60_000;
 const KEEP_SETS_MS = 14 * 86_400_000;
 
 // ---------------------------------------------------------------- the store
-const local: { machine?: Promise<Transport>; owner?: Promise<Transport> } = {};
+let local: { machine?: Promise<Transport>; owner?: Promise<Transport> } = {};
 let turn: Promise<unknown> = Promise.resolve();
 /** One call to the skill store. `owner`: the local dashboard, which only counts where there is no Worker to decide. */
 export async function skillStore(path: string, init?: { method?: string; body?: unknown }, owner = false): Promise<Reply> {
@@ -36,7 +36,9 @@ export async function skillStore(path: string, init?: { method?: string; body?: 
   // transaction needs to finish
   const reply = turn.then(async () => {
     mkdirSync(DIR(), { recursive: true });
-    return (await (local[owner ? "owner" : "machine"] ??= fakeTransport(join(DIR(), "store.sqlite"), hostName({}), owner)))(path, init);
+    const store = join(DIR(), "store.sqlite");
+    if (!existsSync(store)) local = {}; // the folder was deleted: an open connection would write to a file nobody can see, or fail (macOS)
+    return (await (local[owner ? "owner" : "machine"] ??= fakeTransport(store, hostName({}), owner)))(path, init);
   });
   turn = reply.catch(() => {});
   return reply;
@@ -157,8 +159,8 @@ async function mount(list: { s: Skill; files: SkillFile[] }[]): Promise<{ dir: s
   if (!existsSync(dir)) for (const old of existsSync(sets) ? readdirSync(sets) : []) // a set no run has used for two weeks
     try { if (Date.now() - statSync(join(sets, old)).mtimeMs > KEEP_SETS_MS) rmSync(join(sets, old), { recursive: true, force: true }); } catch {}
   try { return { dir, left: fill(dir, list) }; } catch (e) {
-    if (!/^E(?:ACCES|PERM)$/.test((e as NodeJS.ErrnoException).code ?? "")) throw e;
-    renameSync(dir, `${dir}-${crypto.randomUUID()}`); // a run made a folder in it read-only, so it cannot be put right: a new one takes its place
+    if (!/^E(?:ACCES|PERM|NOTEMPTY)$/.test((e as NodeJS.ErrnoException).code ?? "")) throw e;
+    renameSync(dir, `${dir}-${crypto.randomUUID()}`); // a run made a folder in it read-only, so it cannot be put right (macOS says ENOTEMPTY): a new one takes its place
     return { dir, left: fill(dir, list) };
   }
 }

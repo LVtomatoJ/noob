@@ -268,3 +268,11 @@ test("without a Worker the store is on this machine: results are counted there, 
     expect((await skillStore(`/api/skills/get?id=${id}`, undefined, true))!.json).toMatchObject({ uses: 2, versions: [{ outcomes: { done: 1, failed: 1 } }] });
   } finally { for (const f of [done, failed]) rmSync(f); }
 });
+
+test("a store deleted under a running daemon starts empty, and what is saved after that is on disk", async () => {
+  setTransport(null);
+  const save = (name: string) => skillStore("/api/skills/save", { method: "POST", body: { name, files: files(name, "Do it."), note: "n" } }, true);
+  await save("before"); rmSync(SKILLS, { recursive: true }); await save("after");
+  const { json } = (await (await fakeTransport(join(SKILLS, "store.sqlite"), "h2"))("/api/skills"))!;
+  expect(json.skills.map((s: { id: string }) => s.id)).toEqual(["after"]);
+});
