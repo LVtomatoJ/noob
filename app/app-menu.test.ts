@@ -25,7 +25,7 @@ function chat(calls: string[], over: Partial<MenuChat> = {}): MenuChat {
   const c = (name: string) => () => calls.push(name);
   return {
     sidebar: true, pending: 2,
-    settings: c("settings"), toggleSidebar: c("sidebar"), channel: c("channel"), tasks: c("tasks"), memory: c("memory"),
+    settings: c("settings"), toggleSidebar: c("sidebar"), go: (place) => calls.push(`go:${place}`), tasks: c("tasks"),
     next: c("next"), previous: c("previous"), reply: c("reply"), bottom: c("bottom"), compose: c("compose"), shortcuts: c("shortcuts"),
     ...over,
   };
@@ -64,15 +64,17 @@ describe("application menu", () => {
     item(sub(m, "Noop"), "Settings…").onSelect!();
     item(sub(m, "View"), "Hide Sidebar").onSelect!();
     item(go, "Next Decision").onSelect!();
-    item(go, "Tasks").onSelect!();
-    expect(calls).toEqual(["settings", "sidebar", "next", "tasks"]);
+    item(go, "Workbench").onSelect!();
+    item(go, "Skills").onSelect!();
+    item(go, "All Tasks").onSelect!();
+    expect(calls).toEqual(["settings", "sidebar", "next", "go:workbench", "go:skills", "tasks"]);
   });
 
   test("no decisions waiting disables the decision items; a folded sidebar offers to show it", () => {
     lang.set("en");
     const m = appMenu(chat([], { pending: 0, sidebar: false }), app([]));
     expect(item(sub(m, "Go"), "Next Decision").disabled).toBe(true);
-    expect(item(sub(m, "Go"), "Tasks").disabled).toBe(false);
+    expect(item(sub(m, "Go"), "All Tasks").disabled).toBe(false);
     expect(item(sub(m, "View"), "Show Sidebar")).toBeDefined();
   });
 

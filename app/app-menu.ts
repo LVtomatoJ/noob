@@ -3,6 +3,7 @@
 // platform's roles for the system's own items. Noop picks its language itself (./i18n), so the roles carry its labels.
 import { effect } from "nsh";
 import { isAvailable as hasWindow, Menu, type MenuItem } from "nsh/desktop";
+import { type Place, PLACES } from "./desk";
 import { L } from "./i18n";
 
 /** What the signed-in chat adds to the menu: its state and the commands its keys already run. */
@@ -13,9 +14,9 @@ export type MenuChat = {
   pending: number;
   settings: () => void;
   toggleSidebar: () => void;
-  channel: () => void;
+  /** Opens a page of the navigation. */
+  go: (place: Place) => void;
   tasks: () => void;
-  memory: () => void;
   next: () => void;
   previous: () => void;
   reply: () => void;
@@ -109,9 +110,8 @@ export function appMenu(chat: MenuChat | null, app: MenuApp): MenuItem[] {
     {
       label: L("Go", "前往"),
       submenu: [
-        { label: L("Channel", "主会话"), disabled: off, onSelect: () => chat?.channel() },
-        { label: L("Tasks", "任务"), disabled: off, onSelect: () => chat?.tasks() },
-        { label: L("Memory", "记忆"), disabled: off, onSelect: () => chat?.memory() },
+        ...PLACES().map(([place, label]) => ({ label, disabled: off, onSelect: () => chat?.go(place) })),
+        { label: L("All Tasks", "全部任务"), disabled: off, onSelect: () => chat?.tasks() },
         sep,
         { label: L("Next Decision", "下一个待决策"), shortcut: "alt+j", disabled: noDecision, onSelect: () => chat?.next() },
         { label: L("Previous Decision", "上一个待决策"), shortcut: "alt+k", disabled: noDecision, onSelect: () => chat?.previous() },

@@ -1,0 +1,56 @@
+// The skill library as the app sees it: the Hub's skill store (cloud/src/skills.ts), reloaded when a pushed status says its
+// revision moved, never on a timer.
+import { cleanup, effect, signal, untracked } from "nsh";
+import type { Status } from "./hub";
+import type { Api } from "./parts";
+
+export type Skill = {
+  id: string; /** The project it belongs to; "" for one every project can use. */ scope: string; name: string;
+  status: "active" | "archived" | "proposed" | (string & {}); version: number; hash: string; locked: boolean;
+  /** Who made the current version: shipped with Noop, the owner, or learned from work. */
+  origin: "builtin" | "owner" | "learned" | "";
+  description: string; updated?: string; by?: string; uses: number; last_used?: string;
+  /** The version that waits for the owner, if any. */
+  pending?: number;
+};
+export type SkillFile = { path: string; text?: string; size: number; exec?: boolean };
+export type SkillVersion = {
+  version: number; state: "active" | "proposed" | "rejected" | "superseded" | (string & {}); origin: Skill["origin"]; description: string; hash: string;
+  note: string; evidence: string[]; risk: { owner: boolean; reasons: string[] } | null; by: string; ts: string; prev?: number;
+  /** How the runs that opened it ended. */
+  outcomes: { done?: number; failed?: number; reopened?: number; blocked?: number };
+};
+export type SkillUse = { version: number; task: string; host?: string; cli?: string; outcome: string; ts: string };
+export type SkillLog = { ts: string; skill?: string; version: number; action: string; by: string; note?: string };
+/** One skill in full; `files` are those of version `shown`. A proposal to remove a skill has no files. */
+export type SkillDetail = Skill & { shown: number; files: SkillFile[]; versions: SkillVersion[]; recent: SkillUse[]; log: SkillLog[] };
+
+export function createSkills(hub: { api: Api; status: () => Status | null }) {
+  const list = signal<Skill[] | null>(null);
+  const mode = signal<"review" | "auto">("review");
+  const error = signal("");
+  let rev = -1, generation = 0;
+  const load = async () => {
+    const mine = ++generation;
+    const r = await hub.api("GET", "/api/skills");
+    if (mine !== generation) return;
+    if (!r.ok || !Array.isArray(r.data.skills)) { error.set(r.status === 404 ? "old" : r.status ? String(r.status) : "offline"); return; }
+    error.set("");
+    rev = Number(r.data.rev);
+    mode.set(r.data.mode === "auto" ? "auto" : "review");
+    list.set(r.data.skills as Skill[]);
+  };
+  // a page asks for the first load; after that the pushed revision says when to read again
+  effect(() => { const now = hub.status()?.skills?.rev; if (now !== undefined && now !== rev && untracked(list)) void load(); });
+  cleanup(() => { generation++; });
+  return {
+    list, mode, error, load,
+    open: () => { if (!untracked(list)) void load(); },
+    /** Changes waiting for the owner, from the status every client is pushed (0 on an older server). */
+    pending: () => hub.status()?.skills?.pending ?? 0,
+    detail: (id: string, version?: number) => hub.api("GET", `/api/skills/get?id=${encodeURIComponent(id)}${version ? `&version=${version}` : ""}`),
+    /** An owner's action on the store (save, publish, reject, rollback, archive, restore, lock, mode), then a fresh list. */
+    act: async (action: string, body: Record<string, unknown>) => { const r = await hub.api("POST", `/api/skills/${action}`, body); if (r.ok) await load(); return r; },
+  };
+}
+export type Skills = ReturnType<typeof createSkills>;

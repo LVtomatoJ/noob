@@ -70,6 +70,11 @@ export type TaskInfo = {
   summary?: string;
   /** state "active": its agent's latest sign of life. */
   activity?: Activity;
+  /** Where it came from ("owner", "routine:deps", "followup:T-0001"), the projects it belongs to, and the skill versions
+   *  its runs opened ("deliver-change@3,website/launch@1"). */
+  source?: string; channels?: string[]; skills?: string;
+  /** An automation's run that found nothing to do: kept in the history, left out of the results. */
+  quiet?: boolean;
   runs?: { ts: string; host: string; cli: string; status: string; summary: string }[];
   steps?: { day?: string; time?: string; host?: string; kind?: string; text: string }[];
 };
@@ -121,7 +126,17 @@ export type Status = {
   hosts: HostInfo[];
   /** The owner's latest "update every machine" request. */
   update?: { at: string };
+  /** The skill store: `rev` moves with every change, `pending` changes wait for the owner. Absent on an older Worker. */
+  skills?: { rev: number; mode: "review" | "auto"; pending: number };
+  /** The server's view of the primary; it is what pushes everything above. */
+  hub?: { online: boolean; seen?: string };
 };
+
+/** The skill versions a task's runs opened. */
+export const skillsOf = (t: { skills?: string }): { id: string; version: number }[] =>
+  (t.skills ?? "").split(",").flatMap((x) => { const m = x.trim().match(/^(.+)@(\d+)$/); return m ? [{ id: m[1], version: Number(m[2]) }] : []; });
+/** The automation a task is a run of, if it is one. */
+export const automationOf = (t: { source?: string }): string | undefined => t.source?.match(/^(?:approved:)?routine:(.+)$/)?.[1];
 
 /** An item id the owner answers: decisions, proposals (lists to approve) and logins. */
 export const ITEM_ID = /^[DLP]-[A-Z]?\d{4}$/;
@@ -348,12 +363,28 @@ export function filePath(uri: string): string {
 // ---------------------------------------------------------------- team settings (GET / PUT /api/settings)
 
 export type Autonomy = "onboarding" | "assisted" | "autonomous" | (string & {});
+/** An automation: a prompt that runs on a schedule or when something changes. `clis` and `autonomy` are what applies to
+ *  it; `*_own` is what the owner set for it alone, null while it follows the default. Only name, every and enabled come
+ *  from a primary older than skills. */
+export type Automation = {
+  name: string; desc?: string; every: string; enabled: boolean;
+  /** Shipped with Noop / made in the app / looks but changes nothing. */
+  builtin?: boolean; custom?: boolean; readonly?: boolean;
+  prompt?: string; project?: string; requires?: string;
+  /** "discord": runs only while the Discord watch is on. `on_change`: skipped while its signal is unchanged. `each`: every
+   *  machine runs its own copy. `task` false: Noop's own housekeeping, no agent runs. */
+  only_if?: string; on_change?: boolean; each?: boolean; task?: boolean;
+  last?: string; next?: string;
+  clis?: string[]; clis_own?: string[] | null; autonomy?: Autonomy; autonomy_own?: Autonomy | null;
+};
+
 export type SettingsView = {
   current: Record<string, unknown>;
   effective: {
-    agents: { id: string; title?: string; about?: string; clis: string[]; autonomy: Autonomy }[];
+    /** The team's level, and the CLIs of all work without a list of its own, in order. */
     autonomy: Autonomy;
-    routines: { name: string; desc?: string; every: string; agent: string; enabled: boolean }[];
+    clis?: string[];
+    routines: Automation[];
     max_parallel: number | null;
     media_days?: number;
     /** Machines and their task priority (higher takes tasks first; 0 by default). */
@@ -377,6 +408,7 @@ const CLI_LABELS = (): Record<string, string> => ({
   agy: L("Antigravity only", "仅 Antigravity"),
 });
 export const cliKey = (clis: string[]) => clis.join(",");
+export const cliName = (cli: string) => CLI_NAME[cli] ?? cli;
 export const cliLabel = (clis: string[]) => CLI_LABELS()[cliKey(clis)] ?? clis.map((c) => CLI_NAME[c] ?? c).join(" → ");
 const AUTONOMY_LABELS = (): Record<string, string> => ({ onboarding: L("Onboarding", "学习期"), assisted: L("Assisted", "协助"), autonomous: L("Autonomous", "自主") });
 export const autonomyLabel = (a: string) => AUTONOMY_LABELS()[a] ?? a;
@@ -403,9 +435,9 @@ export const intervalsWith = (every: string) => (INTERVALS.includes(every) ? INT
  *  that reads `effective` must find its saved value here, or it snaps back after "Saved". */
 export function settingsShown(v: SettingsView): SettingsView {
   const current = (v.current ?? {}) as {
-    clis?: { agents?: Record<string, string[]> };
-    autonomy?: { agents?: Record<string, Autonomy> };
-    routines?: Record<string, { enabled?: boolean; every?: string }>;
+    clis?: { areas?: Record<string, string[] | null> };
+    autonomy?: { level?: Autonomy; areas?: Record<string, Autonomy | null> };
+    routines?: Record<string, Partial<Automation> & { removed?: boolean }>;
     host?: { max_parallel?: number };
     media_days?: number;
     fleet?: { host_priority?: Record<string, number>; host_tags?: Record<string, string[]> };
@@ -421,9 +453,20 @@ export function settingsShown(v: SettingsView): SettingsView {
   // turned on or off but the primary hasn't answered yet: say so instead of the old state
   const state = e.slack && typeof saved.enabled === "boolean" && saved.enabled !== e.slack.rules.enabled
     ? (saved.enabled ? "connecting" : "off") : e.slack?.state;
+  const level = current.autonomy?.level ?? e.autonomy, general = current.clis?.areas?.general ?? e.clis;
+  /** What the owner set for one area; null: they set it back to the default. */
+  const own = <T,>(table: Record<string, T | null> | undefined, area: string, reported: T | null | undefined): T | null => (table && area in table ? table[area] : reported) ?? null;
+  // an automation made a moment ago: the primary has not reported it yet
+  const made: Automation[] = Object.entries(current.routines ?? {}).filter(([name, r]) => r.prompt && r.every && !e.routines.some((x) => x.name === name))
+    .map(([name, r]) => ({ enabled: true, custom: true, task: true, clis: general, autonomy: level, ...r, name, every: r.every! }));
   return { ...v, effective: { ...e,
-    agents: e.agents.map((a) => ({ ...a, clis: current.clis?.agents?.[a.id] ?? a.clis, autonomy: current.autonomy?.agents?.[a.id] ?? a.autonomy })),
-    routines: e.routines.map((r) => ({ ...r, ...current.routines?.[r.name] })),
+    autonomy: level,
+    clis: general,
+    routines: [...e.routines, ...made].filter((r) => !current.routines?.[r.name]?.removed).map((r) => {
+      const clis_own = own(current.clis?.areas, r.name, r.clis_own), autonomy_own = own(current.autonomy?.areas, r.name, r.autonomy_own);
+      return { ...r, ...current.routines?.[r.name], clis_own, autonomy_own, 
+        clis: clis_own ?? (r.clis_own || cliKey(r.clis ?? []) === cliKey(e.clis ?? []) ? general : r.clis), autonomy: autonomy_own ?? (r.autonomy_own || r.autonomy === e.autonomy ? level : r.autonomy) };
+    }),
     max_parallel: current.host?.max_parallel ?? e.max_parallel,
     media_days: current.media_days ?? e.media_days,
     // the cloud answers a save with the saved `current` but the previous `effective` until the primary pushes again
@@ -490,9 +533,11 @@ export const discordSignature = () => "🤖 Noop · Opus 5.6 acting for the main
 export const patches = {
   discord: (rules: Partial<DiscordRules>) => ({ discord: rules }),
   slack: (rules: Partial<SlackRules>) => ({ slack: rules }),
-  clis: (agent: string, clis: string[]) => ({ clis: { agents: { [agent]: clis } } }),
-  autonomy: (agent: string, level: string) => ({ autonomy: { agents: { [agent]: level } } }),
-  routine: (name: string, change: { enabled?: boolean; every?: string }) => ({ routines: { [name]: change } }),
+  /** An area is an automation's name or a project's slug; "general" is the CLI list of all other work. null: the default. */
+  clis: (area: string, clis: string[] | null) => ({ clis: { areas: { [area]: clis } } }),
+  autonomy: (area: string, level: string | null) => ({ autonomy: { areas: { [area]: level } } }),
+  level: (level: string) => ({ autonomy: { level } }),
+  routine: (name: string, change: Partial<Automation> & { removed?: boolean }) => ({ routines: { [name]: change } }),
   maxParallel: (n: number) => ({ host: { max_parallel: n } }),
   mediaDays: (days: number) => ({ media_days: days }),
   hostPriority: (host: string, priority: number) => ({ fleet: { host_priority: { [host]: priority } } }),

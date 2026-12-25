@@ -38,3 +38,23 @@ test("saved priority and tags overlay together", () => {
   const box = settingsShown(v).effective.hosts!.find((h) => h.host === "box")!;
   expect(box).toMatchObject({ priority: 7, tags: ["bench", "gpu"] });
 });
+
+test("an area's own CLI list and level show at once, and set back to null follow the default again", () => {
+  const v = stale();
+  v.effective.clis = ["claude"];
+  v.effective.routines = [
+    { name: "deps", every: "1d", enabled: true, clis: ["codex"], clis_own: ["codex"], autonomy: "autonomous", autonomy_own: "autonomous" },
+    { name: "watch", every: "1h", enabled: true, clis: ["claude"], clis_own: null, autonomy: "onboarding", autonomy_own: null },
+  ];
+  v.current = { clis: { areas: { deps: null, general: ["claude", "agy"] } }, autonomy: { level: "assisted", areas: { deps: null, watch: "autonomous" } } };
+  const [deps, watch] = settingsShown(v).effective.routines;
+  expect(deps).toMatchObject({ clis: ["claude", "agy"], clis_own: null, autonomy: "assisted", autonomy_own: null });
+  expect(watch).toMatchObject({ clis: ["claude", "agy"], autonomy: "autonomous", autonomy_own: "autonomous" });
+});
+
+test("an automation made or removed in the app shows that way before the primary reports it", () => {
+  const v = stale();
+  v.effective.routines = [{ name: "old", every: "1d", enabled: true, custom: true }];
+  v.current = { routines: { old: { removed: true }, digest: { every: "weekly FRI 17:00", prompt: "Sum up the week", desc: "Friday digest" } } };
+  expect(settingsShown(v).effective.routines).toMatchObject([{ name: "digest", every: "weekly FRI 17:00", enabled: true, custom: true, task: true }]);
+});

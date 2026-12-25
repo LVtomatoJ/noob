@@ -345,13 +345,22 @@ export function Field(props: {
   );
 }
 
+/** Marks the fleet's primary wherever machines are listed. */
+export function PrimaryBadge(props: { host: string }) {
+  return (
+    <View testID={`primary-${props.host}`} accessibilityLabel={L(`${props.host} is the primary`, `${props.host} 是主控机`)}>
+      <Badge label={L("Primary", "主控机")} variant="info" size="sm" />
+    </View>
+  );
+}
+
 // ---------------------------------------------------------------- a page of the workbench
 
 /** A page: one scrolling reading column, the same width and gutters on every page. */
-export function Page(props: { testID: string; wide: boolean; children: JSX.Element }) {
+export function Page(props: { testID: string; wide: boolean; /** The height something floating covers at the bottom (the composer). */ foot?: () => number; children: JSX.Element }) {
   return (
     <Scroll testID={props.testID} style={{ flex: 1 }} contentStyle={pageContent} keyboardShouldPersistTaps="handled">
-      <View style={{ width: "100%", maxWidth: size.column + 64, alignSelf: "center", gap: props.wide ? 28 : 24, paddingHorizontal: props.wide ? 32 : 16, paddingTop: props.wide ? 28 : 16, paddingBottom: Math.max(40, safeArea().bottom + 24) }}>
+      <View style={{ width: "100%", maxWidth: size.column + 64, alignSelf: "center", gap: props.wide ? 28 : 24, paddingHorizontal: props.wide ? 32 : 16, paddingTop: props.wide ? 28 : 16, paddingBottom: props.foot ? props.foot() + 24 : Math.max(40, safeArea().bottom + 24) }}>
         {props.children}
       </View>
     </Scroll>
