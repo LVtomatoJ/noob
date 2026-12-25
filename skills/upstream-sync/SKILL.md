@@ -1,11 +1,11 @@
 ---
 name: upstream-sync
-description: Use when merging an upstream repository into a fork that carries its own changes, or when a fork lost something after a sync. Covers what to keep, leaving out unwanted commits, checking the result and how the PR must land.
+description: Use when bringing upstream changes into a fork that carries its own, by merging everything or by picking single fixes, or when a fork lost something after a sync. Covers what to keep, leaving out unwanted commits, checking the result and how the PR must land.
 ---
 
 # Upstream sync
 
-Goal: the fork gains everything upstream has except what the owner chose to leave out, and loses nothing of its own. A merge without conflicts does not prove that. Git drops fork code silently where upstream rewrote or removed what surrounded it.
+Goal: the fork gains what it needs from upstream and loses nothing of its own. In a merge that is everything except what the owner chose to leave out. A merge without conflicts does not prove it. Git drops fork code silently where upstream rewrote or removed what surrounded it.
 
 ## Start from fixed commits and the keep list
 
@@ -38,6 +38,23 @@ git log --oneline --no-merges "$UP"..origin/main   # what the fork added
   Keep the first line. `-s ours` also throws away every earlier commit that is not merged yet, without a word. Put the reason in the commit message.
 - In a conflict, read the intent of both commits. Take upstream's structure and put the fork's behaviour back on top. The other way round makes each later sync harder. If upstream took the fork's fix in its own form, use theirs and drop the line from the keep list.
 
+## Pick instead of merging
+
+When the two trees have grown apart (upstream moved its folders, or the fork replaced a whole part), a merge costs more than it brings. Then take single commits. Follow the fork's guide if it already chose.
+
+- The merge base stops moving, so it no longer says what is new. Keep the last upstream commit you looked at in the fork's knowledge file and start from there: `git log --oneline --no-merges <last>..$UP`.
+- Take a commit that repairs something the fork has too: a crash, lost data, a security hole, wrong behaviour in a part that is in use. Find the fault in the fork's own code first, a title proves nothing. Features, renames and rewrites stay out unless the owner asks for one.
+- `git cherry-pick -x <commit>`, oldest first. The `-x` line is the only trace back to upstream. Git follows a moved file by itself, except where the old path still exists on both sides (an entry file upstream left as a stub). For those, abort and strip the new folder from the paths:
+
+  ```sh
+  git show <commit> -- backend/src backend/test | git apply -3 -p2   # -p2 drops "a/backend/"
+  ```
+
+  It stops at a file the fork does not have: name only the others.
+- Bring the commit's test along, under the fork's names. It must fail without the fix.
+- Many conflicts in a small fix mean the fork's code differs there. Write the fix by hand and name the upstream commit in the message.
+- Before you finish, move the last commit you looked at, also when nothing was worth taking, and list what you left out in one line each. The keep list applies as in a merge. Such a PR may be squashed.
+
 ## What arrives without a conflict
 
 - A feature upstream removed takes its tests with it. A green suite then says nothing about that feature. Run its own check from the keep list.
@@ -67,6 +84,6 @@ Run the fork's full gate on the merged tree: only there do the fork's callers of
 
 ## Finished when
 
-- After the merge, `git fetch origin && git merge-base --is-ancestor "$UP" origin/main` succeeds. A squashed or rebased landing fails here.
+- After a merge, `git fetch origin && git merge-base --is-ancestor "$UP" origin/main` succeeds. A squashed or rebased landing fails here.
 - Every line of the keep list has been shown to hold, and the list is up to date.
 - `git ls-remote --tags origin` shows no upstream tag.

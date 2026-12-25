@@ -69,7 +69,7 @@ These identifiers keep the old name until the owner decides; `docs/cutover.md` s
 
 ## What a merge of upstream must keep
 
-The product started as a fork of huacnlee/noop and may still take fixes from it. `skills/upstream-sync/SKILL.md` says how. Merge `upstream/main` with `git merge --no-ff` (never rebase, never force-push). Fetch it with `--no-tags` and never push an upstream tag here: a `v*` tag starts a client release. Land the pull request with a merge commit, not a squash, or the next merge meets the same conflicts again. Files that merge without a conflict can lose code too, so check that all of these survive:
+The product started as a fork of huacnlee/noop. It takes single fixes from there and no longer merges it as a whole: upstream moved the server to `backend/` (#689) and keeps the fixed roles this repository dropped. `skills/upstream-sync/SKILL.md` says how to pick. Fetch upstream with `--no-tags` and never push an upstream tag here: a `v*` tag starts a client release. Never rebase or force-push. A picked commit can bring back what was taken out, so check that all of these survive:
 
 - One agent, no roles: `git ls-files templates/agents presets/agents` prints nothing, and `bun test skills guard migrate` passes.
 - The name: `git grep -n Noop -- app src cloud/src ':!*.test.*'` finds only what keeps old installs working.
