@@ -16,8 +16,9 @@ test("a quota notice for a reset on another day names that day", async () => {
     const at = `${reset.toLocaleString("en-US", { month: "short" })} ${reset.getDate()}th, ${reset.getFullYear()} ${h % 12 || 12}:05 ${h < 12 ? "AM" : "PM"}`;
     await reportFailure(a, "quota", `You've hit your usage limit. Upgrade to Pro or try again at ${at}.`, {} as any);
     const text = String(notify.mock.calls.at(-1)?.[0]);
-    const days = ["en-US", "zh-CN"].map((loc) => reset.toLocaleDateString(loc, { month: "short", day: "numeric" }));
-    expect(days.some((d) => text.includes(d))).toBe(true);
+    reset.setMinutes(7, 0, 0); // two minutes of grace
+    const beijing = { timeZone: "Asia/Shanghai" };
+    expect(text).toContain(`${reset.toLocaleDateString("zh-CN", { month: "short", day: "numeric", ...beijing })} ${reset.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", ...beijing })}（北京时间）`);
   } finally {
     notify.mockRestore();
   }
@@ -34,7 +35,7 @@ test("the quota notice describes a cooldown and conditional fallback", async () 
     await reportFailure(codex, "quota", "Your workspace is out of credits. Ask your workspace owner to refill in order to continue.", cfg);
     const text = String(notify.mock.calls.at(-1)?.[0]);
     expect(text).toMatch(/(?:on cooldown until |账号冷却至 ).*\d{2}:\d{2}/);
-    expect(text).toMatch(/can use claude where the member's CLI settings allow it|其他可用选项为 claude，任务仍按角色配置分配/);
+    expect(text).toMatch(/next runner in its order, here claude\.|自动换用这台机器上的 claude；/);
   } finally {
     which.mockRestore();
     notify.mockRestore();
