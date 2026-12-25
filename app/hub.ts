@@ -530,6 +530,11 @@ export function toggleDiscordChannel(guilds: DiscordGuildRule[], guild: { id: st
 }
 export const discordSignature = () => "🤖 Noop · Opus 5.6 acting for the maintainers";
 
+/** What the owner set for one area of work (an automation's name, a project's slug, "general"), or null while it follows
+ *  the default. Areas that only config.toml names are reported with their automation (`clis_own`, `autonomy_own`). */
+export const areaClis = (v: SettingsView | null, area: string): string[] | null => (v?.current as { clis?: { areas?: Record<string, string[] | null> } } | undefined)?.clis?.areas?.[area] ?? null;
+export const areaAutonomy = (v: SettingsView | null, area: string): Autonomy | null => (v?.current as { autonomy?: { areas?: Record<string, Autonomy | null> } } | undefined)?.autonomy?.areas?.[area] ?? null;
+
 export const patches = {
   discord: (rules: Partial<DiscordRules>) => ({ discord: rules }),
   slack: (rules: Partial<SlackRules>) => ({ slack: rules }),
@@ -616,7 +621,7 @@ export function firstUnread(events: HubEvent[], seenTs: string | null): string |
 
 export type DataFile = { path: string; size: number; updated?: string; version?: number };
 export type RuleItem = { path: string; title: string; detail: string };
-/** `older` is history (archived memory, older precedents): folded under one row so the files in force stay on screen. */
+/** `older` is history (archived memory, older precedents, former roles): folded under one row so the files in force stay on screen. */
 export type RuleGroup = { key: string; title: string; hint: string; items: RuleItem[]; older: RuleItem[] };
 
 /** Precedents shown before the fold; the rest (hundreds of closed cards) open on demand. */
@@ -625,28 +630,28 @@ export const RECENT_PRECEDENTS = 20;
 const isArchived = (path: string) => /archive/i.test(path);
 
 /** The prefixes listed, in the order shown. */
-export const RULE_PREFIXES = ["policies/", "memory/", "agents/", "decisions/closed/"] as const;
+export const RULE_PREFIXES = ["memory/", "knowledge/", "policies/", "decisions/closed/", "agents/"] as const;
 
-const stem = (p: string) => p.slice(p.lastIndexOf("/") + 1).replace(/\.md$/i, "");
+/** Memory files about the owner; the other ones hold experience. */
+const ABOUT_OWNER = /^(?:owner|principles|preferences|taste|focus)\b/i;
 
-/** The four groups of the 团队规则与记忆 list, from what /api/files/list returned for each prefix. */
+/** The knowledge page's groups, from what /api/files/list returned for each prefix. */
 export function groupRules(lists: Record<string, DataFile[]>): RuleGroup[] {
   const md = (pre: string) => (lists[pre] ?? []).filter((f) => /\.md$/i.test(f.path));
   const day = (f: DataFile) => (f.updated ? dayKey(f.updated) : ""); // the file's own day, local like the chat
-  const plain = (f: DataFile, title = stem(f.path)) => ({ path: f.path, title, detail: day(f) });
-  const agents = md("agents/")
-    .map((f) => f.path.match(/^agents\/([^/]+)\/(profile|memory)\.md$/i))
-    .filter((m): m is RegExpMatchArray => !!m)
-    .map((m) => ({ path: m[0], title: `${m[1]} · ${m[2].toLowerCase() === "profile" ? L("Profile", "档案") : L("Memory", "记忆")}`, detail: day(lists["agents/"]!.find((f) => f.path === m[0])!) }));
-  const memory = md("memory/").map((f) => plain(f, f.path.slice("memory/".length).replace(/\.md$/i, "")));
+  const item = (pre: string) => (f: DataFile): RuleItem => ({ path: f.path, title: f.path.slice(pre.length).replace(/\.md$/i, ""), detail: day(f) });
+  const memory = md("memory/").map(item("memory/"));
+  const live = memory.filter((it) => !isArchived(it.path)), about = live.filter((it) => ABOUT_OWNER.test(it.title));
   const newest = (a: DataFile, b: DataFile) => ((b.updated ?? "") < (a.updated ?? "") ? -1 : (b.updated ?? "") > (a.updated ?? "") ? 1 : a.path < b.path ? 1 : -1);
-  const decisions = [...md("decisions/closed/")].sort(newest).map((f) => plain(f));
+  const decisions = md("decisions/closed/").sort(newest).map(item("decisions/closed/"));
   return [
-    { key: "policies", title: L("Rules", "规则"), hint: L("Rules the whole team follows, including the ones you set for each project.", "全队遵守的规则，包括你为各项目定的规则。"), items: md("policies/").map((f) => plain(f, f.path.slice("policies/".length).replace(/\.md$/i, ""))), older: [] },
-    { key: "memory", title: L("My preferences", "我的偏好"), hint: L("Your preferences, principles and lessons the team has noted. Archives hold superseded entries.", "团队记下的你的偏好、原则和教训。归档里是被替换的旧条目。"), items: memory.filter((it) => !isArchived(it.path)), older: memory.filter((it) => isArchived(it.path)) },
-    { key: "agents", title: "Agents", hint: L("Each member's profile and memory.", "每个成员的档案和记忆。"), items: agents, older: [] },
+    { key: "owner", title: L("About you", "关于你"), hint: L("Your preferences, principles and current focus, given to every task.", "你的偏好、原则和当前重点，每个任务都会看到。"), items: about, older: [] },
+    { key: "knowledge", title: L("Projects", "项目知识"), hint: L("Facts about one project, read only by work on it.", "某个项目的事实，只有做这个项目时才会读。"), items: md("knowledge/").map(item("knowledge/")), older: [] },
+    { key: "experience", title: L("Experience", "经验"), hint: L("Lessons from finished work. Archives hold entries later ones replaced.", "做过的工作留下的教训。归档里是已被取代的旧条目。"), items: live.filter((it) => !about.includes(it)), older: memory.filter((it) => isArchived(it.path)) },
+    { key: "policies", title: L("Rules", "规则"), hint: L("What is allowed and what waits for you. Only you change these.", "哪些可以做、哪些要等你。只有你能改。"), items: md("policies/").map(item("policies/")), older: [] },
     { key: "decisions", title: L("Precedents", "决策先例"), hint: L("Settled decisions, newest first; similar questions follow them.", "已经拍板的决策，最新的在前，之后同类问题照此处理。"), items: decisions.slice(0, RECENT_PRECEDENTS), older: decisions.slice(RECENT_PRECEDENTS) },
-  ];
+    { key: "roles", title: L("Notes of former roles", "以前各角色的笔记"), hint: L("Kept from when work was split between fixed roles. Looked up when a task needs it.", "以前按固定角色分工时留下的，任务需要时才会查。"), items: [], older: md("agents/").map(item("agents/")) },
+  ].filter((g) => g.key !== "roles" || g.older.length);
 }
 
 /** The markdown body without its YAML front matter. */

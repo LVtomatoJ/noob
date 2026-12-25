@@ -4,7 +4,7 @@ import { effect, cleanup, platform, safeArea, Scroll, Text, token, untracked, Vi
 import type { InputStyle, JSX, ViewStyle } from "nsh";
 import { Dialog, Input, Menu } from "nsh/base";
 import { L } from "./i18n";
-import { cliLabel, type TaskInfo } from "./hub";
+import { autonomyLabel, cliKey, cliLabel, patches, type SettingsView, type TaskInfo } from "./hub";
 import {
   alpha, Badge, Button, colors, controlFont, corner, edge, fieldFocus, font, hovered, Icon, IconButton, type IndicatorStatus, isDark,
   leading, menuBox, menuEnter, MenuPanel, MenuRow, pageContent, radius, Separator, size, statusColor, TaskMark, touch,
@@ -107,6 +107,33 @@ export function Dropdown(props: { label: string; value: string; options: Dropdow
       </Each>
       </MenuPanel>
     </Menu>
+  );
+}
+
+const FOLLOW = "default";
+/** The runners of one area of work, in the order they are tried. Without its own it follows all other work's. */
+export function RunnerPick(props: { view: SettingsView; area: string; own: string[] | null; save: (patch: Record<string, unknown>) => unknown; testID?: string }) {
+  const general = () => props.view.effective.clis ?? ["claude", "codex"];
+  const top = () => props.area === "general"; // the default itself has nothing to follow
+  const id = () => props.testID ?? `runners-${props.area}`;
+  return (
+    <Dropdown testID={id()} label={L("Runners", "运行器")} value={props.own ? cliLabel(props.own) : top() ? cliLabel(general()) : L(`Default (${cliLabel(general())})`, `默认（${cliLabel(general())}）`)}
+      options={[...(top() ? [] : [{ id: FOLLOW, label: L("Same as other work", "跟随默认"), detail: cliDetail(general()), testID: `${id()}-default` }]),
+        ...props.view.options.clis.map((c) => ({ id: cliKey(c), label: cliLabel(c), detail: cliDetail(c), testID: `${id()}-${cliKey(c)}` }))]}
+      selected={props.own ? cliKey(props.own) : top() ? cliKey(general()) : FOLLOW}
+      onPick={(k) => props.save(patches.clis(props.area, props.view.options.clis.find((c) => cliKey(c) === k) ?? null))} />
+  );
+}
+/** How far Noop goes by itself in one area of work. */
+export function AutonomyPick(props: { view: SettingsView; area: string; own: string | null; save: (patch: Record<string, unknown>) => unknown; testID?: string }) {
+  const level = () => props.view.effective.autonomy;
+  const id = () => props.testID ?? `level-${props.area}`;
+  return (
+    <Dropdown testID={id()} label={L("Autonomy", "自主程度")} value={props.own ? autonomyLabel(props.own) : L(`Default (${autonomyLabel(level())})`, `默认（${autonomyLabel(level())}）`)}
+      options={[{ id: FOLLOW, label: L("Same as other work", "跟随默认"), detail: AUTONOMY_DETAIL()[level()], testID: `${id()}-default` },
+        ...props.view.options.autonomy.map((l) => ({ id: l, label: autonomyLabel(l), detail: AUTONOMY_DETAIL()[l], testID: `${id()}-${l}` }))]}
+      selected={props.own ?? FOLLOW}
+      onPick={(l) => props.save(patches.autonomy(props.area, l === FOLLOW ? null : l))} />
   );
 }
 

@@ -15,7 +15,7 @@ export function trayMenu(chat: TrayChat | null, show: () => void): { tooltip: st
     { label: L("Open Noop", "打开 Noop"), onSelect: show },
     n > 0 && { label: waiting, onSelect: () => { show(); chat!.review(); } },
     !!chat && { type: "separator" },
-    !!chat && { label: L("Team Settings…", "团队设置…"), onSelect: () => { show(); chat.settings(); } },
+    !!chat && { label: L("Settings…", "设置…"), onSelect: () => { show(); chat.settings(); } },
     { type: "separator" },
     { role: "quit", label: L("Quit Noop", "退出 Noop") },
   ];

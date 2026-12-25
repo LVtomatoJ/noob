@@ -221,8 +221,6 @@ import {
   type Row,
   type DataFile,
   type RuleGroup,
-  RULE_PREFIXES,
-  groupRules,
   stripFrontMatter,
   type HostInfo,
   type Command,
@@ -1481,7 +1479,7 @@ function ReportsPage(props: { docs: (DocRef & { ts: string })[]; wide: boolean; 
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 6 }}>
           <Icon name="document" size={22} tint={colors.faint} />
           <Text testID="reports-empty" style={{ fontSize: 14, color: colors.muted, textAlign: "center" }}>{L("No reports yet", "还没有报告")}</Text>
-          <Text style={{ fontSize: 12.5, color: colors.faint, textAlign: "center" }}>{L("Markdown reports the team attaches to messages are listed here.", "成员附在消息里的 Markdown 报告会列在这里。")}</Text>
+          <Text style={{ fontSize: 12.5, color: colors.faint, textAlign: "center" }}>{L("Markdown reports attached to messages are listed here.", "附在消息里的 Markdown 报告会列在这里。")}</Text>
         </View>
       }>
         <If when={props.wide} else={
@@ -1688,7 +1686,7 @@ function ProposalList(props: { event: HubEvent; selection: Map<string, Signal<Se
   return (
     <>
       <View style={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 6 }}>
-        <Text style={{ fontSize: size.small, color: colors.muted }}>{menu ? L(`Next steps: check the ones to do (${items.length} options)`, `下一步做哪些？勾选要做的（共 ${items.length} 项）`) : L(`The team wants to do ${items.length} things. Check the ones to start:`, `团队想做这 ${items.length} 件事，勾选同意开始的：`)}</Text>
+        <Text style={{ fontSize: size.small, color: colors.muted }}>{menu ? L(`Next steps: check the ones to do (${items.length} options)`, `下一步做哪些？勾选要做的（共 ${items.length} 项）`) : L(`Noop would like to do ${items.length} things. Check the ones to start:`, `Noop 想做这 ${items.length} 件事，勾选同意开始的：`)}</Text>
       </View>
       <View style={{ paddingHorizontal: 8, paddingBottom: 8 }}>
         <Each of={items}>
@@ -2019,8 +2017,8 @@ function Message(props: {
             ) : (
             <>
             <View style={{ paddingHorizontal: 16, paddingTop: 10, paddingBottom: 14 }}>{body}</View>
-            {/* one option per line: options are sentences, side by side they read as a jumble */}
-            <View style={{ alignItems: "flex-start", gap: 8, paddingHorizontal: 16, paddingTop: 2, paddingBottom: 16 }}>
+            {/* one option per line: options are sentences, side by side they read as a jumble; a few words each share a row */}
+            <View style={{ ...(choicesOf(e).every((c) => optionText(e, c).length <= 14) ? { flexDirection: "row", flexWrap: "wrap" } : {}), alignItems: "flex-start", gap: 8, paddingHorizontal: 16, paddingTop: 2, paddingBottom: 16 }}>
               <Each of={choicesOf(e).slice(0, 12)}>
                 {(c, i) => (
                   <Button
@@ -3817,7 +3815,7 @@ function TeamSettings(props: { hub: Hub; push: Push; settings: Settings; wide: b
           <PermissionSettings settings={props.settings} onOpen={props.onOpen} Wrap={Group} />
         </If>
         <If when={on("commands")}>
-        <Group title={L("Commands", "常用指令")} hint={L("Type / in the message box to use one. Built-in commands perform an action; ones you add send a message to the team.", "在输入框里输入 / 选用。内置指令执行操作，你添加的指令把一段话发给团队。")}>
+        <Group title={L("Commands", "常用指令")} hint={L("Type / in the message box to use one. Built-in commands perform an action; ones you add send a message to Noop.", "在输入框里输入 / 选用。内置指令执行操作，你添加的指令把一段话发给 Noop。")}>
           <CommandRows settings={props.settings} />
         </Group>
         </If>
@@ -4009,7 +4007,7 @@ function CommandEditor(props: { settings: Settings }) {
   const submit = async () => {
     const n = clean(), t = text().trim();
     if (!n) return note.set(L("Give the command a name", "给指令起个名字"));
-    if (!t) return note.set(L("Write what this command sends to the team", "写下这条指令要发给团队的话"));
+    if (!t) return note.set(L("Write what this command sends to Noop", "写下这条指令要发给 Noop 的话"));
     if (BUILTIN_COMMANDS().some((b) => b.name === n)) return note.set(L(`“${n}” is a built-in command`, `「${n}」是内置指令的名字`));
     if (others().some((c) => c.name === n)) return note.set(L(`“/${n}” already exists`, `已经有一条「/${n}」`));
     const list = savedCommands(view());
@@ -4044,7 +4042,7 @@ function CommandEditor(props: { settings: Settings }) {
     >
       <Field label={L("Name", "名称")} value={name()} onChange={(v) => { name.set(v); note.set(""); }} placeholder={L("e.g. daily-report", "例如：日报")} testID="command-name" autoFocus={isNew()} hint={clean() ? L(`Type /${clean()} in the message box to use it`, `在输入框里输入 /${clean()} 选用`) : L("Type / and the name in the message box to use it", "在输入框里输入 / 加名称选用")} />
       <View style={{ gap: 6 }}>
-        <FieldLabel label={L("Message to the team", "发给团队的话")} />
+        <FieldLabel label={L("Message to Noop", "发给 Noop 的话")} />
         <Input
           autoComplete="off"
           testID="command-text"
@@ -4440,7 +4438,7 @@ function SetSecretMark() {
 
 const SECRETS_HINT = () => L(
   "Entered once here, used by every machine. Stored encrypted in your own cloud, never in the team's data; this app can replace or delete a key but never show it again. A machine's own environment variable is used when no key here has that name.",
-  "在这里填一次，所有机器都能用。加密保存在你自己的云端，不进团队数据；客户端只能替换或删除，无法再查看。这里没有的名字，才使用机器自己的同名环境变量。",
+  "在这里填一次，所有机器都能用。加密保存在你自己的云端，不进共享数据；客户端只能替换或删除，无法再查看。这里没有的名字，才使用机器自己的同名环境变量。",
 );
 
 const ALLOW_HINT = () => L(
@@ -4705,7 +4703,7 @@ function McpEditor(props: { settings: Settings }) {
       width={540}
       scroll
       title={isNew() ? L("Add MCP server", "添加 MCP 服务") : L("Edit MCP server", "编辑 MCP 服务")}
-      subtitle={isNew() ? L("Every agent on every machine can use its tools.", "所有机器上的成员都能使用它的工具。") : d.editing()}
+      subtitle={isNew() ? L("Every agent on every machine can use its tools.", "所有机器上的 Agent 都能使用它的工具。") : d.editing()}
       footer={
         <>
           <If when={!isNew()}>
@@ -5585,7 +5583,7 @@ function PhoneSettingsSection(props: { section: PhoneSection; hub: Hub; push: Pu
         <PermissionSettings settings={props.settings} onOpen={props.onOpen} Wrap={Section} />
       </If>
       <If when={is("commands")}>
-        <Section hint={L("Type / in the message box to use one. Built-in commands perform an action; ones you add send a message to the team.", "在输入框里输入 / 选用。内置指令执行操作，你添加的指令把一段话发给团队。")}>
+        <Section hint={L("Type / in the message box to use one. Built-in commands perform an action; ones you add send a message to Noop.", "在输入框里输入 / 选用。内置指令执行操作，你添加的指令把一段话发给 Noop。")}>
           <CommandRows settings={props.settings} />
         </Section>
       </If>
@@ -5810,7 +5808,7 @@ const SHORTCUTS = (): [string, string][] => [
   [`G  ·  ${keymap.label("alt+g")}`, L("Back to bottom", "回到底部")],
   ["Esc", L("Cancel reply / leave the message box / close", "取消回复 / 离开输入框 / 关闭")],
   [keymap.label("shift+escape"), L("Maximize / restore report reader", "放大 / 还原阅读栏")],
-  [keymap.label("mod+,"), L("Team settings", "团队设置")],
+  [keymap.label("mod+,"), L("Settings", "设置")],
   [keymap.label("mod+b"), L("Show / hide sidebar", "显示 / 隐藏侧栏")],
   [keymap.label("mod+shift+l"), L("Toggle light / dark", "切换浅色 / 深色")],
   ["?", L("All keyboard shortcuts", "快捷键一览")],
@@ -7188,7 +7186,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
                   }}
                   // the text's height, plus the 2 + 2 of padding below, or the last line scrolls under the bottom edge
                   onContentSizeChange={({ size: s }) => inputHeight.set(Math.min(220, Math.max(28, s.height + 4)))}
-                  placeholder={replyTo() ? L(`Reply to ${replyTo()}…`, `回复 ${replyTo()}…`) : scope() ? L(`Message ${scoped()?.name ?? scope()}`, `在「${scoped()?.name ?? scope()}」里说…`) : wide() ? L("Tell the team what to do, e.g. review the open pull requests", "给团队下指令，例如：审查一遍待处理的 PR") : L("Tell the team what to do…", "给团队下指令…")}
+                  placeholder={replyTo() ? L(`Reply to ${replyTo()}…`, `回复 ${replyTo()}…`) : scope() ? L(`Message ${scoped()?.name ?? scope()}`, `在「${scoped()?.name ?? scope()}」里说…`) : wide() ? L("Tell Noop what to do, e.g. review the open pull requests", "交代一件事，例如：审查一遍待处理的 PR") : L("Tell Noop what to do…", "交代一件事…")}
                   class={platform.os === "ios" ? "placeholder:text-muted-foreground" : "placeholder:text-faint"}
                   style={{
                     height: compactComposer() ? (touch ? 44 : 36) : inputHeight(),
