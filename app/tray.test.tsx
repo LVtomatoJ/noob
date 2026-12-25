@@ -18,7 +18,7 @@ describe("tray menu", () => {
     const chat = { pending: 2, review: () => calls.push("review"), settings: () => calls.push("settings") };
     const t = trayMenu(chat, () => calls.push("show"));
     expect(t.tooltip).toBe("Noob · 2 件事等你拍板");
-    expect(labels(t.menu)).toEqual(["打开 Noob", "2 件事等你拍板", "---", "团队设置…", "---", "退出 Noob"]);
+    expect(labels(t.menu)).toEqual(["打开 Noob", "2 件事等你拍板", "---", "设置…", "---", "退出 Noob"]);
     (t.menu[1] as { onSelect: () => void }).onSelect();
     (t.menu[3] as { onSelect: () => void }).onSelect();
     expect(calls).toEqual(["show", "review", "show", "settings"]);
@@ -28,6 +28,6 @@ describe("tray menu", () => {
   test("nothing waiting: no decisions item", () => {
     lang.set("en");
     const t = trayMenu({ pending: 0, review: () => {}, settings: () => {} }, () => {});
-    expect(labels(t.menu)).toEqual(["Open Noob", "---", "Team Settings…", "---", "Quit Noob"]);
+    expect(labels(t.menu)).toEqual(["Open Noob", "---", "Settings…", "---", "Quit Noob"]);
   });
 });

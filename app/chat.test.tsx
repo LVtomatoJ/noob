@@ -3,6 +3,18 @@ import { describe, expect, open, test } from "nsh/test";
 import { URL as ParsedURL } from "url";
 import { URL, STORAGE, ts, events, status, prDecision, hub, auth, here } from "./testing";
 
+type App = Awaited<ReturnType<typeof open>>;
+const toMachine = async (app: App) => {
+  await app.press("id:nav-machines");
+  await app.press("id:machine-open-linux-box");
+  await app.waitFor("id:page-host");
+};
+const toAllTasks = async (app: App) => {
+  await app.press("Overview");
+  await app.press("id:open-tasks");
+  await app.waitFor("id:task-history");
+};
+
 describe("channel", () => {
   test("virtualized timeline recycles messages and jumps to an off-screen decision", async () => {
     const many = Array.from({ length: 90 }, (_, i) => ({
@@ -27,7 +39,7 @@ describe("channel", () => {
     await app.waitFor("text:/Jump message 499/");
     await app.wait(350);
     const start = Date.now();
-    await app.press("label:D-0001");
+    await app.keyboard.press("k");
     await app.waitFor("id:opt-D-0001-B", { timeout: 2000 });
     expect(Date.now() - start).toBeLessThan(2000);
     await app.waitFor("label:Back to bottom");
@@ -112,17 +124,16 @@ describe("channel", () => {
   });
 
   test("a new message preserves existing content", async () => {
-    const url = "http://hub.test:8787";
     let arrival = false;
     const old = { id: "old", ts: "2026-11-07T01:00:00Z", from: "lead", kind: "notice", text: "Existing message stays in place" };
     const next = { id: "next", ts: "2026-11-07T02:00:00Z", from: "lead", kind: "notice", text: "New message enters smoothly" };
     const app = await open("./App.tsx", {
       width: 600, height: 800,
-      storage: { "hub.url": url, "hub.token": "tok" },
+      storage: STORAGE,
       network: {
-        [`GET ${url}/api/feed`]: { body: { events: [old] } },
-        [`GET ${url}/api/feed?*`]: () => ({ body: { events: arrival ? [next] : [] } }),
-        [`GET ${url}/api/status`]: { body: { tasks: {}, active: [], decisions: [], recent: [], hosts: [] } },
+        [`GET ${URL}/api/feed`]: { body: { events: [old] } },
+        [`GET ${URL}/api/feed?*`]: () => ({ body: { events: arrival ? [next] : [] } }),
+        [`GET ${URL}/api/status`]: { body: { tasks: {}, active: [], decisions: [], recent: [], hosts: [] } },
       },
     });
     await app.waitFor(old.text);
@@ -157,7 +168,7 @@ describe("channel", () => {
     expect(app.shows("id:avatar-inline-e6")).toBe(false);
   });
 
-  test("shows the timeline, cards and sidebar", async () => {
+  test("shows the timeline, cards, sidebar and overview", async () => {
     const app = await open("./App.tsx", { storage: STORAGE, network: hub([]), width: 1200, height: 800, platform: "macos" });
     await app.waitFor("要不要升级依赖？建议：B");
     expect(app.shows(new Date(events[0].ts).toDateString() === new Date().toDateString() ? "Today" : "Yesterday")).toBe(true);
@@ -166,12 +177,17 @@ describe("channel", () => {
     expect(app.shows("All")).toBe(true);
     expect(app.shows("None")).toBe(true);
     expect(app.shows("↳ P-0002") || app.shows("P-0002")).toBe(true);
-    // sidebar
     expect(app.shows("text:/设置已更新/")).toBe(false);
+    // sidebar
     await app.waitFor("截图检查 gallery");
-    expect(app.shows("Needs your decision")).toBe(true);
-    expect(app.shows("text:/linux-box/")).toBe(true);
-    expect(app.shows("text:/Queued 2/")).toBe(true);
+    expect(app.shows("label:1 waiting for you")).toBe(true);
+    // the overview: the same card, what runs and where, what came out
+    await app.press("Overview");
+    await app.waitFor("1 thing needs you");
+    expect(app.shows("id:needs-you >> text:Needs your decision")).toBe(true);
+    expect(app.shows("id:needs-you >> id:opt-D-0001-B")).toBe(true);
+    expect(app.shows("id:running-T-0007 >> text:/linux-box/")).toBe(true);
+    expect(app.shows("id:results >> text:修复登录页")).toBe(true);
   });
 
   for (const os of ["macos", "linux"] as const) test(`a task tag opens the task on ${os}; a GitHub PR link stays a plain link`, async () => {
@@ -414,18 +430,18 @@ describe("channel", () => {
   });
 
   test("on macOS a press on a channel's messages or its report takes the keyboard from the composer", async () => {
-    const chans = [{ slug: "nsh-i18n", name: "NSH i18n", goal: "NSH 多语言", status: "active", created: ts(-900), last_activity: ts(5), stale: false, count: 0, refs: [], items: [] }];
+    const chans = [{ slug: "docs-i18n", name: "Docs i18n", goal: "文档多语言", status: "active", created: ts(-900), last_activity: ts(5), stale: false, count: 0, refs: [], items: [] }];
     const talk = [
-      { id: "c2", ts: ts(4), from: "lead@primary", kind: "notice", text: "日文已完成 80%，剩下 API 文档", channel: "nsh-i18n" },
-      { id: "c3", ts: ts(5), from: "lead@primary", kind: "notice", text: "日文报告", channel: "nsh-i18n", attachments: ["/media/1762650000000-ja.md"] },
+      { id: "c2", ts: ts(4), from: "lead@primary", kind: "notice", text: "日文已完成 80%，剩下 API 文档", channel: "docs-i18n" },
+      { id: "c3", ts: ts(5), from: "lead@primary", kind: "notice", text: "日文报告", channel: "docs-i18n", attachments: ["/media/1762650000000-ja.md"] },
     ];
     const app = await open("./App.tsx", {
       storage: STORAGE, width: 1400, height: 800, platform: "macos",
       network: { ...hub([], talk), [`GET ${URL}/api/channels`]: { body: { channels: chans } }, [`GET ${URL}/api/channels/feed?*`]: { body: { events: talk } },
         [`GET ${URL}/media/*`]: { body: "# Japanese\n\nAll strings are translated." } },
     });
-    await app.waitFor("id:side-channel-nsh-i18n");
-    await app.press("id:side-channel-nsh-i18n");
+    await app.waitFor("id:side-project-docs-i18n");
+    await app.press("id:side-project-docs-i18n");
     await app.waitFor("text:日文已完成 80%，剩下 API 文档");
     await app.type("id:composer", "草稿");
     const draft = app.value("id:composer");
@@ -532,22 +548,56 @@ describe("channel", () => {
     await app.waitUntil(() => !app.shows("id:reply-preview-D-0001"));
   });
 
-  test("answers a decision with one tap", async () => {
+  test("answers a decision with one tap, in the chat and on the overview", async () => {
     const posts: { text: string; reply_to?: string }[] = [];
     const app = await open("./App.tsx", { storage: STORAGE, network: hub(posts), width: 1200, height: 800, platform: "macos" });
     await app.waitFor("id:opt-D-0001-B");
-    expect(app.shows("text:要不要升级依赖？")).toBe(true);
+    await app.waitFor("id:nav-workbench-count");
     await app.press("id:opt-D-0001-B");
-    // the sidebar's 待你决定 drops it the moment the answer is chosen, before it is even posted
-    expect(app.shows("text:要不要升级依赖？")).toBe(false);
+    // the sidebar's count drops the moment the answer is chosen, before it is even posted
+    expect(app.shows("id:nav-workbench-count")).toBe(false);
+    expect(posts).toEqual([]);
     await app.waitUntil(() => posts.length === 1);
     expect(posts[0]).toMatchObject({ text: "D-0001 B" });
-    expect(app.shows("text:要不要升级依赖？")).toBe(false);
+    expect(app.shows("id:nav-workbench-count")).toBe(false);
+
+    const sent: { text: string; reply_to?: string }[] = [];
+    const overview = await open("./App.tsx", { storage: { ...STORAGE, "hub.home": "overview" }, network: hub(sent), width: 1200, height: 800, platform: "macos" });
+    await overview.waitFor("id:needs-you >> id:opt-D-0001-B");
+    await overview.press("id:opt-D-0001-B");
+    // the card is gone at once, and until it is posted the answer can be taken back
+    expect(overview.shows("id:needs-you")).toBe(false);
+    await overview.press("id:answer-sent >> text:Undo");
+    await overview.waitFor("id:needs-you >> id:opt-D-0001-A");
+    await overview.press("id:opt-D-0001-A");
+    expect(overview.shows("id:needs-you")).toBe(false);
+    await overview.waitUntil(() => sent.length === 1);
+    expect(sent[0]).toMatchObject({ text: "D-0001 A" });
+    await overview.waitUntil(() => !overview.shows("id:answer-sent"));
+    expect(overview.shows("id:needs-you")).toBe(false);
+  });
+
+  test("an answer given in a project counts everywhere at once, not only in that project", async () => {
+    const card = { id: "c1", ts: ts(7), from: "dev@linux-box", kind: "decision", ref: "D-0001", text: "要不要升级依赖？", options: ["A: 不升级", "B: 升级"], channel: "shop" };
+    const chans = [{ slug: "shop", name: "Shop", goal: "", status: "active", created: ts(-900), last_activity: ts(7), stale: false, count: 1, refs: ["D-0001"], items: [] }];
+    const app = await open("./App.tsx", {
+      storage: { ...STORAGE, "hub.home": "overview" }, width: 1200, height: 800, platform: "macos",
+      network: { ...hub([]), [`GET ${URL}/api/channels`]: { body: { channels: chans } }, [`GET ${URL}/api/channels/feed?*`]: { body: { events: [card] } } },
+    });
+    await app.waitFor("id:side-project-shop");
+    await app.press("id:side-project-shop");
+    await app.waitFor("id:opt-D-0001-B");
+    await app.press("id:opt-D-0001-B");
+    await app.press("id:nav-workbench");
+    // the answer can still be on its way: the sidebar and the overview agree that nothing waits
+    await app.waitFor("id:workbench");
+    expect(app.shows("id:needs-you")).toBe(false);
+    expect(app.shows("id:nav-workbench-count")).toBe(false);
   });
 
   test("a next-steps menu takes several items at once", async () => {
     const posts: { text: string; reply_to?: string }[] = [];
-    const menu = { id: "menu-1", ts: ts(9), from: "Tudi@lb", kind: "menu", ref: "D-0900", text: "*D-0900* · Tudi：团队空闲了，下一步做哪些？\n1. [rust-maintainer] 修复快捷键串窗\n2. [rust-maintainer] 修复窗口属性丢失\n3. [rust-maintainer] 修复依赖冲突\n建议：*1*",
+    const menu = { id: "menu-1", ts: ts(9), from: "dev@linux-box", kind: "menu", ref: "D-0900", text: "*D-0900* · dev：团队空闲了，下一步做哪些？\n1. [rust-maintainer] 修复快捷键串窗\n2. [rust-maintainer] 修复窗口属性丢失\n3. [rust-maintainer] 修复依赖冲突\n建议：*1*",
       options: ["1. [rust-maintainer] 修复快捷键串窗", "2. [rust-maintainer] 修复窗口属性丢失", "3. [rust-maintainer] 修复依赖冲突"] };
     const app = await open("./App.tsx", { storage: STORAGE, network: hub(posts, [menu]), width: 1200, height: 800, platform: "macos" });
     await app.waitFor("id:proposal-D-0900-1");
@@ -561,25 +611,25 @@ describe("channel", () => {
 
   test("replies to an agent's message: the reply names its task and quotes it", async () => {
     const posts: { text: string; reply_to?: string }[] = [];
-    const kai = { id: "e9", ts: ts(9), from: "Kai@lb", kind: "notice", ref: "T-0125", text: "\n  \t nsh #812   主要修的是文字排版\n细节在 PR 里" };
-    const app = await open("./App.tsx", { storage: STORAGE, network: hub(posts, [kai]), width: 1200, height: 800, platform: "macos" });
+    const said = { id: "e9", ts: ts(9), from: "dev@linux-box", kind: "notice", ref: "T-0125", text: "\n  \t nsh #812   主要修的是文字排版\n细节在 PR 里" };
+    const app = await open("./App.tsx", { storage: STORAGE, network: hub(posts, [said]), width: 1200, height: 800, platform: "macos" });
     await app.waitFor("id:reply-e9");
     expect(app.shows("id:reply-e1")).toBe(false); // a message with no task can't be replied to
     await app.hover("text:/主要修的是文字排版/");
     await app.press("id:reply-e9");
     await app.waitFor("id:reply-chip");
     expect(app.shows("id:reply-chip >> text:nsh #812 主要修的是文字排版")).toBe(true);
-    expect(app.shows("text:/^Reply to Tripitaka:/")).toBe(false);
+    expect(app.shows("id:reply-chip >> text:/Noob/")).toBe(false); // no name: everything is said by Noob
     await app.type("id:composer", "为何我看图片不清晰呢");
     await app.press("id:send");
     await app.waitUntil(() => posts.length === 1, { timeout: 10_000 });
     expect(posts[0]).toMatchObject({ text: "为何我看图片不清晰呢", reply_to: "T-0125" });
     expect(app.shows("id:reply-chip")).toBe(false);
     await app.waitFor("id:reply-to-T-0125");
-    expect(app.shows("text:/Tripitaka: nsh #812 +主要修的是文字排版/")).toBe(true);
+    expect(app.shows("text:/Noob: nsh #812 +主要修的是文字排版/")).toBe(true);
   });
 
-  test("a question can be ignored from its card or from the sidebar", async () => {
+  test("a question can be ignored from its card in the chat or on the overview", async () => {
     const posts: { text: string; reply_to?: string }[] = [];
     const app = await open("./App.tsx", { storage: STORAGE, network: hub(posts, [prDecision]), width: 1200, height: 800, platform: "macos" });
     await app.waitFor("id:ignore-D-H0003");
@@ -587,31 +637,40 @@ describe("channel", () => {
     await app.waitUntil(() => posts.length === 1);
     expect(posts[0]).toMatchObject({ text: "D-H0003 忽略" });
     await app.waitFor("text:/^Ignored$/");
-    await app.rightClick("text:要不要升级依赖？ >> nth=0");
-    await app.press("id:side-ignore-D-0001");
+    await app.press("Overview");
+    await app.press("id:needs-you >> id:ignore-D-0001");
     await app.waitUntil(() => posts.length === 2);
     expect(posts[1]).toMatchObject({ text: "D-0001 忽略" });
-    await app.waitUntil(() => !app.shows("id:ignore-D-0001"));
+    await app.waitUntil(() => !app.shows("id:needs-you"));
   });
 
-  test("the sidebar's right-click menu cancels a stuck task or marks it done", async () => {
+  test("the sidebar's right-click menu ends a running task; a stuck one is ended on its page", async () => {
     const cancels: unknown[] = [];
-    const withTask = { ...status, decisions: [{ ...status.decisions[0], task: "T-0003" }] };
+    const stuck = { id: "T-0003", title: "升级依赖", agent: "dev", state: "blocked", decision: "D-0001", updated: ts(20) };
+    const withTask = { ...status, recent: [stuck, ...status.recent], decisions: [{ ...status.decisions[0], task: "T-0003" }] };
     const app = await open("./App.tsx", {
       storage: STORAGE, width: 1200, height: 800, platform: "macos",
-      network: { ...hub([]), [`GET ${URL}/api/status`]: { body: withTask }, [`POST ${URL}/api/tasks/cancel`]: (r: { body?: string | null }) => { cancels.push(JSON.parse(r.body!)); return { body: { ok: true } }; } },
+      network: { ...hub([]), [`GET ${URL}/api/status`]: { body: withTask }, [`GET ${URL}/api/tasks?*`]: { body: { tasks: withTask.recent, total: 2 } },
+        [`GET ${URL}/api/tasks/get?*`]: { body: { ...stuck, runs: [] } },
+        [`POST ${URL}/api/tasks/cancel`]: (r: { body?: string | null }) => { cancels.push(JSON.parse(r.body!)); return { body: { ok: true } }; } },
     });
-    await app.waitFor("text:要不要升级依赖？ >> nth=0");
-    app.onDialog((d) => (d.title === "Cancel T-0003?" ? "Cancel task" : null));
-    await app.rightClick("text:要不要升级依赖？ >> nth=0");
-    await app.press("id:side-cancel-T-0003");
+    await app.waitFor("text:截图检查 gallery");
+    app.onDialog((d) => (d.title === "Cancel T-0007?" ? "Cancel task" : null));
+    await app.rightClick("text:截图检查 gallery");
+    await app.press("id:side-cancel-T-0007");
     await app.waitUntil(() => cancels.length === 1);
-    expect(cancels[0]).toEqual({ id: "T-0003" });
+    expect(cancels[0]).toEqual({ id: "T-0007" });
     app.onDialog((d) => (d.title === "Mark T-0007 as done?" ? "Mark as done" : null));
-    await app.rightClick("text:截图检查 gallery >> nth=0");
+    await app.rightClick("text:截图检查 gallery");
     await app.press("id:side-done-T-0007");
     await app.waitUntil(() => cancels.length === 2);
     expect(cancels[1]).toEqual({ id: "T-0007", done: true });
+    await toAllTasks(app);
+    await app.press("label:T-0003 升级依赖");
+    app.onDialog((d) => (d.title === "Cancel T-0003?" ? "Cancel task" : null));
+    await app.press("id:cancel-task");
+    await app.waitUntil(() => cancels.length === 3);
+    expect(cancels[2]).toEqual({ id: "T-0003" });
   });
 
   test("Other instructions replies to the item from the composer", async () => {
@@ -646,15 +705,13 @@ describe("channel", () => {
     expect(posts[0]).toMatchObject({ text: "再加个截图", reply_to: "T-0009" });
   });
 
-  test("a machine in the sidebar opens its page, and its tasks open theirs", async () => {
+  test("a machine opens its page, and its tasks open theirs", async () => {
     const app = await open("./App.tsx", { storage: STORAGE, network: hub([]), width: 1200, height: 800, platform: "macos" });
-    await app.waitFor("Channel");
-    await app.press("label:Load 42% · Disk 120 GB free · 1 running");
-    await app.waitFor("Machine linux-box");
-    await app.waitFor("Running");
+    await toMachine(app);
+    expect(app.shows("id:page-host >> text:linux-box")).toBe(true);
+    await app.waitFor("id:page-host >> text:Running");
     await app.waitFor("60% used");
-    await app.waitFor("修复登录页");
-    await app.press("label:T-0005 修复登录页");
+    await app.press("id:page-host >> label:T-0005 修复登录页");
     await app.waitFor("Task T-0005");
   });
 
@@ -666,9 +723,9 @@ describe("channel", () => {
       network: { ...hub([]), [`GET ${URL}/api/status`]: { body: { ...status, hosts: [host] } } },
     });
     await app.press("label:Menu");
-    await app.press("label:Load 42% · Disk 120 GB free · 1 running");
-    await app.waitFor("Running");
-    expect(app.shows("截图检查 gallery")).toBe(true);
+    await toMachine(app);
+    await app.waitFor("id:page-host >> text:Running");
+    expect(app.shows("id:page-host >> text:截图检查 gallery")).toBe(true);
   });
 
   test("all tasks: older ones load page by page, and any of them opens", async () => {
@@ -685,8 +742,7 @@ describe("channel", () => {
         [`GET ${URL}/api/tasks/get?*`]: { body: { ...row(1), request: "很久以前的请求", runs: [{ ts: ts(1), host: "h", cli: "claude", status: "done", summary: "早就做完了" }] } },
       },
     });
-    await app.waitFor("Channel");
-    await app.press("label:All tasks");
+    await toAllTasks(app);
     await app.waitFor("旧任务 0");
     await app.waitFor("Load more (20 left)");
     await app.press("id:task-more");
@@ -709,8 +765,7 @@ describe("channel", () => {
         },
       },
     });
-    await app.waitFor("Channel");
-    await app.press("label:All tasks");
+    await toAllTasks(app);
     await app.waitFor("旧任务 0");
     expect(app.shows("Search")).toBe(false); // no separate button: Return searches
     await app.type("id:task-search", "旧任务 70");
@@ -724,11 +779,11 @@ describe("channel", () => {
 
   test("all tasks: each row reads the state and the latest result under its title", async () => {
     const tasks = [
-      { id: "T-2001", title: "Release NsVim v0.2.7", agent: "release-manager", state: "active", updated: ts(1) },
-      { id: "T-2002", title: "Review NSH #5767 input method prefix", agent: "reviewer", state: "blocked", updated: ts(8), summary: "Asked the author to keep start internal; the fix stays, the public API does not change." },
+      { id: "T-2001", title: "Release Editor v0.2.7", agent: "release-manager", state: "active", updated: ts(1) },
+      { id: "T-2002", title: "Review #5767 input method prefix", agent: "reviewer", state: "blocked", updated: ts(8), summary: "Asked the author to keep start internal; the fix stays, the public API does not change." },
       { id: "T-2003", title: "Fix ScrollView blank space after a taller window", agent: "rust-maintainer", state: "done", updated: ts(30), summary: "Opened PR #5771: the offset is clamped again whenever the viewport grows." },
       { id: "T-2004", title: "Windows Input shows boxes for Chinese typed via WM_CHAR", agent: "rust-maintainer", state: "failed", updated: ts(90), summary: "RichEdit kept the Latin font for WM_CHAR input; needs the paste path instead." },
-      { id: "T-2005", title: "Triage new NSH issues", agent: "dispatcher", state: "inbox", updated: ts(120) },
+      { id: "T-2005", title: "Triage new issues", agent: "dispatcher", state: "inbox", updated: ts(120) },
       { id: "T-2006", title: "Retry the gui-bench run", agent: "planner", state: "cancelled", updated: ts(200) },
     ];
     for (const scheme of ["light", "dark"] as const) {
@@ -737,20 +792,19 @@ describe("channel", () => {
         network: { ...hub([]), [`GET ${URL}/api/tasks?*`]: { body: { tasks, total: tasks.length } } },
       });
       app.setColorScheme(scheme);
-      await app.waitFor("Channel");
-      await app.press("label:All tasks");
+      await toAllTasks(app);
       await app.waitFor("Fix ScrollView blank space after a taller window");
       await app.waitFor("text:/Opened PR #5771/");
-      await app.waitFor("Needs your decision");
+      await app.waitFor("id:task-history >> text:Needs your decision");
       if (process.env.NOOB_SHOT) await app.screenshot(`${process.env.NOOB_SHOT}/task-history-${scheme}.png`);
     }
   });
 
   test("all tasks: the filter menu narrows the list to one status and Show all clears it", async () => {
     const tasks = [
-      { id: "T-2101", title: "Release NsVim v0.2.7", agent: "release-manager", state: "active", updated: ts(1) },
+      { id: "T-2101", title: "Release Editor v0.2.7", agent: "release-manager", state: "active", updated: ts(1) },
       { id: "T-2102", title: "Fix ScrollView blank space after a taller window", agent: "rust-maintainer", state: "done", updated: ts(30), summary: "Opened PR #5771." },
-      { id: "T-2103", title: "Measure Spotish sidebar frames", agent: "rust-maintainer", state: "done", updated: ts(60), summary: "Worst frame 7.9 ms." },
+      { id: "T-2103", title: "Measure Player sidebar frames", agent: "rust-maintainer", state: "done", updated: ts(60), summary: "Worst frame 7.9 ms." },
     ];
     const asked: string[] = [];
     for (const scheme of ["light", "dark"] as const) {
@@ -763,9 +817,8 @@ describe("channel", () => {
         } },
       });
       app.setColorScheme(scheme);
-      await app.waitFor("Channel");
-      await app.press("label:All tasks");
-      await app.waitFor("Release NsVim v0.2.7");
+      await toAllTasks(app);
+      await app.waitFor("Release Editor v0.2.7");
       // a frame has to land before the trigger takes a press in the headless window; a capture waits for one
       // without --target there is no platform to draw, and no frame to wait for either
       await app.screenshot(`${process.env.NOOB_SHOT ?? "/tmp"}/task-filter-closed-${scheme}.png`).catch(() => {});
@@ -773,92 +826,45 @@ describe("channel", () => {
       await app.waitFor("id:task-filter-done");
       await app.press("id:task-filter-done");
       await app.waitFor("id:task-filter-count");
-      expect(app.shows("Release NsVim v0.2.7")).toBe(false);
-      expect(app.shows("Measure Spotish sidebar frames")).toBe(true);
+      expect(app.shows("Release Editor v0.2.7")).toBe(false);
+      expect(app.shows("Measure Player sidebar frames")).toBe(true);
       if (process.env.NOOB_SHOT) await app.screenshot(`${process.env.NOOB_SHOT}/task-filter-done-${scheme}.png`);
       await app.press("id:task-filter-clear");
-      await app.waitFor("Release NsVim v0.2.7");
+      await app.waitFor("Release Editor v0.2.7");
       // the same menu orders the list: newest created first
       await app.press("id:task-filter");
       await app.waitFor("id:task-sort-created");
       await app.press("id:task-sort-created");
-      await app.waitFor("Release NsVim v0.2.7");
+      await app.waitFor("Release Editor v0.2.7");
     }
     expect(asked.some((u) => u.includes("state=done"))).toBe(true);
     expect(asked.some((u) => u.includes("sort=created"))).toBe(true);
   });
 
-  test("channels: the sidebar lists them with unread counts; a channel shows its goal, items, edit and archive", async () => {
-    const posts: unknown[] = [];
-    const fresh = ts(5);
-    const chans = [
-      { slug: "omamail", name: "Omamail", goal: "omamail 的 PR 与 issue", status: "active", created: ts(-900), last_activity: fresh, stale: false, count: 2,
-        items: [{ id: "T-0700", kind: "task", title: "omamail #460 审查", state: "done", updated: fresh }, { id: "D-0700", kind: "decision", title: "合并 omamail #460 吗？", state: "closed", updated: ts(30), task: "T-0700" }] },
-      { slug: "omasend", name: "Omasend", goal: "omasend", status: "active", created: ts(-20000), last_activity: ts(-20000), stale: true, count: 0, items: [] },
-      { slug: "old-ops", name: "Old ops", goal: "retired", status: "archived", created: ts(-30000), last_activity: ts(-30000), stale: true, count: 0, items: [] },
-    ];
+  test("the sidebar lists the projects busy most recently and every one with something unread; the rest are on their page", async () => {
+    const room = (i: number, over: object = {}) => ({ slug: `p${i}`, name: `P${i}`, goal: `goal ${i}`, status: "active", created: ts(-900), last_activity: ts(-i * 10), stale: false, count: 0, refs: [], items: [], ...over });
+    const chans = [...Array.from({ length: 7 }, (_, i) => room(i)), room(7, { stale: true }), room(8, { status: "archived", last_activity: ts(10) })];
+    const news = { id: "n6", ts: ts(5), from: "lead@mac", kind: "notice", text: "P6 上线了", channel: "p6" };
     const app = await open("./App.tsx", {
-      storage: { "hub.url": URL, "hub.token": "tok", "noop.channels.since": ts(-10000) }, width: 1200, height: 800, platform: "macos",
-      network: {
-        ...hub([]),
-        [`GET ${URL}/api/channels`]: { body: { channels: chans } },
-        [`POST ${URL}/api/channels`]: (r: { body?: string | null }) => { posts.push(JSON.parse(r.body!)); return { body: { ok: true } }; },
-      },
+      storage: STORAGE, width: 1200, height: 800, platform: "macos",
+      network: { ...hub([], [news]), [`GET ${URL}/api/channels`]: { body: { channels: chans } }, [`GET ${URL}/api/channels/feed?*`]: { body: { events: [] } } },
     });
-    // Channels start folded: only the open channel and ones with unread show until the heading opens the section
-    await app.waitFor("id:side-channels");
-    expect(app.shows("id:side-channel-omasend")).toBe(false);
-    await app.press("id:side-channels");
-    await app.waitFor("id:side-channel-omamail");
-    await app.waitFor("Quiet 7d");
-    // archived channels are folded under one row until it is opened
-    expect(app.shows("id:side-channel-old-ops")).toBe(false);
-    await app.press("id:side-channels-archived");
-    await app.waitFor("id:side-channel-old-ops");
-    await app.press("id:side-channels-archived");
-    // the Channels heading folds the list; channels with unread stay visible
-    await app.press("id:side-channels");
-    await app.waitUntil(() => !app.shows("id:side-channel-omasend"));
-    expect(app.shows("id:side-channels-archived")).toBe(false);
-    await app.press("id:side-channels");
-    await app.waitFor("id:side-channel-omasend");
-    await app.press("id:side-channel-omamail");
-    await app.waitFor("omamail 的 PR 与 issue");
-    await app.press("id:channel-edit-goal");
-    await app.waitFor("id:channel-goal-input");
-    await app.type("id:channel-name-input", " 邮件");
-    await app.type("id:channel-goal-input", "，以及发布");
-    await app.press("id:channel-save-goal");
-    await app.waitFor("omamail 的 PR 与 issue，以及发布");
-    await app.waitFor("Omamail 邮件");
-    await app.press("id:channel-archive");
-    await app.waitFor("id:channel-archived");
-    expect(posts).toEqual([{ slug: "omamail", name: "Omamail 邮件", goal: "omamail 的 PR 与 issue，以及发布" }, { slug: "omamail", archived: true }]);
-  });
-
-  test("channels: the open section lists the most recently active few and folds the rest under More", async () => {
-    const chans = Array.from({ length: 12 }, (_, i) => ({ slug: `c${i}`, name: `C${i}`, goal: `goal ${i}`, status: "active", created: ts(-900), last_activity: ts(-i * 10), stale: false, count: 0, refs: [], items: [] }));
-    const app = await open("./App.tsx", {
-      storage: { "hub.url": URL, "hub.token": "tok", "noop.channels.since": ts(100) }, width: 1200, height: 800, platform: "macos",
-      network: { ...hub([]), [`GET ${URL}/api/channels`]: { body: { channels: chans } } },
-    });
-    await app.waitFor("id:side-channels");
-    expect(app.shows("id:side-channel-c0")).toBe(false);
-    await app.press("id:side-channels");
-    await app.waitFor("id:side-channel-c7");
-    expect(app.shows("id:side-channel-c8")).toBe(false);
-    await app.press("id:side-channels-more");
-    await app.waitFor("id:side-channel-c11");
-    await app.press("id:side-channels-more");
-    await app.waitUntil(() => !app.shows("id:side-channel-c11"));
+    await app.waitFor("id:side-project-unread-p6");
+    const listed = () => chans.map((c) => c.slug).filter((slug) => app.shows(`id:side-project-${slug}`));
+    expect(listed()).toEqual(["p0", "p1", "p2", "p3", "p4", "p6"]);
+    await app.press("id:nav-projects");
+    await app.press("id:project-p7");
+    await app.waitFor("id:channel-stale");
+    expect(app.shows("id:channel-page >> text:goal 7")).toBe(true);
+    expect(listed()).toEqual(["p0", "p1", "p2", "p3", "p4", "p6", "p7"]); // the open one is there too
   });
 
   test("a channel is its own room: messages sent there carry the channel, and its talk stays out of the main chat", async () => {
     const posts: any[] = [];
-    const chans = [{ slug: "nsh-i18n", name: "NSH i18n", goal: "NSH 多语言", status: "active", created: ts(-900), last_activity: ts(5), stale: false, count: 0, refs: [], items: [] }];
+    const chans = [{ slug: "docs-i18n", name: "Docs i18n", goal: "文档多语言", status: "active", created: ts(-900), last_activity: ts(5), stale: false, count: 0, refs: [], items: [] }];
     const talk = [
-      { id: "c1", ts: ts(3), from: "owner", kind: "owner", text: "日文翻译进度如何？", channel: "nsh-i18n" },
-      { id: "c2", ts: ts(4), from: "lead@primary", kind: "notice", text: "日文已完成 80%，剩下 API 文档", channel: "nsh-i18n" },
+      { id: "c1", ts: ts(3), from: "owner", kind: "owner", text: "日文翻译进度如何？", channel: "docs-i18n" },
+      { id: "c2", ts: ts(4), from: "lead@primary", kind: "notice", text: "日文已完成 80%，剩下 API 文档", channel: "docs-i18n" },
     ];
     const app = await open("./App.tsx", {
       storage: STORAGE, width: 1200, height: 800, platform: "macos",
@@ -866,16 +872,18 @@ describe("channel", () => {
     });
     await app.waitFor("id:composer");
     expect(app.shows("日文已完成 80%，剩下 API 文档")).toBe(false);
-    await app.waitFor("id:side-channel-nsh-i18n");
-    await app.press("id:side-channel-nsh-i18n");
+    await app.waitFor("id:side-project-docs-i18n");
+    await app.press("id:side-project-docs-i18n");
     await app.waitFor("日文已完成 80%，剩下 API 文档");
     await app.type("id:composer", "韩文也一起补上");
     await app.press("id:send");
     await app.waitUntil(() => posts.length === 1, { timeout: 10_000 });
-    expect(posts[0]).toMatchObject({ text: "韩文也一起补上", channel: "nsh-i18n" });
+    expect(posts[0]).toMatchObject({ text: "韩文也一起补上", channel: "docs-i18n" });
     await app.waitFor("韩文也一起补上");
-    await app.press("text:Channel");
-    await app.waitUntil(() => !app.shows("韩文也一起补上"));
+    await app.press("id:nav-workbench");
+    await app.waitFor("id:opt-D-0001-B"); // the main chat again
+    expect(app.shows("韩文也一起补上")).toBe(false);
+    expect(app.shows("日文已完成 80%，剩下 API 文档")).toBe(false);
   });
 
   test("a dropped connection stays quiet until reconnecting keeps failing", async () => {
@@ -891,22 +899,27 @@ describe("channel", () => {
       storage: STORAGE, width: 1200, height: 800, platform: "macos",
       network: { ...hub([]), [`GET ${URL}/api/status`]: { body: { ...status, recent: [nohost, ...status.recent] } } },
     });
-    await app.waitFor("id:side-queued");
-    await app.waitFor("Waiting for Windows machine"); // 排队 starts open
-    await app.press("label:T-0097 · Waiting for a machine");
+    await app.press("Overview");
+    await app.waitFor("1 task waits for: Windows machine");
+    await app.press("id:problem-nohost:os:windows");
     await app.waitFor("id:task-nohost");
     expect(app.shows("id:cancel-task")).toBe(true);
     expect(app.shows("id:finish-task")).toBe(true);
   });
 
-  test("a routine run waiting on something slow stays in the list, and can be cancelled", async () => {
+  test("an automation's run waiting on something slow stays in the list, and can be cancelled", async () => {
     const parked = { id: "T-0236", title: "macos-check · 2026-11-04 10:00", agent: "rust-maintainer", state: "parked", started: ts(40), updated: ts(40) };
+    // more finished after it than a page of the history holds
+    const newer = Array.from({ length: 50 }, (_, i) => ({ id: `T-${1000 + i}`, title: `Later ${i}`, state: "done", updated: ts(50) }));
     const app = await open("./App.tsx", {
       storage: STORAGE, width: 1200, height: 800, platform: "macos",
-      network: { ...hub([]), [`GET ${URL}/api/status`]: { body: { ...status, recent: [parked, ...status.recent] } } },
+      network: { ...hub([]), [`GET ${URL}/api/status`]: { body: { ...status, recent: [parked, ...status.recent] } }, [`GET ${URL}/api/tasks/get?*`]: { body: { ...parked, runs: [] } },
+        [`GET ${URL}/api/tasks?*`]: (r: { url: string }) => ({ body: r.url.includes("state=waiting") ? { tasks: [parked], total: 1 } : { tasks: newer, total: 51 } }) },
     });
-    await app.waitFor("Waiting");
-    await app.press("label:T-0236 · Waiting on external result");
+    await app.press("Overview");
+    await app.press("id:queued >> text:1 waiting");
+    await app.waitFor("id:task-history >> text:Waiting on external result");
+    await app.press("label:T-0236 macos-check · 2026-11-04 10:00");
     await app.waitFor("id:cancel-task");
   });
 
@@ -922,7 +935,7 @@ describe("channel", () => {
         runningPackage: null,
         checkForPackage: () => { calls.push("package-check"); return { version: "0.3.19", build: 19 }; },
         downloadPackage: () => { calls.push("package-download"); },
-        checkForUpdate: () => { calls.push("shell-check"); return { version: "0.3.19", url: "https://example.com/noop.zip", canInstall: true, shell: false }; },
+        checkForUpdate: () => { calls.push("shell-check"); return { version: "0.3.19", url: "https://example.com/noob.zip", canInstall: true, shell: false }; },
         downloadUpdate: () => { downloads++; },
         installAndRestart: () => { calls.push("install"); },
         promptForUpdate: (options: unknown) => { prompts.push(options); },
@@ -968,13 +981,13 @@ describe("channel", () => {
       storage: STORAGE, width: 1200, height: 800, platform: "macos",
       network: { ...hub([]), [`GET ${URL}/api/settings`]: { status: 500 }, [`POST ${URL}/api/fleet/update`]: () => { updates++; return { body: { ok: true } }; } },
     });
-    await app.press("label:Load 42% · Disk 120 GB free · 1 running");
+    await toMachine(app);
     await app.waitFor("id:rev-linux-box");
     expect(app.shows("c1cc085")).toBe(true);
     await app.waitFor("id:lan-linux-box");
     expect(app.shows("text:****")).toBe(true);
     expect(app.shows("192.168.1.20")).toBe(false);
-    expect(app.count("id:primary-linux-box")).toBe(1); // marked on its page, not in the sidebar
+    expect(app.count("id:page-host >> id:primary-linux-box")).toBe(1);
     await app.press("id:user-menu");
     await app.press("id:settings");
     await app.press("id:settings-tab-version");
@@ -1006,7 +1019,7 @@ describe("channel", () => {
       network: { ...hub([]), [`GET ${URL}/api/status`]: { body: withAccounts("auto") },
         [`POST ${URL}/api/fleet/auth`]: (r: { body?: string | null }) => { pins.push(JSON.parse(r.body!)); return { body: { ok: true } }; } },
     });
-    await app.press("label:Load 42% · Disk 120 GB free · 1 running");
+    await toMachine(app);
     await app.waitFor("id:auth-use-claude-default");
     expect(app.shows("id:auth-stuck-claude")).toBe(false);
     await app.press("id:auth-use-claude-default");
@@ -1031,7 +1044,7 @@ describe("channel", () => {
       storage: STORAGE, width: 1200, height: 800, platform: "macos",
       network: { ...hub([]), [`GET ${URL}/api/status`]: { body: withAccounts("oauth") } },
     });
-    await taken.press("label:Load 42% · Disk 120 GB free · 1 running");
+    await toMachine(taken);
     await taken.waitFor("id:auth-stuck-claude");
     expect(taken.shows("id:auth-badge-claude-default")).toBe(true);
     expect(taken.shows("id:auth-use-claude-api")).toBe(true);
@@ -1084,9 +1097,9 @@ describe("channel", () => {
     const app = await open("./App.tsx", { storage: STORAGE, network: hub(posts) });
     await app.waitFor("id:composer");
     await app.press("label:Menu");
-    await app.waitFor("Needs your decision");
+    await app.waitFor("id:side-nav");
     await app.press("label:Close menu");
-    await app.waitUntil(() => !app.shows("Needs your decision"));
+    await app.waitUntil(() => !app.shows("id:side-nav"));
     await app.type("id:composer", "截图检查\n两个平台");
     await app.press("id:send");
     await app.waitUntil(() => posts.length === 1);
@@ -1094,9 +1107,9 @@ describe("channel", () => {
   });
 });
 
-test("channels share per-message read state with main chat, and Menu can mark all as read", async () => {
+test("projects share per-message read state with main chat, and Menu can mark all as read", async () => {
   const older = { id: "shared-old", ts: ts(59), from: "agent", kind: "notice", text: "Shared channel result", ref: "T-0700" };
-  const c = { slug: "omamail", name: "Omamail", goal: "Mail quality", status: "active", created: ts(-900), last_activity: older.ts, stale: false, count: 1,
+  const c = { slug: "mail", name: "Mail", goal: "Mail quality", status: "active", created: ts(-900), last_activity: older.ts, stale: false, count: 1,
     items: [{ id: "T-0700", kind: "task", title: "Review mail", state: "done", updated: older.ts }] };
   const later: unknown[] = [];
   const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 800, platform: "linux", network: {
@@ -1106,14 +1119,13 @@ test("channels share per-message read state with main chat, and Menu can mark al
     [`GET ${URL}/api/tasks/get?*`]: { body: { id: "T-0700", title: "Review mail", agent: "lead", state: "done", request: "Review mail", runs: [], steps: [], events: [older] } },
     [`GET ${URL}/api/channels/feed?*`]: { body: { events: [older, { id: "step", ts: ts(-299), from: "agent", kind: "notice", text: "Running cargo test", ref: "T-0700", thread: true }, { id: "ack", ts: ts(-298), from: "hub", kind: "notice", text: "收到 D-1", ref: "T-0700" }] } },
   } });
-  // The main chat reads everything at or above its newest row on screen, so the result arrives while a machine page is open.
-  await app.waitFor("Channel");
-  await app.press("label:Load 42% · Disk 120 GB free · 1 running");
-  await app.waitFor("Machine linux-box");
+  // The main chat reads everything at or above its newest row on screen, so the result arrives while another page is open.
+  await app.press("id:nav-machines");
+  await app.waitFor("id:page-machines");
   later.push(older);
-  await app.waitFor("id:side-channel-unread-omamail", { timeout: 10000 });
-  await app.waitFor("id:side-channel-unread-mail-perf");
-  await app.press("id:side-channel-omamail");
+  await app.waitFor("id:side-project-unread-mail", { timeout: 10000 });
+  await app.waitFor("id:side-project-unread-mail-perf");
+  await app.press("id:side-project-mail");
   await app.waitFor("text:Shared channel result");
   expect(app.shows("text:Running cargo test")).toBe(false); // task-thread steps stay on the task page
   expect(app.shows("text:收到 D-1")).toBe(false);
@@ -1121,19 +1133,23 @@ test("channels share per-message read state with main chat, and Menu can mark al
     const raw = app.storage()[`hub.read:${URL}`];
     return !!raw && JSON.parse(raw).ids.includes("shared-old");
   });
-  expect(app.shows("id:side-channel-unread-omamail")).toBe(false);
-  expect(app.shows("id:side-channel-unread-mail-perf")).toBe(false);
-  // a main-chat result arriving while the channel is open stays unread, for Mark all as read to clear
+  expect(app.shows("id:side-project-unread-mail")).toBe(false);
+  expect(app.shows("id:side-project-unread-mail-perf")).toBe(false);
+  // a main-chat result arriving while the project is open stays unread, for Mark all as read to clear
   later.push({ id: "main-new", ts: ts(59.5), from: "agent", kind: "notice", text: "Main chat result" });
   await app.press("id:user-menu");
   await app.waitUntil(() => app.enabled("id:mark-all-read"), { timeout: 10000 });
+  await app.waitFor("id:nav-unread"); // and the sidebar says so on every page
   await app.press("id:mark-all-read");
+  await app.waitUntil(() => !app.shows("id:nav-unread"));
   await app.waitUntil(() => { const raw = app.storage()[`hub.read:${URL}`]; return !!raw && !!JSON.parse(raw).through; });
-  expect(app.shows("id:menu-unread-count")).toBe(false);
+  await app.press("id:user-menu");
+  await app.waitFor("id:mark-all-read");
+  expect(app.enabled("id:mark-all-read")).toBe(false);
 });
 
-test("switching to a channel with as many rows reads its newest message, not the last view's rows", async () => {
-  // The list reports viewable rows by index; a channel with the same rows as the one before reports nothing new.
+test("switching to a project with as many rows reads its newest message, not the last view's rows", async () => {
+  // The list reports viewable rows by index; a project with the same rows as the one before reports nothing new.
   const room = (slug: string, name: string, at: string) => ({ slug, name, goal: name, status: "active", created: ts(-900), last_activity: at, stale: false, count: 1, refs: [], items: [] });
   const a = { id: "room-a", ts: ts(40), from: "agent", kind: "notice", text: "Room A update", channel: "room-a" };
   const b = { id: "room-b", ts: ts(50), from: "agent", kind: "notice", text: "Room B update", channel: "room-b" };
@@ -1143,14 +1159,14 @@ test("switching to a channel with as many rows reads its newest message, not the
     [`GET ${URL}/api/channels/feed?*`]: (r: { url: string }) => ({ body: { events: r.url.includes("room-a") ? [a] : [b] } }),
   } });
   const readIds = () => { const raw = app.storage()[`hub.read:${URL}`]; return raw ? (JSON.parse(raw).ids as string[]) : []; };
-  await app.waitFor("id:side-channel-unread-room-a");
-  await app.waitFor("id:side-channel-unread-room-b");
-  await app.press("id:side-channel-room-a");
+  await app.waitFor("id:side-project-unread-room-a");
+  await app.waitFor("id:side-project-unread-room-b");
+  await app.press("id:side-project-room-a");
   await app.waitFor("text:Room A update");
   await app.waitUntil(() => readIds().includes("room-a"), { timeout: 10000 });
-  await app.press("id:side-channel-room-b");
+  await app.press("id:side-project-room-b");
   await app.waitFor("text:Room B update");
   await app.waitUntil(() => readIds().includes("room-b"), { timeout: 10000 });
-  await app.waitUntil(() => !app.shows("id:side-channel-unread-room-b"));
+  await app.waitUntil(() => !app.shows("id:side-project-unread-room-b"));
   expect(app.shows("id:unread-dot-room-b")).toBe(false);
 });

@@ -207,7 +207,7 @@ describe("images", () => {
     expect(app.shows("id:composer")).toBe(true);
   });
 
-  test("the Reports page under the main chat lists every report, shows the newest and switches between them", async () => {
+  test("the Reports page lists every report, shows the newest and switches between them", async () => {
     const old = { id: "r0", ts: new Date(Date.now() - 8 * 86_400_000).toISOString(), from: "lead@mac", kind: "notice", text: "旧报告", attachments: ["/media/1762000000000-stale.md"] };
     const first = { id: "r1", ts: ts(6), from: "lead@mac", kind: "notice", text: "第一份", attachments: ["/media/1762650000000-alpha.md"] };
     const second = { id: "r2", ts: ts(8), from: "lead@mac", kind: "notice", text: "第二份", attachments: ["/media/1762650000001-beta.md"] };
@@ -216,7 +216,7 @@ describe("images", () => {
       network: { ...hub([], [old, first, second]), [`GET ${URL}/media/*`]: (req: { url: string }) => ({ body: req.url.includes("alpha") ? "# Alpha body" : req.url.includes("stale") ? "# Stale body" : "# Beta body" }) },
     });
     await app.waitFor("id:doc-attachment");
-    await app.press("id:sidebar-reports");
+    await app.press("id:doc-reopen");
     await app.waitFor("id:reports");
     expect(app.shows("id:page-title")).toBe(true);
     // the newest opens by itself, inline: no dialog, no close button
@@ -240,22 +240,23 @@ describe("images", () => {
     await app.waitFor("id:doc-switch");
     await app.press("id:doc-list-toggle");
     await app.waitFor("id:doc-list");
-    // the main chat's header button leads here too
-    await app.press("label:Channel");
-    await app.waitFor("id:doc-reopen");
-    await app.press("id:doc-reopen");
+    // back is the chat it was opened from; the overview's button leads here too
+    await app.press("label:Back to Workbench");
+    await app.waitUntil(() => !app.shows("id:reports"));
+    expect(app.shows("id:timeline")).toBe(true);
+    await app.press("id:root-tabs >> text:Overview");
+    await app.press("id:open-reports");
     await app.waitFor("id:reports");
   });
 
   test("the Reports page says so when there are none", async () => {
     const app = await open("./App.tsx", { ...desk, network: hub([]) });
-    await app.waitFor("id:composer");
-    await app.press("id:sidebar-reports");
-    await app.waitFor("id:reports-empty");
-    // with no report, the main chat has no Reports button in its header either
-    await app.press("label:Channel");
-    await app.waitFor("id:composer");
+    await app.waitFor("开始处理 T-0007，很快完成");
+    // with no report, the chat has no Reports button in its header: the overview's leads here
     expect(app.shows("id:doc-reopen")).toBe(false);
+    await app.press("id:root-tabs >> text:Overview");
+    await app.press("id:open-reports");
+    await app.waitFor("id:reports-empty");
   });
 
   test("a report on a task page opens in a dialog that belongs to that page", async () => {
@@ -278,7 +279,7 @@ describe("images", () => {
     await app.keyboard.press("Escape");
     await app.waitUntil(() => !app.shows("id:doc-reader"));
     expect(app.shows("id:task-composer")).toBe(true);
-    await app.press("label:Channel");
+    await app.press("label:Back to Workbench");
     await app.waitUntil(() => app.shows("text:开始处理 T-0007，很快完成"));
     expect(app.shows("id:doc-reader")).toBe(false);
   });
@@ -445,26 +446,26 @@ describe("images", () => {
     expect(posts[0].attachments?.length).toBe(1);
   });
 
-  test("in a channel a pasted image sends there without leaving the reading place", async () => {
-    const chans = [{ slug: "nsh-i18n", name: "NSH i18n", goal: "NSH 多语言", status: "active", created: ts(-900), last_activity: ts(60), stale: false, count: 0, refs: [], items: [] }];
-    const talk = Array.from({ length: 60 }, (_, i) => ({ id: `c${i}`, ts: ts(i), from: "lead@primary", kind: "notice", text: `Channel line ${i}\n${"Some longer content. ".repeat(6)}`, channel: "nsh-i18n" }));
+  test("in a project a pasted image sends there without leaving the reading place", async () => {
+    const chans = [{ slug: "docs", name: "Docs", goal: "文档多语言", status: "active", created: ts(-900), last_activity: ts(60), stale: false, count: 0, refs: [], items: [] }];
+    const talk = Array.from({ length: 60 }, (_, i) => ({ id: `c${i}`, ts: ts(i), from: "noob@primary", kind: "notice", text: `Project line ${i}\n${"Some longer content. ".repeat(6)}`, channel: "docs" }));
     const posts: { text: string; attachments?: string[]; channel?: string }[] = [];
     const uploads: string[] = [];
     const app = await open("./App.tsx", { ...desk, network: { ...withUploads(posts, uploads), [`GET ${URL}/api/channels`]: { body: { channels: chans } }, [`GET ${URL}/api/channels/feed?*`]: { body: { events: talk } } } });
-    await app.waitFor("id:side-channel-nsh-i18n");
-    await app.press("id:side-channel-nsh-i18n");
-    await app.waitFor("text:/Channel line 59/");
+    await app.waitFor("id:side-project-docs");
+    await app.press("id:side-project-docs");
+    await app.waitFor("text:/Project line 59/");
     await app.scroll("id:timeline", -3000);
-    await app.waitUntil(() => !app.shows("text:/Channel line 59/"));
+    await app.waitUntil(() => !app.shows("text:/Project line 59/"));
     await app.paste("id:composer", { files: [here("icon.png")] });
     await app.waitFor("id:attachment");
     await app.type("id:composer", "see this");
     await app.submit("id:composer");
     // the hold for Undo is not shown; the status appears once the hub has the message
     await app.waitFor("id:send-status >> text:Sent", { timeout: 8000 });
-    expect(app.shows("text:/Channel line 59/")).toBe(false);
+    expect(app.shows("text:/Project line 59/")).toBe(false);
     await app.waitUntil(() => posts.length === 1, { timeout: 8000 });
-    expect(posts[0]).toMatchObject({ text: "see this", channel: "nsh-i18n", attachments: ["/media/shot-1.png"] });
+    expect(posts[0]).toMatchObject({ text: "see this", channel: "docs", attachments: ["/media/shot-1.png"] });
   });
 
   test("an image file dropped anywhere on the window attaches", async () => {

@@ -139,17 +139,17 @@ describe("login", () => {
     const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 800, platform: "macos", network: { ...hub([]), [`GET ${URL}/api/settings`]: { status: 500 } } });
     await app.press("id:user-menu");
     await app.press("id:settings");
-    await app.waitFor("id:settings-tab-members");
+    await app.waitFor("id:settings-tab-commands");
     expect(app.shows("id:settings-conn")).toBe(true);
     await app.type("id:settings-search", "language");
-    await app.waitUntil(() => !app.shows("id:settings-tab-members"));
+    await app.waitUntil(() => !app.shows("id:settings-tab-commands"));
     expect(app.shows("id:settings-tab-account")).toBe(true);
     await app.clear("id:settings-search");
-    await app.type("id:settings-search", "routines");
-    await app.waitFor("id:settings-tab-routines");
+    await app.type("id:settings-search", "commands");
+    await app.waitFor("id:settings-tab-commands");
     expect(app.shows("id:settings-tab-account")).toBe(false);
-    await app.press("id:settings-tab-routines");
-    expect(app.accessibility("id:settings-tab-routines")?.selected).toBe(true);
+    await app.press("id:settings-tab-commands");
+    expect(app.accessibility("id:settings-tab-commands")?.selected).toBe(true);
     await app.clear("id:settings-search");
     await app.type("id:settings-search", "nothing-like-this");
     await app.waitFor("id:settings-search-empty");
@@ -165,15 +165,6 @@ describe("login", () => {
     expect(app.shows("Language")).toBe(true);
     await app.press("id:settings");
     await app.waitUntil(() => !app.shows("id:user-sheet"));
-  });
-  test("the iOS account sheet opens memory and closes", async () => {
-    const app = await open("./App.tsx", { storage: STORAGE, network: hub([]), width: 390, height: 844, platform: "ios" });
-    await app.press("label:Menu");
-    await app.press("id:user-menu");
-    await app.waitFor("id:user-sheet");
-    await app.press("id:menu-memory");
-    await app.waitUntil(() => !app.shows("id:user-sheet"));
-    await app.waitFor("id:rules");
   });
   for (const platform of ["android"] as const) {
     test(`the mobile account menu on ${platform} switches appearance and language`, async () => {
@@ -208,9 +199,10 @@ describe("login", () => {
     await app.press("id:menu-language");
     await app.press("id:menu-lang-zh");
     expect(app.storage()["hub.lang"]).toBe("zh");
-    await app.waitFor("主会话");
-    await app.waitFor("唐僧");
-    expect(app.shows("Tripitaka")).toBe(false);
+    // the sidebar and the page beside it follow at once
+    await app.waitFor("自动化");
+    await app.waitFor("id:root-tabs >> text:对话");
+    expect(app.shows("Workbench")).toBe(false);
     await app.press("id:user-menu");
     await app.press("id:settings");
     await app.waitFor("id:settings-tab-account");

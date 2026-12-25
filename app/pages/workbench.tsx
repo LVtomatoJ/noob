@@ -38,7 +38,12 @@ export function Workbench(props: { desk: Desk; foot: () => number }) {
             <Each of={waiting()} key={(w) => w.id}>
               {(w) => (
                 <If when={w().event} else={<Line title={w().question || w().id} detail={w().id} mark={<Indicator status="waiting" />} onPress={w().task ? () => d.open({ name: "task", id: w().task! }) : undefined} />}>
-                  {(e) => d.card(e())}
+                  {(e) => (
+                    <View style={{ gap: 4 }}>
+                      {d.card(e())}
+                      <If when={w().task}><View style={{ alignSelf: "flex-start" }}><Button testID={`task-of-${w().id}`} size="sm" variant="ghost" label={L("Open its task", "打开所属任务")} onPress={() => d.open({ name: "task", id: w().task! })} /></View></If>
+                    </View>
+                  )}
                 </If>
               )}
             </Each>
@@ -64,7 +69,7 @@ export function Workbench(props: { desk: Desk; foot: () => number }) {
       </If>
 
       <Block testID="under-way" title={L("In progress", "进行中")} count={s()?.active.length || undefined}
-        aside={<If when={queued().length}><Button size="sm" variant="ghost" testID="queued" label={L(`${queued().length} waiting`, `另有 ${queued().length} 个在排队或等待`)} onPress={() => d.open({ name: "tasks" })} /></If>}>
+        aside={<If when={queued().length}><Button size="sm" variant="ghost" testID="queued" label={L(`${queued().length} waiting`, `另有 ${queued().length} 个在排队或等待`)} onPress={() => d.open({ name: "tasks", state: "waiting" })} /></If>}>
         <View>
           <Each of={s()?.active ?? []} key={(t) => t.id}>
             {(t) => (

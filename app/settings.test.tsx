@@ -1,118 +1,69 @@
 // Settings, notifications and voice input.
 import { describe, expect, open, test } from "nsh/test";
-import { URL, STORAGE, events, status, prDecision, hub, auth, newLog } from "./testing";
+import { URL, STORAGE, ts, events, status, prDecision, hub } from "./testing";
 
-describe("team settings", () => {
-  test("changes an agent's models, a routine and max parallel", async () => {
-    const puts: unknown[] = [];
+describe("settings", () => {
+  /** Settings at Permissions, where every save is kept in `puts` and answered as the Worker does: a new `current` only. */
+  async function permissions(puts: unknown[]) {
+    const auto = { every: "30m", enabled: true, task: true, prompt: "Look.", clis: ["claude"], clis_own: null, autonomy: "onboarding", autonomy_own: null };
     let view = {
       current: {},
-      effective: {
-        agents: [{ id: "reporter", clis: ["codex", "claude"], autonomy: "onboarding" }],
-        autonomy: "onboarding",
-        routines: [{ name: "triage-inbound", desc: "扫描收件箱", every: "30m", agent: "lead", enabled: true }],
-        max_parallel: 4,
-      },
-      options: { clis: [["claude"], ["codex", "claude"], ["claude", "codex"], ["codex"]], autonomy: ["onboarding", "assisted", "autonomous"] },
+      effective: { autonomy: "onboarding", clis: ["claude"], max_parallel: 4, routines: [
+        { ...auto, name: "links", desc: "Check links", autonomy: "autonomous", autonomy_own: "autonomous" },
+        { ...auto, name: "triage", desc: "Sort the inbox" },
+        { ...auto, name: "stock", desc: "Count the stock", project: "shop", autonomy: "assisted" }, // the level is its project's
+      ] },
+      options: { clis: [["claude"], ["codex", "claude"]], autonomy: ["onboarding", "assisted", "autonomous"] },
     };
     const app = await open("./App.tsx", {
-      storage: STORAGE,
-      width: 1200,
-      height: 800,
-      platform: "macos",
+      storage: STORAGE, width: 1200, height: 800, platform: "macos",
       network: {
         ...hub([]),
         [`GET ${URL}/api/settings`]: () => ({ body: view }),
         [`PUT ${URL}/api/settings`]: (r: { body?: string | null }) => {
           const p = JSON.parse(r.body!);
           puts.push(p);
-          if (p.clis) view = { ...view, effective: { ...view.effective, agents: [{ ...view.effective.agents[0], clis: p.clis.agents.reporter }] } };
-          if (p.host) view = { ...view, effective: { ...view.effective, max_parallel: p.host.max_parallel } };
+          view = { ...view, current: { ...view.current, ...p } };
           return { body: view };
         },
+        [`GET ${URL}/api/tasks?*`]: { body: { tasks: [], total: 0 } },
+        [`GET ${URL}/api/files/read?*`]: { body: { path: "policies/autonomy.md", content: "Ask before a release.", version: 1, updated: ts(1) } },
       },
     });
     await app.press("id:user-menu");
     await app.press("id:settings");
-    await app.press("id:settings-tab-members");
-    await app.waitFor("id:cli-reporter");
-    await app.press("id:cli-reporter");
-    await app.press("id:cli-reporter-claude");
+    await app.press("id:settings-tab-permissions");
+    await app.waitFor("id:choice-check-autonomy-onboarding");
+    return app;
+  }
+
+  test("sets how far Noob goes by itself; an automation with its own level and the full policy open from there", async () => {
+    const puts: unknown[] = [];
+    const app = await permissions(puts);
+    await app.press("id:autonomy-assisted");
     await app.waitUntil(() => puts.length === 1);
-    await app.press("id:autonomy-reporter");
-    await app.press("id:autonomy-reporter-assisted");
-    await app.press("id:settings-tab-routines");
-    await app.waitFor("text:扫描收件箱");
-    await app.waitFor("text:Every 30 min");
-    await app.press("id:routine-triage-inbound");
-    await app.press("id:every-triage-inbound");
-    await app.press("id:every-triage-inbound-1h");
-    await app.press("id:settings-tab-parallel");
-    await app.press("id:parallel-inc");
-    await app.waitUntil(() => puts.length === 5);
-    expect(puts).toEqual([
-      { clis: { agents: { reporter: ["claude"] } } },
-      { autonomy: { agents: { reporter: "assisted" } } },
-      { routines: { "triage-inbound": { enabled: false } } },
-      { routines: { "triage-inbound": { every: "1h" } } },
-      { host: { max_parallel: 5 } },
-    ]);
-    await app.waitFor("text:5");
-    await app.press("label:Back to Channel");
+    expect(puts).toEqual([{ autonomy: { level: "assisted" } }]);
+    await app.waitFor("id:choice-check-autonomy-assisted");
+    expect(app.shows("id:choice-check-autonomy-onboarding")).toBe(false);
+    expect(app.shows("id:own-level-triage")).toBe(false); // it follows the level of all work
+    await app.press("id:own-level-links");
+    await app.waitFor("id:level-links");
+    await app.press("label:Back to Settings");
+    await app.press("id:open-policy");
+    await app.waitFor("Ask before a release.");
+    await app.press("label:Back to Settings");
+    await app.press("label:Back to Workbench");
     await app.waitFor("id:composer");
   });
 
-  test("sets a machine's task priority", async () => {
-    const puts: unknown[] = [];
-    let view = { current: {} as Record<string, unknown>, effective: { agents: [], autonomy: "onboarding", routines: [], max_parallel: 2, hosts: [{ host: "mini", priority: 0, primary: true }, { host: "box", priority: 0 }] }, options: { clis: [], autonomy: [] } };
-    const app = await open("./App.tsx", {
-      storage: STORAGE, width: 1200, height: 800, platform: "macos",
-      network: {
-        ...hub([]),
-        [`GET ${URL}/api/settings`]: () => ({ body: view }),
-        [`PUT ${URL}/api/settings`]: (r: { body?: string | null }) => {
-          const p = JSON.parse(r.body!);
-          puts.push(p);
-          view = { ...view, effective: { ...view.effective, hosts: [{ host: "mini", priority: p.fleet.host_priority.mini, primary: true }, { host: "box", priority: 0 }] } };
-          return { body: view };
-        },
-      },
-    });
-    await app.press("id:user-menu");
-    await app.press("id:settings");
-    await app.press("id:settings-tab-parallel");
-    await app.waitFor("text:Machine priority");
-    await app.waitFor("id:primary-mini"); // the primary is marked, the other machine is not
-    expect(app.count("id:primary-box")).toBe(0);
-    await app.press("id:priority-mini-inc");
-    await app.press("id:priority-mini-inc");
-    expect(puts).toEqual([]); // clicks stay a draft
-    await app.press("id:priority-save");
-    await app.waitUntil(() => puts.length === 1);
-    expect(puts).toEqual([{ fleet: { host_priority: { mini: 2 } } }]);
-  });
-
-  test("edits a machine's tags", async () => {
-    const puts: unknown[] = [];
-    let view = { current: {} as Record<string, unknown>, effective: { agents: [], autonomy: "onboarding", routines: [], max_parallel: 2, hosts: [{ host: "mini", priority: 0, primary: true, tags: [], caps: ["os:macos", "host:mini", "cli:gh", "ios", "android"] }, { host: "box", priority: 0, tags: ["bench"], caps: ["os:linux", "bench"] }] }, options: { clis: [], autonomy: [] } };
-    const app = await open("./App.tsx", {
-      storage: STORAGE, width: 1200, height: 800, platform: "macos",
-      network: {
-        ...hub([]),
-        [`GET ${URL}/api/settings`]: () => ({ body: view }),
-        [`PUT ${URL}/api/settings`]: (r: { body?: string | null }) => { puts.push(JSON.parse(r.body!)); return { body: view }; },
-      },
-    });
-    await app.press("id:user-menu");
-    await app.press("id:settings");
-    await app.press("id:settings-tab-parallel");
-    await app.waitFor("text:Machine tags");
-    await app.waitFor("id:tags-row-mini");
-    await app.type("id:tags-mini", "Android, windows-vm");
-    expect(puts).toEqual([]); // typing stays a draft
-    await app.press("id:tags-save");
-    await app.waitUntil(() => puts.length === 1);
-    expect(puts).toEqual([{ fleet: { host_tags: { mini: ["android", "windows-vm"] } } }]);
+  test("lists the automations whose level is their own, not those that follow their project", async () => {
+    const app = await permissions([]);
+    expect(app.shows("id:own-level-links")).toBe(true);
+    expect(app.shows("id:own-level-stock")).toBe(false);
+    // all work at the same level now: the automation still keeps its own
+    await app.press("id:autonomy-autonomous");
+    await app.waitFor("id:choice-check-autonomy-autonomous");
+    expect(app.shows("id:own-level-links")).toBe(true);
   });
 
   test("picks how long images are kept", async () => {
@@ -279,7 +230,7 @@ describe("notifications", () => {
     });
   });
 
-  test("mark a message unread, the channel's unread count, and mark all as read", async () => {
+  test("mark a message unread, the chat's unread count, and mark all as read", async () => {
     const app = await open("./App.tsx", {
       storage: { ...STORAGE, "hub.lastSeen": events[0].ts, "hub.notifyAsked": "1" },
       network: hub([]),
@@ -289,18 +240,28 @@ describe("notifications", () => {
     await app.waitFor("id:toggle-read-e6");
     await app.waitUntil(() => app.count("id:unread-dot-e6") === 0);
     await app.press("id:toggle-read-e6");
-    await app.waitUntil(() => app.count("id:unread-dot-e6") > 0 && app.count("id:channel-unread") > 0);
+    await app.waitUntil(() => app.count("id:unread-dot-e6") > 0);
+    // the overview counts what is unread in the chat, on the tab that leads there
+    await app.press("id:root-tabs >> text:Overview");
+    await app.waitFor("id:root-tabs >> text:1");
+    await app.press("id:root-tabs >> text:Chat");
+    await app.waitFor("id:toggle-read-e6");
+    expect(app.count("id:unread-dot-e6")).toBeGreaterThan(0); // seeing it again does not read it
     await app.press("id:toggle-read-e6");
     await app.waitUntil(() => app.count("id:unread-dot-e6") === 0);
     await app.press("id:toggle-read-e6");
-    await app.waitUntil(() => app.count("id:channel-unread") > 0);
-    await app.rightClick("id:channel-unread");
+    await app.press("id:root-tabs >> text:Overview");
+    await app.waitFor("id:root-tabs >> text:1");
+    await app.rightClick("id:nav-workbench");
     await app.press("id:read-all");
-    await app.waitUntil(() => app.count("id:channel-unread") === 0 && app.count("id:unread-dot-e6") === 0);
+    await app.waitUntil(() => !app.shows("id:root-tabs >> text:1"));
+    await app.press("id:root-tabs >> text:Chat");
+    await app.waitFor("id:toggle-read-e6");
+    expect(app.count("id:unread-dot-e6")).toBe(0);
     expect(app.storage()["hub.markedUnread"]).toBe("[]");
   });
 
-  test("the unread divider skips an event the channel hides", async () => {
+  test("the unread divider skips an event the chat hides", async () => {
     const app = await open("./App.tsx", {
       storage: { ...STORAGE, "hub.lastSeen": events[3].ts, "hub.notifyAsked": "1" },
       network: hub([]),
@@ -416,9 +377,9 @@ describe("decision notification", () => {
       await app.waitFor("id:composer");
       expect(app.shows("id:decision-notification")).toBe(false);
       next = [{ ...prDecision, id: "toast-1", ref: "D-0203", ts: new Date().toISOString(),
-        text: "https://github.com/longbridge/gpui-kit/pull/3848 需要你点合并：按需给窗口加圆角，所有检查已通过" }];
+        text: "https://github.com/acme/widgets/pull/3848 需要你点合并：按需给窗口加圆角，所有检查已通过" }];
       await app.waitFor("id:decision-notification", { timeout: 10000 });
-      expect(app.shows("text:gpui-kit#3848 需要你点合并：按需给窗口加圆角，所有检查已通过")).toBe(true);
+      expect(app.shows("text:widgets#3848 需要你点合并：按需给窗口加圆角，所有检查已通过")).toBe(true);
       await app.press("id:dismiss-decision-notification");
       expect(app.shows("id:decision-notification")).toBe(false);
       next = [{ ...prDecision, id: "toast-2", ref: "D-0204", ts: new Date().toISOString() }];

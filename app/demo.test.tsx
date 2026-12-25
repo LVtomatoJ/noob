@@ -19,7 +19,7 @@ describe("demo server", () => {
     await hub.handle("POST", "/api/messages", { text: "Check the website for broken links" });
     expect(hub.status().tasks.done).toBe(before + 1);
     const feed = (await hub.handle("GET", "/api/feed")).data as { events: { from: string; text: string }[] };
-    expect(feed.events.some((e) => e.from === "lead@studio" && e.text.includes("214 links"))).toBe(true);
+    expect(feed.events.some((e) => e.from === "noob@studio" && e.text.includes("214 links"))).toBe(true);
     expect(frames.some((f) => f.includes("$status"))).toBe(true);
   });
 
@@ -49,12 +49,12 @@ describe("demo in the app", () => {
   test("the test account opens a working chat at once, without codes or any network", async () => {
     const app = await open("./App.tsx", { network: {} });
     await app.waitFor("Sign in to Noob");
-    await app.type("id:email", "Demo@noob.dev");
+    await app.type("id:email", "Demo@example.com");
     await app.press("id:send-code");
     await app.waitFor("id:composer");
     await app.waitFor("text:/Merge PR #42/");
     expect(app.storage()["hub.url"]).toBe("http://demo");
-    expect(app.storage()["hub.email"]).toBe("demo@noob.dev");
+    expect(app.storage()["hub.email"]).toBe("demo@example.com");
   });
 
   test("the visible Try the demo link opens the demo on every platform", async () => {

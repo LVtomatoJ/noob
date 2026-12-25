@@ -2,6 +2,8 @@
 import { describe, expect, open, test } from "nsh/test";
 import { URL, STORAGE, ts, status, hub, auth, newLog } from "./testing";
 
+const shop = { slug: "shop", name: "Shop", goal: "Checkout quality and releases", status: "active", created: ts(-900), last_activity: ts(5), stale: false, count: 0, refs: [], items: [] };
+
 test("clicking outside the macOS composer collapses an empty draft", async () => {
   const app = await open("./App.tsx", { storage: { ...STORAGE, "hub.notifyAsked": "1" }, width: 1100, height: 760, platform: "macos", network: hub([]) });
   await app.waitFor("id:composer");
@@ -12,7 +14,7 @@ test("clicking outside the macOS composer collapses an empty draft", async () =>
   expect(app.count("id:attach")).toBe(1);
   await app.press("id:attach");
   expect(app.picks().length).toBe(1);
-  await app.press("label:Channel");
+  await app.press("label:Workbench");
   await app.waitUntil(() => !app.shows("id:send"));
   expect(app.count("id:attach")).toBe(1);
   await app.press("id:attach");
@@ -20,15 +22,10 @@ test("clicking outside the macOS composer collapses an empty draft", async () =>
 });
 
 describe("phones", () => {
-  const view = () => ({
-    current: {},
-    effective: {
-      agents: [{ id: "reporter", clis: ["codex", "claude"], autonomy: "onboarding" }],
-      autonomy: "onboarding",
-      routines: [{ name: "triage-inbound", every: "30m", agent: "lead", enabled: true }],
-      max_parallel: 4,
-    },
-    options: { clis: [["claude"], ["codex", "claude"], ["claude", "codex"], ["codex"]], autonomy: ["onboarding", "assisted", "autonomous"] },
+  const view = (level = "onboarding", current: Record<string, unknown> = {}) => ({
+    current,
+    effective: { autonomy: level, clis: ["claude"], routines: [], max_parallel: 4 },
+    options: { clis: [["claude"], ["codex", "claude"]], autonomy: ["onboarding", "assisted", "autonomous"] },
   });
   function settingsServer(puts: unknown[]) {
     let v = view();
@@ -38,8 +35,7 @@ describe("phones", () => {
       [`PUT ${URL}/api/settings`]: (r: { body?: string | null }) => {
         const p = JSON.parse(r.body!);
         puts.push(p);
-        if (p.clis) v = { ...v, effective: { ...v.effective, agents: [{ ...v.effective.agents[0], clis: p.clis.agents.reporter }] } };
-        if (p.routines) v = { ...v, effective: { ...v.effective, routines: [{ ...v.effective.routines[0], ...p.routines["triage-inbound"] }] } };
+        if (p.autonomy) v = view(p.autonomy.level);
         return { body: v };
       },
     };
@@ -55,76 +51,53 @@ describe("phones", () => {
       await app.waitFor("id:composer");
       if (desktop) await app.keyboard.press("mod+,");
       else await app.press("id:settings-top");
-      if (desktop) {
-        await app.waitFor("id:settings-tab-members");
-        await app.press("id:settings-tab-members");
-        await app.waitFor("id:cli-reporter");
-        await app.press("id:cli-reporter");
-      } else {
-        await app.press("id:settings-section-members");
-        await app.press("id:member-reporter");
-      }
-      await app.press("id:cli-reporter-claude");
+      const section = desktop ? "id:settings-tab-permissions" : "id:settings-section-permissions";
+      await app.waitFor(section);
+      await app.press(section);
+      await app.press("id:autonomy-assisted");
       await app.waitFor("id:settings-toast");
       expect(app.shows("id:settings-toast >> text:Saved")).toBe(true);
       expect(app.shows("id:settings-note")).toBe(false);
       await app.waitUntil(() => !app.shows("id:settings-toast"));
-      if (desktop) await app.press("id:cli-reporter");
-      await app.press("id:cli-reporter-codex");
+      await app.press("id:autonomy-autonomous");
       await app.waitFor("id:settings-toast");
       if (desktop) await app.keyboard.press("Escape");
       await app.waitUntil(() => !app.shows("id:settings-toast"));
     });
   }
 
-  test("phone settings checks a model immediately while saving", async () => {
+  /** Settings › Permissions on a phone, whose saves are answered with `put`. */
+  async function phonePermissions(put: object) {
     const app = await open("./App.tsx", {
       storage: { ...STORAGE, "hub.notifyAsked": "1" }, width: 390, height: 844, platform: "ios",
-      network: { ...settingsServer([]), [`PUT ${URL}/api/settings`]: { body: view(), delay: 5000 } },
+      network: { ...settingsServer([]), [`PUT ${URL}/api/settings`]: put },
     });
     await app.waitFor("id:composer");
     await app.press("id:settings-top");
-    await app.press("id:settings-section-members");
-    await app.waitFor("id:member-reporter");
-    await app.press("id:member-reporter");
-    await app.waitFor("id:phone-member");
-    await app.press("id:cli-reporter-claude");
-    expect(app.shows("id:choice-check-cli-reporter-claude")).toBe(true);
+    await app.press("id:settings-section-permissions");
+    await app.waitFor("id:choice-check-autonomy-onboarding");
+    await app.press("id:autonomy-assisted");
+    return app;
+  }
+
+  test("phone settings checks a choice immediately while saving", async () => {
+    const app = await phonePermissions({ body: view("assisted"), delay: 5000 });
+    expect(app.shows("id:choice-check-autonomy-assisted")).toBe(true);
     expect(app.shows("id:settings-note")).toBe(false);
   });
 
-  test("phone model keeps the accepted selection when effective settings are stale", async () => {
-    const stale = { ...view(), current: { clis: { agents: { reporter: ["claude"] } } } };
-    const app = await open("./App.tsx", {
-      storage: { ...STORAGE, "hub.notifyAsked": "1" }, width: 390, height: 844, platform: "ios",
-      network: { ...settingsServer([]), [`PUT ${URL}/api/settings`]: { body: stale } },
-    });
-    await app.waitFor("id:composer");
-    await app.press("id:settings-top");
-    await app.press("id:settings-section-members");
-    await app.waitFor("id:member-reporter");
-    await app.press("id:member-reporter");
-    await app.waitFor("id:phone-member");
-    await app.press("id:cli-reporter-claude");
+  test("a phone's choice stays as accepted when the effective settings are stale", async () => {
+    const app = await phonePermissions({ body: view("onboarding", { autonomy: { level: "assisted" } }) });
     await app.wait(200);
-    expect(app.shows("id:choice-check-cli-reporter-claude")).toBe(true);
+    expect(app.shows("id:choice-check-autonomy-assisted")).toBe(true);
+    expect(app.shows("id:choice-check-autonomy-onboarding")).toBe(false);
   });
 
   test("phone settings shows an error when saving fails", async () => {
-    const app = await open("./App.tsx", {
-      storage: { ...STORAGE, "hub.notifyAsked": "1" }, width: 390, height: 844, platform: "ios",
-      network: { ...settingsServer([]), [`PUT ${URL}/api/settings`]: { status: 500, body: "error" } },
-    });
-    await app.waitFor("id:composer");
-    await app.press("id:settings-top");
-    await app.press("id:settings-section-members");
-    await app.waitFor("id:member-reporter");
-    await app.press("id:member-reporter");
-    await app.waitFor("id:phone-member");
-    await app.press("id:cli-reporter-claude");
+    const app = await phonePermissions({ status: 500, body: "error" });
     await app.waitFor("id:settings-note");
-    expect(app.shows("id:settings-note")).toBe(true);
-    expect(app.shows("id:choice-check-cli-reporter-claude")).toBe(false);
+    expect(app.shows("id:choice-check-autonomy-assisted")).toBe(false);
+    expect(app.shows("id:choice-check-autonomy-onboarding")).toBe(true);
   });
 
   test("iOS settings allows logout", async () => {
@@ -141,49 +114,38 @@ describe("phones", () => {
   });
 
   for (const platform of ["ios", "android"] as const) {
-    test(`${platform}: settings is an index whose rows push section pages; back returns to the channel`, async () => {
+    test(`${platform}: settings is an index whose rows push section pages; back returns to the chat`, async () => {
       const puts: unknown[] = [];
-      const app = await open("./App.tsx", { storage: { ...STORAGE, "hub.notifyAsked": "1" }, width: 390, height: 844, platform, network: settingsServer(puts) });
+      const app = await open("./App.tsx", { storage: { ...STORAGE, "hub.notifyAsked": "1" }, width: 390, height: 844, platform, network: {
+        ...settingsServer(puts),
+        [`GET ${URL}/api/files/read?*`]: { body: { path: "policies/autonomy.md", content: "Ask before a release.", version: 1, updated: ts(1) } },
+      } });
       await app.waitFor("id:composer");
       await app.press("id:settings-top");
       await app.waitFor("id:phone-settings");
-      for (const t of ["Notifications", "Members", "Routines", "Parallelism", "Commands", "MCP", "AI accounts", "Storage", "Version", "Rules & memory"]) expect(app.shows(`id:phone-settings >> text:${t}`)).toBe(true);
+      for (const t of ["Notifications", "Permissions", "Commands", "MCP", "AI accounts", "Slack", "Discord", "Storage", "Version"]) expect(app.shows(`id:phone-settings >> text:${t}`)).toBe(true);
       // The connection opens the index as a card: the server and its status.
       expect(app.shows("id:phone-settings >> id:settings-section-account >> text:****")).toBe(true);
       // The index lists sections only; their rows live on the pages they push.
       expect(app.shows("id:phone-settings >> text:Sign out")).toBe(false);
-      expect(app.shows("id:member-reporter")).toBe(false);
+      expect(app.shows("id:autonomy-assisted")).toBe(false);
       // iOS has the system's segmented control for the appearance (NSH's SegmentedControl); Android has no such section.
       expect(app.shows(`id:phone-settings >> text:${platform === "ios" ? "Appearance & language" : "Language"}`)).toBe(true);
-      // Members: a page of members, each pushing its own page with models and autonomy as radio rows.
-      await app.press("id:settings-section-members");
-      await app.waitFor("id:phone-settings-members");
-      await app.press("id:member-reporter");
-      await app.waitFor("id:phone-member");
-      await app.press("id:cli-reporter-claude");
+      // A page of its own, saying what was picked in the index afterwards.
+      await app.press("id:settings-section-permissions");
+      await app.waitFor("id:phone-settings-permissions");
+      await app.press("id:autonomy-assisted");
       await app.waitUntil(() => puts.length === 1);
-      await app.press("id:autonomy-reporter-assisted");
-      await app.waitUntil(() => puts.length === 2);
+      expect(puts).toEqual([{ autonomy: { level: "assisted" } }]);
+      // One more page down, and back up one at a time.
+      await app.press("id:open-policy");
+      await app.waitFor("Ask before a release.");
       await app.back();
-      await app.waitUntil(() => !app.shows("id:phone-member"));
+      await app.waitUntil(() => !app.shows("Ask before a release."));
+      expect(app.shows("id:phone-settings-permissions")).toBe(true);
       await app.back();
-      await app.waitUntil(() => !app.shows("id:phone-settings-members"));
-      // A routine: a real switch and the interval.
-      await app.press("id:settings-section-routines");
-      await app.press("id:routine-row-triage-inbound");
-      await app.waitFor("id:phone-routine");
-      await app.press("id:routine-triage-inbound");
-      await app.press("id:every-triage-inbound-1h");
-      await app.waitUntil(() => puts.length === 4);
-      expect(puts).toEqual([
-        { clis: { agents: { reporter: ["claude"] } } },
-        { autonomy: { agents: { reporter: "assisted" } } },
-        { routines: { "triage-inbound": { enabled: false } } },
-        { routines: { "triage-inbound": { every: "1h" } } },
-      ]);
-      await app.back();
-      await app.back();
-      await app.waitFor("id:phone-settings");
+      await app.waitUntil(() => !app.shows("id:phone-settings-permissions"));
+      expect(app.shows("id:phone-settings >> id:settings-section-permissions >> text:Assisted")).toBe(true);
       // Account: the connection, then sign out on a group of its own.
       await app.press("id:settings-section-account");
       await app.waitFor("id:phone-settings-account");
@@ -218,6 +180,24 @@ describe("phones", () => {
     expect(app.shows("id:sidebar-scroll")).toBe(false);
   });
 
+  for (const platform of ["ios", "android"] as const) {
+    test(`${platform}: a tablet shows a project's tabs beside the sidebar, and each opens`, async () => {
+      const app = await open("./App.tsx", { storage: { ...STORAGE, "hub.notifyAsked": "1" }, width: 1180, height: 820, platform, network: { ...hub([]), [`GET ${URL}/api/channels`]: { body: { channels: [shop] } } } });
+      await app.press("id:side-project-shop");
+      await app.waitFor("id:project-tabs");
+      await app.press("id:project-tabs >> text:Tasks");
+      await app.waitFor("id:project-tasks");
+      await app.press("id:project-tabs >> text:About");
+      await app.waitFor("id:project-about");
+      await app.press("id:project-tabs >> text:Activity");
+      await app.waitFor("id:channel-goal");
+      // the workbench has its own switch, in the system's header
+      await app.press("id:nav-workbench");
+      await app.waitFor("id:root-tabs");
+      expect(app.shows("id:project-tabs")).toBe(false);
+    });
+  }
+
   test("a horizontal swipe opens the phone sidebar", async () => {
     const app = await open("./App.tsx", { storage: { ...STORAGE, "hub.notifyAsked": "1" }, width: 390, height: 844, network: settingsServer([]) });
     await app.waitFor("id:composer");
@@ -231,17 +211,24 @@ describe("phones", () => {
     await app.waitUntil(() => !app.shows("id:drawer"));
   });
 
-  test("the sidebar opens from the left; a machine opens its page and back returns to the channel", async () => {
+  test("the sidebar opens from the left; it leads to the machines, and back returns to the chat", async () => {
     const app = await open("./App.tsx", { storage: { ...STORAGE, "hub.notifyAsked": "1" }, width: 390, height: 844, network: hub([]) });
     await app.waitFor("id:composer");
-    expect(app.shows("Needs your decision")).toBe(false);
+    expect(app.shows("id:drawer")).toBe(false);
     await app.press("label:Menu");
-    await app.waitFor("Needs your decision");
-    await app.press("label:Load 42% · Disk 120 GB free · 1 running");
+    await app.waitFor("id:drawer");
+    // every place is in it, with what waits for the owner
+    for (const p of ["workbench", "projects", "automations", "skills", "machines", "knowledge"]) expect(app.count(`id:drawer >> id:nav-${p}`)).toBe(1);
+    expect(app.shows("label:1 waiting for you")).toBe(true);
+    await app.press("id:nav-machines");
+    await app.waitUntil(() => !app.shows("id:drawer"));
+    await app.press("id:machine-open-linux-box");
     await app.waitFor("60% used");
-    await app.waitUntil(() => !app.shows("Needs your decision"));
     await app.back();
     await app.waitUntil(() => !app.shows("60% used"));
+    expect(app.shows("id:machines")).toBe(true);
+    await app.back();
+    await app.waitUntil(() => !app.shows("id:machines"));
     expect(app.shows("id:composer")).toBe(true);
   });
 
@@ -250,69 +237,89 @@ describe("phones", () => {
     await app.waitFor("id:composer");
     await app.press("id:settings-top");
     await app.waitFor("id:phone-settings");
-    await app.press("label:Back to Channel");
+    await app.press("label:Back to Workbench");
     await app.waitUntil(() => !app.shows("id:phone-settings"));
     expect(app.shows("id:composer")).toBe(true);
   });
 });
 
 describe("folding page heads", () => {
-  const omamail = { slug: "omamail", name: "Omamail", goal: "Mail quality and releases", status: "active", created: ts(-900), last_activity: ts(5), stale: false, count: 0, refs: [], items: [] };
-  const quiet = { ...omamail, slug: "quiet", name: "Quiet room", goal: "Nothing much" };
-  const talk = Array.from({ length: 60 }, (_, i) => ({ id: `fold-${i}`, ts: ts(1 + i / 100), from: "agent", kind: "notice", text: `Channel line ${i}`, channel: "omamail" }));
-  const channelHub = () => ({
+  const quiet = { ...shop, slug: "quiet", name: "Quiet room", goal: "Nothing much" };
+  const talk = Array.from({ length: 60 }, (_, i) => ({ id: `fold-${i}`, ts: ts(1 + i / 100), from: "agent", kind: "notice", text: `Project line ${i}`, channel: "shop" }));
+  const projectHub = () => ({
     ...hub([], talk),
-    [`GET ${URL}/api/channels`]: { body: { channels: [omamail, quiet] } },
+    [`GET ${URL}/api/channels`]: { body: { channels: [shop, quiet] } },
     [`GET ${URL}/api/channels/feed?*`]: (r: { url: string }) => ({ body: { events: r.url.includes("quiet") ? [] : talk } }),
   });
 
   for (const platform of ["macos", "ios", "android"] as const) {
-    test(`a channel's head folds into the bar away from the top and unfolds back there (${platform})`, async () => {
-      const app = await open("./App.tsx", { storage: STORAGE, width: platform === "macos" ? 1200 : 390, height: 800, platform, network: channelHub() });
+    test(`a project's head folds into the bar away from the top and unfolds back there (${platform})`, async () => {
+      const phone = platform !== "macos";
+      const app = await open("./App.tsx", { storage: STORAGE, width: phone ? 390 : 1200, height: 800, platform, network: projectHub() });
+      // beside the chat the sidebar is always there; on a phone a project leads back to the list of them
+      const go = async (slug: string) => {
+        if (phone) await app.press("label:Back to Projects");
+        await app.press(phone ? `id:project-${slug}` : `id:side-project-${slug}`);
+      };
       await app.waitFor("id:composer");
       // the bar no longer carries a connection pill
       expect(app.shows("text:Live")).toBe(false);
       expect(app.shows("id:conn")).toBe(false);
-      if (platform !== "macos") await app.press("label:Menu");
-      await app.press("id:side-channel-omamail");
-      await app.waitFor("Channel line 59");
+      if (phone) await app.press("label:Menu");
+      await app.press("id:side-project-shop");
+      await app.waitFor("Project line 59");
       // opened at the newest message, the head is far above: the bar holds the name and goal
       await app.waitFor("id:page-title-folded");
-      expect(app.shows("label:# Omamail, back to the top")).toBe(true);
+      expect(app.shows("label:Shop, back to the top")).toBe(true);
       expect(app.shows("id:page-title-detail")).toBe(true);
-      expect(app.shows("text:Mail quality and releases")).toBe(true);
+      expect(app.shows("text:Checkout quality and releases")).toBe(true);
 
-      // back at the top, the head is the page's own again, with its actions
+      // back at the top, the head is the page's own again
       await app.scroll("id:timeline", -20000);
-      await app.waitFor("id:channel-edit-goal");
+      await app.waitFor("id:channel-goal");
       await app.waitUntil(() => !app.shows("id:page-title-folded"));
-      expect(app.shows("id:channel-archive")).toBe(true);
-      if (platform === "macos") expect(app.shows("id:page-title")).toBe(true);
+      if (!phone) expect(app.shows("id:page-title")).toBe(true);
 
       // away from it again it folds; the folded title brings the head back
       await app.scroll("id:timeline", 20000);
-      await app.waitFor("Channel line 59");
+      await app.waitFor("Project line 59");
       await app.waitFor("id:page-title-folded");
       expect(app.shows("label:Back to bottom")).toBe(false); // still following the newest
       await app.press("id:page-title-folded");
-      await app.waitFor("id:channel-edit-goal");
+      await app.waitFor("id:channel-goal");
       await app.waitUntil(() => !app.shows("id:page-title-folded"));
 
-      // another channel starts unfolded; the main chat has no head to fold
+      // another project starts unfolded; the main chat has no head to fold
       await app.scroll("id:timeline", 20000);
       await app.waitFor("id:page-title-folded");
-      if (platform !== "macos") await app.press("label:Menu");
-      await app.press("id:side-channel-quiet");
-      await app.waitFor("Nothing much");
+      await go("quiet");
+      await app.waitFor("id:channel-empty");
+      expect(app.shows("Nothing much")).toBe(true);
       expect(app.shows("id:page-title-folded")).toBe(false);
-      if (platform !== "macos") await app.press("label:Menu");
-      await app.press("id:side-channel-omamail");
-      await app.waitFor("Channel line 59");
+      await go("shop");
+      await app.waitFor("Project line 59");
       await app.waitFor("id:page-title-folded");
-      if (platform !== "macos") await app.press("label:Menu");
-      await app.press(platform === "macos" ? "text:Channel" : "text:Channel >> nth=0");
-      await app.waitUntil(() => !app.shows("Channel line 59"));
+      if (phone) { await app.press("label:Back to Projects"); await app.back(); }
+      else await app.press("id:nav-workbench");
+      await app.waitFor("id:toggle-read-e6");
+      expect(app.shows("Project line 59")).toBe(false);
       expect(app.shows("id:page-title-folded")).toBe(false);
+    });
+  }
+
+  for (const platform of ["macos", "ios"] as const) {
+    test(`a project's folded title is the conversation's: its other tabs have no head to go back to (${platform})`, async () => {
+      const app = await open("./App.tsx", { storage: STORAGE, width: platform === "macos" ? 1200 : 390, height: 800, platform, network: projectHub() });
+      await app.waitFor("id:composer");
+      if (platform !== "macos") await app.press("label:Menu");
+      await app.press("id:side-project-shop");
+      await app.waitFor("id:page-title-folded");
+      await app.press("text:About");
+      await app.waitFor("id:project-about");
+      expect(app.shows("id:page-title-folded")).toBe(false);
+      await app.press("text:Activity");
+      await app.waitFor("Project line 59");
+      await app.waitFor("id:page-title-folded");
     });
   }
 
@@ -354,7 +361,7 @@ describe("folding page heads", () => {
       // leaving the task leaves its folded title behind
       await app.scroll("id:task-page", 1200);
       await app.waitFor("id:page-title-folded");
-      if (platform === "macos") await app.press("label:Back to Channel");
+      if (platform === "macos") await app.press("label:Back to Workbench");
       else await app.back();
       await app.waitUntil(() => !app.shows("id:task-head"));
       expect(app.shows("id:page-title-folded")).toBe(false);

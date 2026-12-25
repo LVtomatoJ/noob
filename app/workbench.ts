@@ -15,7 +15,8 @@ export type PageRoute =
   | { name: "host"; host: string }
   | { name: "knowledge" }
   | { name: "doc"; path: string }
-  | { name: "tasks" }
+  /** `state`: the status it opens filtered by (HISTORY_FILTER in App.tsx). */
+  | { name: "tasks"; state?: string }
   | { name: "reports" }
   | { name: "task"; id: string };
 
@@ -56,7 +57,7 @@ export function problems(s: Status | null, now = Date.now()): Problem[] {
   }
   const stranded = new Map<string, TaskInfo[]>();
   for (const t of s.recent ?? []) if (t.state === "nohost") stranded.set(t.needs ?? "", [...(stranded.get(t.needs ?? "") ?? []), t]);
-  for (const [needs, tasks] of stranded) out.push({ id: `nohost:${needs}`, tone: "warn", title: L(`${tasks.length} ${tasks.length === 1 ? "task waits" : "tasks wait"} for: ${needsLabel(needs)}`, `${tasks.length} 个任务在等 ${needsLabel(needs)}`), detail: tasks.map((t) => t.title).join(L(", ", "、")), route: tasks.length === 1 ? { name: "task", id: tasks[0].id } : { name: "tasks" } });
+  for (const [needs, tasks] of stranded) out.push({ id: `nohost:${needs}`, tone: "warn", title: L(`${tasks.length} ${tasks.length === 1 ? "task waits" : "tasks wait"} for: ${needsLabel(needs)}`, `${tasks.length} 个任务在等 ${needsLabel(needs)}`), detail: tasks.map((t) => t.title).join(L(", ", "、")), route: tasks.length === 1 ? { name: "task", id: tasks[0].id } : { name: "tasks", state: "waiting" } });
   return out.sort((a, b) => Number(a.tone !== "danger") - Number(b.tone !== "danger"));
 }
 

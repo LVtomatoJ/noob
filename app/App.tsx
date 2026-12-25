@@ -2255,7 +2255,7 @@ function StatusFilter(props: { value: string; onPick: (id: string) => void; sort
 }
 
 /** 全部任务: every task the team has, newest first, a page at a time. */
-function TaskHistory(props: { hub: Hub; wide: boolean; onTask: (id: string) => void }) {
+function TaskHistory(props: { hub: Hub; wide: boolean; state?: string; onTask: (id: string) => void }) {
   const tasks = signal<TaskInfo[]>([]);
   const total = signal<number | null>(null);
   const error = signal("");
@@ -2263,7 +2263,7 @@ function TaskHistory(props: { hub: Hub; wide: boolean; onTask: (id: string) => v
   const query = signal("");
   const searched = signal(""); // the query the shown results are for
   const searching = signal(false); // a first page is on its way (the field's spinner), not a "Load more"
-  const state = signal(""); // the status filter: "" for every task, else a HISTORY_FILTER id
+  const state = signal(untracked(() => props.state) ?? ""); // the status filter: "" for every task, else a HISTORY_FILTER id
   const sort = signal(""); // the order: "" newest change first, "created" newest task first
   let asked = 0; // the newest request; an older answer that lands late is dropped
   async function load(reset: boolean) {
@@ -2963,6 +2963,9 @@ function Sidebar(props: {
                   ) : undefined}>
                     <Icon name={p()[2]} size={17} tint={here() ? colors.text : colors.muted} />
                     <Text testID={`nav-${id}`} style={{ ...rowText(), fontWeight: here() ? "600" : "400" }}>{p()[1]}</Text>
+                    <If when={id === "workbench" && !here() && props.unread()}>
+                      <Text testID="nav-unread" accessibilityLabel={L(`${props.unread()} unread`, `${props.unread()} 条未读`)} style={{ fontSize: 12.5, fontWeight: "600", color: colors.accent, fontVariant: ["tabular-nums"] }}>{String(props.unread())}</Text>
+                    </If>
                     <If when={waits()}>
                       <Count testID={`nav-${id}-count`} accessibilityLabel={L(`${waits()} waiting for you`, `${waits()} 项等你处理`)} value={waits()} />
                     </If>
@@ -5707,7 +5710,7 @@ function PermissionSettings(props: { settings: Settings; onOpen: (r: Route) => v
   const Wrap = props.Wrap;
   const levels = () => (view()?.options.autonomy ?? []).map((l) => ({ id: l, label: autonomyLabel(l), detail: AUTONOMY_DETAIL()[l] }));
   /** The automations whose level is their own; a project's own level is on the project's page. */
-  const own = () => (view()?.effective.routines ?? []).filter((r) => r.autonomy !== view()!.effective.autonomy);
+  const own = () => (view()?.effective.routines ?? []).filter((r) => r.autonomy_own);
   return (
     <If when={view()} else={<Text style={{ paddingHorizontal: 32, fontSize: 14, color: colors.faint }}>{error() ? L("Couldn’t load settings", "设置读取失败") : L("Loading…", "读取中…")}</Text>}>
       <Wrap title={L("How far Noob goes by itself", "Noob 自己能做到哪一步")} hint={L("Applies to all work. An automation or a project can have its own level on its page.", "对所有工作生效。自动化和项目可以在各自的页面里单独设置。")}>
@@ -6148,7 +6151,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   });
   const pending = computed(() => hub.events().filter((e) => isAsk(e) && !answered().has(e.ref!)));
   /** The badge and the tray count the hub's open cards, as the sidebar does (see badge.ts). */
-  const waitingCount = computed(() => badgeCount(hub.status(), answered(), pending().length));
+  const waitingCount = computed(() => badgeCount(hub.status(), answeredAll(), pending().length));
   /** The pending ask the keys act on: the one picked (J / K, the sidebar), else the newest. */
   const target = computed(() => {
     const p = pending();
@@ -6262,7 +6265,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   );
   const folded = (r: Route): Folded | null => {
     if (r.name === "task") return taskFolds()[r.id] ?? null;
-    if (r !== CHANNEL || !headPassed() || !scope()) return null;
+    if (r !== CHANNEL || !headPassed() || !scope() || !chatView()) return null;
     const c = scoped();
     return { title: c?.name ?? scope()!, detail: c?.goal ?? "", reveal: () => scrollTimeline(0) };
   };
@@ -6989,7 +6992,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
             testID="composer-area"
             style={{ flex: 1 }}
           >
-            <If when={!wide() && scope()}>
+            <If when={(systemHeader || !wide()) && scope()}>
               <View testID="project-tabs" style={{ paddingHorizontal: gutter(), paddingTop: 8, paddingBottom: 6, borderBottomWidth: 0.5, borderBottomColor: surfaceEdge() }}><ProjectTabs /></View>
             </If>
             <If when={chatView()} else={
@@ -7372,7 +7375,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     switch (r.name) {
       case "channel": return channelPage();
       case "task": return <TaskDetail hub={hub} id={r.id} wide={wide()} onFold={(f) => taskFolds.update((m) => ({ ...m, [r.id]: f }))} onActions={(a) => taskActs.update((m) => ({ ...m, [r.id]: a }))} />;
-      case "tasks": return <TaskHistory hub={hub} wide={wide()} onTask={openTask} />;
+      case "tasks": return <TaskHistory hub={hub} wide={wide()} state={r.state} onTask={openTask} />;
       case "projects": return <ProjectsPage desk={desk} />;
       case "automations": return <AutomationsPage desk={desk} />;
       case "automation": return <AutomationPage desk={desk} id={r.id} />;

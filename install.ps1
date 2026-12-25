@@ -33,7 +33,7 @@ trap {
   break
 }
 
-Write-Host "`nNoob - your own AI team`n"
+Write-Host "`nNoob - an AI agent on your own machines`n"
 Step "bun"
 if (-not (Get-Command bun -ErrorAction SilentlyContinue)) {
   # bun's installer sets "Stop" itself, so it gets a PowerShell of its own where nothing redirects its curl.exe.
@@ -64,8 +64,8 @@ if ($env:NOOB_GUEST) {
   Remove-Item Env:NOOB_GUEST, Env:NOOP_GUEST -ErrorAction SilentlyContinue
   if ($Guest.Count -ne 2) { throw "NOOB_GUEST must be `"<noob-url> <code>`", as printed by noob guest invite" }
   Step "AI tools"
-  $have = @("claude", "codex") | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue }
-  if ($have) { Ok ($have -join ", ") } else { Write-Host "! install claude (or codex) and log in; the guest runs tasks with this account's own login" -ForegroundColor Yellow }
+  $have = @("claude", "codex", "agy") | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue }
+  if ($have) { Ok ($have -join ", ") } else { Write-Host "! install claude, codex or agy and log in; the guest runs tasks with this account's own login" -ForegroundColor Yellow }
   Step "guest"
   Run { bun "$App\src\cli.ts" guest join $Guest[0] $Guest[1] }
   Ok
@@ -75,8 +75,9 @@ if ($env:NOOB_GUEST) {
 }
 
 Step "AI tools"
-$missing = @("claude", "codex", "gh") | Where-Object { -not (Get-Command $_ -ErrorAction SilentlyContinue) }
-if ($missing) { Write-Host "! missing: $($missing -join ', ') (install and log in for full capability)" -ForegroundColor Yellow } else { Ok "claude, codex, gh" }
+$have = @("claude", "codex", "agy") | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue }
+if ($have) { Ok ($have -join ", ") } else { Write-Host "! none found: install claude, codex or agy and log in" -ForegroundColor Yellow }
+if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { Write-Host "! gh is missing: install it and log in, to work with GitHub" -ForegroundColor Yellow }
 Write-Host ""
 
 $env:NOOB_HOME = $HomeDir

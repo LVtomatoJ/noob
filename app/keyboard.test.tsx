@@ -136,15 +136,15 @@ describe("keyboard", () => {
     expect(app.shows("Keyboard shortcuts")).toBe(false);
   });
 
-  test("mod+, opens team settings", async () => {
+  test("mod+, opens settings", async () => {
     const app = await open("./App.tsx", { ...desk, network: { ...hub([]), [`GET ${URL}/api/settings`]: { status: 500 } } });
     await app.waitFor("id:composer");
     await app.keyboard.press("mod+,");
-    await app.waitFor("Team settings");
-    // Escape pops back to the channel, one page at a time.
+    await app.waitFor("id:page-team");
+    // Escape pops back to the chat, one page at a time.
     await app.keyboard.press("escape");
-    await app.waitUntil(() => !app.shows("Team settings"));
-    expect(app.shows("Channel")).toBe(true);
+    await app.waitUntil(() => !app.shows("id:page-team"));
+    expect(app.shows("id:timeline")).toBe(true);
   });
 });
 
@@ -474,7 +474,8 @@ describe("commands", () => {
       [`GET ${URL}/api/status`]: { body: st },
       [`GET ${URL}/api/secrets`]: () => ({ body: { secrets: keys } }),
     } });
-    await app.press("label:Load 42% · Disk 120 GB free · 1 running");
+    await app.press("id:nav-machines");
+    await app.press("id:machine-open-linux-box");
     await app.waitFor("id:auth-row-claude-gw");
     // the name from Settings, then how it signs in; no "Available" badge on every idle row
     expect(app.shows("text:Gateway")).toBe(true);

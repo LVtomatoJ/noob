@@ -1,4 +1,4 @@
-// noob: the demo server. Signing in as the test account (demo@noob.dev), or entering "demo" as the server address, talks to this
+// noob: the demo server. Signing in as the test account (demo@example.com), or entering "demo" as the server address, talks to this
 // in-memory hub instead of a Worker: a small simulated fleet with tasks, cards, projects, automations, skills and files. Nothing leaves
 // the device, so it serves App Store review, screenshots and UI work without anyone's real server.
 // `scripts/demo-server.ts` serves the same hub over HTTP and WebSocket for local development of the real network path.
@@ -10,7 +10,7 @@ import { createDemoSkills } from "./demo-skills";
 /** normalizeUrl("demo"): the address that selects the demo. */
 export const DEMO_URL = "http://demo";
 export const DEMO_TOKEN = "demo";
-export const DEMO_EMAIL = "demo@noob.dev";
+export const DEMO_EMAIL = "demo@example.com";
 /** The demo accepts any codes; these are the ones the sign-in page and the review notes suggest. */
 export const DEMO_CODE = "DEMO2026";
 export const DEMO_TOTP = "000000";

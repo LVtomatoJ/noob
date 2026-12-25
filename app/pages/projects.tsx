@@ -149,9 +149,11 @@ function Tasks(props: { desk: Desk; slug: string }) {
     const r = await d.hub.api("GET", `/api/tasks?channel=${encodeURIComponent(slug)}&limit=${more ? PAGE : Math.min(MOST, Math.max(PAGE, have.length))}&offset=${more ? have.length : 0}`);
     if (mine !== asked) return;
     loading.set(false);
-    if (!r.ok) { error.set(failure(r)); return; }
-    error.set("");
     const page = (r.data.tasks ?? []) as TaskInfo[];
+    // an older server does not know `channel` and answers with every task
+    const all = page.some((t) => !t.channels?.includes(slug));
+    if (!r.ok || all) { error.set(failure(all ? { status: 404 } : r)); return; }
+    error.set("");
     // a task that started meanwhile moves the rest down a row
     rows.set(more ? [...have, ...page.filter((t) => !have.some((x) => x.id === t.id))] : page);
     total.set(Number(r.data.total ?? 0));

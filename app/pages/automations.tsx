@@ -5,7 +5,7 @@ import type { Desk } from "../desk";
 import { areaAutonomy, type Automation, automationOf, autonomyLabel, cliKey, cliLabel, dayKey, dayLabel, everyLabel, needsLabel, patches, type TaskInfo, timeOf } from "../hub";
 import { L } from "../i18n";
 import { ago, AutonomyPick, Block, clock, Dropdown, Empty, failure, Field, FieldHint, Head, Line, Page, RunnerPick, TaskLine, TextArea } from "../parts";
-import { Button, colors, Icon, Input, NumberField, size, Switch, TaskMark } from "../ui";
+import { Button, colors, Icon, Input as TextField, NumberField, size, Switch, TaskMark } from "../ui";
 
 // ---------------------------------------------------------------- schedules
 
@@ -174,7 +174,7 @@ function Schedule(props: { plan: Plan; onChange: (p: Plan) => void; note?: strin
           <Dropdown testID="schedule-day" label={L("Day", "哪天")} value={name(DAYS(), p().day)} options={pick(DAYS(), "day")} selected={p().day} onPick={(day) => set({ day })} />
         </If>
         <If when={p().kind !== "every" && p().kind !== "other"}>
-          <Input testID="schedule-time" accessibilityLabel={L("Time", "几点")} placeholder="09:00" value={p().time} onChange={(time) => set({ time })} style={{ width: 84 }} />
+          <TextField testID="schedule-time" accessibilityLabel={L("Time", "几点")} placeholder="09:00" value={p().time} onChange={(time) => set({ time })} style={{ width: 84 }} />
         </If>
       </View>
       <FieldHint text={(p().kind === "other" ? L("The primary does not know this schedule, so it will not run. Pick one here.", "主控机看不懂这个时间，所以它不会运行。在这里重新选一个。")

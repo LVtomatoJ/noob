@@ -64,7 +64,7 @@ export const ago = (iso?: string) => { const s = since(iso); return s === L("jus
 export const AUTONOMY_DETAIL = (): Record<string, string> => ({
   onboarding: L("Asks you about most things and learns from your answers", "大多数事先问你，从你的回答里学习"),
   assisted: L("Starts work on its own; a judge answers the small questions", "自己开始干活，小问题由评判代答，其余问你"),
-  autonomous: L("The same, and follow-up work never waits for you", "和协助一样，派生的后续任务也不等你"),
+  autonomous: L("The same, and follow-up work never waits, even where you set it to", "和协助一样；即使设了后续任务要先问，也不等你"),
 });
 export const cliDetail = (c: string[]) => {
   return c.length === 1
