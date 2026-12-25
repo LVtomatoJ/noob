@@ -256,7 +256,10 @@ export function FormDialog(props: {
       testID={props.testID}
       open={props.open}
       animation="fade"
-      onOpenChange={({ open }) => !open && props.onClose()}
+      // it would close itself, whatever onClose decides, and a press on what opened it would then do nothing
+      closeOnBackdropPress={false}
+      closeOnEscape={false}
+      onCancel={() => props.onClose()}
       backdropClass="bg-scrim"
       style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 16, pointerEvents: "box-none" }}
     >

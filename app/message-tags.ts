@@ -24,5 +24,5 @@ export function messageTags(document: TextViewDocument, os: string): TextViewDoc
 }
 
 export function taskTagId(url: string): string | undefined {
-  return /^noob-task:(T-[A-Z]?\d{4})$/.exec(url)?.[1];
+  return /^noob-task:(T-[A-Z]?\d{4,})$/.exec(url)?.[1];
 }
