@@ -2,20 +2,21 @@
 import { afterAll, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { DATA, HOME_DIR, P, writeDoc } from "../src/core";
+import { dirname, join } from "node:path";
+import { DATA, P, writeDoc } from "../src/core";
 import { type Opened, acceptRule, editRule, holdUnapproved } from "../src/guard";
 import { saveSettings } from "../src/server";
 import { syncBaseDir } from "../src/sync";
 
 if (!DATA.startsWith(tmpdir())) throw new Error("refusing to touch real data");
+const STATE = dirname(syncBaseDir()); // where src/guard.ts keeps its record; another test file may have moved it
 delete process.env.NOOB_TASK; // a run that starts these tests is none of theirs
 const CONFIG = `[autonomy]\nlevel = "onboarding"\n\n[[routine]]\nname = "a"\nevery = "1h"\nprompt = "x"\n`;
 const had = existsSync(P("config.toml")) ? readFileSync(P("config.toml"), "utf8") : null;
 const run = (id: string, meta: Record<string, string> = {}) => writeDoc(P("tasks", "active", `${id}.md`), { id, title: id, claimed_by: "h1", source: "routine:a", ...meta }, "");
 const get = (f: string) => readFileSync(P(f), "utf8");
 beforeEach(() => {
-  for (const d of [P("tasks", "active"), P("policies"), P("settings.json"), join(HOME_DIR, "rules-seen"), join(HOME_DIR, "held"), syncBaseDir()]) rmSync(d, { recursive: true, force: true });
+  for (const d of [P("tasks", "active"), P("policies"), P("settings.json"), join(STATE, "rules-seen"), join(STATE, "held"), syncBaseDir()]) rmSync(d, { recursive: true, force: true });
   mkdirSync(P("policies"), { recursive: true });
   writeFileSync(P("config.toml"), CONFIG); writeFileSync(P("policies", "autonomy.md"), "Must ask: merge\n");
   expect(holdUnapproved("h1", undefined)).toEqual([]); // the first look is where the rules start from
@@ -129,7 +130,7 @@ test("a line that already stands elsewhere in the file is shown as well", () => 
 test("where a run may not write the record, its command goes on and the daemon tells the owner", () => {
   run("T-9", { gate_override: "D-3" });
   writeDoc(P("decisions", "closed", "D-3.md"), { id: "D-3", question: "Change config.toml?", answer: "A" }, "");
-  const record = join(HOME_DIR, "rules-seen", "config.toml"), opened: Opened[] = [];
+  const record = join(STATE, "rules-seen", "config.toml"), opened: Opened[] = [];
   rmSync(record); mkdirSync(record); // no file can be written there, also not by root
   writeFileSync(P("config.toml"), CONFIG.replace("onboarding", "assisted"));
   expect(holdUnapproved("h1", "T-9", opened)).toEqual([]);
