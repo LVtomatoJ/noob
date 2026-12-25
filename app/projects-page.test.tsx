@@ -200,6 +200,20 @@ describe("a project's tasks", () => {
     expect(asked).toEqual(["channel=shop&limit=30&offset=0", "channel=shop&limit=30&offset=30"]);
   });
 
+  test("work that waits for approval is among the open, and the keys send nothing that is out of sight", async () => {
+    const app = await hub([shop], { [`GET ${URL}/api/tasks?*`]: { body: { tasks: [task("T-0305", "proposed"), task("T-0240", "done")], total: 2 } } });
+    await app.waitFor("id:side-project-shop");
+    await app.press("id:side-project-shop");
+    await app.type("id:composer", "half a thought");
+    await app.press("Tasks");
+    await app.waitFor("id:project-open >> text:Waiting for your approval");
+    expect(app.texts().filter((t) => /^T-/.test(t)).slice(0, 3)).toEqual(["T-0304", "T-0305", "T-0301"]);
+    expect(app.count("id:project-past >> id:task-row")).toBe(1);
+    await app.keyboard.press("mod+enter");
+    await app.press("Activity");
+    expect(app.value("id:composer")).toBe("half a thought");
+  });
+
   test("a failed read is said, beside the open work, and can be tried again", async () => {
     let down = true;
     const app = await hub([shop], { [`GET ${URL}/api/tasks?*`]: () => (down ? { status: 500, body: { error: "busy" } } : { body: { tasks: [task("T-0240", "done")], total: 1 } }) });

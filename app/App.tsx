@@ -6810,7 +6810,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   cleanup(() => props.onMenu?.(null));
 
   // Shortcuts. Single keys never fire while typing (`notEditing`).
-  keymap.bind("mod+enter", submit, { when: "always" });
+  keymap.bind("mod+enter", () => { if (onChannel() && composerShown()) submit(); }, { when: "always" }); // never words that are out of sight
   keymap.bind("mod+k", compose, { when: "always" });
   // Mod+Z recalls a held message only while the draft is empty and one is held; otherwise the key stays with the
   // composer, whose own undo / redo must keep working.

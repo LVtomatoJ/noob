@@ -389,7 +389,8 @@ async function processTask(path: string, cfg: Cfg, host: string) {
     `⚠ ${meta.id} 的 ${left.length} 条 followups 未建（${capped ? "已到跟进深度上限" : "超过每次 8 条"}）：${titles("；")}`));
   const runNote = `\n\n## Run ${now()} · ${host} · ${cli}\n**${res.status}** — ${res.summary}\n${skills.used.size ? `Skills: ${[...skills.used].join(", ")}\n` : ""}${reported ? "" : dropped}`;
   if (existsSync(path)) unlinkSync(path);
-  if (added.includes(FOLLOW_UP) && !delegated) {
+  const parked = delegated && children.length; // waits for its children, then wakes up to consolidate: with what the owner added, if anything
+  if (added.includes(FOLLOW_UP) && !parked) {
     writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, claimed_by: undefined }, body + runNote + added +
       "\nThe owner added the follow-up above while you were working: handle the whole request including it.\n");
     journal(host, `↻ ${meta.id} rerun with the owner's follow-up`);
@@ -397,8 +398,8 @@ async function processTask(path: string, cfg: Cfg, host: string) {
     return;
   }
 
-  if (delegated && children.length) { // wait for children, then wake up to consolidate
-    writeDoc(P("tasks", "waiting", `${meta.id}.md`), { ...done, children: children.join(",") }, body + runNote);
+  if (parked) {
+    writeDoc(P("tasks", "waiting", `${meta.id}.md`), { ...done, children: children.join(",") }, body + runNote + added);
     journal(host, `🧩 ${meta.id} delegated to ${children.join(", ")}`);
   } else if (res.status === "waiting") { // parked: the slot is free until the wait is over
     const w = waitMeta(res);

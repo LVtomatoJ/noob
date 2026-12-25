@@ -385,6 +385,12 @@ test("task history: every task in pages, newest first, and any one of them on it
   expect(taskHistory(st, { query: "T-0204" }).tasks.map((t) => t.id)).toEqual(["T-0204"]);
   expect(taskInfo(st, "T-0204")).toMatchObject({ state: "done", request: "fix it", runs: [{ status: "done", summary: "fixed" }] });
   expect(taskInfo(st, "T-9999")).toBeNull();
+  // one that waits for the owner's approval is work of its project like any other, and has a page
+  files["tasks/proposed/T-0205.md"] = doc("T-0205", "created: 2026-05-01T00:00:00Z\nchannels: shop", "> tidy up");
+  expect(taskHistory(st, { channel: "shop" }).tasks).toMatchObject([{ id: "T-0205", state: "proposed" }]);
+  expect(taskHistory(st, { state: "waiting" }).tasks.map((t) => t.id)).toEqual(["T-0205"]);
+  expect(taskInfo(st, "T-0205")).toMatchObject({ state: "proposed", request: "tidy up" });
+  delete files["tasks/proposed/T-0205.md"];
   // sort=created puts the newest task first, whatever changed last
   files["tasks/done/T-0300.md"] = doc("T-0300", "created: 2026-12-01T00:00:00Z\nfinished: 2026-07-01T00:00:00Z");
   expect(taskHistory(st, { sort: "created", limit: 1 }).tasks[0].id).toBe("T-0300");

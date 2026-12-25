@@ -125,8 +125,8 @@ export function parseTaskBody(title: string | undefined, body: string) {
 export const taskOrigin = (m: Record<string, string>, state: string, summary = "") => ({
   source: m.source, channels: m.channels ? taskChannels(m) : undefined, skills: m.skills_used, quiet: (state === "done" && isNoChangeRoutine(m.source, summary)) || undefined });
 
-/** A task as the app shows it. Cancelled tasks live in rejected/, next to routine copies nobody approved. */
-const HISTORY_STATES = [...TASK_STATES, "rejected"] as const;
+/** A task as the app shows it: also one that waits for the owner's approval. Cancelled tasks live in rejected/, next to routine copies nobody approved. */
+const HISTORY_STATES = [...TASK_STATES, "proposed", "rejected"] as const;
 const historyRow = (f: FileRow, folder: string) => {
   const { meta: m } = parseDoc(f.text);
   const state = folder === "waiting" && m.wake_at ? "parked" : folder === "inbox" && m.parked && m.requires ? "nohost" : folder === "rejected" ? "cancelled" : folder;
@@ -177,7 +177,7 @@ function historyLines(st: ToolStore): TaskLine[] {
 /** Every task the fleet has, newest first, a page at a time. */
 /** The history's status filter: each choice and the task states it covers. */
 export const HISTORY_FILTERS: Record<string, string[]> = {
-  active: ["active"], waiting: ["inbox", "waiting", "nohost", "parked"], blocked: ["blocked"], done: ["done"], failed: ["failed", "cancelled"],
+  active: ["active"], waiting: ["inbox", "waiting", "nohost", "parked", "proposed"], blocked: ["blocked"], done: ["done"], failed: ["failed", "cancelled"],
 };
 
 /** The history's query, as GET /api/tasks takes it. `routine` and `channel` narrow it to one automation or project. */

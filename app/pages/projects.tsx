@@ -149,7 +149,7 @@ export function ProjectsPage(props: { desk: Desk }) {
 
 const PAGE = 30, MOST = 200; // the server's largest page
 /** What needs the owner first, then what runs, then what waits its turn. */
-const ORDER = ["blocked", "active", "waiting", "parked", "nohost", "inbox"];
+const ORDER = ["blocked", "proposed", "active", "waiting", "parked", "nohost", "inbox"];
 
 /** One line on how a task stands: its agent's last step, the machine it waits for, or its latest result. */
 const latest = (t: TaskInfo) => (t.activity ? activityLine(t.activity)?.text : t.state === "nohost" ? needsLabel(t.needs) : t.summary ?? t.runs?.at(-1)?.summary?.split("\n")[0]);
@@ -181,11 +181,12 @@ function Tasks(props: { desk: Desk; slug: string }) {
     rows.set(more ? [...have, ...page.filter((t) => !have.some((x) => x.id === t.id))] : page);
     total.set(Number(r.data.total ?? 0));
   };
-  // the pushed status holds every open task, however old
-  const open = computed(() => [...(d.hub.status()?.active ?? []), ...(d.hub.status()?.recent ?? [])].filter((t) => t.channels?.includes(slug) && ORDER.includes(t.state ?? "")).sort((a, b) => ORDER.indexOf(a.state!) - ORDER.indexOf(b.state!)));
+  // the pushed status holds every open task, however old, but those that wait for approval: it only counts them, they come with the list
+  const live = computed(() => [...(d.hub.status()?.active ?? []), ...(d.hub.status()?.recent ?? [])].filter((t) => t.channels?.includes(slug)));
+  const open = computed(() => [...live(), ...rows().filter((t) => t.state === "proposed" && !live().some((l) => l.id === t.id))].filter((t) => ORDER.includes(t.state ?? "")).sort((a, b) => ORDER.indexOf(a.state!) - ORDER.indexOf(b.state!)));
   const past = computed(() => rows().filter((t) => !open().some((o) => o.id === t.id)));
   // every read goes through all tasks on the server: only a task of this project that starts, moves on or ends asks for one
-  const change = computed(() => open().map((t) => `${t.id} ${t.state}`).sort().join("\n"));
+  const change = computed(() => [d.hub.status()?.tasks.proposed ?? 0, ...live().filter((t) => ORDER.includes(t.state ?? "")).map((t) => `${t.id} ${t.state}`).sort()].join("\n"));
   let timer: ReturnType<typeof setTimeout> | undefined;
   effect(() => { change(); clearTimeout(timer); timer = setTimeout(() => void load(false), 150); });
   cleanup(() => { clearTimeout(timer); asked++; });

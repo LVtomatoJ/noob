@@ -27,7 +27,9 @@ fi
 if grep -q "Decision D-" <<<"$p"; then echo '```json
 {"status":"done","summary":"followed owner decision"}
 ```'
-elif grep -q "^# Task T-[0-9]*: SPLIT" <<<"$p" && ! grep -q "Results from delegated subtasks" <<<"$p"; then echo '```json
+elif grep -q "^# Task T-[0-9]*: SPLIT" <<<"$p" && ! grep -q "Results from delegated subtasks" <<<"$p"; then
+  printf '\n\n## Owner follow-up\n> and a third part\n' >> "$HUB_DATA/tasks/active/$(grep -oE '^# Task T-[0-9]+' <<<"$p" | grep -oE 'T-[0-9]+' | head -1).md" # written while this runs
+  echo '```json
 {"status":"delegated","summary":"split in two","followups":[{"title":"part one"},{"title":"part two"}]}
 ```'
 elif grep -q "^# Task T-[0-9]*: part" <<<"$p"; then echo '```json
@@ -113,6 +115,7 @@ test -f tasks/done/$RT.md
 SPL=$(hub add "SPLIT big job" | tail -1)
 tick_until "grep -qs 'Results from delegated subtasks' tasks/done/$SPL.md"
 grep -q "Results from delegated subtasks" tasks/done/$SPL.md
+grep -q "and a third part" tasks/done/$SPL.md
 ! grep -l "parent: $SPL" tasks/proposed/*.md 2>/dev/null
 # a result at the follow-up depth limit: its followup is not created, and the journal and the task file say so
 DT=$(bun -e "import {newTask} from '$SRC/src/core.ts'; console.log(newTask('plain at the limit','x',{extra:{depth:'4'}}))")

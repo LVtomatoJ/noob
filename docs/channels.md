@@ -76,7 +76,7 @@ A project has three views:
 - **Activity**: what was said inside it, plus the results and cards of its tasks and automations, which also stay in the
   main chat. The newest 200 messages load first, earlier ones on request, up to 5,000. The
   Worker never tidies away what was said inside a project; an app connected to a machine directly sees its last seven days.
-- **Tasks**: those in progress first, then the history.
+- **Tasks**: open ones first, with what waits for your approval, then the history.
 - **About**: goal, repositories, notes, who runs its tasks and how freely, its knowledge files, skills and automations.
   You archive and restore it here.
 
