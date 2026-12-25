@@ -851,7 +851,8 @@ export class Hub extends DurableObject<Env> {
       return json({ events: rows.map((r) => JSON.parse(r.json as string)) });
     }
 
-    if (p === "/api/messages" && m === "POST") {
+    if (p === "/api/messages" && m === "POST") { // the owner's words answer cards: a run that finds the machine key cannot speak for them
+      if (who === "machine") return json({ error: "forbidden" }, 403);
       const { text = "", reply_to, attachments, thread, client_id, channel } = (await req.json()) as { text?: string; reply_to?: string; attachments?: unknown; thread?: unknown; client_id?: unknown; channel?: unknown };
       const room = typeof channel === "string" && channel ? channelsView(this.mcp.store()).channels.find((c) => c.slug === channel)?.slug : undefined;
       if (channel !== undefined && channel !== "" && !room) return json({ error: "channel not found" }, 400);
@@ -1023,11 +1024,12 @@ export class Hub extends DurableObject<Env> {
     if (p === "/api/fleet/auth" && m === "POST") { // owner: pin how one machine signs in to a CLI; the primary writes fleet/auth.json
       if (who === "machine") return json({ error: "forbidden" }, 403);
       const { host, cli, mode } = (await req.json().catch(() => ({}))) as { host?: unknown; cli?: unknown; mode?: unknown };
-      if (typeof host !== "string" || !/^[\w.-]{1,64}$/.test(host) || (cli !== "claude" && cli !== "codex") || typeof mode !== "string" || !/^[\w.-]{1,40}$/.test(mode)) return json({ error: "host, cli and mode required" }, 400);
+      if (typeof host !== "string" || !/^[\w.-]{1,64}$/.test(host) || (cli !== "claude" && cli !== "codex" && cli !== "agy") || typeof mode !== "string" || !/^[\w.-]{1,40}$/.test(mode)) return json({ error: "host, cli and mode required" }, 400);
       this.toInbox({ type: "auth", host, cli, mode });
       return json({ ok: true });
     }
     if (p === "/api/settings" && m === "PUT") {
+      if (who === "machine") return json({ error: "forbidden" }, 403);
       const patch = await req.json();
       this.toInbox({ type: "settings", patch });
       const view = this.get("settings") ?? { current: {} };

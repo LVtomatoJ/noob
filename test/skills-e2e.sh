@@ -51,6 +51,9 @@ enabled = false
 disk_min_gb = 0
 disk_min_pct = 0
 disk_hard_min_gb = 0
+mem_min_pct = 1
+load_mid = 99
+load_high = 99
 F
 done
 # a task runs on the machine its name says; ticks until it has ended (a busy machine takes more than one)

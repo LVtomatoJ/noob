@@ -129,7 +129,7 @@ export async function migrate(argv: string[]): Promise<number> {
   const scratch = mkdtempSync(join(tmpdir(), "noob-migrate-"));
   try {
     return await locked(async () => {
-      holdUnapproved(host);
+      for (const h of holdUnapproved(host)) console.log(`! ${h.file}: a change nobody approved was undone first; it is kept in ${h.kept}`);
       const p = plan(loadConfig(), scratch, bundle);
       console.log(p.diff || "Settings and policies need no change.");
       if (p.changed.length) console.log(`\n${p.changed.length} files: ${p.changed.join(", ")}`);

@@ -124,7 +124,7 @@ function runRoutines(cfg: Cfg, host: string, primary: boolean) {
       const d = collect(cfg);
       if (!d.file) { journal(host, `📚 learn: no new sessions`); continue; }
       const id = newTask(`learn the owner · ${host} · ${d.sessions} sessions`, LEARN_PROMPT(d.file),
-        { host, source: `routine:learn`, priority: "normal" });
+        { host, source: `routine:${r.name}`, priority: "normal" });
       journal(host, `📚 learn: ${d.turns} owner turns from ${d.sessions} sessions → ${id}`);
       continue;
     }
@@ -1058,7 +1058,7 @@ export async function tick(cfg: Cfg, background = false) {
     heartbeat(cfg, running, sample(cfg));
     warnClockSkew(host);
     const back = takeBack(host);
-    // Every host runs its own per-host routines (scheduler = "each", e.g. learn-ceo and security-check);
+    // Every host runs its own per-host routines (scheduler = "each", e.g. learn and security-check);
     // primary-only routines and idle menus stay gated inside runRoutines.
     runRoutines(cfg, host, primary);
     if (primary) {
@@ -1643,7 +1643,7 @@ export function cardAge(meta: Record<string, string>, nowMs = Date.now()): strin
   return days >= 1 ? ` · ${days}d` : "";
 }
 
-const HELP = `Noob — your own AI team
+const HELP = `Noob — an AI agent that works on your own machines and asks you for the decisions
 
   noob init [<hub-url>] [--token <machine-token>]   join your hub (owner email login, or a machine token); asks for the URL if not given
   noob init --primary         the first machine, once: deploy your own Cloudflare Worker (holds the fleet data), seed ~/.noob/data

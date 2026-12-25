@@ -61,8 +61,15 @@ test("an approved card opens it; the owner's own request opens only the automati
   writeFileSync(P("config.toml"), more.replace("onboarding", "assisted"));
   expect(holdUnapproved("h1", undefined)).toHaveLength(1);
   expect(get("config.toml")).toBe(more);
+  // a yes to a merge is no yes to this file; a yes to a card that names it is
   run("T-2", { gate_override: "D-1" });
-  writeFileSync(P("config.toml"), more.replace("onboarding", "assisted"));
+  mkdirSync(P("decisions", "closed"), { recursive: true });
+  for (const [question, held] of [["Merge the pull request?", 1], ["Set the level in config.toml to assisted?", 0]] as const) {
+    writeDoc(P("decisions", "closed", "D-1.md"), { id: "D-1", question, answer: "A" }, "");
+    writeFileSync(P("config.toml"), more.replace("onboarding", "assisted"));
+    expect(holdUnapproved("h1", undefined)).toHaveLength(held);
+  }
+  rmSync(P("decisions", "closed", "D-1.md"));
   expect(holdUnapproved("h1", undefined)).toEqual([]);
   expect(get("config.toml")).toContain("assisted");
 });

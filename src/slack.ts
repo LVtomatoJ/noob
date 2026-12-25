@@ -156,7 +156,7 @@ export function flush(cfg: Cfg, host: string): string | null {
   let id: string;
   const cli = watchCli(cfg.slack?.cli);
   if (!dir) {
-    id = newTask(title(events.length), batchBody(events, cfg), { cli, source: "routine:slack-watch", priority: "normal", extra: { origin: "owner" } });
+    id = newTask(title(events.length), batchBody(events, cfg), { cli, source: "routine:slack-watch", priority: "normal", host, extra: { origin: "owner" } });
   } else {
     id = s.task!;
     const f = P("tasks", dir, `${id}.md`);
@@ -609,7 +609,7 @@ export function superviseSlack(host: string, hub: (fn: () => void) => Promise<un
 /** Opens the "create app" page on api.slack.com with this manifest filled in: socket mode, the owner's own scopes and
  *  message events, and no bot user. */
 export const SLACK_MANIFEST = {
-  display_information: { name: "Noob", description: "Brings Slack messages that need you to your Noob team" },
+  display_information: { name: "Noob", description: "Brings Slack messages that need you to Noob" },
   oauth_config: { scopes: { user: ["channels:history", "groups:history", "im:history", "mpim:history", "chat:write", "channels:read", "groups:read", "users:read"] } },
   settings: {
     event_subscriptions: { user_events: ["message.channels", "message.groups", "message.im", "message.mpim"] },

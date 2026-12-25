@@ -1,5 +1,5 @@
 // What the last days can teach, computed from the records and handed to the review runs (routine:evolve*): the run judges
-// causes and proposes changes (templates/skills/improve-skills), this only lists the cases, so none is missed or made up.
+// causes and proposes changes (skills/improve-skills), this only lists the cases, so none is missed or made up.
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { P, list, readDoc } from "./core";

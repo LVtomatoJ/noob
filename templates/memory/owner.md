@@ -1,6 +1,6 @@
-# Owner profile (fill in — lives in your private data repo)
+# Owner profile (fill in; the beginning of this file is in every prompt, so keep it short)
 - Name / GitHub handle:
-- Role / job:
+- Job:
 - What a normal week looks like (recurring chores, meetings, reports):
 - Tools and accounts used for work:
 - Machines: always-on computer (primary), laptop (worker), …

@@ -47,7 +47,7 @@ A skill or a memory entry never loosens a permission. "Usually approved, so go a
 - Write the general rule and its reason. Ids of cases belong in the evidence, not in the text. What holds for one project goes to
   its own skill (`--project <channel>`), which replaces a shared one of the same name there completely.
 - A shipped skill you change belongs to this fleet from then on, and later Noob releases stop updating it. If the fix would help
-  everyone, send it to `templates/skills/` in the Noob repository instead. That one is public: no names, projects or ids.
+  everyone, send it to `skills/` in the Noob repository instead. That one is public: no names, projects or ids.
 
 Before proposing, put the new text beside the request of a case that motivated it and see what follows at the point where the run
 went wrong. Do the same with a case the old text handled well. If the first outcome does not change, the text was not the cause. If

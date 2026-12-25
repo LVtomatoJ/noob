@@ -52,8 +52,8 @@ export function readSkill(dir: string): SkillFile[] {
   return out;
 }
 
-/** The skills this release ships (templates/skills): what an empty store is filled with, and what runs use until then. */
-export async function shippedSkills(root = join(CODE, "templates", "skills")) {
+/** The skills this release ships (skills): what an empty store is filled with, and what runs use until then. */
+export async function shippedSkills(root = join(CODE, "skills")) {
   const names = existsSync(root) ? readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory() && existsSync(join(root, d.name, "SKILL.md"))).map((d) => d.name).sort() : [];
   return Promise.all(names.map(async (name) => {
     const h = await hashed(readSkill(join(root, name)));
@@ -221,8 +221,8 @@ export async function offerShipped(): Promise<string | undefined> {
     for (const s of shipped) {
       const cur = cat.skills.find((x) => x.id === s.name);
       if (cur && (cur.hash === s.hash || cur.origin !== "builtin" || cur.status !== "active")) continue;
-      const r = await post("propose", { ...send(s), note: "A Noob release ships this version.", evidence: ["Noob release"] });
-      if (!r) return;
+      const r = await post("propose", { ...send(s), note: "A Noob release ships this version.", evidence: ["Noob release"], shipped: true });
+      if (!r || r.status === 429) return; // unreachable, or too many wait for the owner: offered again later
       if (r.status === 200 && !r.json.duplicate) n++;
     }
     if (n) said = `skills: ${n} shipped changes proposed`;

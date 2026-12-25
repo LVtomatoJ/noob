@@ -17,7 +17,6 @@ function seedTemplates() {
   const walk = (rel: string) => {
     for (const e of readdirSync(join(CODE, "templates", rel), { withFileTypes: true })) {
       const r = join(rel, e.name);
-      if (r === "skills") continue; // those go to the Hub's store (src/skills.ts), never into the data folder
       if (e.isDirectory()) { mkdirSync(P(r), { recursive: true }); walk(r); }
       else if (!existsSync(P(r))) cpSync(join(CODE, "templates", r), P(r));
     }
@@ -114,10 +113,10 @@ export async function init(opts: { worker?: string; token?: string; primary?: bo
 }
 
 /** The [cloud] settings for a Worker someone already deployed (the Deploy to Cloudflare button), or null with the
- *  reason printed. The Worker name is the first label of a workers.dev address; a custom domain keeps "noob". */
+ *  reason printed. The Worker name is the first label of a workers.dev address; a custom domain keeps "noop". */
 export function adoptedWorker(worker: string, token?: string): { cloud: { url: string; name: string }; token: string } | null {
   const url = worker.trim().replace(/\/$/, "");
-  if (!/^https?:\/\/[^/\s]+$/.test(url)) { console.error(`not a Worker address: ${worker} (e.g. https://noob.<you>.workers.dev)`); return null; }
+  if (!/^https?:\/\/[^/\s]+$/.test(url)) { console.error(`not a Worker address: ${worker} (e.g. https://noop.<you>.workers.dev)`); return null; }
   if (!token?.trim()) { console.error("--token is required: the HUB_TOKEN you entered when deploying the Worker"); return null; }
   const name = url.match(/^https:\/\/([a-z0-9-]+)\.[a-z0-9-]+\.workers\.dev$/i)?.[1] ?? "noop";
   return { cloud: { url, name }, token: token.trim() };
@@ -301,6 +300,7 @@ export async function selfUpdate(opts: { busy?: number; force?: boolean; deploy?
       try { journal(hostName(cfg), `⏳ self-update to ${up.slice(0, 7)} deferred — ${what} ${hostLoad(cfg)}, which measures this machine, not the release. Retrying in ${TIMEOUT_RETRY_MS / 3600_000} h, or run \`noob update\` once the machine is free.`); } catch {}
       return false;
     }
+    try { journal(hostName(cfg), `❌ self-update to ${up.slice(0, 7)} failed its tests: this machine stays on ${head.slice(0, 7)} until main moves on or you run \`noob update\``); } catch {}
     const { medic } = await import("./medic");
     void medic(`self-update ${head.slice(0, 7)} → ${up.slice(0, 7)} failed (deps exit ${deps.exitCode}, tests exit ${test.exitCode}); rolled back.\n${test.stdout.toString().slice(-3000)}${test.stderr.toString().slice(-3000)}`,
       cfg, { auto: true, kind: "update" });
@@ -312,8 +312,12 @@ export async function selfUpdate(opts: { busy?: number; force?: boolean; deploy?
     const c = loadConfig();
     const changed = (await g("diff", "--name-only", head, up)).stdout.toString();
     if (c.cloud?.url && isCloudDeployHost(c) && (opts.deploy || /^(cloud|app)\//m.test(changed))) {
-      const { cloudDeploy } = await import("./cloud");
-      await cloudDeploy(c);
+      const cloud = await import("./cloud"), err = await cloud.cloudDeploy(c).then((u) => (u ? "" : cloud.lastDeployError || "unknown"), (e) => String(e));
+      if (err) { // the machines are new and the Worker is not: said where the owner looks, not only in this machine's service log
+        const { L, hostName, journal } = await import("./core"), { notify } = await import("./notify"), last = err.trim().split("\n").at(-1)!.slice(0, 300);
+        journal(hostName(c), `❌ the Worker was not updated: ${last}`);
+        await notify(L(`The machines are up to date, but the Cloudflare Worker is not: ${last}. Run noob cloud deploy on ${hostName(c)}.`, `机器已经更新，Cloudflare Worker 没有更新成功：${last}。在 ${hostName(c)} 上运行 noob cloud deploy。`), c).catch(() => {});
+      }
     }
   }
   try { unlinkSync(BLOCKED()); } catch {} // the next block is a new event, not a repeat of this one

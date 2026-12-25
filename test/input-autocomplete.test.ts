@@ -9,7 +9,7 @@ import { join } from "node:path";
 
 const APP = join(import.meta.dir, "..", "app");
 const FILES = ["App.tsx", "parts.tsx", "ui/controls.tsx", ...readdirSync(join(APP, "pages")).map((f) => `pages/${f}`)];
-// `TextField` in parts.tsx is ui/controls.tsx's `Input`, which sets it on its `BaseInput`.
+// `TextField` is the name a page gives ui/controls.tsx's `Input`, which sets it on its `BaseInput`.
 const TAGS = /<(Input|BaseInput)\b/g;
 
 /** The text of the JSX opening tag that starts at `from`, braces counted so `=>` inside a prop does not end it. */

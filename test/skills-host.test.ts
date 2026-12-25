@@ -111,7 +111,7 @@ test("the versions a run opened are recorded from each CLI's own events", async 
 });
 
 test("every skill a release ships is valid", async () => {
-  const shipped = await shippedSkills(), names = readdirSync(join(import.meta.dir, "..", "templates", "skills")).sort();
+  const shipped = await shippedSkills(), names = readdirSync(join(import.meta.dir, "..", "skills")).sort();
   expect(shipped.map((s) => s.name)).toEqual(names);
   for (const s of shipped) expect([s.name, validateSkill(s.name, s.files)]).toEqual([s.name, []]);
 });
@@ -129,6 +129,16 @@ test("the primary fills an empty store once, then only proposes what a release c
   rmSync(join(SKILLS, "offered"));
   expect(await offerShipped()).toBeUndefined();
   expect((await owner("/api/skills"))!.json).toMatchObject({ pending: 0 });
+});
+
+test("a shipped skill nobody changed keeps following the releases, also after one of them was published", async () => {
+  const [a] = await shippedSkills(), older = (text: string) => ({ name: a.name, files: [{ path: "SKILL.md", content: btoa(`---\nname: ${a.name}\ndescription: Older.\n---\n\n${text}\n`) }] });
+  await owner("/api/skills/seed", { method: "POST", body: { skills: [older("One.")] } });
+  await (await fakeTransport(DB, "h1"))("/api/skills/propose", { method: "POST", body: { ...older("Two."), note: "A Noob release ships this version.", evidence: ["Noob release"], shipped: true } });
+  await owner("/api/skills/publish", { method: "POST", body: { id: a.name, version: 2 } });
+  forgetCatalogue(); rmSync(join(SKILLS, "offered"), { force: true });
+  await offerShipped();
+  expect((await catalogue())!.skills.find((s) => s.id === a.name)).toMatchObject({ version: 2, pending: 3 });
 });
 
 test("an agent proposes a change from a folder, with its reason and evidence", async () => {

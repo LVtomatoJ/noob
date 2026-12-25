@@ -16,7 +16,7 @@ export function needsApproval(cfg: Cfg, source: string, channels?: string): bool
   // read-only routines ([[routine]] readonly = true, or [autonomy] auto_routines) only observe; whatever they
   // want changed comes back as followups, which are still gated
   const rn = source.match(/^routine:(.+)$/)?.[1];
-  if (rn && ((cfg.autonomy?.auto_routines ?? []).includes(rn) || (cfg.routine ?? []).some((r: any) => r.name === rn && r.readonly === true))) return false;
+  if (rn && ((cfg.autonomy?.auto_routines ?? []).includes(rn) || (cfg.routine ?? []).some((r: any) => r.name === rn && (r.readonly === true || r.kind === "learn")))) return false;
   // onboarding: everything self-generated, except the hub's own housekeeping. Match the exact source, not a prefix:
   // `routine:evolve` used to pass `routine:evolve-deep` (and `learn` would pass any `learn-*` routine), so a new
   // routine could bypass the owner's approval just by starting with one of these words.
@@ -79,7 +79,7 @@ export function noteStuckRoutine(cfg: Cfg, name: string, id: string, state: Reco
   const mins = Math.floor((Date.now() - Date.parse(m.parked ?? "")) / 60_000);
   if (!(mins >= 30)) return; // not parked (NaN), or parked only briefly
   state[key] = id;
-  void notify(`例行任务 ${name} 已经 ${mins} 分钟没有新的一轮：上一次的 ${id} 在等一台满足 ${m.requires} 的在线主机，之后每轮都被跳过。`, cfg, { kind: "notice", ref: id });
+  void notify(L(`Automation ${name} has had no new run for ${mins} minutes: its last one, ${id}, waits for a machine that is online and has ${m.requires}. Every run after it is skipped.`, `自动化 ${name} 已经 ${mins} 分钟没有新的一轮：上一次的 ${id} 在等一台满足 ${m.requires} 的在线主机，之后每轮都被跳过。`), cfg, { kind: "notice", ref: id });
 }
 
 /** Routines that fire on schedule but can only start once the owner approves a batch: their copies wait in

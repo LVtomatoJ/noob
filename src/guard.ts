@@ -42,8 +42,10 @@ function onlyRoutines(rel: string, before: string | null, after: string | null):
     return rest(before) === rest(after);
   } catch { return false; }
 }
+/** The answered card that lets this run act names the file: a yes to a merge is no yes to other rules. */
+const named = (m: Meta, rel: string) => !!m.gate_override && ["closed", "open"].some((d) => read(P("decisions", d, `${m.gate_override}.md`))?.includes(basename(rel)));
 const approved = (m: Meta, rel: string, before: string | null, after: string | null) =>
-  !!m.gate_override || ((m.origin === "owner" || /^owner/.test(m.source ?? "")) && onlyRoutines(rel, before, after));
+  named(m, rel) || ((m.origin === "owner" || /^owner/.test(m.source ?? "")) && onlyRoutines(rel, before, after));
 
 export type Held = { file: string; kept: string; tasks: string[]; diff: string };
 /** Undo unapproved changes to the rules. `task`: set in a process an agent started, which may run beside the daemon. */

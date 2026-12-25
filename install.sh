@@ -30,7 +30,7 @@ on_fail() {
 }
 trap on_fail ERR
 
-printf "\n%sNoob%s — your own AI team\n\n" "$B" "$N"
+printf "\n%sNoob%s — an AI agent on your own machines\n\n" "$B" "$N"
 
 step "git";  command -v git >/dev/null || { printf "%s✗%s install git first\n" "$R" "$N"; exit 1; }; ok
 step "bun";  if ! command -v bun >/dev/null; then run bash -c "curl -fsSL https://bun.sh/install | bash"; export PATH="$HOME/.bun/bin:$PATH"; else run bun upgrade; fi; ok "$(bun --version)"
@@ -49,17 +49,17 @@ ok "$(git -C "$APP" rev-parse --short HEAD)"
 if [ "${1:-}" = "--guest" ]; then
   # A guest gets its own revocable token and nothing else: no init, no owner login, no fleet data, no service.
   [ $# -eq 3 ] || { printf "%s✗%s usage: install.sh --guest <noob-url> <code>\n" "$R" "$N"; exit 1; }
-  have=(); for c in claude codex; do command -v "$c" >/dev/null && have+=("$c"); done
-  step "AI tools"; if [ ${#have[@]} -gt 0 ]; then ok "${have[*]}"; else warn "install claude (or codex) and log in; the guest runs tasks with this account's own login"; fi
+  have=(); for c in claude codex agy; do command -v "$c" >/dev/null && have+=("$c"); done
+  step "AI tools"; if [ ${#have[@]} -gt 0 ]; then ok "${have[*]}"; else warn "install claude, codex or agy and log in; the guest runs tasks with this account's own login"; fi
   step "guest"; run "$APP/bin/noob" guest join "$2" "$3"; ok
   step "background service"; run "$APP/bin/noob" guest install; ok
   printf "\n  The guest now runs in the background and at every login (stop it with: noob guest uninstall).\n\n"
   exit 0
 fi
 
-missing=()
-for c in claude codex gh; do command -v "$c" >/dev/null || missing+=("$c"); done
-step "AI tools"; if [ ${#missing[@]} -eq 0 ]; then ok "claude, codex, gh"; else warn "missing: ${missing[*]} (install and log in for full capability)"; fi
+have=(); for c in claude codex agy; do command -v "$c" >/dev/null && have+=("$c"); done
+step "AI tools"; if [ ${#have[@]} -gt 0 ]; then ok "${have[*]}"; else warn "none found: install claude, codex or agy and log in"; fi
+step "gh"; if command -v gh >/dev/null; then ok; else warn "install the GitHub CLI and log in, or work on GitHub is not possible"; fi
 echo
 
 export NOOB_HOME="$HOME_DIR"

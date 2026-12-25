@@ -23,7 +23,7 @@ type Entry = { path: string; hash: string; size: number; exec?: boolean };
 export type Risk = { owner: boolean; reasons: string[] };
 export type Mode = "review" | "auto";
 
-export const SKILL_NAME = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
+export const SKILL_NAME = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 const SCOPE = /^[\p{L}\p{N}][\p{L}\p{N}-]{0,59}$/u; // a project's channel slug (tools.ts CHANNEL_SLUG)
 /** "name" for a skill every project can use, "<project>/<name>" for a project's own. */
 export const skillId = (scope: string, name: string) => (scope ? `${scope}/${name}` : name);
@@ -387,7 +387,7 @@ export async function handleSkills(sql: FilesSql, req: Request, url: URL, who: {
       return json({ error: `${LIMITS.pending} changes already wait for the owner` }, 429);
     if (!s) create(sql, scope, name, by);
     retireProposals(sql, id);
-    const version = addVersion(sql, id, h, { state: "proposed", origin: act === "save" ? "owner" : "learned", note, evidence, risk: JSON.stringify(risk), by });
+    const version = addVersion(sql, id, h, { state: "proposed", origin: act === "save" ? "owner" : b.shipped === true && (!cur || cur.origin === "builtin") ? "builtin" : "learned", note, evidence, risk: JSON.stringify(risk), by });
     if (live) activate(sql, id, version, by, act === "save" ? "saved" : "published by learning", note);
     else { log(sql, id, version, "proposed", by, note); bump(sql); }
     return json({ id, version, state: live ? "active" : "proposed", risk });
