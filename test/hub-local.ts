@@ -3,11 +3,12 @@
 import { Database } from "bun:sqlite";
 
 const stub = { "cloudflare:workers": { DurableObject: class { constructor(public ctx: unknown, public env: unknown) {} } }, "cloudflare:email": { EmailMessage: class {} }, "cloudflare:sockets": { connect: () => { throw new Error("no network here"); } } };
-Bun.plugin({ name: "cloudflare", setup(b) { for (const [name, exports] of Object.entries(stub)) b.module(name, () => ({ exports, loader: "object" })); } });
 (globalThis as any).WebSocketRequestResponsePair ??= class {};
 
 export const MACHINE = "machine-key";
 export async function localHub(file = ":memory:", env: Record<string, string> = {}) {
+  // each time: Bun 1.5 forgets it after a test file that used `mock.module`, and the next file gets this module as it is
+  Bun.plugin({ name: "cloudflare", setup(b) { for (const [name, exports] of Object.entries(stub)) b.module(name, () => ({ exports, loader: "object" })); } });
   const workerModule = "../cloud/src/index"; // its Workers types are not this project's
   const { Hub } = await import(workerModule);
   const db = new Database(file, { create: true });
