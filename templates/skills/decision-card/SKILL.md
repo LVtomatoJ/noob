@@ -11,23 +11,22 @@ policies/autonomy.md says what has to be asked. This is about asking well. Every
 
 ## Is it a card
 
-- Look for an answer first: `noop recall "<words of the question>"`, then decisions/open in the hub. What the owner has decided is not asked again. Follow it and say so in the summary.
+- Look for an answer first: `noop recall "<words of the question>"`, then decisions/open in the hub. What the owner has decided is not asked again. Follow it and say so in the summary. One yes to a merge, a release or a payment is no precedent for the next.
 - An ordinary detail is not a card. Assume what is reasonable and state it in the summary.
 - "Should I start?", a status report and an open question are not cards either.
 - Do everything first that does not need the answer: branch pushed, gate run, open points checked, message drafted word for word, command ready. The test: after "A" you can finish in this task without a second card.
 
 ## Who answers, and what an answer unlocks
 
-- A judge model reads the card before the owner does. It applies the owner's earlier answers and may answer or send the card back. It has no tools: it sees the question, summary and options, not what a link or an attachment says. Facts the choice needs go on the card itself.
-- Cards whose question contains "merge" or 「合并」 stay for the owner. For any other action only the owner may approve (publish, tag, approving a review, switching a running service, production config, permissions, secrets, money) set `owner_approval_required: true`. Without it the judge may answer, and its answer unlocks nothing: you come back with an "A" and a denied command.
+- A judge model reads the card before the owner does. It applies the owner's earlier answers and may answer or send the card back. It has no tools: it sees the question, summary and options, not what a link or an attachment says.
+- Cards with the word "merge" ("merging" does not count) or 「合并」 in the question stay for the owner. For any other action only the owner may approve (publish, tag, approving a review, switching a running service, production config, permissions, secrets, money) set `owner_approval_required: true`. Without it the judge may answer, and its answer unlocks nothing: you come back with an "A" and a denied command.
 - Leave the flag out for scope, design, wording and priorities. There the judge saves the owner a card.
-- The owner's answer unlocks gated commands for this task until it ends, waits included. A followup does not inherit it and the next card clears it. So put all gated steps of one path on one card and carry them out here.
+- The owner's answer unlocks the gated commands for this task, waits included. It is gone when the task ends, returns `delegated` or raises another card, and a followup never inherits it. So put all gated steps of one path on one card and carry them out here.
 - The answer covers what the card says, nothing more. Name the exact object: head commit, version, target. If it changes afterwards, the answer no longer fits.
-- `noop decide` records the owner's own answer. It is not for you.
 
 ## The fields
 
-- `question`: under 30 characters, with the object in it: "Merge owner/repo#12?", not "Approve?". It is the headline, and later runs that look for a precedent see only the question with a bare "A" behind it. A routine that raises the same standing question again keeps the wording: that refreshes its open card instead of adding one.
+- `question`: under 30 characters, with the object in it: "Merge owner/repo#12?", not "Approve?". It is the headline, and a later run that looks for a precedent finds only this and the option they chose. A routine that raises the same standing question again keeps the wording: that refreshes its open card instead of adding one.
 - `summary`: what it changes for the people who use it, what is verified and what is not, what is at stake. Two or three sentences with full links. Leave out the history, how you got there, internal names, and why you are asking.
 - `options`: two to four, the recommended one first, each as `A: <what happens> — <consequence>`.
   - The capital letter with a colon makes the button. Numbers or small letters give no button on this kind of card.
@@ -36,7 +35,7 @@ policies/autonomy.md says what has to be asked. This is about asking well. Every
   - You resume with the letter and the text of that option, so write it as the instruction you will follow: "A: Merge at abc1234 and publish 1.4.0 — users get it today, a published version cannot be taken back".
   - Say what cannot be undone, and what waiting costs if "not now" is a real choice. No invented option to fill the list.
 - `recommendation`: the bare letter. If you cannot recommend one, a fact is still missing: find it first.
-- `attachments`: absolute paths of what has to be seen. For anything visual, screenshots before and after at phone size, or a recording. For a long comparison a `.md` file. A path that does not exist is dropped without a word.
+- `attachments`: absolute paths of what has to be seen. For anything visual, screenshots before and after at phone size, or a recording. For a long comparison a `.md` file. The primary machine sends the card, and a file it does not find at that same path is dropped without a word. From another machine only a file in the hub (reports/<task-id>/, below 1.5 MB) has a chance, so never let the choice depend on one.
 
 One task has one open card. A second `needs_decision` of the same task replaces the first.
 

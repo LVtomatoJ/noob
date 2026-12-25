@@ -34,8 +34,7 @@ phrase, or "nothing new" or 「没有新…」, anywhere in the summary keeps it
 | A rule that a test, a lint or the program itself can enforce | pull request to that repository; for Noop's own code, to the Noop repository |
 | A chore the owner keeps doing by hand | a card that offers one automation, ready to switch on |
 
-A skill or a memory entry never loosens a permission. "Usually approved, so go ahead" is a policy change in disguise, however
-often it was true.
+A skill or a memory entry never loosens a permission. "Usually approved, so go ahead" is a policy change in disguise.
 
 ## When a change is justified
 - Two independent cases (different tasks, not two reports of one event), or one explicit correction by the owner. For
@@ -46,11 +45,11 @@ often it was true.
 - Write the general rule and its reason. Ids of cases belong in the evidence, not in the text. What holds for one project goes to
   its own skill (`--project <channel>`), which replaces a shared one of the same name there completely.
 - A shipped skill you change belongs to this fleet from then on, and later Noop releases stop updating it. If the fix would help
-  everyone, send it to `templates/skills/` in the Noop repository instead.
+  everyone, send it to `templates/skills/` in the Noop repository instead. That one is public: no names, projects or ids.
 
 Before proposing, put the new text beside the request of a case that motivated it and see what follows at the point where the run
 went wrong. Do the same with a case the old text handled well. If the first outcome does not change, the text was not the cause. If
-the second gets worse, the change is too broad.
+the second gets worse, the change is too broad. A reader without your reasoning judges this better; for a corrected fact it is waste.
 
 ## Propose
 ```sh

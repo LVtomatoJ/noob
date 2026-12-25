@@ -12,7 +12,7 @@ A report has to earn being read. On a day without anything worth telling, write 
 ## Period
 
 - It runs from the end of the previous report to now. "Today" loses the evening, and a skipped day loses everything.
-- Times in task and card files are UTC. Journal files are named after the local day of the machine that wrote them. The owner may live in a third zone, see memory/owner.md. Compare in UTC, and write the period with its zone at the top.
+- Times in task and card files are UTC. The journal uses the local day and clock of the machine that wrote the line. The owner may live in a third zone, see memory/owner.md. Compare in UTC, and write the period with its zone at the top.
 
 ## Sources
 

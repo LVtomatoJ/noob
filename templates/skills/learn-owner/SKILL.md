@@ -50,8 +50,8 @@ memory, so a rule it needs must stand there.
   (`session:<project>/<date>`, or the decision id).
 - Merge first: raise the count and the date of an existing entry instead of adding a similar one. When the owner now says
   the opposite, the newer statement replaces the older one, which moves word for word to `memory/archive/`.
-- Prefer patterns seen at least twice. Mark a single observation "(weak)"; a second occasion removes the mark, 60 days without
-  one remove the entry.
+- Prefer patterns seen at least twice. Mark a single observation "(weak)"; a second occasion removes the mark; after 60 days
+  without one the entry goes.
 - One rule per list item, complete in itself, under 500 characters, in the words and the language later tasks will use. Most
   runs see an entry only when it shares two words with their task, and see it alone.
 - `memory/owner.md` and `memory/focus.md` stand at the top of every prompt, cut at about 3,000 and 2,500 characters. Keep them

@@ -64,3 +64,5 @@ for (const [name, width, height, mobile] of [["phone", 390, 844, true], ["deskto
 - In the chat, images and .mp4, .webm or .mov files play in place, up to 30 MB each. They are deleted after some days
   (7 by default). An attached .html only downloads. For anything the owner should click through, send a link:
   [references/preview.md](references/preview.md), read it before you host one.
+- A decision card is sent from the primary machine, so files that exist only here are missing on it. The decision-card skill
+  says where to put them, and there the limit is 1.5 MB each.

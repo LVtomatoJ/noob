@@ -15,8 +15,8 @@ noop visual stop <task-id>
 - `run` returns at once and prints the app's log file. Wait for the window before the first shot; an empty picture
   usually means the app exited, and the log says why.
 - `stop` ends the session's own processes. That is why GUI apps belong in here: no process has to be killed by name.
-- Give recordings an `.mp4` name. Over 20 MB `stop-record` makes a smaller copy and prints that path instead. Keep recordings under 30 seconds and to
-  the one interaction that changed.
+- Give recordings an `.mp4` name. Over 20 MB `stop-record` makes a smaller copy and prints that path instead. Keep them
+  under 30 seconds and to the one interaction that changed.
 
 ## Linux
 `start` prints the backend. It is `sway` when both `sway` and `wf-recorder` are installed, otherwise `xvfb`; `noop doctor`

@@ -15,7 +15,7 @@ belongs in the run.
 ## Start it detached, with a marker
 
 ```sh
-cd /abs/scratch/<task-id>
+mkdir -p ~/.noop/work/<task-id>-logs && cd ~/.noop/work/<task-id>-logs
 systemd-run --user --collect --unit=job-<task-id> --working-directory="$PWD" --setenv=PATH="$PATH" \
   bash -c './build.sh > job.log 2>&1; echo $? > job.exit.tmp; mv job.exit.tmp job.exit'
 ```
@@ -24,11 +24,12 @@ systemd-run --user --collect --unit=job-<task-id> --working-directory="$PWD" --s
   secrets: they would show in the unit's properties.
 - The marker comes last, holds the exit code and appears through `mv`. So it is never half written, and a failed job
   wakes you as well.
-- Check: `test -f /abs/scratch/<task-id>/job.exit`, kind `ci`. It is a local check, so it wakes you within a
+- Check: `test -f ~/.noop/work/<task-id>-logs/job.exit`, kind `ci`. It is a local check, so it wakes you within a
   minute or two.
-- Without systemd: `nohup … > job.log 2>&1 &`. It can die with the service and then never writes the marker. The
-  two-hour fallback wakes you: look at the process and the log before waiting again.
-- Stop it by its unit name or by the pid you recorded, never by a name pattern.
+- Where `systemd-run` is missing or refused: `nohup … > job.log 2>&1 &`. It can die with the service and then never
+  writes the marker. The two-hour fallback wakes you: look at the process and the log before waiting again.
+- Note its PID at the start (`systemctl --user show -p MainPID --value job-<task-id>`) and stop it by that. systemd ends
+  its children. For a unit that has ended the command prints 0, and `kill 0` hits your own process group.
 
 ## What the next run needs
 
