@@ -57,7 +57,7 @@ export function classify(t: Task, ctx: Ctx): Verdict | null {
   //    on top of that newer one: on 2026-11-19 two idle menu tasks ping-ponged this way for 14 hours (D-0009…D-0024,
   //    17 cards, 0 answered). Park it instead.
   if (t.folder === "blocked" && m.kind === "menu" && m.decision && ctx.decision(m.decision) === "closed")
-    return v(`menu:${m.decision}`, "park", [L(`its menu card ${m.decision} was replaced by a newer one`, `它的菜单卡 ${m.decision} 已被新菜单顶替`)]);
+    return v(`menu:${m.decision}`, "park", [L(`its card of next steps ${m.decision} was replaced by a newer one`, `它的「下一步建议」卡 ${m.decision} 已被更新的一张顶替`)]);
   if (t.folder === "blocked" && m.decision && m.resumes !== m.decision && ctx.decision(m.decision) === "closed") return v(`answered:${m.decision}`, "resume", [L(`${m.decision} was answered but the task did not continue`, `${m.decision} 已回答但任务没有继续`)]);
   if (t.folder === "blocked" && m.decision && ctx.decision(m.decision) === "open") return null; // the owner has the card
   // 2b. parked on the owner: a human wait is a state, not a stall. waits.ts gives it no deadline and no timer, so a
@@ -323,7 +323,7 @@ export function supervise(cfg: Cfg, host: string, t = Date.now(), readPrState = 
       writeDoc(P("tasks", "rejected", `${meta.id}.md`), { ...meta, approval: `superseded:${meta.decision}` },
         `${body ?? ""}\n\n> Supervisor (${now()}): ${v.reasons.join("; ")}; a resumed run would only re-ask. Parked here so the idle loop cannot reopen it.\n`);
       unlinkSync(task.path);
-      journal(host, L(`🧭 supervisor: ${meta.id} parked (menu ${meta.decision} was replaced)`, `🧭 supervisor: ${meta.id} 归档（菜单 ${meta.decision} 已被顶替）`)); counts.parked++;
+      journal(host, L(`🧭 supervisor: ${meta.id} parked (next steps ${meta.decision} were replaced)`, `🧭 supervisor: ${meta.id} 归档（下一步建议 ${meta.decision} 已被顶替）`)); counts.parked++;
     } else if (v.action === "resume") {
       back({ resumed: "yes", resumes: meta.decision }, `${v.reasons.join("; ")}. Read ${meta.decision}'s answer in decisions/closed and continue accordingly.`);
       journal(host, L(`🧭 supervisor: ${meta.id} resumed (${v.reasons.join("; ")})`, `🧭 supervisor: ${meta.id} 继续（${v.reasons.join("；")}）`)); counts.resume++;

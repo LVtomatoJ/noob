@@ -588,7 +588,7 @@ const NOTIFY_KIND_IDS = ["decision", "menu", "proposals", "login", "result"] as 
 export type NotifyKind = (typeof NOTIFY_KIND_IDS)[number];
 export const NOTIFY_KINDS = (): [NotifyKind, string][] => [
   ["decision", L("Decisions", "决策")],
-  ["menu", L("Menus", "菜单")],
+  ["menu", L("Suggested next steps", "下一步建议")],
   ["proposals", L("Proposals", "待批任务")],
   ["login", L("Login", "登录")],
   ["result", L("Results", "结果通知")],
