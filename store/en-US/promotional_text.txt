@@ -1,1 +1,1 @@
-Your own AI team, on your own machines. Give it a goal in one sentence and answer its decisions in one tap.
+An AI agent on your own machines. Say what you need, and answer its decisions in one tap.

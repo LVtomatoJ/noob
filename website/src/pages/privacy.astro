@@ -2,14 +2,14 @@
 import '../styles/global.css';
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 const canonical = new URL(`${base}/privacy/`, Astro.site);
-const updated = 'November 26, 2026';
+const updated = 'December 25, 2026';
 ---
 <!doctype html>
 <html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="description" content="How the Noob apps handle your data." />
+    <meta name="description" content="How Noob handles your data." />
     <meta name="theme-color" content="#101114" />
     <title>Noob — Privacy Policy</title>
     <link rel="canonical" href={canonical} />
@@ -33,23 +33,18 @@ const updated = 'November 26, 2026';
       <h1>Privacy Policy</h1>
       <p class="updated">Last updated: {updated}</p>
 
-      <p>Noob is a client for a Noob server that you run yourself, on your own computers and your own Cloudflare account. This policy covers the Noob apps for iOS, Android, macOS, Windows and Linux.</p>
+      <p>Noob runs on your own computers and your own Cloudflare account. This policy covers the service on your computers, the web app your own server serves, the desktop apps for macOS, Windows and Linux (they still install under the earlier name, Noop), the iPhone app where you got it through TestFlight, and this website.</p>
 
       <h2>We do not collect your personal data</h2>
-      <p>The developer of Noob does not run a service for the apps and does not collect, store, sell or share any of your personal data. The apps contain no advertising or tracking code, and they do not track you across other apps or websites.</p>
-
-      <h2>Anonymous usage statistics</h2>
-      <p>To learn which parts of Noob are used, the developer counts usage with NsMetry, the developer's own analytics on Cloudflare. It sets no cookies, does no fingerprinting and stores no IP address.</p>
-      <ul>
-        <li><strong>The apps</strong> send the name of each screen you open (such as "chat", "task" or "settings"), the app version, the operating system and its version, the device class and a random ID made when the app is installed. They are sent in batches. No email, server address, task, channel, message or file name is sent.</li>
-        <li><strong>The self-hosted Noob service</strong> on your machine sends one heartbeat a day with the Noob build date, the operating system family and a random install ID. Turn it off with <code>[telemetry] enabled = false</code> in config.toml or <code>NOOB_TELEMETRY=0</code>.</li>
-        <li><strong>Your Noob Worker</strong> on your own Cloudflare account sends one report a day with the Noob build date, a random install ID and counts only: how many machines are online, how many devices signed in during the last day on each platform (iOS, Android, macOS, Windows, Linux, web) and how many MCP connectors. The same setting turns it off, from the next deploy.</li>
-        <li><strong>This website</strong> counts page views.</li>
-      </ul>
+      <p>Your data does not pass through the developer of Noob. The developer does not collect, store, sell or share any of it. There are no usage statistics, no advertising and no tracking code in the service, the apps or this website.</p>
 
       <h2>Where your data goes</h2>
       <ul>
-        <li><strong>Your Noob server.</strong> Your email address, the messages you send, tasks, files and images you attach go only to the server address you enter, which you own and operate. Its data lives in your own Cloudflare account and on your own machines.</li>
+        <li><strong>Your Noob server.</strong> Your email address, the messages you send, tasks, files and images you attach go from the app only to the server address you enter, which you own and operate. Its data lives in your own Cloudflare account and on your own machines.</li>
+        <li><strong>AI providers.</strong> To do your work, your machines send it to the AI services you signed in to there, such as Anthropic, OpenAI or Google, under your own accounts and their privacy policies.</li>
+        <li><strong>Services you connect.</strong> If you connect GitHub, Slack, Discord or an MCP server, Noob exchanges with them what the work needs, using your accounts.</li>
+        <li><strong>Updates.</strong> Your machines get new versions from this project's repository on GitHub. The desktop apps ask an address run by the developer for the latest version; it only redirects to GitHub. No personal data is sent with these requests; as with any request, the servers see your IP address.</li>
+        <li><strong>Repairs.</strong> When an update breaks because of a fault in Noob itself, its repair agent may open a pull request with the fix in the project's public repository, using your GitHub account. You can turn this off with <code>push = false</code> under <code>[medic]</code> in config.toml.</li>
         <li><strong>On your device.</strong> The server address, your sign-in session and app preferences are stored on the device and removed when you sign out or delete the app.</li>
         <li><strong>Dictation.</strong> If you use the microphone button, speech is turned into text by your device's built-in speech recognition, which may be processed by Apple or Google under their own privacy policies. Noob does not record or keep audio.</li>
         <li><strong>Photos and files.</strong> The app only reads images or files you pick yourself, and only to send them to your server.</li>
@@ -66,7 +61,7 @@ const updated = 'November 26, 2026';
       <p>If this policy changes, the new version will be published on this page with a new date.</p>
 
       <h2>Contact</h2>
-      <p>Questions about privacy: open an issue at <a href="https://github.com/LVtomatoJ/noop/issues">github.com/LVtomatoJ/noop</a>.</p>
+      <p>Noob is developed at <a href="https://github.com/LVtomatoJ/noop">github.com/LVtomatoJ/noop</a>. Reach the developer there.</p>
     </main>
   </body>
 </html>

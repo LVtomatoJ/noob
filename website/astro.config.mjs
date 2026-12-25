@@ -1,7 +1,7 @@
 import { defineConfig } from 'astro/config';
 export default defineConfig({
   site: process.env.SITE_URL || 'https://lvtomatoj.github.io',
-  base: process.env.BASE_PATH || '/noob',
+  base: process.env.BASE_PATH || '/noop',
   trailingSlash: 'always',
   devToolbar: { enabled: false },
 });

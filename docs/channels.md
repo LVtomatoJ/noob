@@ -1,15 +1,86 @@
-# Work channels
+# Projects (channels)
 
-The main chat remains the place to talk to Noob. Channels are read-only views of work topics chosen by the AI from their goals, such as NSH internationalization or Omamail quality. A task can belong to several channels or none. Channels are not repository mappings.
+A project is a topic of work with a goal, such as "Website" or "App translations". The app calls it a project; files, code
+and the API call it a channel. It is not a repository: it can have several, or none, and a task belongs to zero to three
+projects.
 
-Definitions live in `channels/<slug>.md`; tasks carry a comma-separated `channels` field. The chat brain and task planner classify new tasks using channel goals. Agents choose channels again when returning results. Follow-up tasks inherit only active channels. Existing membership remains available as history after archive.
+## The file
 
-The sidebar shows unread **messages**, using the same per-event state as the main chat and task pages. Opening an item marks its messages read in every view on that device. Opening a channel alone does not mark unseen results read. The account menu shows the total unread count and offers **Mark all as read**. The old main-chat timestamp migrates into this state once. Read state is local to each device.
+One file per project, `channels/<slug>.md`, synced to every machine:
 
-Channel views show tasks, their decision cards, and existing Markdown reports referenced by those tasks, newest first. The owner can edit goals and archive or restore channels. Seven quiet days mark a channel idle. Routine multi-project results must use a separate line for each topic so the owner can find a project's result.
+```md
+---
+name: Website
+goal: The public website is correct, fast and up to date
+status: active
+created: 2026-01-05T09:00:00Z
+repos: example/website, example/docs
+---
+Deploys from main. The staging address is in the README.
+```
+
+The text below the front matter is the project's notes. You edit name, goal, notes and repositories in the app, and
+archive or restore a project there. The slug comes from the name once and never changes, so links and tasks stay valid.
+
+## How work gets into a project
+
+- You write inside the project: the chat answers there, and the tasks it makes from that conversation belong to the
+  project.
+- An automation names it (`project = "<slug>"`).
+- Otherwise the chat and the planner choose by the goals, and the run chooses again when it returns its result. So a goal
+  should say in one sentence what belongs there. When none fits they may open a new project, but only with a goal: an
+  unknown name alone opens nothing.
+- Followups inherit the projects of their task. The standing Slack task ([slack.md](slack.md)) never gets one, since it
+  carries whatever messages arrived.
+
+An archived project keeps its history but is not offered for new work.
+
+## What it gives a run
+
+- **Goal, repositories and notes** are in the prompt of every task of the project; of the other projects a run sees only
+  the names. Notes are cut after 3,000 characters: keep what every run needs there, and longer facts in
+  `knowledge/<slug>.md`.
+- **Skills** of the project. A project's own skill wins over a shared one of the same name.
+  `noob skill propose <folder> --project <slug> --note … --evidence …` offers one.
+- **Lessons**: what runs learned goes to `memory/experience/<slug>.md` (of the first project when a task has several).
+  Recall ranks these lines and the project's `knowledge/` file higher for its tasks.
+
+## Its own runners and autonomy
+
+```toml
+[clis.areas]
+website = ["codex", "claude"]   # who may run its tasks, in this order
+
+[autonomy.areas]
+website = "assisted"            # onboarding | assisted | autonomous
+```
+
+Nobody outside the list runs its tasks, except where a task or its automation pins a CLI (`noob add --cli`).
+
+With `onboarding`, work Noob starts by itself waits for your approval, except read-only automations, and you answer the cards. With the other two it
+starts, and the judge may answer cards; never a merge card, a Slack reply or a card that asks for the owner's approval.
+
+The app writes the same keys to `settings.json`, which wins over `config.toml`. When the automation that started a task has
+its own setting, that one counts; then the task's projects, in their order; then `clis.areas.general` and
+`autonomy.level`, which cover everything else.
+
+## In the app
+
+A project has three views:
+
+- **Activity**: what was said inside it, plus the results and cards of its tasks, which also stay in the main chat.
+- **Tasks**: those in progress first, then the history.
+- **About**: goal, repositories, notes, who runs its tasks and how freely, its knowledge files, skills and automations.
+  You archive and restore it here.
+
+Unread counts use one record per message on each device, shared by the main chat, projects and task pages: a message read
+in one place is read everywhere on that device. **Mark all as read** is in the account menu.
 
 ## Traffic budget
 
-There is no channel poller. The existing pushed status invalidates the channel snapshot only when task/decision membership or channel definitions change; activity-only heartbeat changes do not fetch it again. Requests overlap within 150 ms and stale responses are discarded. With three owner clients observing the budget fixture's 120 tasks/day, at most 723 initial/claim/completion snapshot requests are added. With no owner clients, the channel UI costs zero requests or writes. Definitions and task memberships ride the existing file-sync commits; reads use the file mirror's indexed directory ranges and cache. Report existence lookups are memoized within a snapshot. No new dependencies or cloud tables are required.
-
-The initial seven-day backfill populates the same channel and task files; subsequent syncs distribute them to each host. Later work is classified at creation and completion; this is not a recurring historical rescan.
+There is no channel poller. The pushed status makes a client fetch the channel snapshot again only when tasks, decisions or
+project files changed; a heartbeat that only reports activity does not. Changes within 150 ms are one request, and a stale
+response is discarded. With three owner clients and 120 tasks a day (the fleet day of `test/budget.test.ts`) that is at
+most 723 snapshot requests, and none while no client is open. A client that has a project open also fetches its messages
+or its tasks again when they change. Projects and the projects of a task travel in the normal file sync,
+with no writes of their own; the Worker answers from the file mirror by directory range.

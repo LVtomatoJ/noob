@@ -13,19 +13,31 @@ legible. When a change here and the code disagree, fix one of them in the same c
 - `windowMaterial` in `App.tsx` is true on the desktops that have one (macOS, Windows). Linux has none: everything
   there stays opaque.
 - No opaque fill may sit between the material and the content. On Windows the app root is transparent once signed in,
-  and the pages that show the material (`seeThrough`: the channel, and the team settings on Windows) turn off
-  `NavPage`'s `contentBackground`, whose default fill is the window's color.
+  and the pages that show the material (`seeThrough`: the root page, which is the workbench or one project, and
+  Settings on Windows) turn off `NavPage`'s `contentBackground`, whose default fill is the window's color. Every other
+  page is opaque (`colors.background`), because it slides in over the page below it.
 - Opacity is decided by layers, and layers multiply. The window's tint (`colors.sidebar`) is the one strong layer;
-  the chat pane over it adds only a thin layer of `colors.background`, so the sidebar and the pane read as equally
+  the page pane over it adds only a thin layer of `colors.background`, so the sidebar and the pane read as equally
   see-through. Changing how transparent the window looks means changing the window's tint, not each surface.
 
   | Layer (Windows) | Fill |
   |---|---|
   | Window tint, under the sidebar and the pane | `colors.sidebar` at 0.93 |
-  | Chat pane, over the tint | `colors.background` at 0.25 dark / 0.3 light |
+  | Page pane, over the tint | `colors.background` at 0.25 dark / 0.3 light |
   | Pane rim | `colors.text` at 0.12 dark / 0.08 light: kept firm so the pane's edge stays clear |
 
   macOS draws Liquid Glass instead (clear glass for the pane) and keeps its own values.
+
+## What the window holds
+
+- The sidebar lists six places, always in this order: Workbench, Projects, Automations, Skills, Machines, Knowledge
+  (`PLACES` in `app/desk.ts`). The running tasks and the recent projects follow, and the account row is last. Settings
+  are not a place: they open from the account menu, on a phone also from the top bar.
+- The number beside a place is what waits for the owner there: open cards on Workbench, proposed changes on Skills.
+- The workbench is the root page, with Overview and Chat. A project opens in the same page, with Activity, Tasks and
+  About. Every other page opens on top of it.
+- The overview shows first what the owner has to decide, then problems, then work under way, then results.
+- There is one agent, so every message from it carries Noob's mark, whatever the task.
 
 ## Transparency is always frosted
 
@@ -36,14 +48,14 @@ legible. When a change here and the code disagree, fix one of them in the same c
   before 12 draw none, and there these surfaces stay opaque.
 - A popup's layer (menus, the account menu) does not see the window under it on Windows, so a blur there has nothing
   to blur. Popups stay all but opaque (0.96) on Windows; the blur is kept for when the runtime draws it.
-- Surfaces that lie directly on the system material (the window tint, the chat pane) need no blur of their own: the
+- Surfaces that lie directly on the system material (the window tint, the page pane) need no blur of their own: the
   material is already blurred.
 
 ## Edges and fades
 
 - A scroll's edge that no hairline separates from what is beside it fades out (`maskImage`) instead of cutting its
-  content off: `fadeTop` / `fadeBottom` in `App.tsx`, always `EDGE_FADE` (12 pt). One short length everywhere: a long
-  fade is a blurred band, and a screen should have few of them.
+  content off: `fadeTop` / `fadeBottom` in `app/parts.tsx`, always `EDGE_FADE` (12 pt). One short length everywhere: a
+  long fade is a blurred band, and a screen should have few of them.
 - Content clears its own fade: pad the scroll's content by the fade's length, so the first and last rows read in full
   at rest.
 - A fade runs straight into the element after it, with no gap: the sidebar's account row sits right under the list's

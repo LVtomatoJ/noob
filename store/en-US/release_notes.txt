@@ -1,9 +1,5 @@
-- New Briefing: the conclusions worth reading, gathered in one place.
-- On Mac, the chat floats as a glass pane under a compact title bar.
-- A redrawn app icon.
-- Updates show their release notes before you install them.
-- Switch between recent reports, and zoom a report with Shift+Esc.
-- Sending from history keeps your reading place, and only others' messages count as new.
-- The Memory page folds archived memory and older precedents.
-- iPhone settings are split into pages.
-- Other fixes and improvements.
+- The product is now called Noob. The app keeps its earlier name for now.
+- A new workbench: what waits for you, what is running, problems and results in one place.
+- Projects, automations, skills, machines and knowledge each have their own page.
+- One agent does every task and works by skills you can read, change and roll back.
+- Noob proposes better versions of its skills; you decide which ones it uses.
