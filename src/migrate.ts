@@ -39,7 +39,7 @@ export function withoutRoles(toml: string): string {
 
 /** The per-role tables as settings of the automations those roles ran. `open`: roles unfinished tasks still name, which
  *  keep their entry until those tasks are done. */
-export function areaSettings(ui: Cfg, cfg: Cfg, roles: Record<string, string>, open: Set<string>): Cfg {
+export function areaSettings(ui: Cfg, cfg: Cfg, roles: Record<string, string>, open: Set<string>, notes: string[] = []): Cfg {
   const next = structuredClone(ui);
   const clis = cfg.clis?.agents ?? {}, levels = cfg.autonomy?.agents ?? {};
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -48,7 +48,12 @@ export function areaSettings(ui: Cfg, cfg: Cfg, roles: Record<string, string>, o
   if (general && !cfg.clis?.areas?.general) put("clis", "general", general);
   for (const [routine, role] of Object.entries(roles)) {
     if (clis[role] && !same(clis[role], general)) put("clis", routine, clis[role]);
-    if (levels[role] && levels[role] !== cfg.autonomy?.level) put("autonomy", routine, levels[role]);
+    // A role's level only said whether the judge may answer its cards; an automation's also lets it start. So a freer one is
+    // left for the owner to give, and moving to skills loosens nothing.
+    const all = cfg.autonomy?.level ?? "onboarding", rank = ["onboarding", "assisted", "autonomous"];
+    if (!levels[role] || levels[role] === all) continue;
+    if (rank.indexOf(levels[role]) < rank.indexOf(all)) { put("autonomy", routine, levels[role]); notes.push(`automation ${routine}: "${levels[role]}" came from its role and now also means its runs wait for your approval`); }
+    else notes.push(`automation ${routine}: its role was "${levels[role]}", it now follows the level of all work (${all}); set its own in the app if it may start by itself`);
   }
   for (const [key, table, base] of [["clis", clis, general], ["autonomy", levels, cfg.autonomy?.level]] as const) {
     const left = Object.fromEntries(Object.entries(table).filter(([role, v]) => open.has(role) && !same(v, base)));
@@ -86,7 +91,7 @@ export function plan(cfg: Cfg, scratch: string, bundle?: string): Plan {
   const roles: Record<string, string> = Object.fromEntries((cfg.routine ?? []).filter((r: any) => r.agent).map((r: any) => [r.name, r.agent]));
   const open = new Set<string>();
   for (const s of OPEN) for (const p of list(P("tasks", s), /^T-.*\.md$/)) { const m = readDoc(p).meta; if (m.agent) open.add(m.agent); if (roles[routineOf(m.source)]) open.add(roles[routineOf(m.source)]); }
-  const settings = areaSettings(ui, cfg, roles, open);
+  const settings = areaSettings(ui, cfg, roles, open, notes);
   if (JSON.stringify(settings) !== JSON.stringify(ui)) put(join(next, "settings.json"), JSON.stringify(settings, null, 2) + "\n");
   const toml = read(join(next, "config.toml"));
   if (toml !== null) { const t = withoutRoles(toml); Bun.TOML.parse(t); if (t !== toml) put(join(next, "config.toml"), t); }

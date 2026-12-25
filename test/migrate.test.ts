@@ -116,3 +116,11 @@ test("a run cannot migrate, and a machine that is not the primary only looks", (
   expect(as({ NOOB_TASK: "T-0001", HUB_HOST: "pc" }).stderr.toString()).toContain("for the owner");
   expect(as({}).stderr.toString()).toContain("primary");
 });
+
+test("moving to skills loosens no level: a freer role's automation goes by the level of all work, and the owner is told", async () => {
+  const { areaSettings } = await import("../src/migrate");
+  const notes: string[] = [], cfg = { autonomy: { level: "assisted", agents: { a: "autonomous", b: "onboarding", c: "assisted" } } };
+  const next = areaSettings({}, cfg, { free: "a", strict: "b", same: "c" }, new Set(), notes);
+  expect(next.autonomy).toEqual({ areas: { strict: "onboarding" } });
+  expect(notes.map((n) => n.split(":")[0])).toEqual(["automation free", "automation strict"]);
+});
