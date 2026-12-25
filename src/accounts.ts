@@ -7,7 +7,7 @@
 import { existsSync, statSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { AGENT_CLIS, type Cfg, L, P, allowedClis, cliName, failoverAllowed, hm, hostName, journal, setBeatAccounts, HOME_DIR } from "./core";
+import { AGENT_CLIS, type Cfg, L, P, allowedClis, cliName, failoverAllowed, hm, hostName, journal, setBeatAccounts, HOME_DIR, isEnglish } from "./core";
 import { notify } from "./notify";
 import { cachedSecrets, sharedSecrets } from "./secrets";
 
@@ -499,13 +499,15 @@ export async function reportFailure(a: Account, kind: Failure, output: string, c
       st.told = st.cooldown_until;
       const same = accounts(cfg, a.cli).filter((other) => key(other) !== key(a) && usable(other)).map((other) => `${other.cli}/${other.name}`);
       const others = [...same, ...(cfg.clis?.preference ?? [...AGENT_CLIS]).filter((c: string) => c !== a.cli && Bun.which(c) && accounts(cfg, c).some(usable))];
-      const until = new Date(st.cooldown_until), loc = L("en-US", "zh-CN");
+      // the machine's zone is rarely the owner's: Chinese texts give Beijing time, as the Worker's alerts do, English ones name the zone
+      const until = new Date(st.cooldown_until), loc = L("en-US", "zh-CN"), zone = isEnglish() ? {} : { timeZone: "Asia/Shanghai" };
+      const dayOf = (d: Date) => d.toLocaleDateString(loc, { month: "short", day: "numeric", ...zone });
       // Include the date when the cooldown ends on a different day.
-      const day = until.toDateString() === new Date().toDateString() ? "" : `${until.toLocaleDateString(loc, { month: "short", day: "numeric" })} `;
-      const at = day + until.toLocaleTimeString(loc, { hour: "2-digit", minute: "2-digit" });
+      const day = dayOf(until) === dayOf(new Date()) ? "" : `${dayOf(until)} `;
+      const at = day + until.toLocaleTimeString(loc, { hour: "2-digit", minute: "2-digit", ...zone, ...(isEnglish() ? { timeZoneName: "short" as const } : {}) }) + L("", "（北京时间）");
       void notify([L(`${cliName(a.cli)} (${host}) is out of quota. This account is on cooldown until ${at}.`, `${cliName(a.cli)}（${host}）额度用完了。此账号冷却至 ${at}。`),
         others.length
-          ? L(`This machine can use ${others.join(", ")} where the member's CLI settings allow it.`, `本机的其他可用选项为 ${others.join("、")}，任务仍按角色配置分配。`)
+          ? L(`Its work goes to the next runner in its order, here ${others.join(", ")}. Work allowed on ${cliName(a.cli)} alone waits.`, `任务会按运行器顺序自动换用这台机器上的 ${others.join("、")}；只允许用 ${cliName(a.cli)} 的任务会等它恢复。`)
           : L("No other configured account is available on this machine.", "本机配置的其他账号当前均不可用。"),
         L(`To recover now: run ${loginHint(a.cli)} on this machine to switch account; it is picked up automatically.`, `想马上恢复：在这台机器上运行 ${loginHint(a.cli)} 换个账号，登录后会自动接着用，不用等。`)].join("\n"),
         cfg, { kind: "notice" });
