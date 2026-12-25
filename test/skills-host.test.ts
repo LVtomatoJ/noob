@@ -161,7 +161,8 @@ test("the versions a run opened are recorded from each CLI's own events", async 
   expect(await run("agy", ["stream-json"], (s) => ["ACTIVE", "DONE"].map((state) => ({ event: "step_update", step_update: { step_type: "tool", tool_name: "read_file", step_index: 1, state, tool_info: { parameters: { Path: path(s, ".agents/skills", "ship") } } } })))).toEqual(["ship@1"]);
   const s = await set(); noteSkillUse(s, { text: "cat ~/other/skills/ship/SKILL.md" }); // someone else's skill of that name
   expect(skillsUsed(undefined, s)).toBeUndefined();
-  s.used.add("ship@1");
+  noteSkillUse(s, { text: `cat ${s.dir}/skills/{review,ship}/SKILL.md` }); // one command, two skills
+  expect(skillsUsed(undefined, s)).toBe("review@1, ship@1");
   expect(skillsUsed("review@1, ship@1", s)).toBe("review@1, ship@1");
 });
 
