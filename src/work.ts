@@ -20,7 +20,7 @@ const formerRole = (meta: Meta, cfg: Cfg): string | undefined =>
   (cfg.routine ?? []).find((r: any) => r.name === routineOf(meta.source))?.agent ?? (meta.agent === AGENT ? undefined : meta.agent);
 
 function setting<T>(table: any, meta: Meta, cfg: Cfg): T | undefined {
-  for (const area of [routineOf(meta.source), ...projects(meta)]) if (area && table?.areas?.[area] !== undefined) return table.areas[area];
+  for (const area of [routineOf(meta.source), ...projects(meta)]) if (area && table?.areas?.[area] != null) return table.areas[area]; // null: set back to the default
   const role = formerRole(meta, cfg);
   return role ? table?.agents?.[role] : undefined;
 }

@@ -10,7 +10,9 @@
 //   POST /api/files/revert {path, version, msg?} → {rev, version} (writes the old content as a new version)
 //   GET  /api/files/list?prefix=<dir/> → {files:[{path, size, updated, version}]}   (owner read; READABLE prefixes only)
 //   GET  /api/files/read?path=        → {path, content (utf8), size, updated, version} | 404
-//        Read-only views of the team's rules and memory. config.toml and everything else stay machine-only.
+//   GET  /api/files/search?q=         → {files:[{path, updated, lines}]}: rules, memory and knowledge holding every word
+//   POST /api/files/write {path, content, version} → {path, version, updated} | 409 when it changed since `version`
+//        What the owner reads, looks through and edits in the app. config.toml and everything else stay machine-only.
 //
 // Every write gets its own global `rev` (monotonic), so `changes?since=` pagination never splits a row.
 // History keeps ≤ 90 days, ≤ 20k rows and ≤ 30 versions per path, but always the latest row of each path.
@@ -129,12 +131,34 @@ export function pruneHistory(sql: FilesSql, now = Date.now(), dbBytes = 0) {
     WHERE path >= 'reports/' AND path < 'reports0' ORDER BY LENGTH(content) DESC LIMIT ?)`, REPORTS_PER_PRUNE);
 }
 
-/** Prefixes the owner session may read (rules, memory, agent profiles, closed decisions). Never config / secrets. */
-export const READABLE = ["policies/", "memory/", "agents/", "decisions/closed/", "reports/"] as const;
+/** Prefixes the owner session may read (rules, memory, project facts, former roles, closed decisions). Never config / secrets. */
+export const READABLE = ["policies/", "memory/", "knowledge/", "agents/", "decisions/closed/", "reports/"] as const;
+/** What the owner may write from the app, and what a search looks through (a few dozen files). */
+export const EDITABLE = /^(?:policies|memory|knowledge)\/(?:[\p{L}\p{N}._-]+\/)*[\p{L}\p{N}._-]+\.md$/u;
+export const SEARCHED = ["policies/", "memory/", "knowledge/", "agents/"] as const;
+export const MAX_EDIT = 400_000;
 export const readable = (p: unknown): p is string => validPath(String(p ?? "").replace(/\/$/, "") || "x") && READABLE.some((r) => String(p).startsWith(r));
 /** Exclusive upper bound for a prefix range scan on the primary key: "a/" → "a0". */
 export const prefixEnd = (p: string) => p.slice(0, -1) + String.fromCharCode(p.charCodeAt(p.length - 1) + 1);
 const LIST_ROWS = 2000;
+
+/** The files holding every word of `q`, most matching lines first, with the lines that hold one. */
+export function searchFiles(files: { path: string; text: string; updated?: string }[], q: string) {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  return files.flatMap((f) => {
+    const all = f.text.toLowerCase();
+    if (!words.every((w) => all.includes(w) || f.path.toLowerCase().includes(w))) return [];
+    const lines = f.text.split("\n").filter((l) => { const x = l.toLowerCase(); return words.some((w) => x.includes(w)); })
+      .sort((a, b) => words.filter((w) => b.toLowerCase().includes(w)).length - words.filter((w) => a.toLowerCase().includes(w)).length);
+    return [{ path: f.path, updated: f.updated, count: lines.length, lines: lines.slice(0, 4).map((l) => l.trim().slice(0, 300)) }];
+  }).sort((a, b) => b.count - a.count).slice(0, 60);
+}
+/** An owner's edit, checked: the problem, or null. */
+export const editProblem = (b: { path?: unknown; content?: unknown } | null): string | null =>
+  !validPath(b?.path) || !EDITABLE.test(b.path) ? "this file cannot be edited here"
+    : typeof b.content !== "string" || !b.content.trim() ? "content required"
+      : new TextEncoder().encode(b.content).length > MAX_EDIT ? "the file is too long" : null;
 
 /** Read-only routes for the owner: a primary-key range on `files` (never the history table). */
 export function handleReadFiles(sql: FilesSql, url: URL): Response | null {
@@ -146,6 +170,10 @@ export function handleReadFiles(sql: FilesSql, url: URL): Response | null {
     const rows = sql.exec(`SELECT path, LENGTH(content) AS size, updated, version FROM files
       WHERE path >= ? AND path < ? AND deleted = 0 ORDER BY path LIMIT ?`, prefix, prefixEnd(prefix), LIST_ROWS).toArray();
     return json({ files: rows.map((r) => ({ path: r.path, size: Number(r.size ?? 0), updated: r.updated, version: Number(r.version) })) });
+  }
+  if (p === "/api/files/search") {
+    const rows = SEARCHED.flatMap((pre) => sql.exec("SELECT path, content, updated FROM files WHERE path >= ? AND path < ? AND deleted = 0 ORDER BY path LIMIT ?", pre, prefixEnd(pre), LIST_ROWS).toArray());
+    return json({ files: searchFiles(rows.map((r) => ({ path: String(r.path), updated: r.updated, text: new TextDecoder().decode(bytes(r.content)) })), url.searchParams.get("q") ?? "") });
   }
   if (p === "/api/files/read") {
     const path = url.searchParams.get("path");
@@ -159,6 +187,16 @@ export function handleReadFiles(sql: FilesSql, url: URL): Response | null {
 }
 
 async function body(req: Request): Promise<any> { try { return await req.json(); } catch { return null; } }
+
+/** The owner saves a rule, a memory or a project's facts; machines get it with their next pull. */
+export async function writeOwnerFile(sql: FilesSql, req: Request): Promise<Response> {
+  const b = await body(req), bad = editProblem(b);
+  if (bad) return json({ error: bad }, 400);
+  const content = new TextEncoder().encode(b.content);
+  const r = applyCas(sql, [{ path: b.path, base: Number(b.version) || 0, content, hash: await sha256hex(content) }], "owner", `owner edited ${b.path}`);
+  if (r.status !== 200) return json({ error: "the file changed meanwhile", version: liveVersion(rowOf(sql, b.path)) }, 409);
+  return json({ path: b.path, version: ((await r.json()) as any).files[0].version, updated: new Date().toISOString() });
+}
 
 // ---------------------------------------------------------------- routes
 export async function handleFiles(sql: FilesSql, req: Request, url: URL, actor: string): Promise<Response | null> {

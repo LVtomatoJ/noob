@@ -21,8 +21,8 @@ import { cliCommand, startModel } from "./runner";
 import { type Cfg, DATA, JOURNAL_DAY, L, P, _commitPush, _pull, hm, isAgentCli, isEnglish, allowedClis, hostName, hostPriority, ownerTags, TAG_GLOSSARY, locked, list, loadConfig, onlineHosts, readDoc, UPDATE_REQUEST, watchCli } from "./core";
 import { mediaResponse, ownerAttachments, sniffImage, uploadId, uploadProblem } from "../cloud/src/uploads";
 import { timingSafeEqual } from "node:crypto";
-import { readable, validPath } from "../cloud/src/files";
-import { channelDigest, channelsView, parseTaskBody, taskHistory, taskInfo } from "../cloud/src/tools";
+import { SEARCHED, editProblem, readable, searchFiles, validPath } from "../cloud/src/files";
+import { channelDigest, channelEdit, channelsView, historyQuery, parseTaskBody, taskHistory, taskInfo, taskOrigin } from "../cloud/src/tools";
 import { channels, updateChannel } from "./channels";
 import { localStore } from "./brain";
 import { AREA, type Brief, briefFeedback } from "./briefing";
@@ -227,7 +227,7 @@ export function taskView(path: string, state: string, log = new Map<string, stri
   const needs = state === "inbox" && m.parked && m.requires ? String(m.requires) : undefined;
   if (needs) state = "nohost";
   return { id: m.id, title: m.title, agent: m.agent, host: m.claimed_by, state, needs, waiting_on: m.waiting_on, wake_at: m.wake_at, started: m.started, created: m.created, cli: m.cli_used, model: m.model,
-    finished: m.finished, updated: m.finished ?? m.started ?? m.created, attempt: m.attempt, decision: m.decision, request, runs, steps };
+    finished: m.finished, updated: m.finished ?? m.started ?? m.created, attempt: m.attempt, decision: m.decision, ...taskOrigin(m, state, runs.at(-1)?.summary), request, runs, steps };
 }
 
 type TaskView = ReturnType<typeof taskView>;
@@ -272,11 +272,11 @@ export function status() {
   return {
     tasks: Object.fromEntries(["proposed", "inbox", "active", "waiting", "blocked", "failed", "done"].map((f) => [f, count(f)])),
     active,
-    // every open task (queued, waiting on sub-tasks or something slow, blocked) and the newest finished ones; a task copied in two folders mid-sync shows once, as running
+    // every open task (queued, waiting on sub-tasks or something slow, blocked) and the newest finished ones that did something; a task copied in two folders mid-sync shows once, as running
     recent: (() => {
       const rest = others.filter((t) => !active.some((a) => a.id === t.id));
       const open = rest.filter((t) => ["inbox", "nohost", "waiting", "parked", "blocked"].includes(t.state));
-      return [...open, ...rest.filter((t) => !open.includes(t)).slice(0, 12)].sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? ""));
+      return [...open, ...rest.filter((t) => !open.includes(t) && !t.quiet).slice(0, 20)].sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? ""));
     })(),
     decisions: list(P("decisions", "open")).map((p) => { const m = readDoc(p).meta; return { id: m.id, kind: m.kind ?? "decision", question: m.question, held: !!m.held, task: m.task }; }),
     channels_revision: JSON.stringify(channels()),
@@ -424,6 +424,15 @@ export const setApplyOp = (fn: (op: any) => Promise<unknown>) => { opHook = fn; 
 export const applyOp = async (op: any) => (opHook ? opHook(op) : null);
 let updateHook: (() => Promise<number>) | null = null;
 export const setUpdateFleet = (fn: () => Promise<number>) => { updateHook = fn; };
+let routineHook: ((name: string) => Promise<string>) | null = null;
+export const setRunRoutine = (fn: (name: string) => Promise<string>) => { routineHook = fn; };
+/** The owner runs an automation now (Automations → Run now): the new task's id, or why there is none, told in the chat. */
+export async function runRoutineNow(name: string): Promise<{ id?: string; error?: string }> {
+  const r = routineHook ? await routineHook(name) : "not available";
+  if (/^T-/.test(r)) return { id: r };
+  appendEvent({ from: "hub", kind: "system", text: L(`Automation ${name} was not started: ${r}`, `自动化 ${name} 没有启动：${r}`) });
+  return { error: r };
+}
 /** The owner asks every machine to update to the latest code (the designated cloud host also redeploys the Worker and the web app). */
 export async function updateFleet(): Promise<string> {
   if (!updateHook) return "not available";
@@ -565,7 +574,7 @@ export function listDataFiles(prefix: string, root = DATA) {
       if (n.startsWith(".")) continue;
       const r = rel + n, st = statSync(join(root, r));
       if (st.isDirectory()) walk(r + "/");
-      else if (out.length < 2000) out.push({ path: r, size: st.size, updated: st.mtime.toISOString(), version: 0 });
+      else if (out.length < 2000) out.push({ path: r, size: st.size, updated: st.mtime.toISOString(), version: Math.floor(st.mtimeMs) });
     }
   };
   walk(prefix);
@@ -576,7 +585,7 @@ export function readDataFile(path: string, root = DATA) {
   try {
     const st = statSync(join(root, path));
     if (!st.isFile()) return undefined;
-    return { path, content: readFileSync(join(root, path), "utf8"), size: st.size, updated: st.mtime.toISOString(), version: 0 };
+    return { path, content: readFileSync(join(root, path), "utf8"), size: st.size, updated: st.mtime.toISOString(), version: Math.floor(st.mtimeMs) }; // stands in for the Worker's version
   } catch { return undefined; }
 }
 
@@ -628,6 +637,25 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
         const f = readDataFile(url.searchParams.get("path") ?? "");
         return f ? json(f) : f === null ? json({ error: "path not readable" }, 403) : json({ error: "not found" }, 404);
       }
+      if (url.pathname === "/api/files/search" && req.method === "GET") {
+        const files = SEARCHED.flatMap((pre) => listDataFiles(pre)!).map((f) => ({ ...f, text: readDataFile(f.path)?.content ?? "" }));
+        return json({ files: searchFiles(files, url.searchParams.get("q") ?? "") });
+      }
+      if (url.pathname === "/api/files/write" && req.method === "POST") {
+        const b = (await req.json().catch(() => null)) as { path: string; content: string; version?: number } | null, bad = editProblem(b);
+        if (bad || !b) return json({ error: bad }, 400);
+        const r = await locked(async () => {
+          const cur = readDataFile(b.path)?.version ?? 0;
+          if (cur !== (Number(b.version) || 0)) return { error: "the file changed meanwhile", version: cur };
+          mkdirSync(dirname(P(b.path)), { recursive: true });
+          writeFileSync(P(b.path), b.content);
+          if (b.path.startsWith("policies/")) acceptRule(b.path);
+          await _commitPush(`owner edited ${b.path}`);
+          const now = readDataFile(b.path)!;
+          return { path: b.path, version: now.version, updated: now.updated };
+        });
+        return json(r, "error" in r ? 409 : 200);
+      }
       if (url.pathname === "/api/secrets" && req.method === "GET") return json({ secrets: localSecretList() });
       if (url.pathname === "/api/secrets" && req.method === "PUT") {
         const b = (await req.json().catch(() => ({}))) as { name?: unknown; value?: unknown };
@@ -641,7 +669,7 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
       if (url.pathname === "/api/settings" && req.method === "GET") return json(settingsView());
       if (url.pathname === "/api/settings" && req.method === "PUT") return json(await saveSettings((await req.json()) as Record<string, unknown>));
       if (url.pathname === "/api/tasks" && req.method === "GET") {
-        return json(taskHistory(taskStore(), { query: url.searchParams.get("q") ?? "", offset: Number(url.searchParams.get("offset")), limit: Number(url.searchParams.get("limit")), state: url.searchParams.get("state") ?? "", sort: url.searchParams.get("sort") ?? "" }));
+        return json(taskHistory(taskStore(), historyQuery(url.searchParams)));
       }
       if (url.pathname === "/api/tasks/get" && req.method === "GET") {
         const t = taskInfo(taskStore(), url.searchParams.get("id") ?? "");
@@ -660,9 +688,14 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
         return c ? json({ events: channelDigest(feed("", 5000), c.refs ?? [], c.slug) }) : json({ error: "not found" }, 404);
       }
       if (url.pathname === "/api/channels" && req.method === "POST") {
-        const { slug, ...patch } = (await req.json().catch(() => ({}))) as { slug?: string; name?: unknown; goal?: unknown; archived?: unknown };
-        const r = await locked(async () => { const r = updateChannel(String(slug ?? ""), patch); if (typeof r !== "string") await _commitPush(`channel ${slug}`); return r; });
-        return typeof r === "string" ? json({ error: r }, 404) : json({ ok: true, channel: r });
+        const e = channelEdit(await req.json().catch(() => null));
+        if (typeof e === "string") return json({ error: e }, 400);
+        const r = await locked(async () => { const r = updateChannel(e.slug, e); if (typeof r !== "string") await _commitPush(`channel ${e.slug}`); return r; });
+        return typeof r === "string" ? json({ error: r }, 404) : json({ ok: true, slug: e.slug, channel: r });
+      }
+      if (url.pathname === "/api/routines/run" && req.method === "POST") {
+        const r = await runRoutineNow(String(((await req.json().catch(() => ({}))) as { name?: unknown }).name ?? ""));
+        return r.error ? json(r, 409) : json({ ok: true, id: r.id });
       }
       if (url.pathname === "/api/briefing/feedback" && req.method === "POST") {
         const { agent, useful } = (await req.json().catch(() => ({}))) as { agent?: unknown; useful?: unknown };

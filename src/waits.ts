@@ -91,10 +91,7 @@ export function mergeHeadline(text: string): string {
   return url ? L(`${url} needs you to merge`, `${url} 需要你点合并`) : L("needs you to merge", "需要你点合并");
 }
 
-/** A routine run that changed nothing: journal it, do not send it to the owner's channel. */
-export const NO_CHANGE = /(本轮)?(没有|未|无)(做)?(任何)?(修改|改动|变化|推送|新)|无变化|nothing (new|changed|to do)|no changes?\b/i;
-export const isNoChangeRoutine = (source: string | undefined, summary: string) =>
-  /^routine:/.test(source ?? "") && NO_CHANGE.test(summary);
+export { isNoChangeRoutine } from "../cloud/src/tools";
 
 /** Re-parked on the same thing after a wake: nothing changed, so it is not news for the owner's channel. */
 export const sameWaitAgain = (meta: { resumed?: string; waiting_on?: string; wakes?: string }, waitingOn: string | undefined) =>

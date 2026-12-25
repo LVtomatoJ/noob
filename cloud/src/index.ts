@@ -17,9 +17,9 @@
 // MCP (Claude / ChatGPT connectors): /mcp + OAuth 2.1 at /oauth/* and /.well-known/oauth-* — see mcp.ts and docs/mcp.md.
 // Every other /api/* and /media/* needs Bearer <HUB_TOKEN|session> (or ?token= for WebSocket / <img>).
 import { DurableObject } from "cloudflare:workers";
-import { b64dec, b64enc, handleFiles, handleReadFiles, initFilesSchema } from "./files";
+import { b64dec, b64enc, handleFiles, handleReadFiles, initFilesSchema, writeOwnerFile } from "./files";
 import { FREE, LEAN, SHED, TARGET, latestOnly } from "./budget";
-import { CHANNEL_SLUG, channelDigest, channelsView, taskHistory, taskInfo } from "./tools";
+import { channelDigest, channelEdit, channelsView, historyQuery, taskHistory, taskInfo } from "./tools";
 import { CODE_RE, newCode, normCode } from "./authcode";
 import { newSecret, otpauthUri, totpMatch } from "./totp";
 import { mediaResponse, ownerAttachments, sniffImage, uploadId, uploadProblem } from "./uploads";
@@ -747,7 +747,8 @@ export class Hub extends DurableObject<Env> {
     const actor = who === "machine" ? (req.headers.get("x-noop-host") ?? "machine") : "owner";
     const sk = await handleSkills(this.sql, req, url, { owner: who !== "machine", actor });
     if (sk) { if (m === "POST" && p !== "/api/skills/fetch" && sk.ok) this.pushStatus(); return sk; }
-    if ((p === "/api/files/list" || p === "/api/files/read") && m === "GET") { // owner (and machine) read of READABLE prefixes
+    if (p === "/api/files/write" && m === "POST") return who === "machine" ? json({ error: "forbidden" }, 403) : writeOwnerFile(this.sql, req);
+    if ((p === "/api/files/list" || p === "/api/files/read" || p === "/api/files/search") && m === "GET") { // owner (and machine) read of READABLE prefixes
       const r = handleReadFiles(this.sql, url);
       if (r) return r;
     }
@@ -993,7 +994,7 @@ export class Hub extends DurableObject<Env> {
     }
     if (p === "/api/settings" && m === "GET") return json(this.get("settings") ?? { current: {}, effective: {}, options: {} });
     if (p === "/api/tasks" && m === "GET") {
-      return json(taskHistory(this.mcp.store(), { query: url.searchParams.get("q") ?? "", offset: Number(url.searchParams.get("offset")), limit: Number(url.searchParams.get("limit")), state: url.searchParams.get("state") ?? "", sort: url.searchParams.get("sort") ?? "" }));
+      return json(taskHistory(this.mcp.store(), historyQuery(url.searchParams)));
     }
     if (p === "/api/tasks/get" && m === "GET") {
       const t = taskInfo(this.mcp.store(), url.searchParams.get("id") ?? "");
@@ -1017,11 +1018,18 @@ export class Hub extends DurableObject<Env> {
       const rows = this.sql.exec("SELECT json FROM events WHERE ref IN (SELECT value FROM json_each(?)) OR json_extract(json, '$.channel') = ? ORDER BY seq DESC LIMIT 5000", JSON.stringify(c.refs ?? []), c.slug).toArray().reverse();
       return json({ events: channelDigest(rows.map((r) => JSON.parse(r.json as string)), c.refs ?? [], c.slug) });
     }
-    if (p === "/api/channels" && m === "POST") { // owner: edit a channel's goal / archive it; the primary writes the file
+    if (p === "/api/channels" && m === "POST") { // owner: open a project (no slug), edit or archive one; the primary writes the file
       if (who === "machine") return json({ error: "forbidden" }, 403);
-      const { slug, goal, archived } = (await req.json().catch(() => ({}))) as { slug?: string; goal?: unknown; archived?: unknown };
-      if (!slug || !CHANNEL_SLUG.test(slug)) return json({ error: "slug required" }, 400);
-      this.toInbox({ type: "channel", slug, ...(typeof goal === "string" ? { goal: goal.slice(0, 500) } : {}), ...(typeof archived === "boolean" ? { archived } : {}) });
+      const e = channelEdit(await req.json().catch(() => null));
+      if (typeof e === "string") return json({ error: e }, 400);
+      this.toInbox({ type: "channel", ...e });
+      return json({ ok: true, slug: e.slug });
+    }
+    if (p === "/api/routines/run" && m === "POST") { // owner: run an automation now; the primary makes the task
+      if (who === "machine") return json({ error: "forbidden" }, 403);
+      const { name } = (await req.json().catch(() => ({}))) as { name?: unknown };
+      if (typeof name !== "string" || !name || name.length > 80) return json({ error: "name required" }, 400);
+      this.toInbox({ type: "run_routine", name });
       return json({ ok: true });
     }
     if (p === "/api/briefing/feedback" && m === "POST") { // owner: "useful" / "not important" on an agent's flag

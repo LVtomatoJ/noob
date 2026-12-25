@@ -1,7 +1,7 @@
 // Channels on the hub side: the files (channels/<slug>.md), what agents are told, and what their results assign.
 import { existsSync, readFileSync } from "node:fs";
 import { P, list, now, readDoc, writeDoc } from "./core";
-import { CHANNEL_SLUG, type ChannelRow, parseChannel, slugify } from "../cloud/src/tools";
+import { CHANNEL_SLUG, type ChannelEdit, type ChannelRow, parseChannel, slugify } from "../cloud/src/tools";
 
 export type ChannelPick = string | { name: string; goal?: string };
 
@@ -17,13 +17,18 @@ export function createChannel(name: string, goal = ""): ChannelRow {
   return parseChannel(`channels/${slug}.md`, readFileSync(file(slug), "utf8"))!;
 }
 
-/** The owner's edits: rename, a new goal, archive / unarchive. The slug never changes, so refs stay valid. */
-export function updateChannel(slug: string, patch: { goal?: unknown; archived?: unknown; name?: unknown }): ChannelRow | string {
-  if (!CHANNEL_SLUG.test(slug) || !existsSync(file(slug))) return `channel ${slug} not found`;
-  const { meta, body } = readDoc(file(slug));
+/** The owner's edits: a new project, a new name, goal, notes or repositories, archive / unarchive. The slug never
+ *  changes, so refs stay valid. */
+export function updateChannel(slug: string, patch: Partial<Record<keyof ChannelEdit, unknown>>): ChannelRow | string {
+  if (!CHANNEL_SLUG.test(slug)) return `channel ${slug} not found`;
+  if (patch.create === true && typeof patch.name === "string" && !existsSync(file(slug))) createChannel(patch.name, String(patch.goal ?? ""));
+  if (!existsSync(file(slug))) return `channel ${slug} not found`;
+  let { meta, body } = readDoc(file(slug));
   if (typeof patch.goal === "string") meta.goal = patch.goal.trim().slice(0, 500);
   if (typeof patch.name === "string" && patch.name.trim()) meta.name = patch.name.trim().slice(0, 60);
   if (typeof patch.archived === "boolean") { meta.status = patch.archived ? "archived" : "active"; if (patch.archived) meta.archived = now(); else delete meta.archived; }
+  if (Array.isArray(patch.repos)) { if (patch.repos.length) meta.repos = patch.repos.join(", "); else delete meta.repos; }
+  if (typeof patch.notes === "string") { meta.goal ??= body.trim(); body = patch.notes; }
   writeDoc(file(slug), meta, body);
   return parseChannel(`channels/${slug}.md`, readFileSync(file(slug), "utf8"))!;
 }
@@ -57,10 +62,8 @@ export function taskChannels(meta: { source?: string; channels?: string }, picke
 /** What a run is told about projects: its own in full, the others by name, which is enough to file the result. */
 export function projectPrompt(slugs = ""): string {
   const act = channels().filter((c) => c.status === "active"), mine = slugs.split(",").map((s) => s.trim());
-  const own = act.filter((c) => mine.includes(c.slug)).map((c) => {
-    const notes = readDoc(file(c.slug)).body.trim();
-    return `${c.name} (\`${c.slug}\`): ${c.goal}${notes ? `\n${notes.slice(0, 3000)}` : ""}`;
-  });
+  const own = act.filter((c) => mine.includes(c.slug)).map((c) =>
+    `${c.name} (\`${c.slug}\`): ${c.goal}${c.repos.length ? `\nRepositories: ${c.repos.join(", ")}` : ""}${c.notes ? `\n${c.notes.slice(0, 3000)}` : ""}`);
   const rest = act.filter((c) => !mine.includes(c.slug)).map((c) => `\`${c.slug}\` (${c.name})`);
   return `# Projects
 ${own.length ? `This task belongs to:\n${own.join("\n\n")}\n` : ""}${rest.length ? `${own.length ? "Others" : "Known projects"}: ${rest.join(", ")}.\n` : ""}In the result, "channels" names the projects this work belongs to: slugs from here, or {"name", "goal"} for a new one when none fits. A project is a topic of work, not a repo. Zero to three; none for the fleet's own chores. A run that covers several projects writes one short summary line for each, starting with its name.`;

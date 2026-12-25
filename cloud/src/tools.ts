@@ -110,14 +110,24 @@ export function parseTaskBody(title: string | undefined, body: string) {
   return { request, runs };
 }
 
+/** Where a task came from and what it used: its automation or request, projects, skills, and whether it found nothing to do. */
+export const taskOrigin = (m: Record<string, string>, state: string, summary = "") => ({
+  source: m.source, channels: m.channels ? taskChannels(m) : undefined, skills: m.skills_used, quiet: (state === "done" && isNoChangeRoutine(m.source, summary)) || undefined });
+
 /** A task as the app shows it. Cancelled tasks live in rejected/, next to routine copies nobody approved. */
 const HISTORY_STATES = [...TASK_STATES, "rejected"] as const;
 const historyRow = (f: FileRow, folder: string) => {
   const { meta: m } = parseDoc(f.text);
   const state = folder === "waiting" && m.wake_at ? "parked" : folder === "inbox" && m.parked && m.requires ? "nohost" : folder === "rejected" ? "cancelled" : folder;
+  const summary = lastRunSummary(f.text);
   return { id: m.id || f.path.split("/").pop()!.replace(/\.md$/, ""), title: m.title ?? "", agent: m.agent, host: m.claimed_by, state, needs: state === "nohost" ? m.requires : undefined,
-    started: m.started, created: m.created, finished: m.finished ?? m.cancelled, updated: m.finished ?? m.cancelled ?? m.started ?? m.created ?? f.updated, attempt: m.attempt, cli: m.cli_used, model: m.model, summary: lastRunSummary(f.text) };
+    started: m.started, created: m.created, finished: m.finished ?? m.cancelled, updated: m.finished ?? m.cancelled ?? m.started ?? m.created ?? f.updated, attempt: m.attempt, cli: m.cli_used, model: m.model, summary, ...taskOrigin(m, state, summary) };
 };
+
+/** A routine run that changed nothing: journal it, do not send it to the owner's channel. */
+export const NO_CHANGE = /(本轮)?(没有|未|无)(做)?(任何)?(修改|改动|变化|推送|新)|无变化|nothing (new|changed|to do)|no changes?\b/i;
+export const isNoChangeRoutine = (source: string | undefined, summary: string) =>
+  /^routine:/.test(source ?? "") && NO_CHANGE.test(summary);
 
 /** The task's latest run summary, one line: what the history row reads under the title. */
 function lastRunSummary(text: string): string | undefined {
@@ -132,7 +142,9 @@ export const HISTORY_FILTERS: Record<string, string[]> = {
   active: ["active"], waiting: ["inbox", "waiting", "nohost", "parked"], blocked: ["blocked"], done: ["done"], failed: ["failed", "cancelled"],
 };
 
-export function taskHistory(st: ToolStore, opts: { query?: string; offset?: number; limit?: number; state?: string; sort?: string } = {}) {
+/** The history's query, as GET /api/tasks takes it. `routine` and `channel` narrow it to one automation or project. */
+export const historyQuery = (q: URLSearchParams) => ({ query: q.get("q") ?? "", offset: Number(q.get("offset")), limit: Number(q.get("limit")), state: q.get("state") ?? "", sort: q.get("sort") ?? "", routine: q.get("routine") ?? "", channel: q.get("channel") ?? "" });
+export function taskHistory(st: ToolStore, opts: { query?: string; offset?: number; limit?: number; state?: string; sort?: string; routine?: string; channel?: string } = {}) {
   const key = opts.sort === "created" ? "created" : "updated"; // newest last change, or newest first created
   const q = (opts.query ?? "").trim().toLowerCase();
   const states = HISTORY_FILTERS[opts.state ?? ""];
@@ -143,6 +155,7 @@ export function taskHistory(st: ToolStore, opts: { query?: string; offset?: numb
     .filter((t) => !seen.has(t.id) && !!seen.add(t.id)) // a task copied in two folders mid-sync shows once
     .filter((t) => !q || `${t.id} ${t.title} ${t.agent ?? ""}`.toLowerCase().includes(q))
     .filter((t) => !states || states.includes(String(t.state ?? "")))
+    .filter((t) => (!opts.routine || t.source === `routine:${opts.routine}` || t.source === `approved:routine:${opts.routine}`) && (!opts.channel || !!t.channels?.includes(opts.channel)))
     .sort((a, b) => String(b[key] ?? b.updated ?? "").localeCompare(String(a[key] ?? a.updated ?? "")));
   const offset = Math.max(0, Number(opts.offset) || 0), limit = Math.max(1, Math.min(Number(opts.limit) || 50, 200));
   return { tasks: all.slice(offset, offset + limit), total: all.length };
@@ -472,7 +485,8 @@ export async function runTool(st: ToolStore, name: string, a: any, base = ""): P
 // ---------------------------------------------------------------- channels
 // A channel is a work topic the AI opens (like a Slack channel in a company): "NSH i18n", "Omamail". Stored as
 // channels/<slug>.md (name, goal, status, created); tasks carry `channels: a,b`. Read-only drill-down views of the main chat.
-export type ChannelRow = { slug: string; name: string; goal: string; status: "active" | "archived"; created: string };
+/** A project (a "channel" in files and code): a topic of work, its repositories, and notes every run on it is given. */
+export type ChannelRow = { slug: string; name: string; goal: string; status: "active" | "archived"; created: string; repos: string[]; notes: string };
 export type ChannelItem = { id: string; kind: "task" | "decision" | "report"; title: string; state: string; updated: string; task?: string };
 export const CHANNEL_SLUG = /^[a-z0-9][a-z0-9-]{0,47}$/;
 export const STALE_DAYS = 7;
@@ -490,7 +504,21 @@ export function parseChannel(path: string, text: string): ChannelRow | null {
   const slug = path.split("/").pop()!.replace(/\.md$/, "");
   if (!CHANNEL_SLUG.test(slug)) return null;
   const { meta, body } = parseDoc(text);
-  return { slug, name: meta.name || slug, goal: (meta.goal ?? body).trim(), status: meta.status === "archived" ? "archived" : "active", created: meta.created ?? "" };
+  return { slug, name: meta.name || slug, goal: (meta.goal ?? body).trim(), status: meta.status === "archived" ? "archived" : "active", created: meta.created ?? "",
+    repos: (meta.repos ?? "").split(",").map((r) => r.trim()).filter(Boolean), notes: meta.goal === undefined ? "" : body.trim() };
+}
+
+export type ChannelEdit = { slug: string; create?: true; name?: string; goal?: string; notes?: string; repos?: string[]; archived?: boolean };
+/** The owner's edit of a project from the app, checked; without a slug it opens one. The problem as a string. */
+export function channelEdit(b: any): ChannelEdit | string {
+  const line = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : undefined);
+  const name = line(b?.name, 60);
+  if (!b?.slug && !name) return "slug or name required";
+  const slug = b.slug ? String(b.slug) : slugify(name!);
+  if (!CHANNEL_SLUG.test(slug)) return "slug required";
+  const repos = Array.isArray(b.repos) ? b.repos.map((r: unknown) => String(r).trim().replace(/^https:\/\/github\.com\//, "").replace(/(?:\.git)?\/?$/, "")).filter((r: string) => /^[\w.~/-]{1,200}$/.test(r)).slice(0, 20) : undefined;
+  return { slug, ...(b.slug ? {} : { create: true as const }), ...(name ? { name } : {}), ...(line(b.goal, 500) !== undefined ? { goal: line(b.goal, 500) } : {}),
+    ...(typeof b.notes === "string" ? { notes: b.notes.trim().slice(0, 8000) } : {}), ...(repos ? { repos } : {}), ...(typeof b.archived === "boolean" ? { archived: b.archived } : {}) };
 }
 
 export function listChannelRows(st: ToolStore): ChannelRow[] {

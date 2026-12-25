@@ -31,7 +31,7 @@ import { githubStarved } from "./github";
 import { prMergeCmd, pushCmd } from "./merge";
 import { sharedSecrets } from "./secrets";
 import { doctor, visual } from "./visual";
-import { ackInbound, answerFromChat, appendEvent, cancelTask, feed, forwardEvent, handleOwnerMessage, mediaDays, wordsToAnsweredCard, pendingInbound, pruneMedia, recentChat, setApplyOp, setCancelTask, setUpdateFleet, onSettingsSaved, startServer, status as hubStatus } from "./server";
+import { ackInbound, answerFromChat, appendEvent, cancelTask, feed, forwardEvent, handleOwnerMessage, mediaDays, wordsToAnsweredCard, pendingInbound, pruneMedia, recentChat, setApplyOp, setCancelTask, setUpdateFleet, setRunRoutine, onSettingsSaved, startServer, status as hubStatus } from "./server";
 import { addFollowUp, isAck, reopenTask, routeWithoutModel, type BrainOut, createChatModel, systemPrompt, dataActs, localStore, githubItem, logBrain, think } from "./brain";
 import { isWrite, runTool } from "../cloud/src/tools";
 import { cloudDeploy, startCloudBridge } from "./cloud";
@@ -74,6 +74,29 @@ export function signalChanged(r: { name: string; signal?: string }, state: Recor
 }
 
 export { unrunnableReason } from "./core";
+
+/** The task of one run of an automation. `source` says who wanted it: the schedule, or the owner ("approved:"). */
+function routineTask(r: any, source = `routine:${r.name}`, pin?: string): string {
+  const prompt = r.readonly ? `${r.prompt}\n\nRead-only routine: observe and report only. Do not change code, PRs, issues or settings; propose any change as a follow-up.` : r.prompt;
+  return newTask(`${r.name}${pin ? ` · ${pin}` : ""} · ${new Date().toLocaleString("sv-SE").slice(0, 16)}`, prompt, {
+    cli: r.cli, requires: r.requires, prefer: r.prefer, weight: r.weight, repo: r.repo, priority: r.priority, source,
+    ...(pin ? { host: pin } : {}), ...(r.project ? { extra: { channels: String(r.project) } } : {}),
+  });
+}
+
+/** The owner presses "Run now": one run at once, off the schedule and without its pre-check. Its id, or why not. */
+async function routineNow(name: string, host: string): Promise<string> {
+  await _pull().catch(() => {});
+  const r = (loadConfig().routine ?? []).find((x: any) => x.name === name);
+  if (!r) return L("there is no such automation", "没有这个自动化");
+  if (r.kind || !r.prompt || r.scheduler === "each") return L("it only runs on its schedule", "它只能按计划运行");
+  const queued = routineQueued(name);
+  if (queued) return L(`${queued} is still queued or running`, `${queued} 还在排队或运行`);
+  const id = routineTask(r, `approved:routine:${name}`);
+  journal(host, `⏰ routine \`${name}\` → ${id} (owner: run now)`);
+  await _commitPush(`[${host}] run ${name} now: ${id}`);
+  return id;
+}
 
 function runRoutines(cfg: Cfg, host: string, primary: boolean) {
   const state: Record<string, string> = existsSync(STATE) ? JSON.parse(readFileSync(STATE, "utf8")) : {};
@@ -154,11 +177,7 @@ function runRoutines(cfg: Cfg, host: string, primary: boolean) {
     }
     if (r.only_if === "discord" && cfg.discord?.enabled !== true) { state[r.name] = new Date().toISOString(); continue; } // Settings → Discord off
     if (r.signal && !signalChanged(r, state)) { state[r.name] = new Date().toISOString(); continue; } // nothing new → no AI run
-    const prompt = r.readonly ? `${r.prompt}\n\nRead-only routine: observe and report only. Do not change code, PRs, issues or settings; propose any change as a follow-up.` : r.prompt;
-    const id = newTask(`${r.name}${pin ? ` · ${pin}` : ""} · ${new Date().toLocaleString("sv-SE").slice(0, 16)}`, prompt, {
-      cli: r.cli, requires: r.requires, prefer: r.prefer, weight: r.weight, repo: r.repo, priority: r.priority, source: `routine:${r.name}`,
-      ...(pin ? { host: pin } : {}), ...(r.project ? { extra: { channels: String(r.project) } } : {}),
-    });
+    const id = routineTask(r, undefined, pin);
     const old = supersedeProposed(r.name, id, pin); // a newer run replaces older unapproved copies
     if (old.length) journal(host, `⏰ routine \`${r.name}\`: ${id} supersedes ${old.join(", ")}`);
     state[r.name] = new Date().toISOString();
@@ -1350,6 +1369,7 @@ async function daemon(cfg: Cfg) {
     }
     return "";
   });
+  setRunRoutine((name) => locked(() => routineNow(name, host)));
   setUpdateFleet(() => locked(async () => {
     await _pull();
     mkdirSync(P("fleet"), { recursive: true });
