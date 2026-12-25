@@ -4,9 +4,9 @@
 // card that names the file, or by asking for the work when it only touches automations. Either way they are told what
 // changed, except for work they asked for. Outside a run the file is the owner's to edit.
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { type Cfg, L, P, hostName, journal, list, loadConfig, now, readDoc } from "./core";
+import { type Cfg, L, P, _commitPush, hostName, journal, list, loadConfig, locked, now, readDoc } from "./core";
 import { notify } from "./notify";
 import { redact } from "./sessions";
 import { syncBaseDir } from "./sync";
@@ -121,3 +121,24 @@ export function guardRules() {
 
 /** The daemon just wrote this file for the owner (settings, an address): that is the new rule. */
 export const acceptRule = (rel: string) => put(join(SEEN(), rel), read(P(rel)));
+
+/** `noob edit`: the owner changes a rule by hand, also while runs go on. `edit` works on a copy, so the change lands whole and
+ *  accepted, and a file nothing could read never goes live. Says what came of it; a copy that was not taken over is kept. */
+export async function editRule(rel: string, edit: (copy: string) => Promise<unknown>): Promise<{ ok: boolean; said: string }> {
+  if (!/^(?:config(?:\.local)?\.toml|settings\.json|policies\/[\w-][\w.-]*\.md)$/.test(rel)) return { ok: false, said: L("only config.toml, config.local.toml, settings.json and policies/<name>.md", "只能改 config.toml、config.local.toml、settings.json 和 policies/<名字>.md") };
+  const before = read(P(rel)), copy = join(tmpdir(), `noob-${crypto.randomUUID()}-${basename(rel)}`);
+  put(copy, before ?? "");
+  await edit(copy);
+  const text = read(copy) ?? "", kept = L(`Not saved; your text is in ${copy}`, `没有保存，你改的内容在 ${copy}`);
+  if (text === (before ?? "")) { rmSync(copy, { force: true }); return { ok: true, said: L("Nothing changed", "没有改动") }; }
+  try { parse(rel, text); } catch (e) { return { ok: false, said: `${(e as Error).message}\n${kept}` }; }
+  const saved = await locked(async () => {
+    if (read(P(rel)) !== before) return false; // from the app or another machine, meanwhile
+    put(P(rel), text); acceptRule(rel);
+    await _commitPush(`owner edited ${rel}`);
+    return true;
+  });
+  if (!saved) return { ok: false, said: L(`${rel} changed meanwhile. `, `${rel} 这期间被改过。`) + kept };
+  rmSync(copy, { force: true });
+  return { ok: true, said: L(`Saved: ${rel}`, `已保存：${rel}`) };
+}

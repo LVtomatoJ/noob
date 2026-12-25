@@ -46,7 +46,7 @@ import { migrate } from "./migrate";
 import { recall, remember, trimExperience } from "./recall";
 import { due, validEvery } from "./schedule";
 import { AGENT, areaOf, clisFor } from "./work";
-import { guardRules } from "./guard";
+import { editRule, guardRules } from "./guard";
 import { learningDigest } from "./learning";
 import { offerShipped, skillCmd, skillSet, skillsUsed } from "./skills";
 import { shellBash } from "./shell";
@@ -1660,6 +1660,7 @@ const HELP = `Noob — an AI agent that works on your own machines and asks you 
   noob learn [--full] [--dry]  learn the owner from local Claude/Codex sessions (digest stays local; principles go to memory)
   noob skill …                the fleet's shared skills: list · show · propose · rollback (noob skill --help)
   noob recall "words"         what memory, past lessons and your answers say about something
+  noob edit [config.toml|config.local.toml|settings.json|policies/<name>.md]   change a rule in your editor; also safe while tasks run
   noob migrate [<folder>] [--apply]   move a hub set up around roles to skills; shows the change first, keeps what it replaces
   noob metrics [days]         success per area of work, judge vs owner decisions (feeds the weekly review)
   noob usage                  weekly usage report (also posted every Monday by the built-in routine)
@@ -1678,7 +1679,7 @@ async function main() {
   const [cmd, ...rest] = Bun.argv.slice(2);
   if (cmd === "guest") return guestCmd(rest, loadConfig); // a guest machine has no hub config at all
   // an agent's shell reaches this command too; what stands for the owner's word is not its to say
-  if (process.env.NOOB_TASK && ["add", "learn", "decide", "migrate", "2fa", "revoke-sessions"].includes(cmd ?? "")) { console.error(`noob ${cmd} is for the owner, not for a run (${process.env.NOOB_TASK}): return a followup or needs_decision instead`); process.exit(1); }
+  if (process.env.NOOB_TASK && ["add", "learn", "decide", "edit", "migrate", "2fa", "revoke-sessions"].includes(cmd ?? "")) { console.error(`noob ${cmd} is for the owner, not for a run (${process.env.NOOB_TASK}): return a followup or needs_decision instead`); process.exit(1); }
   // before the settings are read: a run may have widened the gates for this very command (pr merge, push), or left a file
   // that cannot be read. After the exit above, which would cut off the message to the owner
   guardRules();
@@ -1725,6 +1726,12 @@ async function main() {
       return;
     }
     case "migrate": { process.exitCode = await migrate(rest); return; }
+    case "edit": {
+      if (!process.stdin.isTTY) { console.error("noob edit opens an editor: run it in a terminal"); process.exitCode = 1; return; }
+      const editor = process.env.VISUAL || process.env.EDITOR || (process.platform === "win32" ? "notepad" : "vi");
+      const r = await editRule(rest[0] ?? "config.toml", (copy) => Bun.spawn([...editor.split(" "), copy], { stdio: ["inherit", "inherit", "inherit"] }).exited);
+      (r.ok ? console.log : console.error)(r.said); process.exitCode = r.ok ? 0 : 1; return;
+    }
     case "skill": case "skills": { process.exitCode = await skillCmd(rest); return; }
     case "bench": { process.exitCode = await benchCmd(rest); return; } // noob bench [--max <min>] -- <cmd…>: one isolated measurement
     case "add": {

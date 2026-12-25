@@ -38,7 +38,7 @@ On macOS, install from a terminal in your logged-in desktop session. Noob starts
 
 ### 2. Your settings
 
-In `~/.noob/data/config.toml` on the primary:
+Run `noob edit` on the primary. It opens `~/.noob/data/config.toml` in your editor, checks what you saved and applies it:
 
 - `[owner]`: your name, your GitHub name and `language = "en"`. Without that line Noob writes to you in Simplified Chinese.
 - `[email]`: where sign-in codes go. You can leave it for later.

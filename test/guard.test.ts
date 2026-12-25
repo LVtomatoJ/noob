@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DATA, HOME_DIR, P, writeDoc } from "../src/core";
-import { type Opened, acceptRule, holdUnapproved } from "../src/guard";
+import { type Opened, acceptRule, editRule, holdUnapproved } from "../src/guard";
 import { saveSettings } from "../src/server";
 import { syncBaseDir } from "../src/sync";
 
@@ -230,4 +230,20 @@ test("a command tried on another data folder leaves this machine's record of the
   const r = f.noob(["recall", "x"], { HOME: user, USERPROFILE: user, NOOB_HOME: undefined, NOOP_HOME: undefined, NODE_ENV: undefined, HUB_DATA: other });
   expect([r.code, r.out]).toEqual([0, ""]);
   expect(readFileSync(join(user, ".noob", "rules-seen", "config.toml"), "utf8")).toBe(CONFIG);
+});
+
+test("the owner's edit lands while a run goes on; one that cannot be read, or came second, is kept aside", async () => {
+  run("T-9");
+  const typing = (text: string) => async (copy: string) => { expect(readFileSync(copy, "utf8")).toBe(get("config.toml")); writeFileSync(copy, text); };
+  const mine = CONFIG.replace("onboarding", "assisted");
+  expect((await editRule("config.toml", typing(mine))).ok).toBe(true);
+  expect(holdUnapproved("h1", undefined)).toEqual([]);
+  expect(get("config.toml")).toBe(mine);
+  for (const r of [await editRule("config.toml", typing("[autonomy\n")), await editRule("config.toml", async (copy) => { writeFileSync(copy, CONFIG); writeFileSync(P("config.toml"), `${mine}# app\n`); })]) {
+    expect(r.ok).toBe(false);
+    const kept = r.said.match(/\S+-config\.toml/)![0];
+    expect(existsSync(kept)).toBe(true); rmSync(kept);
+  }
+  expect(get("config.toml")).toBe(`${mine}# app\n`);
+  expect((await editRule("../noop.toml", async () => {})).ok).toBe(false);
 });
