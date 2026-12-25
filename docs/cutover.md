@@ -135,7 +135,7 @@ noob migrate --apply
 ## 4. 发布新客户端
 
 1. 先看[第一次发布前检查 CI](#第一次发布前检查-ci)。
-2. 在 `origin/main` 的提交上打一个比现有版本都高的 `v*` 标签。桌面 App 会自己更新，iPhone 通过 TestFlight 更新。如果事先写了草稿发布，CI 只会往里面加文件，要自己发布它：`gh release edit <标签> --draft=false -R LVtomatoJ/noop`。
+2. 在 `origin/main` 的提交上打一个比现有版本都高的 `v*` 标签。桌面 App 会自己更新，iPhone 通过 TestFlight 更新。如果事先写了草稿发布，CI 只会往里面加文件，要自己发布它：`gh release edit <标签> --draft=false -R LVtomatoJ/noob`。
 3. 发布完成后，在负责部署的机器上再运行一次 `noob cloud deploy`，或者在 App 里点「更新所有机器」。Worker 上的网页是部署时从最新发布里取的，不重新部署就还是旧界面。
 
 新图标：App 里面的标志随自动更新换掉。桌面和程序坞上的图标属于安装包本身，自动更新通常只换代码，不一定会换它。第一次发布后看一眼，没换就把 App 重新安装一次。iPhone 的图标随新的 TestFlight 版本换。
@@ -221,6 +221,8 @@ git revert -m 1 <合并提交>
 
 产品已经叫 Noob，下面这些仍是旧名，**不改不影响使用**。每一项都可以单独决定。
 
+GitHub 仓库已经改名为 `LVtomatoJ/noob`。GitHub 会转发旧地址，已有的机器、App 和安装命令照常可用，但不要再用 `noop` 这个名字新建仓库，否则转发会失效。
+
 | 标识 | 在哪里 | 改了会怎样 |
 |---|---|---|
 | 客户端的 bundle ID | `nsh.json` 的 `id`；`scripts/prepare-client-release.py`，打包时以它写的为准，iPhone 的也在这里 | 系统会把它当成另一个 App。每台设备都要手动重装、重新登录，更新用的证书和 TestFlight 上的 App 也要重新做 |
@@ -228,21 +230,20 @@ git revert -m 1 <合并提交>
 | 域名和更新地址 | `nsh.json` 的 `updater.url`、`scripts/prepare-client-release.py`、`cloud/wrangler.toml` 的 `routes` | 更新地址写死在已装的 App 里，机器也用这个域名连 Worker。旧域名要保留到所有设备都重装完、所有机器都换了地址 |
 | Worker 的名字 | `config.toml` 的 `[cloud] name` | 等于新建一个空的 Worker。要用 `scripts/cloud-copy.sh` 把数据搬过去，再让所有机器和 App 换地址 |
 | 系统服务的名字 | 每台机器的 systemd、launchd 或计划任务 | 要先 `noob stop`，再删掉旧的服务文件，然后运行 `noob install`：只要旧文件还在，它就沿用旧名。两个服务同时在，所有事情都会做两遍 |
-| GitHub 仓库的名字 | 机器的 git 远程地址，加上 `git grep LVtomatoJ/noop` 找到的所有地方：安装脚本、`src/webclient.ts`、Worker 的更新跳转、官网、文档。`src/slack.ts` 靠签名里的这个链接认出自己发过的回复，旧链接也要继续认 | 以上都要改。GitHub 会转发旧地址，但不要再用旧名字新建仓库 |
 | 发布文件的名字 `noop-*` | `release.yml`、`src/webclient.ts`、安装脚本、`cloud/src/index.ts` | 还没更新的机器会按旧名字下载。改名后，两种名字要同时发布一段时间 |
 | `noop.toml` | 每台机器的 `~/.noop/`，存 Worker 地址和机器密钥 | 找不到这个文件，机器就连不上 Worker。要先让代码两个名字都认，再改 |
 | 请求头 `x-noop-host` | `src/sync.ts`、`src/security.ts`、`src/cli.ts`、`cloud/src/index.ts` | 用户看不到，改了没有好处。要改就得让 Worker 先同时认两个名字 |
 
 ## 第一次发布前检查 CI
 
-下面的 `gh` 命令都要带 `-R LVtomatoJ/noop`：本地仓库同时连着上游，不带的话 `gh` 会去看上游的仓库，PR 也会开到那边。
+下面的 `gh` 命令都要带 `-R LVtomatoJ/noob`：本地仓库同时连着上游，不带的话 `gh` 会去看上游的仓库，PR 也会开到那边。
 
 这个分支改过 `nsh.lock`。如果 CI 用的打包工具和锁文件的版本不一致，合并后的第一个 `v*` 发布就可能失败。合并前核对一遍，打标签前再看一次第 1 项：
 
-1. **打包用的 NSH 版本。** `release.yml` 里是 `NSH_REF: ${{ vars.NSH_VERSION || 'v0.10.0' }}`。运行 `gh variable list -R LVtomatoJ/noop`，如果有 `NSH_VERSION`，以它为准。
+1. **打包用的 NSH 版本。** `release.yml` 里是 `NSH_REF: ${{ vars.NSH_VERSION || 'v0.10.0' }}`。运行 `gh variable list -R LVtomatoJ/noob`，如果有 `NSH_VERSION`，以它为准。
 2. **它不能低于 `nsh.json` 的 `minRuntime`**，并且要和 `nsh.lock` 里 `nsh-extra` 的版本相配。写这份文档时，三处都是 0.10.0。
 3. **`nsh.json` 的依赖和 `nsh.lock` 要一致。** 改了一个没改另一个，就用同一版本的 NSH 重新生成锁文件。
-4. **看这个分支的 PR。** 它改了 `nsh.json`，所以会触发 `release` 工作流，只打包、不发布。各个 `package` 任务和 `ios` 都通过了再合并。`ci` 里的 `app` 任务用同一版本的 NSH 跑客户端测试，也要通过。合并后想再验一遍，运行 `gh workflow run release --ref main -R LVtomatoJ/noop`，同样只打包、不发布。
+4. **看这个分支的 PR。** 它改了 `nsh.json`，所以会触发 `release` 工作流，只打包、不发布。各个 `package` 任务和 `ios` 都通过了再合并。`ci` 里的 `app` 任务用同一版本的 NSH 跑客户端测试，也要通过。合并后想再验一遍，运行 `gh workflow run release --ref main -R LVtomatoJ/noob`，同样只打包、不发布。
 
 PR 检查不到 `testflight` 和 `publish`，它们只在打标签时运行。打完标签后要单独看：
 

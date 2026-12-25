@@ -21,7 +21,7 @@ config['updater'].pop('github', None)
 config['updater']['url'] = 'https://noop.lvtomatoj.stream/api/updates/direct/latest.json'
 if args.channel == 'store':
     config['id'] = 'dev.huacnlee.noop'
-    config['updater']['url'] = 'https://github.com/LVtomatoJ/noop/releases/latest/download/store-latest.json'
+    config['updater']['url'] = 'https://github.com/LVtomatoJ/noob/releases/latest/download/store-latest.json'
     # The Mac App Store takes only sandboxed apps; the direct download stays unsandboxed.
     config.setdefault('macos', {})['entitlements'] = {
         **config['macos'].get('entitlements', {}),

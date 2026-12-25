@@ -48,7 +48,9 @@ One general agent does every task. A skill holds method, `memory/` and `knowledg
 
 The product is **Noob**, the command `noob`. Use that name in everything people read. Older spellings keep working: the commands `noop` and `hub`, `NOOP_*` variables (`src/env.ts`) and their services (tested in `test/names.test.ts`), and the homes `~/.noop` and `~/.agent-hub` (`HOME_DIR` in `src/core.ts`).
 
-These identifiers keep the old name until the owner decides; `docs/cutover.md` says what each change costs: the bundle IDs `dev.noop.app` and `com.lvtomatoj.noop`, `"name": "Noop"` in `nsh.json` and the package files named after it, the domain `noop.lvtomatoj.stream`, the Worker name `noop`, `noop.toml`, the release assets `noop-*`, the header `x-noop-host`, and the repository `LVtomatoJ/noop`.
+These identifiers keep the old name until the owner decides; `docs/cutover.md` says what each change costs: the bundle IDs `dev.noop.app` and `com.lvtomatoj.noop`, `"name": "Noop"` in `nsh.json` and the package files named after it, the domain `noop.lvtomatoj.stream`, the Worker name `noop`, `noop.toml`, the release assets `noop-*` and the header `x-noop-host`.
+
+The repository was `LVtomatoJ/noop` until 2026-12-25. GitHub forwards the old address, which existing installs and links use, as long as nobody creates a repository with that name again.
 
 ## The app
 
@@ -58,7 +60,7 @@ These identifiers keep the old name until the owner decides; `docs/cutover.md` s
 ## Client releases
 
 - Installed apps read `https://noop.lvtomatoj.stream/api/updates/direct/latest.json`; the Worker redirects it to this repository's latest GitHub release. Both the URL and the keys are built into the installed app: changing either means reinstalling every client by hand.
-- Tag a commit of `origin/main` as `vX.Y.Z`, higher than the last tag (so far `Z` is the upstream patch × 100 + n: `v1.2.1601` was the first release on top of upstream 1.2.16). The workflow builds macOS, Linux, Windows and web, with build number `BUILD_BASE` + run number. The update window shows the text of a draft GitHub release written before the tag, else GitHub's generated notes. The workflow leaves such a draft a draft: publish it afterwards (`gh release edit vX.Y.Z --draft=false -R LVtomatoJ/noop`), or no client sees it.
+- Tag a commit of `origin/main` as `vX.Y.Z`, higher than the last tag (so far `Z` is the upstream patch × 100 + n: `v1.2.1601` was the first release on top of upstream 1.2.16). The workflow builds macOS, Linux, Windows and web, with build number `BUILD_BASE` + run number. The update window shows the text of a draft GitHub release written before the tag, else GitHub's generated notes. The workflow leaves such a draft a draft: publish it afterwards (`gh release edit vX.Y.Z --draft=false -R LVtomatoJ/noob`), or no client sees it.
 - Machines and the Worker serve the web client of the latest release (`src/webclient.ts`). The Worker takes a new one at its next deploy.
 - A release that changes only TypeScript reaches installed apps as a signed package. GitHub rarely has an Apple silicon runner for this repository, so macOS is built on `macos-15-intel`; the macOS job of `ci` is often cancelled unstarted.
 - The secrets `NSH_PACKAGE_KEY` and `NSH_PACKAGE_CERT` hold the release key and its certificate. The root key is kept by the owner, outside every repository. The certificate ends on 2027-12-23: certify the release key again before then (`nsh certify --root root.secret --key release.pub --apps dev.noop.app -o release.cert`) and replace the secret.

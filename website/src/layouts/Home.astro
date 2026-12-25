@@ -6,9 +6,9 @@ const { language } = Astro.props;
 const t = copy[language];
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 const asset = (path: string) => `${base}/${path}`;
-const repo = 'https://github.com/LVtomatoJ/noop';
+const repo = 'https://github.com/LVtomatoJ/noob';
 const canonical = new URL(asset(language === 'en' ? '' : 'zh-CN/'), Astro.site);
-const scripts = 'https://raw.githubusercontent.com/LVtomatoJ/noop/main';
+const scripts = 'https://raw.githubusercontent.com/LVtomatoJ/noob/main';
 const latest = `${repo}/releases/latest/download`;
 // Direct desktop downloads; the client needs Apple silicon on macOS.
 const desktop = [

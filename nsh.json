@@ -91,14 +91,14 @@
     "linux": {
       "license": "MIT",
       "developer": "Jason Lee",
-      "homepage": "https://github.com/LVtomatoJ/noop",
+      "homepage": "https://github.com/LVtomatoJ/noob",
       "categories": [
         "Development"
       ],
       "screenshots": [
-        "https://raw.githubusercontent.com/LVtomatoJ/noop/main/website/public/screenshot.png"
+        "https://raw.githubusercontent.com/LVtomatoJ/noob/main/website/public/screenshot.png"
       ],
-      "archiveUrl": "https://github.com/LVtomatoJ/noop/releases/download/v{version}/noop-{version}-linux-x86_64.tar.gz"
+      "archiveUrl": "https://github.com/LVtomatoJ/noob/releases/download/v{version}/noop-{version}-linux-x86_64.tar.gz"
     },
     "windows": {
       "productId": "9P8G3V5WV3T9"

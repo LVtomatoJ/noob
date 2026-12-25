@@ -100,7 +100,7 @@ export default {
     const direct = /^\/api\/updates\/direct\/(latest\.json(?:\.sig)?|noop-[a-z0-9_.-]+)$/.exec(url.pathname);
     if (direct && (req.method === "GET" || req.method === "HEAD")) {
       const name = direct[1].startsWith("latest.") ? "direct-" + direct[1] : direct[1];
-      return Response.redirect("https://github.com/LVtomatoJ/noop/releases/latest/download/" + name, 302);
+      return Response.redirect("https://github.com/LVtomatoJ/noob/releases/latest/download/" + name, 302);
     }
     // IP allow-list (HUB_ALLOW_IPS): everything else, static assets included
     if (env.HUB_ALLOW_IPS?.trim()) {

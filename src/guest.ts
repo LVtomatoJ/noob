@@ -95,7 +95,7 @@ async function admin(cfg: any, path: string, init: RequestInit = {}) {
   return b as any;
 }
 
-const SITE = "https://raw.githubusercontent.com/LVtomatoJ/noop/main";
+const SITE = "https://raw.githubusercontent.com/LVtomatoJ/noob/main";
 
 /** What `noob guest invite` prints: one line per OS that installs Noob and joins as this guest, no login. */
 export function guestInvite(url: string, code: string): string {

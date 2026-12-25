@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Noob installer (Linux / macOS)
-#   a machine (the default; joins your Noob):  curl -fsSL https://raw.githubusercontent.com/LVtomatoJ/noop/main/install.sh | bash -s -- [<noob-url>]
-#   the first machine, once (the primary):     curl -fsSL https://raw.githubusercontent.com/LVtomatoJ/noop/main/install.sh | bash -s -- --primary
-#   a guest on a shared machine:               curl -fsSL https://raw.githubusercontent.com/LVtomatoJ/noop/main/install.sh | bash -s -- --guest <noob-url> <code>
+#   a machine (the default; joins your Noob):  curl -fsSL https://raw.githubusercontent.com/LVtomatoJ/noob/main/install.sh | bash -s -- [<noob-url>]
+#   the first machine, once (the primary):     curl -fsSL https://raw.githubusercontent.com/LVtomatoJ/noob/main/install.sh | bash -s -- --primary
+#   a guest on a shared machine:               curl -fsSL https://raw.githubusercontent.com/LVtomatoJ/noob/main/install.sh | bash -s -- --guest <noob-url> <code>
 #                                              (the line `noob guest invite <label>` prints; no login, no machine key)
 set -euo pipefail
 
@@ -10,7 +10,7 @@ set -euo pipefail
 HOME_DIR="${NOOB_HOME:-${NOOP_HOME:-}}"
 if [ -z "$HOME_DIR" ]; then for d in noop agent-hub noob; do HOME_DIR="$HOME/.$d"; [ ! -d "$HOME_DIR" ] || break; done; fi
 APP="$HOME_DIR/app"
-REPO="https://github.com/LVtomatoJ/noop.git"
+REPO="https://github.com/LVtomatoJ/noob.git"
 LOG="$HOME_DIR/install.log"
 mkdir -p "$HOME_DIR" && : > "$LOG"
 
