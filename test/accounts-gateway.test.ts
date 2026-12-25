@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { codexGatewayAuth, gatewayAuth } from "../src/accounts";
 
 function settingsDir(env: Record<string, string>): string {
-  const dir = mkdtempSync(join(tmpdir(), "noop-gateway-"));
+  const dir = mkdtempSync(join(tmpdir(), "noob-gateway-"));
   writeFileSync(join(dir, "settings.json"), JSON.stringify({ env }));
   return dir;
 }
@@ -35,7 +35,7 @@ test("plain OAuth machines are not gateway accounts", () => {
 // base URL) has no ChatGPT OAuth login to refresh either: `codex login --device-auth` exits at once against it,
 // so an auth failure parked the account and re-sent a dead link every 30 minutes (L-0019…L-0073, 73 links).
 function codexDir(toml: string): string {
-  const dir = mkdtempSync(join(tmpdir(), "noop-codex-gateway-"));
+  const dir = mkdtempSync(join(tmpdir(), "noob-codex-gateway-"));
   writeFileSync(join(dir, "config.toml"), toml);
   return dir;
 }

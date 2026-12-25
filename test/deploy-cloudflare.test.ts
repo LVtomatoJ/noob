@@ -9,15 +9,15 @@ const cli = Bun.TOML.parse(readFileSync(join(root, "cloud", "wrangler.toml"), "u
 const jsonc = readFileSync(join(root, "deploy", "cloudflare", "wrangler.jsonc"), "utf8");
 const button = JSON.parse(jsonc.split("\n").filter((l) => !l.trim().startsWith("//")).join("\n"));
 
-test("the Deploy to Cloudflare template deploys the same Worker as `noop cloud deploy`", () => {
+test("the Deploy to Cloudflare template deploys the same Worker as `noob cloud deploy`", () => {
   expect(button.name).toBe(cli.name);
-  expect(button.main).toBe(`noop/cloud/${cli.main}`);
+  expect(button.main).toBe(`noob/cloud/${cli.main}`);
   expect(button.compatibility_date).toBe(cli.compatibility_date);
   expect(button.workers_dev).toBe(cli.workers_dev);
   const { directory, ...assets } = button.assets;
   const { directory: cliDirectory, ...cliAssets } = cli.assets;
   expect(cliDirectory).toBe("../app/dist/web/noop");
-  expect(directory).toBe("noop/app/dist/web/noop");
+  expect(directory).toBe("noob/app/dist/web/noop");
   expect(assets).toEqual(cliAssets);
   expect(button.durable_objects).toEqual(cli.durable_objects);
   expect(button.migrations).toEqual(cli.migrations);
@@ -34,10 +34,10 @@ test("the template asks for the secrets a fresh Worker needs", () => {
 });
 
 test("a primary adopts a button-deployed Worker by its address and token", () => {
-  expect(adoptedWorker("https://noop.alice.workers.dev/", " t0ken ")).toEqual({ cloud: { url: "https://noop.alice.workers.dev", name: "noop" }, token: "t0ken" });
+  expect(adoptedWorker("https://noob.alice.workers.dev/", " t0ken ")).toEqual({ cloud: { url: "https://noob.alice.workers.dev", name: "noob" }, token: "t0ken" });
   expect(adoptedWorker("https://my-team.alice.workers.dev", "t")?.cloud.name).toBe("my-team");
-  expect(adoptedWorker("https://noop.example.com", "t")?.cloud).toEqual({ url: "https://noop.example.com", name: "noop" });
-  expect(adoptedWorker("https://noop.alice.workers.dev", "")).toBeNull();
-  expect(adoptedWorker("https://noop.alice.workers.dev")).toBeNull();
-  expect(adoptedWorker("noop.alice.workers.dev", "t")).toBeNull();
+  expect(adoptedWorker("https://noob.example.com", "t")?.cloud).toEqual({ url: "https://noob.example.com", name: "noop" });
+  expect(adoptedWorker("https://noob.alice.workers.dev", "")).toBeNull();
+  expect(adoptedWorker("https://noob.alice.workers.dev")).toBeNull();
+  expect(adoptedWorker("noob.alice.workers.dev", "t")).toBeNull();
 });

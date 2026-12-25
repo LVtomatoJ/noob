@@ -1,5 +1,5 @@
 /**
- * Noop's base controls. App code composes these and does not restyle them: a new look goes here, once.
+ * Noob's base controls. App code composes these and does not restyle them: a new look goes here, once.
  * API in gpui-component's shape: an enum `variant` and `size`, positive flags (`loading`, `selected`, `checked`).
  * Look in ReUI / shadcn's: flat fills, no decorative edges, the radius ladder of `tokens.ts`.
  *

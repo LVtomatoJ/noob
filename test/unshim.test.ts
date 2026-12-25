@@ -19,7 +19,7 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\node_
 `;
 
 test("unshim runs an npm .cmd shim's Node entry directly on Windows, so quoted args survive", () => {
-  const dir = mkdtempSync(join(tmpdir(), "noop-shim-"));
+  const dir = mkdtempSync(join(tmpdir(), "noob-shim-"));
   const bin = join(dir, "codex.cmd");
   writeFileSync(bin, SHIM);
   const node = String.raw`C:\node\node.exe`;
@@ -36,7 +36,7 @@ test("unshim leaves other platforms, real executables and unknown shims alone", 
   expect(unshim(cmd, "darwin", () => "/usr/local/bin/codex")).toBe(cmd);
   expect(unshim(cmd, "win32", () => String.raw`C:\bin\codex.exe`)).toBe(cmd);
   expect(unshim(cmd, "win32", () => null)).toBe(cmd);
-  const dir = mkdtempSync(join(tmpdir(), "noop-shim-"));
+  const dir = mkdtempSync(join(tmpdir(), "noob-shim-"));
   writeFileSync(join(dir, "codex.cmd"), "@echo off\r\nsomething.exe %*\r\n");
   expect(unshim(cmd, "win32", () => join(dir, "codex.cmd"))).toBe(cmd);
 });

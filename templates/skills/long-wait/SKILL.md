@@ -49,7 +49,7 @@ test "$(date +%s)" -ge <epoch>
 ## Pull requests
 
 - CI held for "Approve and run" never starts by itself. `gh run list` shows `waiting` or `action_required`, and `gh pr checks` shows nothing. Use kind `human` and say in `waiting_on` that the owner has to approve the run, with the PR link.
-- Noop watches the full PR links in the task text and in `waiting_on`. Within half an hour after all are merged it wakes the task once to finish, and closes it as done if it waits again. So after the merge of the PR a task exists for, return `done` and name what is unverified. No further wait and no followups for extra screenshots or device checks.
+- Noob watches the full PR links in the task text and in `waiting_on`. Within half an hour after all are merged it wakes the task once to finish, and closes it as done if it waits again. So after the merge of the PR a task exists for, return `done` and name what is unverified. No further wait and no followups for extra screenshots or device checks.
 - A go-live that continues after the merge meets the same rule: a wait there is cut short, so stay in the run. What outlasts it is a followup. PRs merged before a task was created do not close it.
 - A PR that is only background goes into `waiting_on` as `owner/repo#12`, not as a link. Only links are watched.
 - The owner's approval survives a wait. It ends with the task, a new card or `delegated`, so do the approved step here, not in a followup.
@@ -57,7 +57,7 @@ test "$(date +%s)" -ge <epoch>
 ## When you wake
 
 - Check the event first, then what already exists: branch, PR, comments, uploads. A step can have succeeded although its run was cut off, so ask the target before repeating it.
-- Do not return followups again that an earlier run returned. Look in tasks/ for `source: followup:<this task>`. Noop recognises only open ones with a `requires` tag.
+- Do not return followups again that an earlier run returned. Look in tasks/ for `source: followup:<this task>`. Noob recognises only open ones with a `requires` tag.
 - Still not ready: return `waiting` with the same `waiting_on` and the same `summary`. A new summary is posted to the owner as progress, an identical one stays quiet.
 - Woken twice with nothing changed: doubt the wait. Can the check change at all, is the job still alive, is there another way to the goal?
 

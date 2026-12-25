@@ -1,15 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 // On macOS 26 the system AutoFill (Passwords app, verification codes) offers itself on any focused text field in Chrome
 // unless the page says what the field holds. Without `autoComplete` nsh's web runtime writes no `autocomplete`
-// attribute, so every Noop field (the composer, a channel name, a task title) showed "Open Passwords App". Each text
+// attribute, so every Noob field (the composer, a channel name, a task title) showed "Open Passwords App". Each text
 // field states its kind: `"off"` for ordinary text, `"email"` / `"one-time-code"` / `"url"` where autofill helps.
 
 const APP = join(import.meta.dir, "..", "app");
-const FILES = ["App.tsx", "ui/controls.tsx"];
-// `TextField` in App.tsx is ui/controls.tsx's `Input`, which sets it on its `BaseInput`.
+const FILES = ["App.tsx", "parts.tsx", "ui/controls.tsx", ...readdirSync(join(APP, "pages")).map((f) => `pages/${f}`)];
+// `TextField` in parts.tsx is ui/controls.tsx's `Input`, which sets it on its `BaseInput`.
 const TAGS = /<(Input|BaseInput)\b/g;
 
 /** The text of the JSX opening tag that starts at `from`, braces counted so `=>` inside a prop does not end it. */
@@ -38,7 +38,7 @@ describe("text fields declare their autofill kind", () => {
   }
 
   test("Field falls back to off", () => {
-    const src = readFileSync(join(APP, "App.tsx"), "utf8");
+    const src = readFileSync(join(APP, "parts.tsx"), "utf8");
     expect(src.includes('autoComplete={props.autoComplete ?? "off"}')).toBe(true);
   });
 });

@@ -1,16 +1,16 @@
-# noop visual: app windows and recordings without a desktop
+# noob visual: app windows and recordings without a desktop
 
 ```sh
-noop visual start <task-id> 1280x800
-noop visual run <task-id> -- <command that opens the window>
-noop visual shot <task-id> before.png
-noop visual record <task-id> flow.mp4
-noop visual input <task-id> click 40 105      # also: type <text>, key Return
-noop visual stop-record <task-id>             # prints the file to attach
-noop visual stop <task-id>
+noob visual start <task-id> 1280x800
+noob visual run <task-id> -- <command that opens the window>
+noob visual shot <task-id> before.png
+noob visual record <task-id> flow.mp4
+noob visual input <task-id> click 40 105      # also: type <text>, key Return
+noob visual stop-record <task-id>             # prints the file to attach
+noob visual stop <task-id>
 ```
 
-- The tool's own hints say `hub visual`; the command is `noop visual`.
+- The tool's own hints say `hub visual`; the command is `noob visual`.
 - Name the session after the task. `start` with a name in use ends that session, and it may be another task's.
 - `run` returns at once and prints the app's log file. Wait for the window before the first shot; an empty picture
   usually means the app exited, and the log says why.
@@ -19,7 +19,7 @@ noop visual stop <task-id>
   under 30 seconds and to the one interaction that changed.
 
 ## Linux
-`start` prints the backend. It is `sway` when both `sway` and `wf-recorder` are installed, otherwise `xvfb`; `noop doctor`
+`start` prints the backend. It is `sway` when both `sway` and `wf-recorder` are installed, otherwise `xvfb`; `noob doctor`
 lists what is missing.
 - A browser needs its own profile, or it joins the one already running and opens a window on the owner's desktop.
   Xvfb has no window manager, so give size and position too:

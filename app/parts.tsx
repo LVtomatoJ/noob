@@ -124,7 +124,7 @@ export function RunnerPick(props: { view: SettingsView; area: string; own: strin
       onPick={(k) => props.save(patches.clis(props.area, props.view.options.clis.find((c) => cliKey(c) === k) ?? null))} />
   );
 }
-/** How far Noop goes by itself in one area of work. */
+/** How far Noob goes by itself in one area of work. */
 export function AutonomyPick(props: { view: SettingsView; area: string; own: string | null; save: (patch: Record<string, unknown>) => unknown; testID?: string }) {
   const level = () => props.view.effective.autonomy;
   const id = () => props.testID ?? `level-${props.area}`;
@@ -516,5 +516,5 @@ export function TextArea(props: { label?: string; value: string; onChange: (v: s
 export type Api = (method: string, path: string, body?: unknown) => Promise<{ ok: boolean; status: number; data: Record<string, any> }>;
 /** What to tell the owner when a call failed. */
 export const failure = (r: { status: number; data?: Record<string, any> }): string =>
-  r.status === 0 ? L("Can’t reach the server", "连不上服务器") : r.status === 404 ? L("The server doesn’t have this yet: update Noop on the primary and the Worker", "服务器还没有这个功能：请先更新主控机和 Worker")
+  r.status === 0 ? L("Can’t reach the server", "连不上服务器") : r.status === 404 ? L("The server doesn’t have this yet: update Noob on the primary and the Worker", "服务器还没有这个功能：请先更新主控机和 Worker")
     : String(r.data?.error || L(`The server answered ${r.status}`, `服务器返回 ${r.status}`));

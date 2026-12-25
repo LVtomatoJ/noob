@@ -1,4 +1,4 @@
-// noop coordination plane — runs in the owner's own Cloudflare account (free plan). Not a shared service.
+// noob coordination plane — runs in the owner's own Cloudflare account (free plan). Not a shared service.
 // One Durable Object (SQLite) holds: chat feed, owner→fleet inbox, the fleet's status/settings snapshot, media.
 // The machines (which run Claude/Codex) only make outbound HTTPS calls here; nothing needs to reach them.
 //
@@ -35,7 +35,7 @@ import { mcpServers } from "../../app/mcp-servers";
 
 const b64 = (t: string) => btoa(String.fromCharCode(...new TextEncoder().encode(t)));
 async function cfMail(binding: SendEmail, from: string, to: string, subject: string, text: string, html?: string) {
-  const raw = [`From: Noop <${from}>`, `To: ${to}`, `Subject: =?UTF-8?B?${b64(subject)}?=`,
+  const raw = [`From: Noob <${from}>`, `To: ${to}`, `Subject: =?UTF-8?B?${b64(subject)}?=`,
     `Message-ID: <${crypto.randomUUID()}@${from.split("@")[1]}>`, `Date: ${new Date().toUTCString()}`,
     ...mimeBody(text, html)].join("\r\n");
   await binding.send(new EmailMessage(from, to, raw));
@@ -43,7 +43,6 @@ async function cfMail(binding: SendEmail, from: string, to: string, subject: str
 import { sendPush, type PushSub, type Vapid } from "./push";
 import { CORS, Mcp } from "./mcp";
 import { L, setLang } from "./i18n";
-import { DailyReport, NSMETRY_URL, telemetryOn } from "./telemetry";
 import { checkAllowEdit, ipAllowed, normalizeAllowList, parseAllowList } from "./ipallow";
 import { notificationFor, type NotifyRules } from "../../app/notify";
 
@@ -52,15 +51,13 @@ interface Env {
   HUB_OWNER_EMAIL?: string; // comma-separated allow-list
   HUB_SMTP?: string;        // JSON SmtpCfg
   EMAIL?: SendEmail;        // Cloudflare Email Routing binding (no SMTP needed)
-  HUB_MAIL_FROM?: string;   // sender on a domain with Email Routing on, e.g. noop@example.com
+  HUB_MAIL_FROM?: string;   // sender on a domain with Email Routing on, e.g. noob@example.com
   HUB_VAPID_PUBLIC?: string;  // b64url raw P-256 point
   HUB_VAPID_PRIVATE?: string; // JWK JSON
   HUB_MOVED_TO?: string;    // the hub moved to another Worker (e.g. another account): forward every request there
   HUB_LANG?: string;        // [owner] language: "en" gives English text, otherwise Simplified Chinese
   HUB_ALLOW_IPS?: string;   // optional source-IP allow-list (IPs / CIDRs, comma or space separated); set → everyone else gets 403
-  HUB_TELEMETRY?: string;   // "off": no daily usage report (telemetry.ts); from [telemetry] enabled
   HUB_DAILY_WRITE_BUDGET?: string; // optional deployment-specific SQLite row allowance for throttling
-  NOOP_BUILD?: string;      // the Noop build date the primary deployed (a --var of noop cloud deploy)
 }
 
 const json = (d: unknown, status = 200) => Response.json(d, { status });
@@ -76,7 +73,7 @@ const CODE_TTL = 10 * 60_000, CODE_TRIES = 5, RESEND_MS = 60_000, SENDS_PER_HOUR
 const FAILS_PER_DAY = 20;
 // Owner sessions (app, browser, MCP access tokens) die after this long unused.
 const SESSION_IDLE_MS = 30 * 86_400_000;
-const TOTP_MISSING = () => L("2FA (authenticator app) is not bound yet, nobody can log in: run noop 2fa setup on your host first", "还没有绑定两步验证（验证器 App），任何人都无法登录：先在你的主机上运行 noop 2fa setup");
+const TOTP_MISSING = () => L("2FA (authenticator app) is not bound yet, nobody can log in: run noob 2fa setup on your host first", "还没有绑定两步验证（验证器 App），任何人都无法登录：先在你的主机上运行 noob 2fa setup");
 
 const hex = (b: ArrayBuffer | Uint8Array) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
 const sha256 = async (s: string) => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
@@ -163,10 +160,10 @@ function ipBlocked(req: Request, ip: string): Response {
     return Response.json({ error: "ip_blocked", ip, message: msg }, { status: 403, headers });
   const esc = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   return new Response(`<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${L("Noop: IP not allowed", "Noop：IP 未放行")}</title><style>:root{color-scheme:light dark}body{margin:0;font:16px/1.6 -apple-system,system-ui,sans-serif;background:Canvas;color:CanvasText}
+<title>${L("Noob: IP not allowed", "Noob：IP 未放行")}</title><style>:root{color-scheme:light dark}body{margin:0;font:16px/1.6 -apple-system,system-ui,sans-serif;background:Canvas;color:CanvasText}
 main{max-width:420px;margin:18vh auto;padding:0 16px}h1{font-size:20px;margin:0 0 12px}.ip{font:600 24px/1.3 ui-monospace,Menlo,monospace;user-select:all;padding:12px 14px;border:1px solid #8884;border-radius:8px;word-break:break-all}
 p{color:GrayText;font-size:14px}</style></head><body><main><h1>${L("This network is not allowed yet", "这个网络还没放行")}</h1><div class="ip">${esc(ip || L("unknown", "未知"))}</div>
-<p>${L("This is your current network's public IP. To use Noop from here, add it under Settings › IP allow-list in the Noop app on a device that can connect (ranges work, e.g. 1.2.3.0/24; mobile data often uses changing IPv6, so add its /64).", "这是你当前网络的出口 IP。要从这里使用 Noop，在能连上的设备上打开 Noop 的 设置 › IP 白名单，把它加进去（可以写网段，如 1.2.3.0/24；手机流量常用 IPv6，地址会变，写它的 /64 网段）。")}</p></main></body></html>`,
+<p>${L("This is your current network's public IP. To use Noob from here, add it under Settings › IP allow-list in the Noob app on a device that can connect (ranges work, e.g. 1.2.3.0/24; mobile data often uses changing IPv6, so add its /64).", "这是你当前网络的出口 IP。要从这里使用 Noob，在能连上的设备上打开 Noob 的 设置 › IP 白名单，把它加进去（可以写网段，如 1.2.3.0/24；手机流量常用 IPv6，地址会变，写它的 /64 网段）。")}</p></main></body></html>`,
     { status: 403, headers: { ...headers, "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'" } });
 }
 
@@ -251,7 +248,7 @@ export class Hub extends DurableObject<Env> {
   }
 
   /** Sign-in check shared by /api/auth/verify and the OAuth sign-in page: the emailed code AND the authenticator's
-   *  TOTP (mandatory; bound only from a machine with `noop 2fa setup`). A success is a new sign-in: the owners are told
+   *  TOTP (mandatory; bound only from a machine with `noob 2fa setup`). A success is a new sign-in: the owners are told
    *  by email (and in the feed), so a sign-in they didn't make is noticed at once. */
   async checkCode(rawEmail: unknown, rawCode: unknown, rawTotp: unknown, ctx?: { req: Request; via: string }): Promise<{ email?: string; error?: string; status?: number }> {
     const email = normEmail(rawEmail), code = normCode(rawCode), totp = typeof rawTotp === "string" ? rawTotp.replace(/\s/g, "") : "";
@@ -287,7 +284,7 @@ export class Hub extends DurableObject<Env> {
     this.sql.exec("DELETE FROM kv WHERE k = 'cli_code'");
     if (ctx) this.alert(L("New login", "新登录"), [L(`Account: ${email}`, `账号：${email}`), L(`Method: ${ctx.via}`, `方式：${ctx.via}`), ...this.origin(ctx.req),
       "", L("If this was you, nothing to do.", "如果是你本人，无需处理。"),
-      L("If this was not you: run noop revoke-sessions on your host to sign out everything at once (phones, browsers, MCP connectors), then check whether this mailbox is compromised.", "如果不是你：在你的主机上运行 noop revoke-sessions，立即踢掉所有登录（手机、浏览器、MCP 连接器），再检查这个邮箱是否被盗。")]);
+      L("If this was not you: run noob revoke-sessions on your host to sign out everything at once (phones, browsers, MCP connectors), then check whether this mailbox is compromised.", "如果不是你：在你的主机上运行 noob revoke-sessions，立即踢掉所有登录（手机、浏览器、MCP 连接器），再检查这个邮箱是否被盗。")]);
     return { email };
   }
   /** The bound authenticator, or null (then nobody can sign in). */
@@ -301,7 +298,7 @@ export class Hub extends DurableObject<Env> {
   }
 
   // ---- security alerts
-  /** How to send mail, or null when email isn't set up (codes then go through `noop login`). */
+  /** How to send mail, or null when email isn't set up (codes then go through `noob login`). */
   mailer(): ((to: string, subject: string, text: string, html?: string) => Promise<void>) | null {
     let smtp: SmtpCfg | null = null;
     try { smtp = this.env.HUB_SMTP ? JSON.parse(this.env.HUB_SMTP) : null; } catch {}
@@ -322,8 +319,8 @@ export class Hub extends DurableObject<Env> {
     this.append({ from: "hub", kind: "notice", text: `🔐 ${title}\n${lines.filter(Boolean).join("\n")}` });
     const send = this.mailer();
     if (!send) return;
-    const text = L(`Noop security alert: ${title}\n\n${lines.join("\n")}\n`, `Noop 安全提醒：${title}\n\n${lines.join("\n")}\n`);
-    this.ctx.waitUntil(Promise.all(this.owners().map((to) => send(to, L(`Noop security alert: ${title}`, `Noop 安全提醒：${title}`), text)
+    const text = L(`Noob security alert: ${title}\n\n${lines.join("\n")}\n`, `Noob 安全提醒：${title}\n\n${lines.join("\n")}\n`);
+    this.ctx.waitUntil(Promise.all(this.owners().map((to) => send(to, L(`Noob security alert: ${title}`, `Noob 安全提醒：${title}`), text)
       .catch((err) => console.error(`alert mail to ${to}: ${err}`)))));
   }
 
@@ -524,7 +521,7 @@ export class Hub extends DurableObject<Env> {
       return json({ ok: true });
     }
     if (p === "/api/push/test") {
-      const r = await this.pushAll({ title: "Noop", body: L("Test notification: phone push is working.", "测试通知：手机推送已开通。"), kind: "notice", url: "/", tag: "test", options: [], badge: 0 }, "normal", who.session);
+      const r = await this.pushAll({ title: "Noob", body: L("Test notification: phone push is working.", "测试通知：手机推送已开通。"), kind: "notice", url: "/", tag: "test", options: [], badge: 0 }, "normal", who.session);
       return json({ ok: true, ...r });
     }
     return json({ error: "not found" }, 404);
@@ -547,7 +544,7 @@ export class Hub extends DurableObject<Env> {
     const h = req.headers.get("authorization") ?? "";
     return h.startsWith("Bearer ") ? h.slice(7).trim() : url.searchParams.get("token") ?? ""; // WebSocket / <img> can't send headers
   }
-  /** The owner allow-list (HUB_OWNER_EMAIL). Empty only before email is set up, when codes are shown by `noop login`. */
+  /** The owner allow-list (HUB_OWNER_EMAIL). Empty only before email is set up, when codes are shown by `noob login`. */
   owners() { return (this.env.HUB_OWNER_EMAIL ?? "").split(",").map(normEmail).filter(Boolean); }
   ownerOk(email: unknown) { const o = this.owners(); return !o.length || o.includes(normEmail(email)); }
   /** "machine" for HUB_TOKEN, the session for an owner session, null otherwise. A session whose email left the
@@ -582,7 +579,7 @@ export class Hub extends DurableObject<Env> {
       // Only the allow-list may sign in: anyone else is told so at once, with no code, no mail and no row written.
       if (owners.length && !owners.includes(email)) return json({ error: L("This email is not allowed to log in", "这个邮箱不允许登录") }, 403);
       if (!this.totp()) return json({ error: "totp_not_setup", message: TOTP_MISSING() }, 403); // no mail for a sign-in that can't finish
-      // No email set up yet: the code is shown on the owner's own machine instead (`noop login`, needs the machine key).
+      // No email set up yet: the code is shown on the owner's own machine instead (`noob login`, needs the machine key).
       const send = this.mailer(), cli = !send;
       this.sql.exec("DELETE FROM auth_sends WHERE ts < ?", now - 3600_000);
             const recent = this.sql.exec("SELECT COUNT(*) AS n FROM auth_sends WHERE email = ? AND ts > ?", email, now - RESEND_MS).one().n as number;
@@ -664,7 +661,7 @@ export class Hub extends DurableObject<Env> {
     const prev = await this.mcpOAuthRead(name);
     // reuse the registered client while the server's endpoints are unchanged
     const client = prev && prev.meta.token_endpoint === found.meta.token_endpoint ? prev.client : await register(fetch, found.meta, redirect);
-    if (!client) return json({ error: L("This server does not allow registering Noop as a client", "这个服务不允许 Noop 自动注册为客户端") }, 422);
+    if (!client) return json({ error: L("This server does not allow registering Noob as a client", "这个服务不允许 Noob 自动注册为客户端") }, 422);
     const s: OAuthState = { meta: found.meta, resource: found.resource, client, ...(prev?.tokens ? { tokens: prev.tokens } : {}) };
     await this.mcpOAuthWrite(name, s);
     const state = randomToken(), verifier = randomToken(48);
@@ -677,12 +674,12 @@ export class Hub extends DurableObject<Env> {
     const state = url.searchParams.get("state") ?? "";
     const row = this.sql.exec("SELECT name, verifier, created FROM mcp_oauth_pending WHERE state = ?", state).toArray()[0];
     this.sql.exec("DELETE FROM mcp_oauth_pending WHERE state = ?", state); // one use
-    if (!row || Date.now() - (row.created as number) > PENDING_TTL_MS) return fail(L("This sign-in link expired. Start again from Noop.", "登录链接已失效，请回到 Noop 重新开始。"));
+    if (!row || Date.now() - (row.created as number) > PENDING_TTL_MS) return fail(L("This sign-in link expired. Start again from Noob.", "登录链接已失效，请回到 Noob 重新开始。"));
     const name = row.name as string;
     const code = url.searchParams.get("code");
     if (!code) return fail(url.searchParams.get("error_description") ?? url.searchParams.get("error") ?? L("No authorization code", "没有收到授权码"));
     const s = await this.mcpOAuthRead(name);
-    if (!s) return fail(L("Start again from Noop.", "请回到 Noop 重新开始。"));
+    if (!s) return fail(L("Start again from Noob.", "请回到 Noob 重新开始。"));
     const tokens = await tokenRequest(fetch, s, { grant_type: "authorization_code", code, redirect_uri: `${url.origin}/api/mcp-oauth/callback`, code_verifier: row.verifier as string });
     if (!tokens) return fail(L("The server did not issue a token.", "服务没有签发令牌。"));
     await this.mcpOAuthWrite(name, { ...s, tokens });
@@ -690,34 +687,8 @@ export class Hub extends DurableObject<Env> {
     return callbackPage(true, L(`Signed in to ${name}`, `已登录 ${name}`), L("Every machine can use it now. You can close this page.", "所有机器都可以使用了，可以关闭这个页面。"));
   }
 
-  /** Once a day, the usage counts to NsMetry (telemetry.ts). */
-  report = new DailyReport({
-    enabled: () => telemetryOn(this.env.HUB_TELEMETRY),
-    build: () => this.env.NOOP_BUILD || "unknown",
-    lastDay: () => String(this.get("nsmetry_day") ?? ""),
-    markDay: (day) => this.set("nsmetry_day", day),
-    installId: () => {
-      const id = this.get("nsmetry_id");
-      if (typeof id === "string") return id;
-      const fresh = crypto.randomUUID();
-      this.set("nsmetry_id", fresh);
-      return fresh;
-    },
-    seen: () => ({
-      machines: ((this.get("status")?.hosts ?? []) as unknown[]).length,
-      // the sessions table holds a handful of rows (one per signed-in device); read once a day
-      sessions: this.sql.exec("SELECT ua, scope FROM sessions WHERE last_seen > ?", Date.now() - 86_400_000).toArray()
-        .map((r) => ({ ua: String(r.ua ?? ""), scope: r.scope == null ? null : String(r.scope) })),
-    }),
-    post: (body) => fetch(NSMETRY_URL, { method: "POST", headers: { "content-type": "text/plain" }, body: JSON.stringify(body), signal: AbortSignal.timeout(5000) }).then((r) => r.status),
-  });
-
   async fetch(req: Request): Promise<Response> {
-    try { return await this.handle(req); } finally {
-      this.settle(1, routeKey(req));
-      const send = this.report.tick();
-      if (send) this.ctx.waitUntil(send);
-    }
+    try { return await this.handle(req); } finally { this.settle(1, routeKey(req)); }
   }
 
   async handle(req: Request): Promise<Response> {
@@ -767,8 +738,8 @@ export class Hub extends DurableObject<Env> {
         const uris = new Set<string>();
         for (const f of paths) {
           const t = f.match(/^tasks\/[^/]+\/(T-[^/]+)\.md$/)?.[1];
-          if (t) { uris.add(`noop://tasks/${t}`); uris.add("noop://status"); }
-          if (f.startsWith("decisions/")) uris.add("noop://decisions");
+          if (t) { uris.add(`noob://tasks/${t}`); uris.add("noob://status"); }
+          if (f.startsWith("decisions/")) uris.add("noob://decisions");
         }
         if (uris.size) this.mcp.onChanged([...uris]);
         for (const b of recordUses(this.sql, paths)) {
@@ -784,7 +755,7 @@ export class Hub extends DurableObject<Env> {
     if (p.startsWith("/api/host/2fa")) {
       if (who !== "machine") return json({ error: "forbidden" }, 403);
       const host = req.headers.get("x-noop-host") ?? L("a host holding the machine key", "持有机器密钥的主机");
-      if (p === "/api/host/2fa" && m === "GET") { // also what `noop security` can't see from config.toml: the live allow-list
+      if (p === "/api/host/2fa" && m === "GET") { // also what `noob security` can't see from config.toml: the live allow-list
         const t = this.totp(), allow = parseAllowList(this.env.HUB_ALLOW_IPS);
         return json({ bound: !!t, since: t?.bound ?? null, allow_ips: this.env.HUB_ALLOW_IPS?.trim() ? allow.nets.length : null });
       }
@@ -796,7 +767,7 @@ export class Hub extends DurableObject<Env> {
       if (p === "/api/host/2fa/confirm" && m === "POST") {
         const { totp } = (await req.json().catch(() => ({}))) as { totp?: unknown };
         const pend = this.get("totp_pending");
-        if (!pend?.secret || pend.expires < Date.now()) return json({ error: L("No binding waiting for confirmation (valid for 10 minutes), run noop 2fa setup again", "没有待确认的绑定（10 分钟内有效），重新运行 noop 2fa setup") }, 400);
+        if (!pend?.secret || pend.expires < Date.now()) return json({ error: L("No binding waiting for confirmation (valid for 10 minutes), run noob 2fa setup again", "没有待确认的绑定（10 分钟内有效），重新运行 noob 2fa setup") }, 400);
         const step = await totpMatch(pend.secret, totp);
         if (step === null) return json({ error: L("The 2FA code is wrong: check your phone's clock and enter the latest number in the authenticator app", "两步验证码不对：确认手机时间准确，输入验证器 App 上的最新数字") }, 400);
         const was = !!this.totp();
@@ -808,7 +779,7 @@ export class Hub extends DurableObject<Env> {
       }
       return json({ error: "not found" }, 404);
     }
-    if (p === "/api/host/login-code") { // `noop login` on the owner's machine, when email isn't configured
+    if (p === "/api/host/login-code") { // `noob login` on the owner's machine, when email isn't configured
       if (who !== "machine") return json({ error: "forbidden" }, 403);
       const c = this.get("cli_code");
       return c && c.expires > Date.now() ? json(c) : json({ error: "no pending code" }, 404);
@@ -921,7 +892,7 @@ export class Hub extends DurableObject<Env> {
       if (!r.ok) {
         const msg = r.code === "bad" ? L(`Not an IP address or range: ${r.ips.join(" ")}`, `不是有效的 IP 或网段：${r.ips.join(" ")}`)
           : r.code === "self" ? L(`This device's IP ${requester || "unknown"} would no longer be allowed: you would lock yourself out. Keep an entry that covers it.`, `这台设备的 IP ${requester || "未知"} 将不在名单里，保存后你会被挡在外面。请保留覆盖它的一项。`)
-          : r.code === "machines" ? L(`Machines connected from ${r.ips.join(", ")} recently; they could no longer reach Noop.`, `最近有机器从 ${r.ips.join("、")} 连接，保存后它们会连不上 Noop。`)
+          : r.code === "machines" ? L(`Machines connected from ${r.ips.join(", ")} recently; they could no longer reach Noob.`, `最近有机器从 ${r.ips.join("、")} 连接，保存后它们会连不上 Noob。`)
           : L("Too many entries (200 at most)", "条目太多（最多 200 项）");
         return json({ error: msg, code: r.code, ips: r.ips }, r.code === "machines" ? 409 : 400);
       }
@@ -1102,7 +1073,7 @@ export class Hub extends DurableObject<Env> {
       const { status, settings } = (await req.json()) as { status?: unknown; settings?: unknown };
       // over budget the dashboard refreshes at most every 10 minutes
       const shed = this.level() === "shed" && Date.now() - (this.flushed.get("status_at") ?? 0) < 10 * 60_000;
-      if (status && !shed) { this.flushed.set("status_at", Date.now()); this.set("status", status); this.mcp.onChanged(["noop://status"]); this.pushStatus(); }
+      if (status && !shed) { this.flushed.set("status_at", Date.now()); this.set("status", status); this.mcp.onChanged(["noob://status"]); this.pushStatus(); }
       if (settings) this.set("settings", settings);
       this.touchHost();
       // watchers: owner clients connected right now. With none, the primary skips live-activity-only refreshes.

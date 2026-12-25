@@ -38,7 +38,7 @@ All run as a normal user and change nothing. A command that is missing or refuse
 Check the home folder first: `ls -ld ~`. With `drwx------` no other account gets in, whatever the files say. Otherwise:
 
 ```sh
-find ~/.noop ~/.claude ~/.codex ~/.config/gh ~/.aws ~/.ssh ~/work -maxdepth 4 -type f \
+find ~/.noob ~/.claude ~/.codex ~/.config/gh ~/.aws ~/.ssh ~/work -maxdepth 4 -type f \
   \( -name '*cred*' -o -name 'hosts.yml' -o -name 'auth.json' -o -name '*.local.toml' -o -name 'noop.toml' \
      -o -name '.env*' -o -name '*.pem' -o -name '*.key' -o -name 'id_*' \) ! -name '*.pub' ! -name '*.example' \
   \( -perm -040 -o -perm -004 \) -exec ls -l {} + 2>/dev/null

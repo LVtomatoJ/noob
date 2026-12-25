@@ -3,7 +3,7 @@
 // Until 2026-12-17 a task that required `bench` was exclusive for its whole run: 90 minutes of reading code and
 // building at ~9% CPU on a 24-core host, while every other Linux, Windows-VM and bench task queued behind it
 // (14 tasks queued, 1 running). Now a bench task runs beside ordinary tasks (still one bench task per host, so
-// measurements stay serial, T-13698), and wraps each measurement in `noop bench -- <cmd>`: for that command the other
+// measurements stay serial, T-13698), and wraps each measurement in `noob bench -- <cmd>`: for that command the other
 // agents' process trees on this host are paused (SIGSTOP) and the daemon starts nothing new; they resume (SIGCONT)
 // when it ends, at the lease deadline at the latest, or — if the measuring process dies — on the daemon's next tick.
 import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -139,16 +139,16 @@ function tryAcquire(lease: Lease): boolean {
   } finally { rmSync(tmp, { force: true }); }
 }
 
-/** `noop bench [--max <minutes>] -- <cmd…>`: run one measurement with the rest of this host paused. */
+/** `noob bench [--max <minutes>] -- <cmd…>`: run one measurement with the rest of this host paused. */
 export async function benchCmd(args: string[]): Promise<number> {
   const sep = args.indexOf("--");
   const opts = sep >= 0 ? args.slice(0, sep) : [];
   const cmd = sep >= 0 ? args.slice(sep + 1) : args;
-  if (!cmd.length) { console.error("usage: noop bench [--max <minutes>] -- <command…>"); return 2; }
+  if (!cmd.length) { console.error("usage: noob bench [--max <minutes>] -- <command…>"); return 2; }
   const mi = opts.indexOf("--max");
   const maxMin = mi >= 0 ? Number(opts[mi + 1]) : 20;
-  if (!(maxMin > 0 && maxMin <= MAX_LEASE_MIN)) { console.error(`noop bench: --max takes 1-${MAX_LEASE_MIN} minutes`); return 2; }
-  if (process.platform === "win32") { console.error("noop bench: pausing other agents is not supported on Windows"); return 2; }
+  if (!(maxMin > 0 && maxMin <= MAX_LEASE_MIN)) { console.error(`noob bench: --max takes 1-${MAX_LEASE_MIN} minutes`); return 2; }
+  if (process.platform === "win32") { console.error("noob bench: pausing other agents is not supported on Windows"); return 2; }
 
   const since = new Date();
   const paused: number[] = [];
@@ -158,7 +158,7 @@ export async function benchCmd(args: string[]): Promise<number> {
     recoverLease();
     since.setTime(Date.now());
     if (tryAcquire(lease())) break;
-    if (waited === 0) console.error(`noop bench: another measurement (pid ${readLease()?.pid}) holds this host, waiting…`);
+    if (waited === 0) console.error(`noob bench: another measurement (pid ${readLease()?.pid}) holds this host, waiting…`);
     await Bun.sleep(2000);
   }
   let resumed = false, child: ReturnType<typeof Bun.spawn> | null = null;
@@ -171,7 +171,7 @@ export async function benchCmd(args: string[]): Promise<number> {
   };
   // the cap starts with the lease (not after the pause passes), so it always fires before `until` + grace
   const cap = setTimeout(() => {
-    console.error(`noop bench: ${maxMin} min passed, resuming the other agents; the rest of this measurement is not isolated`);
+    console.error(`noob bench: ${maxMin} min passed, resuming the other agents; the rest of this measurement is not isolated`);
     resume();
   }, maxMin * 60_000);
   const onSignal = (sig: NodeJS.Signals) => { child?.kill(sig); resume(); process.exit(sig === "SIGINT" ? 130 : 143); };
@@ -192,8 +192,8 @@ export async function benchCmd(args: string[]): Promise<number> {
     }
   } catch (e) { clearTimeout(cap); resume(); throw e; }
   console.error(refused
-    ? `noop bench: WARNING ${refused} process(es) could not be paused (sandboxed agent?); this measurement is NOT isolated`
-    : `noop bench: paused ${paused.length} process(es) of ${agents} registered agent(s) (never this one) for at most ${maxMin} min`);
+    ? `noob bench: WARNING ${refused} process(es) could not be paused (sandboxed agent?); this measurement is NOT isolated`
+    : `noob bench: paused ${paused.length} process(es) of ${agents} registered agent(s) (never this one) for at most ${maxMin} min`);
   try {
     child = Bun.spawn(cmd, { stdin: "inherit", stdout: "inherit", stderr: "inherit" });
     return await child.exited;

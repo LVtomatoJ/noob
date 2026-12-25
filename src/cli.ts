@@ -1,10 +1,11 @@
 #!/usr/bin/env bun
-// hub — CLI + daemon for the agent fleet.
+// noob — CLI + daemon for the agent fleet.
+import "./env";
 import { plannerPins, relaxablePins } from "./pins";
-import { usageHeartbeat } from "./telemetry";
 import { guestCmd } from "./guest";
 import { $ } from "bun";
-import { existsSync, readFileSync, unlinkSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, symlinkSync, unlinkSync, writeFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 import {
   type Cfg, type HostBeat, P, ROOT, _commitPush, _pull, agentName, asText, chooseCli, claim, commitPush, guardMemory, heartbeat, hostCaps, hostName, journal,
@@ -210,7 +211,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   // the recovery note (meta.requeue_note) reaches the agent, but never becomes part of the owner's request text
   let acct: NonNullable<typeof first> = first;
   let cli = acct.cli, out = "", res!: ReturnType<typeof parseResult>;
-  // a repo task works in its own worktree under ~/.noop/work, never in the owner's checkout
+  // a repo task works in its own worktree under ~/.noob/work, never in the owner's checkout
   const cwd = await taskWorkspace(meta, cfg, P(), (line) => journal(host, `⚠️ ${meta.id} ${line}`));
   const promptMeta = { ...meta, workspace: cwd };
   const recoveryNote = meta.requeue_note ? `\n\n> ${meta.requeue_note}\n` : "";
@@ -233,14 +234,14 @@ async function processTask(path: string, cfg: Cfg, host: string) {
     const b = budget(sample(cfg), running, meta.weight === "heavy");
     b.note += gh.note ? `\n${gh.note}` : "";
     if (isBench(meta)) b.note += "\nBenchmark task: other tasks may run on this host while you read code and build. Run every timed measurement "
-      + "(benchmarks, frame/CPU/memory sampling, before/after runs) as `noop bench -- <command>`: it pauses the other agents on this host "
+      + "(benchmarks, frame/CPU/memory sampling, before/after runs) as `noob bench -- <command>`: it pauses the other agents on this host "
       + "for that command and resumes them after (at most 20 min per call, `--max <min>` to change). Build first (e.g. "
       + "`cargo bench --no-run`, `cargo build --release`), then measure: never build or edit inside it.";
     const limits = runLimits(cfg);
     const workCfg = limits.checkpointMinutes
       ? { ...cfg, clis: { ...cfg.clis, timeout_minutes: limits.workMinutes } }
       : cfg;
-    const env = { ...b.env, ...accountEnv(acct), NOOP_TASK: meta.id };
+    const env = { ...b.env, ...accountEnv(acct), NOOB_TASK: meta.id };
     out = await runAgent(cli, buildPrompt(promptMeta, promptBody, cfg, b.note, limits, undefined, skills, cli), cwd, workCfg, log, !!meta.gate_override, env, true, skills);
     meta.skills_used = skillsUsed(meta.skills_used, skills)!;
     await locked(guardRules); // while this task still counts as running
@@ -1279,16 +1280,22 @@ Reply with exactly one fenced json block: {"<task id>": {"requires": "", "cli": 
   return planned > 0; // an answer that placed nothing must not wake the daemon into asking again at once
 }
 
-/** `noop start --foreground`, and what the service manager runs. A person starting a second copy by hand next to the
+/** `noob start --foreground`, and what the service manager runs. A person starting a second copy by hand next to the
  *  running service would make two daemons claim the same host's work, so that is refused (the service itself has no TTY). */
+/** Machines installed before the rename have only `noop` on their PATH: put `noob` next to it. */
+function linkCommand(bin = join(homedir(), ".local/bin")) {
+  try { if (existsSync(join(bin, "noop")) && !existsSync(join(bin, "noob"))) symlinkSync(join(CODE, "bin", "noob"), join(bin, "noob")); } catch {}
+}
+
 async function foreground(cfg: Cfg) {
+  linkCommand();
   if (process.stdin.isTTY) {
     const svc = await serviceState();
     // Only a known pid tells another copy apart from this one: a Windows Scheduled Task has a console (so a TTY) and
     // schtasks reports no pid, so the task would otherwise see itself as "already running" and exit 1 at every start.
     if (svc.running && svc.pid && svc.pid !== process.pid && svc.pid !== process.ppid) {
       process.exitCode = 1;
-      return void console.log(`✗ noop is already running as a service${svc.pid ? ` (pid ${svc.pid})` : ""}. Stop it first (noop stop), or watch it with noop status.`);
+      return void console.log(`✗ noob is already running as a service${svc.pid ? ` (pid ${svc.pid})` : ""}. Stop it first (noob stop), or watch it with noob status.`);
     }
   }
   return daemon(cfg);
@@ -1387,7 +1394,7 @@ async function daemon(cfg: Cfg) {
     const m = chatNow;
     const prev = op.follows ?? (m?.reply && !["inbox", "active", "waiting"].some((d) => existsSync(P("tasks", d, `${m.reply}.md`))) ? m.reply : undefined);
     const prevFile = prev ? ["done", "failed", "rejected", "blocked", "inbox", "active", "waiting"].map((d) => P("tasks", d, `${prev}.md`)).find(existsSync) : undefined;
-    const asked = m ? `The owner (CEO) said in chat:\n\n> ${m.text.replace(/\n/g, "\n> ")}\n` : "The owner asked for this through Noop's MCP connector.\n";
+    const asked = m ? `The owner (CEO) said in chat:\n\n> ${m.text.replace(/\n/g, "\n> ")}\n` : "The owner asked for this through Noob's MCP connector.\n";
     const context = m && (m.chat.length || m.reply)
       ? (m.reply ? `\nThe owner wrote this as a reply to the team's message about ${m.reply}.\n` : "") +
         `\n## The channel just before this message\nThe owner writes tersely: words like ${L(`"this", "no", "that detail", "always do this"`, `"this", "不行", "这个细节", "以后都这样"`)} refer to what was just said here.\n\n${m.chat.map((l) => `- ${l}`).join("\n")}\n`
@@ -1495,10 +1502,9 @@ async function daemon(cfg: Cfg) {
     }
     if (!draining) await ownerUpdate(c, host);
     await locked(() => guardMemory(host)); // damage sync reported since the last tick; the daily memory snapshot
-    if (!draining) void usageHeartbeat(c).catch(() => null);
     try { await tick(c, true); failures = 0; } catch (e) {
       console.error("tick failed", e);
-      if (++failures >= 3) void medic(`noop daemon: ${failures} consecutive tick failures on ${host}.\n${(e as Error)?.stack ?? e}`, c, { auto: true, kind: "daemon" });
+      if (++failures >= 3) void medic(`noob daemon: ${failures} consecutive tick failures on ${host}.\n${(e as Error)?.stack ?? e}`, c, { auto: true, kind: "daemon" });
     }
     // self-update only when idle and not restarted within the hour; otherwise check again next tick
     if (!draining && running === 0 && restartAllowed() && Date.now() - lastUpdate > (c.update?.check_minutes ?? 30) * 60_000) {
@@ -1512,7 +1518,7 @@ async function daemon(cfg: Cfg) {
   }
 }
 
-/** Terminal colors for `noop status`/`noop tasks`: off when piped or with NO_COLOR (https://no-color.org). */
+/** Terminal colors for `noob status`/`noob tasks`: off when piped or with NO_COLOR (https://no-color.org). */
 const colorOn = () => !!process.stdout.isTTY && !process.env.NO_COLOR;
 const paint = (code: string) => (s: string | number) => (colorOn() ? `\x1b[${code}m${s}\x1b[0m` : String(s));
 export const C = { bold: paint("1"), dim: paint("2"), red: paint("31"), green: paint("32"), yellow: paint("33"), cyan: paint("36") };
@@ -1525,11 +1531,11 @@ export function ago(iso: string | undefined, nowMs = Date.now()): string {
   return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)}m ago` : s < 86400 ? `${Math.round(s / 3600)}h ago` : `${Math.round(s / 86400)}d ago`;
 }
 
-/** `noop status`: is Noop itself healthy on this machine (service, sync, server, resources). Work lives in `noop tasks`. */
+/** `noob status`: is Noob itself healthy on this machine (service, sync, server, resources). Work lives in `noob tasks`. */
 async function status(cfg: Cfg, brief = false) {
   if (brief) { // what a person wants to see right after installing
     const url = readHubToml().cloud?.url ?? cfg.cloud?.url;
-    if (!url) return void console.log(`  ✗ ${hostName(cfg)} is not connected to your Noop yet. Run: noop init <noop-url>`);
+    if (!url) return void console.log(`  ✗ ${hostName(cfg)} is not connected to your Noob yet. Run: noob init <noob-url>`);
     const hosts = onlineHosts(cfg).map((h) => h.host);
     console.log(`  ✓ ${hostName(cfg)} is part of your team${hosts.length > 1 ? ` (${hosts.length} machines online)` : ""}`);
     if (url) console.log(`\n  Open ${url}\n  and sign in with the code sent to your email.`);
@@ -1538,15 +1544,15 @@ async function status(cfg: Cfg, brief = false) {
   const host = hostName(cfg);
   const row = (label: string, value: string) => console.log(`  ${C.dim(label.padEnd(11))}${value}`);
   const ok = (s: string) => `${C.green("●")} ${C.green(s)}`, bad = (s: string) => `${C.red("●")} ${C.red(s)}`, warn = (s: string) => `${C.yellow("●")} ${C.yellow(s)}`;
-  console.log(`${C.bold("noop")} · ${C.bold(host)} ${C.dim(isPrimary(cfg, host) ? "(primary)" : "(worker)")}\n`);
+  console.log(`${C.bold("noob")} · ${C.bold(host)} ${C.dim(isPrimary(cfg, host) ? "(primary)" : "(worker)")}\n`);
 
   // the service: is the daemon up under the OS service manager?
   const svc = await serviceState();
   const how = [svc.manager, svc.pid && `pid ${svc.pid}`, svc.since && `since ${svc.since}`].filter(Boolean).join(" · ");
-  if (!svc.manager) row("service", warn("no service manager") + C.dim("  run in a terminal: noop start --foreground"));
-  else if (!svc.installed) row("service", bad("not installed") + C.dim("  run: noop start"));
+  if (!svc.manager) row("service", warn("no service manager") + C.dim("  run in a terminal: noob start --foreground"));
+  else if (!svc.installed) row("service", bad("not installed") + C.dim("  run: noob start"));
   else if (svc.running) row("service", `${ok("running")}  ${C.dim(how)}`);
-  else row("service", `${bad("stopped")}  ${C.dim([svc.manager, svc.lastExit && svc.lastExit !== "0" && `last exit ${svc.lastExit}`].filter(Boolean).join(" · "))}${C.dim("  run: noop start")}`);
+  else row("service", `${bad("stopped")}  ${C.dim([svc.manager, svc.lastExit && svc.lastExit !== "0" && `last exit ${svc.lastExit}`].filter(Boolean).join(" · "))}${C.dim("  run: noob start")}`);
   if (svc.logs) row("logs", C.dim(svc.logs));
   if (svc.installed && !svc.running) process.exitCode = 1;
 
@@ -1562,9 +1568,9 @@ async function status(cfg: Cfg, brief = false) {
 
   // the server this machine actually syncs with is noop.toml's; the shared config only proposes one (adopted next tick)
   const hub = String(readHubToml().cloud?.url ?? "").replace(/\/$/, ""), shared = String(cfg.cloud?.url ?? "").replace(/\/$/, "");
-  if (!hub) row("server", warn("local only") + C.dim("  not connected to a hub: noop init <url>"));
+  if (!hub) row("server", warn("local only") + C.dim("  not connected to a hub: noob init <url>"));
   else {
-    // one request per `noop status`, run by a person: today's Cloudflare usage against the free plan (cloud/src/budget.ts)
+    // one request per `noob status`, run by a person: today's Cloudflare usage against the free plan (cloud/src/budget.ts)
     const r = await fetch(`${hub}/api/usage`, { headers: { Authorization: `Bearer ${cfg.server?.token}` }, signal: AbortSignal.timeout(5000) }).catch((e) => e as Error);
     const u = r instanceof Error || !r.ok ? null : await r.json().catch(() => null) as any;
     row("server", `${r instanceof Error ? bad("unreachable") : r.ok ? ok("connected") : warn(`HTTP ${r.status}`)}  ${hub}`);
@@ -1593,10 +1599,10 @@ async function status(cfg: Cfg, brief = false) {
   const accts = accountsStatus(cfg);
   row("accounts", accts.length ? "" : C.dim("none"));
   for (const a of accts) console.log(`    ${/✗|fail|exhaust|limit|expired/i.test(a) ? C.yellow(a) : a}`);
-  console.log(C.dim("\n  Tasks and decisions: noop tasks"));
+  console.log(C.dim("\n  Tasks and decisions: noob tasks"));
 }
 
-/** `noop tasks`: the work queue, routines waiting for approval and the decisions waiting on the owner. */
+/** `noob tasks`: the work queue, routines waiting for approval and the decisions waiting on the owner. */
 function tasks(cfg: Cfg) {
   const tint: Record<string, (s: string | number) => string> = { active: C.cyan, failed: C.red, blocked: C.yellow, done: C.green };
   for (const f of ["proposed", "inbox", "active", "blocked", "failed", "done"]) {
@@ -1620,14 +1626,14 @@ function tasks(cfg: Cfg) {
     // nothing and hid the one word that clears it. Name the item count and the command instead.
     if (m.kind === "proposals") {
       const n = (m.items ?? "").split(",").filter(Boolean).length;
-      console.log(`  ${C.yellow(m.id)} proposals: ${n} item${n === 1 ? "" : "s"}${age}  ${m.question}  → noop decide ${m.id} "<1,3|all|none>"`);
+      console.log(`  ${C.yellow(m.id)} proposals: ${n} item${n === 1 ? "" : "s"}${age}  ${m.question}  → noob decide ${m.id} "<1,3|all|none>"`);
       continue;
     }
     console.log(`  ${C.yellow(m.id)} ${C.dim(`(${m.task})`)} ${m.question}  rec=${m.recommendation}${m.held ? C.yellow(`  [waiting on you${age}]`) : age}`);
   }
 }
 
-/** How long a card has waited, as `noop tasks` shows it: "" under a day, " · 12d" after. Unparseable dates count as fresh. */
+/** How long a card has waited, as `noob tasks` shows it: "" under a day, " · 12d" after. Unparseable dates count as fresh. */
 export function cardAge(meta: Record<string, string>, nowMs = Date.now()): string {
   const d = Date.parse(meta.created ?? meta.notified ?? "");
   if (Number.isNaN(d)) return "";
@@ -1635,42 +1641,42 @@ export function cardAge(meta: Record<string, string>, nowMs = Date.now()): strin
   return days >= 1 ? ` · ${days}d` : "";
 }
 
-const HELP = `Noop — your own AI team
+const HELP = `Noob — your own AI team
 
-  noop init [<hub-url>] [--token <machine-token>]   join your hub (owner email login, or a machine token); asks for the URL if not given
-  noop init --primary         the first machine, once: deploy your own Cloudflare Worker (holds the fleet data), seed ~/.noop/data
-  noop install                (re)write the service definition (systemd / launchd / Task Scheduler) and start it
-  noop start                  start noop in the background (installs the service the first time)
-  noop start --foreground     run in this terminal instead (Ctrl-C stops once running tasks finish)
-  noop stop                   stop the background service (running tasks finish first)
-  noop restart [--force]      restart once running tasks finish (picks up new code)
-  noop status                 is noop healthy here: service, heartbeat, server, Cloudflare usage, machines, accounts
-  noop update                 self-update framework now (also automatic while running)
-  noop fix ["what is wrong"]  AI medic: diagnose & repair this install (auto-runs on install/update/runtime failures)
-  noop doctor                 check dependencies (agents, gh, headless GUI tools)
-  noop visual …               headless display for GUI testing: start/run/shot/record/input/stop
+  noob init [<hub-url>] [--token <machine-token>]   join your hub (owner email login, or a machine token); asks for the URL if not given
+  noob init --primary         the first machine, once: deploy your own Cloudflare Worker (holds the fleet data), seed ~/.noob/data
+  noob install                (re)write the service definition (systemd / launchd / Task Scheduler) and start it
+  noob start                  start noob in the background (installs the service the first time)
+  noob start --foreground     run in this terminal instead (Ctrl-C stops once running tasks finish)
+  noob stop                   stop the background service (running tasks finish first)
+  noob restart [--force]      restart once running tasks finish (picks up new code)
+  noob status                 is noob healthy here: service, heartbeat, server, Cloudflare usage, machines, accounts
+  noob update                 self-update framework now (also automatic while running)
+  noob fix ["what is wrong"]  AI medic: diagnose & repair this install (auto-runs on install/update/runtime failures)
+  noob doctor                 check dependencies (agents, gh, headless GUI tools)
+  noob visual …               headless display for GUI testing: start/run/shot/record/input/stop
 
-  noop tasks                  the work queue, routines waiting for approval and open decisions
-  noop tick                   one cycle: pull → routines → replies → judge → run tasks → push
-  noop add "title" [-b body] [-r os:linux (hard)] [--prefer os:macos (soft)] [-w heavy|exclusive] [--host name] [--repo ~/work/x] [-p high] [--cli claude|codex|agy]
+  noob tasks                  the work queue, routines waiting for approval and open decisions
+  noob tick                   one cycle: pull → routines → replies → judge → run tasks → push
+  noob add "title" [-b body] [-r os:linux (hard)] [--prefer os:macos (soft)] [-w heavy|exclusive] [--host name] [--repo ~/work/x] [-p high] [--cli claude|codex|agy]
   (-w exclusive: starts only on an idle host and nothing else starts there while it runs; -r bench: one per host, beside other tasks)
-  noop bench [--max 20] -- <cmd>  run one measurement with the other agents on this host paused (resumed after)
-  noop decide D-0001 "A"      answer a decision from the terminal
-  noop learn [--full] [--dry]  learn the CEO from local Claude/Codex sessions (digest stays local; principles go to memory)
-  noop skill …                the fleet's shared skills: list · show · propose · rollback (noop skill --help)
-  noop recall "words"         what memory, past lessons and your answers say about something
-  noop migrate [<folder>] [--apply]   move a hub set up around roles to skills; shows the change first, keeps what it replaces
-  noop metrics [days]         success per area of work, judge vs owner decisions (feeds the weekly review)
-  noop usage                  weekly usage report (also posted every Monday by the built-in routine)
-  noop workspaces             where task worktrees live (~/.noop/work) and any left outside it, e.g. next to your repos (lists only)
-  noop pr merge <PR url> [--dry-run]  merge a green PR in a repo listed in [gates] agent_merge (gh pr merge stays denied to agents)
-  noop push [--dry-run]               push this checkout's HEAD to the default branch of a repo listed in [gates] direct_push
-  noop notify "text"          test Slack/Discord
-  noop security [--json]      check this Noop deployment (2FA, sessions, OAuth clients, allow-lists) and this machine's Noop setup
-  noop 2fa setup              bind (or re-bind) the authenticator app every sign-in requires; noop 2fa confirm <code> · noop 2fa status
-  noop guest join <url> <code> · run · install · uninstall   low-trust guest worker for shared machines (no memory, no machine key)
-  noop guest invite <label> · list · assign <G-id> <T-id> · results [--ack] · revoke <G-id>   (primary side)
-  noop revoke-sessions        security valve: sign out every phone, browser and MCP connector at once (machines keep working)
+  noob bench [--max 20] -- <cmd>  run one measurement with the other agents on this host paused (resumed after)
+  noob decide D-0001 "A"      answer a decision from the terminal
+  noob learn [--full] [--dry]  learn the CEO from local Claude/Codex sessions (digest stays local; principles go to memory)
+  noob skill …                the fleet's shared skills: list · show · propose · rollback (noob skill --help)
+  noob recall "words"         what memory, past lessons and your answers say about something
+  noob migrate [<folder>] [--apply]   move a hub set up around roles to skills; shows the change first, keeps what it replaces
+  noob metrics [days]         success per area of work, judge vs owner decisions (feeds the weekly review)
+  noob usage                  weekly usage report (also posted every Monday by the built-in routine)
+  noob workspaces             where task worktrees live (~/.noob/work) and any left outside it, e.g. next to your repos (lists only)
+  noob pr merge <PR url> [--dry-run]  merge a green PR in a repo listed in [gates] agent_merge (gh pr merge stays denied to agents)
+  noob push [--dry-run]               push this checkout's HEAD to the default branch of a repo listed in [gates] direct_push
+  noob notify "text"          test Slack/Discord
+  noob security [--json]      check this Noob deployment (2FA, sessions, OAuth clients, allow-lists) and this machine's Noob setup
+  noob 2fa setup              bind (or re-bind) the authenticator app every sign-in requires; noob 2fa confirm <code> · noob 2fa status
+  noob guest join <url> <code> · run · install · uninstall   low-trust guest worker for shared machines (no memory, no machine key)
+  noob guest invite <label> · list · assign <G-id> <T-id> · results [--ack] · revoke <G-id>   (primary side)
+  noob revoke-sessions        security valve: sign out every phone, browser and MCP connector at once (machines keep working)
 `;
 
 async function main() {
@@ -1680,12 +1686,12 @@ async function main() {
   setApprovalGate((src) => needsApproval(loadConfig(), src));
   setBeforeSync(guardRules);
   // an agent's shell reaches this command too; what stands for the owner's word is not its to say
-  if (process.env.NOOP_TASK && ["decide", "migrate", "2fa", "revoke-sessions"].includes(cmd ?? "")) { console.error(`noop ${cmd} is for the owner, not for a run (${process.env.NOOP_TASK}): return needs_decision instead`); process.exit(1); }
+  if (process.env.NOOB_TASK && ["decide", "migrate", "2fa", "revoke-sessions"].includes(cmd ?? "")) { console.error(`noob ${cmd} is for the owner, not for a run (${process.env.NOOB_TASK}): return needs_decision instead`); process.exit(1); }
   setIdTag(idTagFor(cfg, hostName(cfg))); // every id minted on a non-primary host carries its tag (T-M0001)
   const host = hostName(cfg);
   switch (cmd) {
     case "init": {
-      // a bare `--worker` (older install lines) means the default: join an existing noop
+      // a bare `--worker` (older install lines) means the default: join an existing noob
       const args = rest.flatMap((a, i) => (a === "--worker" && (!rest[i + 1] || rest[i + 1].startsWith("-")) ? [] : [a]));
       const { values, positionals } = parseArgs({ args, allowPositionals: true,
         options: { worker: { type: "string" }, token: { type: "string" }, primary: { type: "boolean" } } });
@@ -1703,15 +1709,15 @@ async function main() {
     case "restart": { // restart once running tasks finish (the service manager starts the new code)
       const force = rest.includes("--force");
       writeFileSync(P("..", "restart-requested"), `${new Date().toISOString()}${force ? " force" : ""}`);
-      return void console.log(force ? "noop restarts as soon as its running tasks finish"
-        : "noop restarts once its running tasks finish (at most once per hour; --force to skip the limit)");
+      return void console.log(force ? "noob restarts as soon as its running tasks finish"
+        : "noob restarts once its running tasks finish (at most once per hour; --force to skip the limit)");
     }
     case "update": return void console.log((await selfUpdate({ force: true })) ? "updated" : "up to date"); // asked by a person: retry even a release this host rejected
     case "start": {
       if (!rest.includes("--foreground") && !rest.includes("-f")) { if (!(await startService())) process.exitCode = 1; return; }
       return foreground(cfg);
     }
-    case "daemon": return foreground(cfg); // older service definitions still run `noop daemon`
+    case "daemon": return foreground(cfg); // older service definitions still run `noob daemon`
     case "stop": if (!(await stopService())) process.exitCode = 1; return;
     case "tasks": return tasks(cfg);
     case "tick": return tick(cfg);
@@ -1722,7 +1728,7 @@ async function main() {
     }
     case "migrate": { process.exitCode = await migrate(rest); return; }
     case "skill": case "skills": { process.exitCode = await skillCmd(rest); return; }
-    case "bench": { process.exitCode = await benchCmd(rest); return; } // noop bench [--max <min>] -- <cmd…>: one isolated measurement
+    case "bench": { process.exitCode = await benchCmd(rest); return; } // noob bench [--max <min>] -- <cmd…>: one isolated measurement
     case "add": {
       const { values, positionals } = parseArgs({
         args: rest, allowPositionals: true, options: {
@@ -1769,7 +1775,7 @@ async function main() {
     case "login": { // show the pending sign-in code (used when email isn't configured)
       const url = String(cfg.cloud?.url ?? "").replace(/\/$/, "");
       const r = url ? await fetch(`${url}/api/host/login-code`, { headers: { Authorization: `Bearer ${cfg.server?.token}` } }).catch(() => null) : null;
-      if (!r?.ok) return void console.log(L("No pending code: enter your email in the app, press Send code, then run noop login", "没有待使用的验证码：先在 app 里输入邮箱，点「发送验证码」，再运行 noop login"));
+      if (!r?.ok) return void console.log(L("No pending code: enter your email in the app, press Send code, then run noob login", "没有待使用的验证码：先在 app 里输入邮箱，点「发送验证码」，再运行 noob login"));
       const c = (await r.json()) as { email: string; code: string; expires: number };
       return void console.log(L(`\n  Code for ${c.email}: ${c.code}  (valid for ${Math.max(1, Math.round((c.expires - Date.now()) / 60000))} minutes)\n`, `\n  ${c.email} 的验证码：${c.code}  （${Math.max(1, Math.round((c.expires - Date.now()) / 60000))} 分钟内有效）\n`));
     }
@@ -1789,7 +1795,7 @@ async function main() {
         const r = await call("/api/host/2fa");
         if (!r.ok) { process.exitCode = 1; const body = await r.text(); return void console.log(L(`Query failed: HTTP ${r.status} ${body}`, `查询失败：HTTP ${r.status} ${body}`)); }
         const d = (await r.json()) as { bound: boolean; since: number | null };
-        return void console.log(d.bound ? L(`✓ 2FA is bound (${new Date(d.since ?? 0).toLocaleString()})`, `✓ 两步验证已绑定（${new Date(d.since ?? 0).toLocaleString()}）`) : L("✗ 2FA is not bound: nobody can log in. Run noop 2fa setup", "✗ 还没有绑定两步验证：任何人都无法登录。运行 noop 2fa setup"));
+        return void console.log(d.bound ? L(`✓ 2FA is bound (${new Date(d.since ?? 0).toLocaleString()})`, `✓ 两步验证已绑定（${new Date(d.since ?? 0).toLocaleString()}）`) : L("✗ 2FA is not bound: nobody can log in. Run noob 2fa setup", "✗ 还没有绑定两步验证：任何人都无法登录。运行 noob 2fa setup"));
       }
       if (rest[0] === "confirm") { // the second half of setup when it can't prompt (no terminal)
         const c = await call("/api/host/2fa/confirm", { totp: String(rest[1] ?? "").trim() });
@@ -1797,7 +1803,7 @@ async function main() {
         if (!c.ok) { process.exitCode = 1; return void console.log(`✗ ${d.error ?? `HTTP ${c.status}`}`); }
         return void console.log(d.replaced ? L("✓ Re-bound, the old authenticator no longer works.", "✓ 已换绑，旧的验证器已失效。") : L("✓ 2FA is on: logging in now needs the email code and the authenticator number.", "✓ 两步验证已开启：以后登录需要邮箱验证码 + 验证器上的数字。"));
       }
-      if (rest[0] !== "setup") return void console.log(L("usage: noop 2fa setup | noop 2fa confirm <6 digits> | noop 2fa status", "usage: noop 2fa setup | noop 2fa confirm <6 位数字> | noop 2fa status"));
+      if (rest[0] !== "setup") return void console.log(L("usage: noob 2fa setup | noob 2fa confirm <6 digits> | noob 2fa status", "usage: noob 2fa setup | noob 2fa confirm <6 位数字> | noob 2fa status"));
       const st = (await (await call("/api/host/2fa")).json().catch(() => ({}))) as { bound?: boolean };
       if (st.bound) console.log(L("⚠ Already bound: confirming makes the old authenticator stop working at once.", "⚠ 已经绑定过：确认后旧的验证器立即失效。"));
       const r = await call("/api/host/2fa/setup", {});
@@ -1808,7 +1814,7 @@ async function main() {
       if (qr?.exitCode === 0) console.log(qr.stdout.toString());
       else console.log(L("(install qrencode to show the QR code here)", "（装了 qrencode 就能在这里显示二维码）"));
       console.log(L(`Or enter the key by hand: ${secret.match(/.{1,4}/g)!.join(" ")}\n`, `扫不了就手动输入密钥：${secret.match(/.{1,4}/g)!.join(" ")}\n`));
-      if (!process.stdin.isTTY) return void console.log(L("Within 10 minutes of scanning, run: noop 2fa confirm <6 digits from the authenticator>", "扫码后 10 分钟内运行：noop 2fa confirm <验证器上的 6 位数字>"));
+      if (!process.stdin.isTTY) return void console.log(L("Within 10 minutes of scanning, run: noob 2fa confirm <6 digits from the authenticator>", "扫码后 10 分钟内运行：noob 2fa confirm <验证器上的 6 位数字>"));
       for (let i = 0; i < 3; i++) {
         const code = (prompt(L("Enter the 6 digits from the authenticator app to confirm:", "输入验证器 App 上的 6 位数字确认：")) ?? "").trim();
         if (!code) break;
@@ -1832,12 +1838,12 @@ async function main() {
       if (rest[0] !== "deploy") return void console.log("usage: hub cloud deploy");
       return void (await cloudDeploy(cfg));
     }
-    case "slack": { // noop slack thread --channel C --thread T | noop slack reply --channel C --thread T --text … (--kind fact|precedent --evidence … | --decision D-…)
+    case "slack": { // noob slack thread --channel C --thread T | noob slack reply --channel C --thread T --text … (--kind fact|precedent --evidence … | --decision D-…)
       const { values: v, positionals: words } = parseArgs({ args: rest.slice(1), allowPositionals: true, options: { channel: { type: "string" }, thread: { type: "string" }, text: { type: "string" }, kind: { type: "string" }, evidence: { type: "string" }, decision: { type: "string" }, to: { type: "string" } } });
       const text = rest[0] === "send" && !v.text ? words.join(" ") : v.text;
       // words outside --text only make up a send's message; anywhere else they are a quoting mistake, not text to drop
       if (words.length && (rest[0] !== "send" || v.text)) { console.error(`unexpected words: ${words.join(" ")} (quote the message as one --text)`); process.exitCode = 2; return; }
-      if (rest[0] === "send" && v.to && text) { // noop slack send --to <contact> --text …: only to [slack] contacts
+      if (rest[0] === "send" && v.to && text) { // noob slack send --to <contact> --text …: only to [slack] contacts
         try { console.log(await sendCmd(cfg, { to: v.to, text }, hostName(cfg))); } catch (e) { console.error(String((e as Error).message ?? e)); process.exitCode = 1; }
         return;
       }
@@ -1845,13 +1851,13 @@ async function main() {
         try { console.log(await threadCmd(cfg, v.channel, v.thread)); } catch (e) { console.error(String((e as Error).message ?? e)); process.exitCode = 1; }
         return;
       }
-      if (rest[0] !== "reply" || !v.channel || !v.thread || !v.text) { console.error("usage: noop slack thread --channel <c> --thread <ts>\n       noop slack reply --channel <c> --thread <ts> --text <reply> (--kind fact|precedent --evidence <link> | --decision <D-id>)\n       noop slack send --to <contact name or user ID> --text <message>"); process.exitCode = 2; return; }
+      if (rest[0] !== "reply" || !v.channel || !v.thread || !v.text) { console.error("usage: noob slack thread --channel <c> --thread <ts>\n       noob slack reply --channel <c> --thread <ts> --text <reply> (--kind fact|precedent --evidence <link> | --decision <D-id>)\n       noob slack send --to <contact name or user ID> --text <message>"); process.exitCode = 2; return; }
       try { console.log(await replyCmd(cfg, v as any, hostName(cfg))); } catch (e) { console.error(String((e as Error).message ?? e)); process.exitCode = 1; }
       return;
     }
-    case "discord": { // noop discord digest [--mark] | size | thread <channel> | reply <channel> <message-id> --evidence <src> --text …
+    case "discord": { // noob discord digest [--mark] | size | thread <channel> | reply <channel> <message-id> --evidence <src> --text …
       const { values: v, positionals: words } = parseArgs({ args: rest.slice(1), allowPositionals: true, options: { text: { type: "string" }, evidence: { type: "string" }, mark: { type: "boolean" } } });
-      const usage = "usage: noop discord digest [--mark]\n       noop discord thread <channel>\n       noop discord reply <channel> <message-id> --evidence <link> --text <reply>";
+      const usage = "usage: noob discord digest [--mark]\n       noob discord thread <channel>\n       noob discord reply <channel> <message-id> --evidence <link> --text <reply>";
       try {
         if (rest[0] === "size") return void console.log(cfg.discord?.enabled === true ? String(discord.spoolLines().length) : "off");
         if (rest[0] === "digest") return void console.log(discord.digest(!!v.mark));
@@ -1860,13 +1866,13 @@ async function main() {
       } catch (e) { console.error(String((e as Error).message ?? e)); process.exitCode = 1; return; }
       console.error(usage); process.exitCode = 2; return;
     }
-    case "pr": { // noop pr merge <url | owner/repo#N | N -R owner/repo> [--method squash|merge|rebase] [--dry-run]
+    case "pr": { // noob pr merge <url | owner/repo#N | N -R owner/repo> [--method squash|merge|rebase] [--dry-run]
       const { values: v, positionals } = parseArgs({ args: rest.slice(1), allowPositionals: true, options: { repo: { type: "string", short: "R" }, method: { type: "string" }, "dry-run": { type: "boolean" } } });
-      if (rest[0] !== "merge" || !positionals[0]) { console.error("usage: noop pr merge <PR url | owner/repo#N | N -R owner/repo> [--method squash|merge|rebase] [--dry-run]"); process.exitCode = 2; return; }
+      if (rest[0] !== "merge" || !positionals[0]) { console.error("usage: noob pr merge <PR url | owner/repo#N | N -R owner/repo> [--method squash|merge|rebase] [--dry-run]"); process.exitCode = 2; return; }
       try { console.log(await prMergeCmd(cfg, positionals[0], { repo: v.repo, method: v.method, dryRun: v["dry-run"] })); } catch (e) { console.error(String((e as Error).message ?? e)); process.exitCode = 1; }
       return;
     }
-    case "push": { // noop push [--dry-run]: HEAD → default branch, [gates] direct_push repos only
+    case "push": { // noob push [--dry-run]: HEAD → default branch, [gates] direct_push repos only
       const { values: v } = parseArgs({ args: rest, options: { "dry-run": { type: "boolean" } } });
       try { console.log(await pushCmd(cfg, process.cwd(), { dryRun: v["dry-run"] })); } catch (e) { console.error(String((e as Error).message ?? e)); process.exitCode = 1; }
       return;
@@ -1874,7 +1880,7 @@ async function main() {
     case "notify": return void console.log(await notify(rest.join(" "), cfg));
     case "workspaces": {
       const stray = await strayWorkspaces(cfg);
-      console.log(`Noop workspaces: ${workspaceRoot(cfg)}`);
+      console.log(`Noob workspaces: ${workspaceRoot(cfg)}`);
       if (!stray.length) return void console.log("Nothing left outside it.");
       console.log(`Left outside it (${stray.length}; nothing was removed):`);
       for (const s of stray) console.log(`  ${s.kind.padEnd(15)} ${s.path}${s.repo ? `  (of ${s.repo})` : ""}`);

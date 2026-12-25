@@ -1,5 +1,5 @@
-// Cloudflare free-plan budget: Noop must run on the Workers Free plan. This is a hard rule (see AGENTS.md).
-// FREE is what Cloudflare allows per account per day (resets 00:00 UTC; storage is a total). Noop's own steady state
+// Cloudflare free-plan budget: Noob must run on the Workers Free plan. This is a hard rule (see AGENTS.md).
+// FREE is what Cloudflare allows per account per day (resets 00:00 UTC; storage is a total). Noob's own steady state
 // must stay under TARGET (a fifth of it), because the account is shared with other projects and a busy day costs more.
 // The Worker meters itself and sheds non-essential writes past LEAN / SHED; test/budget.test.ts fails CI when a
 // simulated fleet day goes over TARGET.

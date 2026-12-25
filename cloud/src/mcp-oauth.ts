@@ -46,7 +46,7 @@ export async function discover(f: F, serverUrl: string): Promise<{ meta: OAuthMe
   // 1. protected-resource metadata: from the 401's header, else the well-known paths (path-aware first)
   let prm: Record<string, unknown> | null = null;
   const probe = await f(serverUrl, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "noop", version: "1" } } }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "noob", version: "1" } } }),
     signal: AbortSignal.timeout(10_000) }).catch(() => null);
   const hinted = probe?.status === 401 ? resourceMetadataUrl(probe.headers.get("www-authenticate")) : null;
   for (const m of [hinted, `${u.origin}/.well-known/oauth-protected-resource${u.pathname === "/" ? "" : u.pathname}`, `${u.origin}/.well-known/oauth-protected-resource`]) {
@@ -77,7 +77,7 @@ export async function register(f: F, meta: OAuthMeta, redirectUri: string): Prom
   if (!meta.registration_endpoint) return null;
   const r = await f(meta.registration_endpoint, {
     method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({ client_name: "Noop", redirect_uris: [redirectUri], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" }),
+    body: JSON.stringify({ client_name: "Noob", redirect_uris: [redirectUri], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" }),
     signal: AbortSignal.timeout(10_000),
   }).catch(() => null);
   const j = r?.ok ? ((await r.json().catch(() => null)) as Record<string, unknown> | null) : null;

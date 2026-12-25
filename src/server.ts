@@ -79,7 +79,7 @@ type Inbound = { id: string; answer: string; source: string };
 const INBOUND = join(DATA, "..", "inbound.json");
 const queue = (items: Inbound[]) => items.length ? writeFileSync(INBOUND, JSON.stringify(items)) : rmSync(INBOUND, { force: true });
 const enqueue = (r: Inbound) => queue([...pendingInbound(), r]);
-/** A chat message goes to the chat brain (src/brain.ts), which replies and acts through noop's tools. `reply`: the task
+/** A chat message goes to the chat brain (src/brain.ts), which replies and acts through noob's tools. `reply`: the task
  * whose message the owner replied to ("T-0125"), or whose page they wrote on; `answered`: the decision the owner answered
  * moments ago (the message may change that answer); `sentAt`: when the owner sent it (for latency). */
 type OwnerTask = (text: string, o: { reply?: string; answered?: string; sentAt?: string; thread?: boolean; channel?: string }) => Promise<void>;
@@ -302,7 +302,7 @@ function slackRules(v: any, full = false) {
   else if (full) o.channels = [];
   if (Number.isFinite(Number(v?.daily_limit)) && v?.daily_limit !== undefined) o.daily_limit = Math.max(0, Math.min(50, Math.round(Number(v.daily_limit))));
   else if (full) o.daily_limit = 10;
-  // empty = Noop's own signature (src/slack.ts `signature`); the old default mark reads as empty
+  // empty = Noob's own signature (src/slack.ts `signature`); the old default mark reads as empty
   if (typeof v?.signature === "string") o.signature = v.signature === OLD_MARK ? "" : v.signature.slice(0, 120);
   else if (full) o.signature = "";
   if (v?.cli !== undefined) o.cli = watchCli(v.cli);

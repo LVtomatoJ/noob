@@ -9,7 +9,7 @@ import { type Cfg, P, list, readDoc, HOME_DIR } from "./core";
 import { feed } from "./server";
 import { areaOf } from "./work";
 
-/** Owner's interactions inside noop since `since`: chat instructions + decisions (incl. overrides of the judge). */
+/** Owner's interactions inside noob since `since`: chat instructions + decisions (incl. overrides of the judge). */
 function hubInteractions(since: string): string {
   const out: string[] = [];
   for (const e of feed(since, 2000)) if (e.kind === "owner") out.push(`- [${e.ts.slice(0, 16)} hub-chat${e.ref ? " ↳" + e.ref : ""}] ${redact(e.text)}`);
@@ -50,7 +50,7 @@ export function redact(s: string): string {
 }
 
 // ---------------------------------------------------------------- filters
-const FLEET_PROMPT = /^You are \*\*[^*]+\*\*, a permanent member|^You are Noop, |You are the owner's JUDGE|^\[SYSTEM NOTIFICATION|^You place tasks for an AI agent fleet|^You are the Noop MEDIC/;
+const FLEET_PROMPT = /^You are \*\*[^*]+\*\*, a permanent member|^You are Noob, |You are the owner's JUDGE|^\[SYSTEM NOTIFICATION|^You place tasks for an AI agent fleet|^You are the Noob MEDIC/;
 const INJECTED = /^(<environment_context>|<user_instructions>|# AGENTS\.md|<permissions instructions>|<local-command|<command-name>|<command-message>|<task-notification>|<bash-|<agent-message|Caveat:|\[Request interrupted|This session is being continued|<artifact-content-authored-by-others|<turn_aborted>|<external_codex_apps_open_page|The following is the Codex agent history)/;
 
 function clean(text: string): string {
@@ -163,7 +163,7 @@ export function collect(cfg: Cfg, opts: { full?: boolean; maxChars?: number } = 
   }
   if (body.length > max) body = body.slice(-max); // keep the most recent
   const file = join(OUT, `digest-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.md`);
-  const hubPart = hub ? `\n\n## Noop (decisions & chat — how the owner judges the fleet's questions)\n${hub}\n` : "";
+  const hubPart = hub ? `\n\n## Noob (decisions & chat — how the owner judges the fleet's questions)\n${hub}\n` : "";
   writeFileSync(file, `# Owner's own words from ${sessions} sessions (${turns.length} turns, redacted)\n${hubPart}${body}\n`, { mode: 0o600 });
   return { file, turns: turns.length, sessions };
 }
@@ -180,9 +180,9 @@ Distill durable, actionable knowledge — how the owner works, judges and decide
 3. memory/focus.md — only if the digest clearly shows a shift in what they work on now (dated).
 4. memory/projects.md / memory/release-cadence.md / memory/owner.md — correct facts (repos, cadences, tools, people roles) the digest reveals.
 5. Skills — what the digest shows about how a kind of work should be done (what the owner checks in a PR, how they want a
-   release announced, build and test habits): change the skill that covers it with \`noop skill propose\`, naming the sessions
+   release announced, build and test habits): change the skill that covers it with \`noob skill propose\`, naming the sessions
    as evidence. A preference belongs in memory, a method in a skill.
-6. From the Noop section: per kind of decision, how often did the owner pick the recommendation, override the judge, or
+6. From the Noob section: per kind of decision, how often did the owner pick the recommendation, override the judge, or
    reject proposals? Record rules in memory/principles.md so the judge can decide them next time, and say in your summary
    which automations or projects look ready for more autonomy. Only the owner grants it: never change config or settings.
 

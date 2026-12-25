@@ -7,7 +7,7 @@ import type { Api } from "./parts";
 export type Skill = {
   id: string; /** The project it belongs to; "" for one every project can use. */ scope: string; name: string;
   status: "active" | "archived" | "proposed" | (string & {}); version: number; hash: string; locked: boolean;
-  /** Who made the current version: shipped with Noop, the owner, or learned from work. */
+  /** Who made the current version: shipped with Noob, the owner, or learned from work. */
   origin: "builtin" | "owner" | "learned" | "";
   description: string; updated?: string; by?: string; uses: number; last_used?: string;
   /** The version that waits for the owner, if any. */

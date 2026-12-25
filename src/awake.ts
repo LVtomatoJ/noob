@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
  * Worker hosts must never sleep while the daemon runs: a sleeping host stops claiming work, stops syncing and drops out
  * of the fleet. The launchd wrapper (`caffeinate -i`) only covered idle sleep and only when the daemon was started by
  * that exact plist, so the daemon holds its own block, whatever started it. The helper process watches the daemon's
- * pid and releases the block by itself when the daemon exits, even on SIGKILL, so nothing stays awake after Noop stops.
+ * pid and releases the block by itself when the daemon exits, even on SIGKILL, so nothing stays awake after Noob stops.
  */
 export type Awake = { how: string } | { error: string };
 
@@ -16,7 +16,7 @@ export type Awake = { how: string } | { error: string };
 function windowsHold(wait: string): string[] {
   const script = [
     "$ErrorActionPreference='SilentlyContinue'",
-    "$k=Add-Type -PassThru -Name NoopAwake -Namespace Noop -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint f);'",
+    "$k=Add-Type -PassThru -Name NoobAwake -Namespace Noob -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint f);'",
     "if ($k::SetThreadExecutionState([uint32]2147483649) -eq 0) { exit 1 }",
     wait,
   ].join("; ");
@@ -34,7 +34,7 @@ export function awakeCommands(pid: number, platform: string = process.platform, 
     if (!inhibit) return [];
     // `tail --pid` ends when the daemon ends, which ends the inhibitor lock
     const hold = ["tail", `--pid=${pid}`, "-f", "/dev/null"];
-    const lock = (what: string) => ({ cmd: [inhibit, `--what=${what}`, "--who=Noop", "--why=Noop worker must stay awake", "--mode=block", ...hold], how: `systemd-inhibit ${what}` });
+    const lock = (what: string) => ({ cmd: [inhibit, `--what=${what}`, "--who=Noob", "--why=Noob worker must stay awake", "--mode=block", ...hold], how: `systemd-inhibit ${what}` });
     return [lock("sleep:idle:handle-lid-switch"), lock("sleep:idle")];
   }
   if (platform === "win32") return [{ cmd: windowsHold(`Wait-Process -Id ${pid}`), how: "SetThreadExecutionState" }];
@@ -79,7 +79,7 @@ export function bridgeCommand(seconds: number, platform: string = process.platfo
     const inhibit = ["/usr/bin/systemd-inhibit", "/bin/systemd-inhibit"].find(has);
     const run = ["/usr/bin/systemd-run", "/bin/systemd-run"].find(has);
     if (!inhibit) return undefined;
-    const lock = [inhibit, "--what=sleep:idle", "--who=Noop", "--why=Noop daemon is restarting", "--mode=block", "sleep", String(seconds)];
+    const lock = [inhibit, "--what=sleep:idle", "--who=Noob", "--why=Noob daemon is restarting", "--mode=block", "sleep", String(seconds)];
     return run ? [run, "--user", "--collect", "--quiet", ...lock] : lock;
   }
   if (platform === "win32") return windowsHold(`Start-Sleep -Seconds ${seconds}`);

@@ -5,7 +5,7 @@
 //   the login session kept in IndexedDB for the worker, the app badge and the document title.
 // Events to the app: `open` { ref } when a notification is clicked while the app is open.
 
-const DB = "noop";
+const DB = "noob";
 const STORE = "kv";
 
 function db() {
@@ -76,7 +76,7 @@ async function pushState() {
 }
 
 export function createHost(player) {
-  const title = typeof document === "undefined" ? "" : document.title || "noop";
+  const title = typeof document === "undefined" ? "" : document.title || "noob";
   if (supported()) {
     navigator.serviceWorker.addEventListener("message", (e) => {
       if (e.data && e.data.type === "open") player.hostEvent("open", { ref: e.data.ref ?? null });

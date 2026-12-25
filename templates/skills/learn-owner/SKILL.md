@@ -20,7 +20,7 @@ new", anywhere in the summary keeps it from the owner, so leave it out when you 
   context, not the owner's view.
 - `hub-decision` lines hold the question, the options, the recommendation and the owner's answer, sometimes with what the
   judge would have said or was overruled on. The answer 「忽略」 means the owner skipped the card: no opinion.
-- `hub-rejected` is proposed work that did not start. Noop retires copies itself too; look the title up in
+- `hub-rejected` is proposed work that did not start. Noob retires copies itself too; look the title up in
   `tasks/rejected/`: `approval: rejected:…` is the owner's no, `superseded:…` is not.
 - Not the owner's view: pasted logs and articles, other people's forwarded comments, automatic prompts that slipped through.
 - A resumed or copied session repeats its old messages with their old times. Count occasions, not lines.
@@ -38,7 +38,7 @@ what the AI did, why it was wrong and what the owner wanted instead.
 | How the owner decides: what gets approved or declined, trade-offs picked again and again, appetite for risk, when to ask and when not | `memory/principles.md` |
 | A clear shift in what the owner works on now, with its date | `memory/focus.md` |
 | Corrected facts: repositories, release rhythm, tools, who does what | `memory/projects.md`, `memory/release-cadence.md`, `memory/owner.md` |
-| How a kind of work should be done: what the owner checks in a pull request, how a release is announced, build and test habits. Also advice in a skill that the owner corrected | `noop skill propose` for the skill that covers it, with the sessions as evidence; the improve-skills skill says how |
+| How a kind of work should be done: what the owner checks in a pull request, how a release is announced, build and test habits. Also advice in a skill that the owner corrected | `noob skill propose` for the skill that covers it, with the sessions as evidence; the improve-skills skill says how |
 | A habit that holds in one project only | that project's own skill (`--project <channel>`), or its entry in `memory/projects.md`. Not `lessons`: those are only appended to, so the next digest could not merge or correct them |
 
 From the decision lines also derive, per kind of question, how often the owner took the recommendation, overruled the judge

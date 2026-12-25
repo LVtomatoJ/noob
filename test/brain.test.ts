@@ -8,7 +8,7 @@ import { claudeDisallowed } from "../src/gates";
 import { runTool, taskInfo, toolsFor, TOOLS, type WriteOp, listRoutines } from "../cloud/src/tools";
 
 const put = (p: string, s: string) => { mkdirSync(dirname(join(DATA, p)), { recursive: true }); writeFileSync(join(DATA, p), s); };
-put("tasks/active/T-0184.md", "---\nid: T-0184\ntitle: noop: MCP server\nagent: lead\nclaimed_by: h1\nrepo: huacnlee/noop\n---\nBuild it.\n");
+put("tasks/active/T-0184.md", "---\nid: T-0184\ntitle: noob: MCP server\nagent: lead\nclaimed_by: h1\nrepo: huacnlee/noop\n---\nBuild it.\n");
 put("tasks/inbox/T-0190.md", "---\nid: T-0190\ntitle: Review nsh#812\nagent: reviewer\npriority: normal\n---\nReview.\n");
 put("tasks/done/T-0100.md", "---\nid: T-0100\ntitle: Fix typo\nagent: lead\n---\ndone\n");
 put("decisions/open/D-0099.md", "---\nid: D-0099\nquestion: 合并吗？\nrecommendation: A\noptions: A: 合并 | B: 等\n---\n## Context\nctx\n");
@@ -209,7 +209,7 @@ test("brain: a lookup that never ends still answers on the last round", async ()
 test("context: open work, decisions, relevant memory, channel and reply target", () => {
   const { st } = store();
   const c = context(st, { text: "dark mode 不平衡", replyTo: "T-0184", answered: "D-0099", chat: ["owner: hi"] });
-  for (const s of ["T-0184 [active on h1] noop: MCP server", "D-0099: 合并吗？", "memory/taste.md: - Dark mode must be balanced.", "owner: hi",
+  for (const s of ["T-0184 [active on h1] noob: MCP server", "D-0099: 合并吗？", "memory/taste.md: - Dark mode must be balanced.", "owner: hi",
     "reply to the team's message about T-0184", "answered D-0099"]) expect(c).toContain(s);
   expect(parseTurn('noise {"reply":"hi"} noise')).toEqual({ calls: [], reply: "hi" });
   expect(parseTurn("no json")).toBeNull();
@@ -343,5 +343,5 @@ test("a running task's heartbeat activity reaches get_task and the chat context"
   expect(t.ok && t.data.activity).toEqual({ at, step: "Bash · cargo test", steps: 26 });
   const q = await runTool(st, "get_task", { id: "T-0190" }); // queued: no activity
   expect(q.ok && q.data.activity).toBeUndefined();
-  expect(context(st, { text: "T-0184 进度？" } as any)).toContain("T-0184 [active on h1] noop: MCP server — last activity 3 min ago (26 steps): Bash · cargo test");
+  expect(context(st, { text: "T-0184 进度？" } as any)).toContain("T-0184 [active on h1] noob: MCP server — last activity 3 min ago (26 steps): Bash · cargo test");
 });

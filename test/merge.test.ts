@@ -48,7 +48,7 @@ describe("mergeRefusals", () => {
 
 test("prompt names the repos only when some are listed", () => {
   expect(mergePrompt({})).toBe("");
-  expect(mergePrompt(cfg)).toContain("noop pr merge");
+  expect(mergePrompt(cfg)).toContain("noob pr merge");
   expect(mergePrompt(cfg)).toContain("huacnlee/noop");
 });
 
@@ -67,8 +67,8 @@ describe("direct_push", () => {
     expect(repoFromRemote("https://example.com/x/y")).toBeNull();
     expect(repoFromRemote("https://evil.example/github.com/longbridge/nsh-docs")).toBeNull();
   });
-  test("noop push refuses repos outside direct_push", async () => {
-    const dir = `${require("os").tmpdir()}/noop-push-${process.pid}`;
+  test("noob push refuses repos outside direct_push", async () => {
+    const dir = `${require("os").tmpdir()}/noob-push-${process.pid}`;
     Bun.spawnSync(["git", "init", "-q", dir]);
     Bun.spawnSync(["git", "-C", dir, "remote", "add", "origin", "https://github.com/longbridge/nsh.git"]);
     await expect(pushCmd(docs, dir, { dryRun: true })).rejects.toThrow("not in [gates] direct_push");
@@ -78,8 +78,8 @@ describe("direct_push", () => {
     await expect(pushCmd(docs, dir, { dryRun: true })).rejects.toThrow("not in [gates] direct_push");
     require("fs").rmSync(dir, { recursive: true, force: true });
   });
-  test("prompt explains noop push for direct_push repos", () => {
-    expect(mergePrompt(docs)).toContain("noop push");
+  test("prompt explains noob push for direct_push repos", () => {
+    expect(mergePrompt(docs)).toContain("noob push");
     expect(mergePrompt({ gates: { direct_push: ["longbridge/nsh-docs"] } })).toContain("longbridge/nsh-docs");
   });
 });

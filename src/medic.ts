@@ -8,7 +8,7 @@ import { codexExec, codexMessages } from "./codex-output";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { arch, homedir, platform, release } from "node:os";
 import { join } from "node:path";
-import { type Cfg, CODE, L, DATA, hostName, HOME_DIR, promptStdin, unshim } from "./core";
+import { type Cfg, CODE, L, DATA, hostName, HOME_DIR, WORK_DIR, promptStdin, unshim } from "./core";
 
 const STATE = join(HOME_DIR, "medic.json");
 const LOGDIR = join(HOME_DIR, "medic");
@@ -21,7 +21,7 @@ async function sh(cmd: string) {
 }
 
 async function context(): Promise<string> {
-  const svc = platform() === "linux" ? await sh("journalctl --user -u noop -u agent-hub -n 80 --no-pager 2>&1")
+  const svc = platform() === "linux" ? await sh("journalctl --user -u noob -u noop -u agent-hub -n 80 --no-pager 2>&1")
     : platform() === "darwin" || platform() === "win32" ? tail(join(DATA, "logs", "daemon.log")) : "";
   return [
     `OS: ${platform()} ${release()} ${arch()} · host ${hostName({})}`,
@@ -33,7 +33,7 @@ async function context(): Promise<string> {
   ].join("\n");
 }
 
-const PROMPT = (problem: string, ctx: string, canPush: boolean) => `You are the Noop MEDIC on this machine. Something is broken; fix it.
+const PROMPT = (problem: string, ctx: string, canPush: boolean) => `You are the Noob MEDIC on this machine. Something is broken; fix it.
 
 ## Problem
 ${problem}
@@ -44,11 +44,11 @@ ${ctx}
 ## What you may do
 - Diagnose from the error, logs and code (framework at ${CODE}, data at ${DATA}). Run commands, read files.
 - Fix the root cause with the smallest change. Allowed: framework code/scripts in ${CODE}, per-machine config ${join(DATA, "config.local.toml")},
-  re-running \`bun install\`, \`hub init\`/\`hub install\`, restarting the noop service (named agent-hub on older installs), clearing broken local state under ~/.noop (not ~/.noop/data, sync.json or noop.toml).
+  re-running \`bun install\`, \`hub init\`/\`hub install\`, restarting the noob service (named noop or agent-hub on older installs), clearing broken local state under ${HOME_DIR} (not its data/, sync.json or noop.toml).
 - Environment problems you cannot fix without the owner (sudo, logging in, 2FA, network/VPN) → do not hack around them; say exactly which one command the owner should run.
 - Verify: \`cd ${CODE} && bun test\` must pass, then re-run the failing step and show it works.
-- If you changed framework code: make the change in a separate git worktree (\`git worktree add ~/.noop/work/medic-<slug>\`, never under /tmp or /private/tmp: a reboot or cleanup deletes it) on a new branch \`medic/<yyyymmdd>-<slug>\` — never switch the branch of ${CODE} itself, it is the running install and must stay on main — with a clear message and trailer \`Agent: medic\`${canPush ? `, push it, and open a PR (\`gh pr create --fill\`) so all machines get the fix after the owner merges; keep the fix applied locally meanwhile (the next self-update replaces it; it keeps a patch under ~/.noop/update-discarded).` : ". Do not push (push disabled on this host)."}
-- Never: force-push, touch main directly, delete ~/.noop/data or the Worker's files, print secrets.
+- If you changed framework code: make the change in a separate git worktree (\`git worktree add ${WORK_DIR}/medic-<slug>\`, never under /tmp or /private/tmp: a reboot or cleanup deletes it) on a new branch \`medic/<yyyymmdd>-<slug>\` — never switch the branch of ${CODE} itself, it is the running install and must stay on main — with a clear message and trailer \`Agent: medic\`${canPush ? `, push it, and open a PR (\`gh pr create --fill\`) so all machines get the fix after the owner merges; keep the fix applied locally meanwhile (the next self-update replaces it; it keeps a patch under ~/.noob/update-discarded).` : ". Do not push (push disabled on this host)."}
+- Never: force-push, touch main directly, delete ${DATA} or the Worker's files, print secrets.
 
 End with one \`\`\`json block: {"fixed": true|false, "summary": "...", "owner_action": "command or empty", "pr": "url or empty"}`;
 

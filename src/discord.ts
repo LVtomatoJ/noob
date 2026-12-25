@@ -4,8 +4,8 @@
 // and writes the messages posted in the watched channels of the owner's servers (and in threads and forum posts under
 // them) to a local spool. Only new spool content wakes the one standing Discord task, which answers technical questions
 // with a cited source; a daily routine (`discord-digest`) turns the spool into a digest for the owner: topics, feedback,
-// unanswered questions, likely bugs. The agent never talks to Discord itself: it reads with `noop discord digest` /
-// `noop discord thread` and asks `noop discord reply`, and `checkReply` decides in code whether that reply may go out.
+// unanswered questions, likely bugs. The agent never talks to Discord itself: it reads with `noob discord digest` /
+// `noob discord thread` and asks `noob discord reply`, and `checkReply` decides in code whether that reply may go out.
 //
 // Set up from the app (Settings → Discord): the owner creates a bot, invites it with the minimum permissions
 // (DISCORD_PERMISSIONS) and pastes its token, stored as the team's sealed shared key DISCORD_BOT_TOKEN (src/secrets.ts),
@@ -71,7 +71,7 @@ export function watched(cfg: Cfg): Map<string, string> {
  *  the answer comes from an AI. */
 export function signature(cfg: Cfg, model?: string): string {
   const own = String(cfg.discord?.signature ?? "").trim();
-  return own || `🤖 Noop · ${modelLabel(model)} acting for the maintainers`;
+  return own || `🤖 Noob · ${modelLabel(model)} acting for the maintainers`;
 }
 
 // ------------------------------------------------------------------ local state (never synced: it holds message text)
@@ -83,7 +83,7 @@ export type DiscordState = {
   /** spool lines handed to the standing task / covered by a digest */
   acked: number; digested: number;
   task?: string;
-  /** messages that reached the spool (for reply checks): id → channel, and the id Noop answered it with */
+  /** messages that reached the spool (for reply checks): id → channel, and the id Noob answered it with */
   seen: Record<string, { channel: string; parent: string; author: string; bot?: boolean; replied?: string }>;
   /** automatic replies per day */
   sent: Record<string, number>;
@@ -178,7 +178,7 @@ export function batchBody(events: DiscordEvent[]): string {
 
 ${rows(events).join("\n")}
 
-Read the context with \`noop discord thread <channel>\` (read-only). Never post to Discord any other way: every reply goes through \`noop discord reply <channel> <message-id> --evidence <source> --text "<reply>"\`, which checks it in code, signs it, and refuses what is not allowed.
+Read the context with \`noob discord thread <channel>\` (read-only). Never post to Discord any other way: every reply goes through \`noob discord reply <channel> <message-id> --evidence <source> --text "<reply>"\`, which checks it in code, signs it, and refuses what is not allowed.
 
 For each message decide:
 - A technical question you can answer from a source you checked (nsh.dev / docs in the repo, an issue or PR, the code at a path) → reply in the asker's language, short and concrete, with the source link in the text and in --evidence.
@@ -186,7 +186,7 @@ For each message decide:
 - Anything about the roadmap, plans, release dates, promises, business, pricing, people, or moderation, or anything you are unsure about → do not reply; it goes to the owner in the daily digest.
 - Chatter, thanks, already answered → skip.
 
-If \`noop discord reply\` refuses, do not work around it. Return done with one line, e.g. "Discord: 5 messages, 2 answered (links), 3 skipped".`;
+If \`noob discord reply\` refuses, do not work around it. Return done with one line, e.g. "Discord: 5 messages, 2 answered (links), 3 skipped".`;
 }
 
 /** Hands spooled messages to the one standing Discord task (like the Slack watch's `flush`): appended while it waits,
@@ -232,7 +232,7 @@ export function digest(mark: boolean): string {
   const by = new Map<string, DiscordEvent[]>();
   for (const e of fresh) (by.get(e.parent) ?? by.set(e.parent, []).get(e.parent)!).push(e);
   const answered = new Set(Object.entries(s.seen).filter(([, v]) => v.replied).map(([k]) => k));
-  return [...by].map(([ch, es]) => `## channel ${ch} (${es.length})\n${es.map((e) => `- ${e.at.slice(0, 16)} ${e.channel !== ch ? `[thread ${e.channel}] ` : ""}${e.name}${e.bot ? " (bot)" : ""} id=${e.id}${answered.has(e.id) ? " (Noop answered)" : ""}: ${e.text.replace(/\s+/g, " ").slice(0, 500)}`).join("\n")}`).join("\n\n");
+  return [...by].map(([ch, es]) => `## channel ${ch} (${es.length})\n${es.map((e) => `- ${e.at.slice(0, 16)} ${e.channel !== ch ? `[thread ${e.channel}] ` : ""}${e.name}${e.bot ? " (bot)" : ""} id=${e.id}${answered.has(e.id) ? " (Noob answered)" : ""}: ${e.text.replace(/\s+/g, " ").slice(0, 500)}`).join("\n")}`).join("\n\n");
 }
 
 // ------------------------------------------------------------------ the code gate for replies
@@ -243,11 +243,11 @@ export type ReplyReq = { channel: string; message: string; text: string; evidenc
 export function checkReply(r: ReplyReq, s: DiscordState, cfg: Cfg, today: string): string | null {
   if (!discordOn(cfg)) return "Discord is turned off in Settings → Discord";
   const m = s.seen[r.message];
-  if (!m) return "this message did not come in through the Discord watch; Noop only replies to messages in watched channels";
+  if (!m) return "this message did not come in through the Discord watch; Noob only replies to messages in watched channels";
   if (m.channel !== r.channel) return `message ${r.message} is in channel ${m.channel}, not ${r.channel}`;
   if (!watched(cfg).has(m.parent)) return `channel ${m.parent} is no longer watched`;
-  if (m.author === s.self || m.bot) return "never reply to Noop's own or another bot's message";
-  if (m.replied) return `Noop already answered this message (${m.replied})`;
+  if (m.author === s.self || m.bot) return "never reply to Noob's own or another bot's message";
+  if (m.replied) return `Noob already answered this message (${m.replied})`;
   if (!r.text.trim()) return "empty reply";
   if (!/https?:\/\/|#\d+/.test(r.evidence ?? "")) return "--evidence must cite the source you checked (a docs/issue/code link or #number)";
   const c = r.text.match(COMMIT_RE);
@@ -267,11 +267,11 @@ export function replyContent(text: string, sig: string): string {
 }
 
 // ------------------------------------------------------------------ talking to Discord
-export const botToken = (cfg: Cfg, keys: Record<string, string> = cachedSecrets()) => process.env.NOOP_DISCORD_BOT_TOKEN || keys[TOKEN_KEY] || "";
+export const botToken = (cfg: Cfg, keys: Record<string, string> = cachedSecrets()) => process.env.NOOB_DISCORD_BOT_TOKEN || keys[TOKEN_KEY] || "";
 
 export async function discordApi(token: string, method: string, path: string, body?: unknown, fetcher: typeof fetch = fetch): Promise<any> {
   const r = await fetcher(`${API}${path}`, {
-    method, headers: { Authorization: `Bot ${token}`, "Content-Type": "application/json", "User-Agent": "DiscordBot (https://huacnlee.github.io/noop, 1)" },
+    method, headers: { Authorization: `Bot ${token}`, "Content-Type": "application/json", "User-Agent": "DiscordBot (https://github.com/LVtomatoJ/noop, 1)" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(15_000),
   });
   const j = await r.json().catch(() => ({})) as any;
@@ -279,7 +279,7 @@ export async function discordApi(token: string, method: string, path: string, bo
   return j;
 }
 
-/** `noop discord thread <channel>`: the latest messages of a channel or thread, oldest first (read-only). */
+/** `noob discord thread <channel>`: the latest messages of a channel or thread, oldest first (read-only). */
 export async function threadCmd(cfg: Cfg, channel: string, fetcher: typeof fetch = fetch): Promise<string> {
   await sharedSecrets(cfg);
   const t = botToken(cfg);
@@ -289,7 +289,7 @@ export async function threadCmd(cfg: Cfg, channel: string, fetcher: typeof fetch
   return msgs.reverse().map((m) => `${m.id} ${m.timestamp?.slice(0, 16) ?? ""} ${m.author?.global_name || m.author?.username}${m.author?.bot ? " (bot)" : ""}: ${m.content}`).join("\n");
 }
 
-/** `noop discord reply`: the only way an agent posts to Discord. */
+/** `noob discord reply`: the only way an agent posts to Discord. */
 export async function replyCmd(cfg: Cfg, r: ReplyReq, host: string, fetcher: typeof fetch = fetch): Promise<string> {
   await sharedSecrets(cfg);
   const s = readState();
@@ -307,7 +307,7 @@ export async function replyCmd(cfg: Cfg, r: ReplyReq, host: string, fetcher: typ
   writeState(res);
   const undo = () => { const u = readState(); if (u.seen[r.message]?.replied === "sending") delete u.seen[r.message]!.replied; u.sent[today] = Math.max(0, (u.sent[today] ?? 1) - 1); writeState(u); };
   const sent = await discordApi(t, "POST", `/channels/${r.channel}/messages`, {
-    content: replyContent(r.text, signature(cfg, process.env.NOOP_MODEL)),
+    content: replyContent(r.text, signature(cfg, process.env.NOOB_MODEL)),
     message_reference: { message_id: r.message, fail_if_not_exists: false },
     allowed_mentions: { parse: [], replied_user: true }, // never ping @everyone or roles
     flags: SUPPRESS_EMBEDS, // links stay plain: link previews make a short reply noisy (owner, T-16637)
@@ -375,7 +375,7 @@ function connectLoop(host: string, token: string, onSpool: () => void, WS: typeo
               const every = p.d.heartbeat_interval;
               beat = setInterval(() => { if (!acked) return ws!.close(4000, "zombie"); acked = false; send({ op: 1, d: seq }); }, every);
               if (session) send({ op: 6, d: { token, session_id: session.id, seq } });
-              else send({ op: 2, d: { token, intents: INTENTS, properties: { os: process.platform, browser: "noop", device: "noop" } } });
+              else send({ op: 2, d: { token, intents: INTENTS, properties: { os: process.platform, browser: "noob", device: "noob" } } });
             } else if (p.op === 11) acked = true;
             else if (p.op === 1) send({ op: 1, d: seq });
             else if (p.op === 7) ws!.close(4000, "reconnect");

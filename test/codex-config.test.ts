@@ -27,7 +27,7 @@ test("absent or invalid Codex overrides leave CLI defaults and custom commands a
 });
 
 test.skipIf(process.platform === "win32")("Codex routing and judging honor the tier and keep their existing effort defaults", () => {
-  const bin = mkdtempSync(join(tmpdir(), "noop-speed-"));
+  const bin = mkdtempSync(join(tmpdir(), "noob-speed-"));
   try {
     writeFileSync(join(bin, "codex"), `#!${process.execPath}
 await Bun.stdin.text();

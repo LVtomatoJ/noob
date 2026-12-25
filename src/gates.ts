@@ -15,7 +15,7 @@ const RESTRICTED_PUSH_FLAGS = ["--force", "-f", "--all", "--mirror"];
  *  `HEAD:main`, `HEAD:refs/heads/main`, `+main`, `main --tags`, `git -C dir push ...` (T-J0438). A `*` inside a Claude Code
  *  rule is a wildcard over the whole command; rules that use it must not end in the legacy `:*` (it would read the `*`
  *  literally). Each Bash subcommand of `cd x && git push ...` is checked on its own. Branches that only contain the
- *  name (`agent/fix-main`, `main-docs`) still push; `noop push` runs git itself, outside the agent's Bash tool. */
+ *  name (`agent/fix-main`, `main-docs`) still push; `noob push` runs git itself, outside the agent's Bash tool. */
 export function defaultBranchPushGates(branches = PROTECTED_PUSH_BRANCHES): string[] {
   const refs = (b: string) => [` ${b}`, ` +${b}`, `:${b}`, ` refs/heads/${b}`, ` +refs/heads/${b}`, `:refs/heads/${b}`];
   return ["git push *", "git -C * push *"].flatMap((push) =>

@@ -18,10 +18,10 @@ A report has to earn being read. On a day without anything worth telling, write 
 
 - tasks/done and tasks/failed by `finished`. The result is in the last `## Run` section. Most of it is automations that found nothing: skip those.
 - decisions/closed by `answered`, all of decisions/open, and tasks/waiting and tasks/blocked for what is stuck.
-- GitHub for what was really merged: `gh search prs --author=@me --merged-at '>=YYYY-MM-DD'`. The account is shared: commits by Noop carry an `Agent:` trailer, the others are the owner's own work. They know that already, so mention it only if the report is for somebody else.
+- GitHub for what was really merged: `gh search prs --author=@me --merged-at '>=YYYY-MM-DD'`. The account is shared: commits by Noob carry an `Agent:` trailer, the others are the owner's own work. They know that already, so mention it only if the report is for somebody else.
 - journal/ for events that belong to no task (hosts, updates, limits). It is a log. Do not retell it.
 
-The counting is done. A built-in automation writes reports/usage/<date>.md every Monday, `noop usage` makes the same table now, and `noop metrics` prints success rates and decisions of the last 7 days as JSON. It also writes them to the shared fleet/metrics.json, so do not pass another number of days. Link the table if someone wants numbers. How many tasks ran or how long is not a result.
+The counting is done. A built-in automation writes reports/usage/<date>.md every Monday, `noob usage` makes the same table now, and `noob metrics` prints success rates and decisions of the last 7 days as JSON. It also writes them to the shared fleet/metrics.json, so do not pass another number of days. Link the table if someone wants numbers. How many tasks ran or how long is not a result.
 
 ## The text
 
@@ -41,7 +41,7 @@ The format in memory/projects.md wins if there is one. Otherwise in this order:
 
 - Files: reports/daily/YYYY-MM-DD.md and reports/weekly/YYYY-MM-DD.md in the hub. A second run for the same period replaces the file.
 - Attach the file by its absolute path and make the summary stand on its own in five lines at most.
-- Noop posts the summary of a routine to the team channel without a push. If the automation asks for a notification, send it once with `noop notify "<text>"` and keep the summary to one line, or the owner reads everything twice.
+- Noob posts the summary of a routine to the team channel without a push. If the automation asks for a notification, send it once with `noob notify "<text>"` and keep the summary to one line, or the owner reads everything twice.
 - Submitting it anywhere official (goals or OKR system, a company's weekly report) or sending it to people is the owner's decision under policies/autonomy.md. Return `needs_decision` with the full draft attached and say exactly where it would go.
 
 ## Finished when

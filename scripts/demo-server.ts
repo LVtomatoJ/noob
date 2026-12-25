@@ -48,4 +48,4 @@ const server = Bun.serve<{ conn?: Conn }>({
   },
 });
 
-console.log(`Noop demo server on http://localhost:${server.port} — any email, code ${DEMO_CODE}, 2FA ${DEMO_TOTP}`);
+console.log(`Noob demo server on http://localhost:${server.port} — any email, code ${DEMO_CODE}, 2FA ${DEMO_TOTP}`);

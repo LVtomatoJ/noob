@@ -12,7 +12,7 @@ policies/autonomy.md and the owner's answer decide what may be merged, tagged, p
 ## One window per repo
 
 - Every go-live costs a restart, a reconnect or an update prompt, and its own check. Ship together what is approved now. Do not hold an approved fix for a PR still in review. An urgent fix goes alone.
-- Before opening a window, look for one: tasks that name the repo in the hub's tasks/active and tasks/waiting (`noop tasks` leaves waiting ones out), cards in decisions/open, new tags, a release run in progress (`gh run list -R <owner/repo> -L 10`). The owner may already have merged or released by hand.
+- Before opening a window, look for one: tasks that name the repo in the hub's tasks/active and tasks/waiting (`noob tasks` leaves waiting ones out), cards in decisions/open, new tags, a release run in progress (`gh run list -R <owner/repo> -L 10`). The owner may already have merged or released by hand.
 - When several tasks wait for the same quiet window, the first to wake ships every change the owner has approved, each at the head its own card names. The others read the live version first. If it contains their commit (`git merge-base --is-ancestor <merge-sha> <live-sha>`), they check their own change and finish.
 - Where each push to the default branch deploys, merging four PRs one by one is four go-lives. Land them as one integration PR, and put that PR on the card. After a merge commit GitHub shows the siblings as merged too. After a squash they stay open.
 
@@ -38,11 +38,11 @@ One card covers the whole path, and this one task merges, tags, publishes and ch
 - On the card: PR links with head commits, what users will notice, version, targets, time, gate result, what is untested, and the way back. For a store or package registry say plainly that there is none.
 - Set `owner_approval_required: true` for a tag, publish or go-live. Only a question that contains "merge" or 「合并」 is held for the owner by itself. The judge may answer other cards, and its answer unlocks nothing.
 - By default no gate stops `git push origin v1.2.3` or a deploy command. Where a tag starts the release, pushing it is the publish and needs the same approval.
-- The answer covers the heads on the card. Pin them: `gh pr merge <n> -R <owner/repo> --squash --match-head-commit <sha>`. In repos the owner opened to agent merges, `noop pr merge <url>` pins by itself.
+- The answer covers the heads on the card. Pin them: `gh pr merge <n> -R <owner/repo> --squash --match-head-commit <sha>`. In repos the owner opened to agent merges, `noob pr merge <url>` pins by itself.
 
 ## Order
 
-- Long waits (CI, a quiet hour) come before the first merge. Once every PR linked in the task text or in `waiting_on` is merged, Noop wakes the task one time, and closes it as done if it waits again, with the tag or the live check still open. So from the merge on, stay in the run and look at the workflow every few minutes: a run without output for 20 minutes is stopped.
+- Long waits (CI, a quiet hour) come before the first merge. Once every PR linked in the task text or in `waiting_on` is merged, Noob wakes the task one time, and closes it as done if it waits again, with the tag or the live check still open. So from the merge on, stay in the run and look at the workflow every few minutes: a run without output for 20 minutes is stopped.
 - If the workflow outlasts the run, park on it once. That one wake can come within half an hour, before the workflow is done. If the task text already has the note that the PRs merged while it waited, the wake is used up: give the read-only live check to a follow-up, which PRs merged before its creation do not close. A tag or publish still open at that point needs a new card.
 - Hardest to undo goes last: draft, artifacts, check of the artifacts, then the pointer users follow (update manifest, `latest` tag, tap formula, store rollout). A formula needs the checksum of the published file, so it cannot travel with the version bump.
 - Rehearse a one-off production step (migration, backfill) on a copy before asking, and put its duration on the card.

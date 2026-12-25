@@ -20,7 +20,7 @@ test("macOS identifiers remain text, including nested content and footnotes", ()
   expect(rendered.blocks[0]).toEqual({ type: "paragraph", content: [
     { type: "text", text: "按 " }, { type: "code", code: "D-0408" },
     { type: "text", text: " 选 A，处理 " },
-    { type: "strong", content: [{ type: "link", url: "noop-task:T-H0001", content: [{ type: "code", code: "T-H0001" }] }] },
+    { type: "strong", content: [{ type: "link", url: "noob-task:T-H0001", content: [{ type: "code", code: "T-H0001" }] }] },
     { type: "code", code: "T-0002" }, { type: "text", text: " tasks/done/T-0003.md" },
   ] });
   expect(JSON.stringify(doc)).toContain('"custom"');
@@ -31,7 +31,7 @@ test("other platforms keep the original document and attachment behavior", () =>
 });
 
 test("only complete task tag links navigate to a task", () => {
-  expect(taskTagId("noop-task:T-H0001")).toBe("T-H0001");
-  expect(taskTagId("noop-task:T-0005")).toBe("T-0005");
-  for (const url of ["https://example.com/T-0005", "noop-task:D-0001", "noop-task:T-0005/more", "noop-task:T-00055"]) expect(taskTagId(url)).toBeUndefined();
+  expect(taskTagId("noob-task:T-H0001")).toBe("T-H0001");
+  expect(taskTagId("noob-task:T-0005")).toBe("T-0005");
+  for (const url of ["https://example.com/T-0005", "noob-task:D-0001", "noob-task:T-0005/more", "noob-task:T-00055"]) expect(taskTagId(url)).toBeUndefined();
 });

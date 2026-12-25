@@ -1,7 +1,23 @@
 // What the workbench's overview says, worked out from the pushed status: no UI and no I/O, so the repository's bun tests run it.
-import type { PageRoute } from "./desk";
 import { L } from "./i18n";
 import { cliName, isQueued, needsLabel, type Status, type TaskInfo } from "./hub";
+
+/** The pages the navigation and the pages themselves open. App.tsx adds the ones only it knows (settings). */
+export type PageRoute =
+  | { name: "projects" }
+  | { name: "automations" }
+  /** One automation; "" makes a new one. */
+  | { name: "automation"; id: string }
+  | { name: "skills" }
+  /** One skill; "" makes a new one. */
+  | { name: "skill"; id: string }
+  | { name: "machines" }
+  | { name: "host"; host: string }
+  | { name: "knowledge" }
+  | { name: "doc"; path: string }
+  | { name: "tasks" }
+  | { name: "reports" }
+  | { name: "task"; id: string };
 
 export type Problem = { id: string; tone: "danger" | "warn"; title: string; detail?: string; /** Where it is dealt with. */ route?: PageRoute; settings?: string };
 

@@ -15,7 +15,7 @@ beforeEach(() => { rmSync(core.DATA, { recursive: true, force: true }); mkdirSyn
 
 const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 const task = (folder: string, id: string, channels: string, extra: Record<string, string> = {}) =>
-  writeDoc(P("tasks", folder, `${id}.md`), { id, title: `t ${id}`, agent: "noop", channels, created: at(60), finished: at(10), started: at(50), ...extra }, "body");
+  writeDoc(P("tasks", folder, `${id}.md`), { id, title: `t ${id}`, agent: "noob", channels, created: at(60), finished: at(10), started: at(50), ...extra }, "body");
 
 test("metrics expose missing routine capabilities even when no task was generated", () => {
   const localOs = core.hostCaps(core.loadConfig()).find((cap) => cap.startsWith("os:"));
@@ -182,7 +182,7 @@ test("metrics say which code produced them, and when that code is behind or dirt
   expect(m.code?.dirty_files).toBeGreaterThanOrEqual(0);
 
   // throwaway repo: one commit on main, origin/main one ahead, one uncommitted edit
-  const dir = join(tmpdir(), `noop-code-${process.pid}`);
+  const dir = join(tmpdir(), `noob-code-${process.pid}`);
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const g = (...a: string[]) => Bun.spawnSync(["git", "-C", dir, ...a], { stdout: "pipe", stderr: "ignore" });

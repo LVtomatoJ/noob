@@ -1,6 +1,6 @@
 # Work channels
 
-The main chat remains the place to talk to Noop. Channels are read-only views of work topics chosen by the AI from their goals, such as NSH internationalization or Omamail quality. A task can belong to several channels or none. Channels are not repository mappings.
+The main chat remains the place to talk to Noob. Channels are read-only views of work topics chosen by the AI from their goals, such as NSH internationalization or Omamail quality. A task can belong to several channels or none. Channels are not repository mappings.
 
 Definitions live in `channels/<slug>.md`; tasks carry a comma-separated `channels` field. The chat brain and task planner classify new tasks using channel goals. Agents choose channels again when returning results. Follow-up tasks inherit only active channels. Existing membership remains available as history after archive.
 

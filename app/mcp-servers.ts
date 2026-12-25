@@ -101,7 +101,8 @@ export function mcpVars(s: McpServer): string[] {
   return [...new Set([...all.matchAll(VAR)].map((m) => m[1]!))];
 }
 
-/** The variable a machine receives a signed-in server's access token in (cloud/src/mcp-oauth.ts signs in). */
+/** The variable a machine receives a signed-in server's access token in (cloud/src/mcp-oauth.ts signs in). Machines and
+ *  Worker of different versions must agree on it, so it keeps the product's old name. */
 export const oauthVar = (server: string) => `NOOP_OAUTH_${server.replace(/\W/g, "_").toUpperCase()}`;
 
 /** Remote servers without their own Authorization header use the shared sign-in when there is one. */
@@ -151,7 +152,7 @@ export function codexMcpLaunch(list: McpServer[], env: Record<string, string | u
   const via = (name: string, v: string) => { out[name] = fill(v, env); return name; };
   const args = list.flatMap((s, si) => {
     const parts: string[] = [];
-    const tag = `NOOP_MCP_${si}_${s.name.replace(/\W/g, "_").toUpperCase()}`;
+    const tag = `NOOB_MCP_${si}_${s.name.replace(/\W/g, "_").toUpperCase()}`;
     if (s.type === "http") {
       parts.push(`url=${toml(fill(s.url!, env))}`);
       const plain: Record<string, string> = {}, viaEnv: Record<string, string> = {};

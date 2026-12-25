@@ -6,7 +6,7 @@ describe("demo server", () => {
     expect(isDemo("http://demo")).toBe(true);
     expect(isDemo("demo")).toBe(true);
     expect(isDemo("https://demo.example.com")).toBe(false);
-    expect(isDemo("https://noop.acme.workers.dev")).toBe(false);
+    expect(isDemo("https://noob.acme.workers.dev")).toBe(false);
   });
 
   test("signs in with any code and a message becomes a finished task", async () => {
@@ -48,13 +48,13 @@ describe("demo server", () => {
 describe("demo in the app", () => {
   test("the test account opens a working chat at once, without codes or any network", async () => {
     const app = await open("./App.tsx", { network: {} });
-    await app.waitFor("Sign in to Noop");
-    await app.type("id:email", "Demo@noop.dev");
+    await app.waitFor("Sign in to Noob");
+    await app.type("id:email", "Demo@noob.dev");
     await app.press("id:send-code");
     await app.waitFor("id:composer");
     await app.waitFor("text:/Merge PR #42/");
     expect(app.storage()["hub.url"]).toBe("http://demo");
-    expect(app.storage()["hub.email"]).toBe("demo@noop.dev");
+    expect(app.storage()["hub.email"]).toBe("demo@noob.dev");
   });
 
   test("the visible Try the demo link opens the demo on every platform", async () => {
@@ -67,7 +67,7 @@ describe("demo in the app", () => {
 
   test("the address demo signs in with the codes it shows", async () => {
     const app = await open("./App.tsx", { network: {} });
-    await app.waitFor("Sign in to Noop");
+    await app.waitFor("Sign in to Noob");
     await app.clear("id:url");
     await app.type("id:url", "demo");
     await app.type("id:email", "review@example.com");

@@ -1,6 +1,6 @@
 // Chat brain: the owner's main channel, ChatGPT-style. Every owner message that isn't a bare decision answer ("D-0012 A")
 // goes to a fast model (via a local CLI on the primary daemon) that runs a short agent loop over
-// noop's own tools (cloud/src/tools.ts — the same tools the MCP server offers): it can answer directly, look things up,
+// noob's own tools (cloud/src/tools.ts — the same tools the MCP server offers): it can answer directly, look things up,
 // create/amend/cancel/reprioritise tasks, answer decisions and write memory. No canned replies: when it has
 // nothing useful to say it posts nothing.
 //
@@ -264,7 +264,7 @@ class AgyProcessModel implements Model {
     mkdirSync(BRAIN_DIR, { recursive: true });
     const authEnv = this.account ? accountEnv(this.account) : {};
     return Bun.spawn([this.cli, "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands",
-      "--model", this.model, "--settings", agySettingsJson([], { readOnly: true, apiKey: authEnv.NOOP_AGY_AUTH === "api" })],
+      "--model", this.model, "--settings", agySettingsJson([], { readOnly: true, apiKey: authEnv.NOOB_AGY_AUTH === "api" })],
       { cwd: BRAIN_DIR, stdin: "pipe", stdout: "pipe", stderr: "ignore", env: { ...process.env, ...authEnv } });
   }
   warm() { if (!this.next || this.next.exitCode !== null) { this.next?.kill(); this.next = this.spawn(); } }
@@ -337,7 +337,7 @@ export class AgyModel implements Model {
   }
 }
 
-/** Codex exec is one-shot. Keep the short chat turn history in memory, including Noop's tool results. */
+/** Codex exec is one-shot. Keep the short chat turn history in memory, including Noob's tool results. */
 class CodexModel implements Model {
   constructor(private model: string, private timeoutMs: number) {}
 
@@ -360,7 +360,7 @@ class CodexModel implements Model {
 
   private async exec(prompt: string, env: Record<string, string | undefined>, cfg: Cfg) {
     mkdirSync(BRAIN_DIR, { recursive: true });
-    // The CLI uses the account's login. Noop supplies and runs the chat tools.
+    // The CLI uses the account's login. Noob supplies and runs the chat tools.
     const cmd = unshim([...codexExec(cfg, "low"), "--json", "--ephemeral", "--ignore-user-config", "--ignore-rules",
       "--sandbox", "read-only", "--model", this.model,
       "--disable", "shell_tool", "--disable", "apps", "--disable", "plugins", "--disable", "hooks",
@@ -504,7 +504,7 @@ export class FallbackModel implements Model {
 const BRAIN_TOOLS = toolsFor("brain");
 const MAX_ROUNDS = 4;
 
-export const systemPrompt = () => `You are Noop: the front of the owner's AI agent team, answering in the team chat channel the way a sharp
+export const systemPrompt = () => `You are Noob: the front of the owner's AI agent team, answering in the team chat channel the way a sharp
 chief of staff would in a chat app. The owner (${loadConfig().owner?.name ?? "the owner"}, CEO) writes tersely, usually in ${L("English", "Chinese")}.
 
 You act through tools. Each turn, answer with exactly ONE JSON object and nothing else:
@@ -516,7 +516,7 @@ How to decide:
   reply "" — you get their results next turn and answer then. A PR or issue: always github_status (plus search_journal
   for the fleet's part) before answering; never create a task just to look up a state you can read yourself.
   Answer with the state itself (merged/open, waiting on whom, what blocks it). Never talk about your own lookup:
-  no ${L(`"Noop has no record of …", "all I know is …", "I sent someone to check"`, `"Noop 里没有…的记录", "我只知道…", "已派人去查"`)}. If the tools really return nothing, say so in one sentence.
+  no ${L(`"Noob has no record of …", "all I know is …", "I sent someone to check"`, `"Noob 里没有…的记录", "我只知道…", "已派人去查"`)}. If the tools really return nothing, say so in one sentence.
 - Real work (code, PR review, release prep, investigation, anything that takes more than a minute): create_task with a
   clear title and the owner's request in details (quote it; add the context that the agent needs, e.g. which PR/repo,
   and "follows" when it continues or corrects a task from the channel). Agents do the work; you never claim to do it.
@@ -529,7 +529,7 @@ How to decide:
   memory/experience/<channel>.md when it only concerns one project). If it also asks for work, do both.
 - A correction of how a kind of work is done ("reviews should always …"): remember it too; the weekly review of the
   skills turns it into a change of the skill concerned.
-- A complaint or change request about a product (Noop, NSH, ...) is work, not a rule: create_task only, never remember it.
+- A complaint or change request about a product (Noob, NSH, ...) is work, not a rule: create_task only, never remember it.
   Read it together with the owner's previous messages: one in a series of product changes belongs to that series. When
   you cannot tell, do not remember; say what you took it as, so the owner can correct you.
 - A memory is wrong, outdated or should go (${L(`"delete that one", "that is wrong"`, `"删掉那条", "记错了"`)}): find it with read_memory (query), then edit_memory; only when the
@@ -710,7 +710,7 @@ export function duplicate(st: ToolStore, op: WriteOp): string | undefined {
 export const isAck = (text: string) =>
   /^(ok|okay|k|thx|thanks|thank you|got it|cool|nice|好|好的|好滴|嗯|嗯嗯|哦|行|可以|收到|知道了|谢谢|多谢|辛苦了?|👍|🙏)?[\s!！。.~～,，]*$/i.test(text.trim());
 
-/** Latency log (one JSON line per message): ~/.noop/brain.jsonl, local to this machine. */
+/** Latency log (one JSON line per message): ~/.noob/brain.jsonl, local to this machine. */
 /** The chat model cannot answer (CLI missing or logged out, quota, timeout), so nothing can tell what a message is about.
  *  It is not guessed from recency ("the task the team spoke about last"): that silently reopened finished cards the message
  *  had nothing to do with. A reply to a task, or a message written on a task's page, goes to that task, as the owner chose

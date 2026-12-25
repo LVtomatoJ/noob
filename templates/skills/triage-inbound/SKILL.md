@@ -17,13 +17,13 @@ Goal: whatever needs work is done or queued exactly once, and the rest leaves no
 
 ## One thing, one task
 
-Noop does not compare a followup with work from other rounds. That is up to you.
+Noob does not compare a followup with work from other rounds. That is up to you.
 
 - The key is the link plus what is asked: review, conflict, answer, or CI at a head commit. A new commit is a new CI item, a new comment on an old issue is not a new issue.
-- Search before you create: `grep -rlE '<owner/repo>/(issues|pull)/12([^0-9]|$)' tasks decisions/open` in the hub. `noop tasks` leaves out waiting tasks. Read the hits, or an issue that stays open comes back every round. Finished or failed work settles the signal, unless something new came after its `finished` time or a sweep only put it off. In tasks/rejected, `approval: rejected:P-…` means the owner declined it: leave it.
+- Search before you create: `grep -rlE '<owner/repo>/(issues|pull)/12([^0-9]|$)' tasks decisions/open` in the hub. `noob tasks` leaves out waiting tasks. Read the hits, or an issue that stays open comes back every round. Finished or failed work settles the signal, unless something new came after its `finished` time or a sweep only put it off. In tasks/rejected, `approval: rejected:P-…` means the owner declined it: leave it.
 - Look at GitHub as well: a linked PR, an assignee, a branch. The owner's own sessions use the same account and appear in no task.
 - Put the full link into the followup. The next round finds it only that way.
-- Create work through `followups` only. `noop add` files it as the owner's own order, which skips their approval.
+- Create work through `followups` only. `noob add` files it as the owner's own order, which skips their approval.
 - Known already, but with news: append a short dated note to the file of the waiting or blocked task, it is read on waking. The file of an active task is overwritten when its run ends. Leave that signal unread and look again next round.
 - Several signals with one cause are one task that lists them.
 

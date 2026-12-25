@@ -1,8 +1,9 @@
 {
-  "name": "noop",
+  "name": "noob",
   "private": true,
   "type": "module",
   "bin": {
+    "noob": "src/cli.ts",
     "noop": "src/cli.ts",
     "hub": "src/cli.ts"
   },

@@ -29,7 +29,7 @@ async function post(url: string, body: unknown, headers: Record<string, string> 
   try { return JSON.parse(t || "{}"); } catch { return {}; }
 }
 
-const discordHeaders = (n: Cfg) => ({ Authorization: `Bot ${n.discord_bot_token}`, "User-Agent": "noop (1.0)" });
+const discordHeaders = (n: Cfg) => ({ Authorization: `Bot ${n.discord_bot_token}`, "User-Agent": "noob (1.0)" });
 
 export async function notify(text: string, cfg: Cfg, o: NotifyOpts = {}): Promise<string[]> {
   const n = cfg.notify ?? {};
@@ -46,7 +46,7 @@ export async function notify(text: string, cfg: Cfg, o: NotifyOpts = {}): Promis
   // 2) phone push via ntfy (self-hostable; tap opens the chat page)
   try {
     if (n.ntfy_url) await fetch(n.ntfy_url, { method: "POST", body: text.replace(/\*/g, "").slice(0, 3000),
-      headers: { Title: "Noop", ...(cfg.server?.public_url ? { Click: cfg.server.public_url } : {}), ...(n.ntfy_token ? { Authorization: `Bearer ${n.ntfy_token}` } : {}) } });
+      headers: { Title: "Noob", ...(cfg.server?.public_url ? { Click: cfg.server.public_url } : {}), ...(n.ntfy_token ? { Authorization: `Bearer ${n.ntfy_token}` } : {}) } });
   } catch (e) { console.error("ntfy failed", e); }
   try {
     if (n.slack_bot_token && n.slack_channel) {

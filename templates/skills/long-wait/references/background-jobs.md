@@ -9,13 +9,13 @@ belongs in the run.
   not count and are killed then: let sub-agents run builds in the foreground and report the result.
 - No output for 20 minutes counts as a hang (a working sub-agent excepted). The run is stopped and started again, twice
   at most. Give a silent command a log and look at it now and then.
-- On Linux Noop usually runs as a systemd user service. Restarting or updating it kills everything left in its unit,
+- On Linux Noob usually runs as a systemd user service. Restarting or updating it kills everything left in its unit,
   `nohup` and `setsid` children included. A transient unit lives outside it.
 
 ## Start it detached, with a marker
 
 ```sh
-mkdir -p ~/.noop/work/<task-id>-logs && cd ~/.noop/work/<task-id>-logs
+mkdir -p ~/.noob/work/<task-id>-logs && cd ~/.noob/work/<task-id>-logs
 systemd-run --user --collect --unit=job-<task-id> --working-directory="$PWD" --setenv=PATH="$PATH" \
   bash -c './build.sh > job.log 2>&1; echo $? > job.exit.tmp; mv job.exit.tmp job.exit'
 ```
@@ -24,7 +24,7 @@ systemd-run --user --collect --unit=job-<task-id> --working-directory="$PWD" --s
   secrets: they would show in the unit's properties.
 - The marker comes last, holds the exit code and appears through `mv`. So it is never half written, and a failed job
   wakes you as well.
-- Check: `test -f ~/.noop/work/<task-id>-logs/job.exit`, kind `ci`. It is a local check, so it wakes you within a
+- Check: `test -f ~/.noob/work/<task-id>-logs/job.exit`, kind `ci`. It is a local check, so it wakes you within a
   minute or two.
 - Where `systemd-run` is missing or refused: `nohup … > job.log 2>&1 &`. It can die with the service and then never
   writes the marker. The two-hour fallback wakes you: look at the process and the log before waiting again.

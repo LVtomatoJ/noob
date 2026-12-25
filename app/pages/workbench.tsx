@@ -43,7 +43,7 @@ export function Workbench(props: { desk: Desk; foot: () => number }) {
               )}
             </Each>
             <If when={d.skills.pending()}>
-              <Line testID="skill-changes" title={L(`${d.skills.pending()} proposed skill ${d.skills.pending() === 1 ? "change" : "changes"}`, `${d.skills.pending()} 条 Skill 改动等你确认`)} detail={L("What Noop wants to do differently from now on, with the evidence.", "Noop 想改进的做法，附依据。")}
+              <Line testID="skill-changes" title={L(`${d.skills.pending()} proposed skill ${d.skills.pending() === 1 ? "change" : "changes"}`, `${d.skills.pending()} 条 Skill 改动等你确认`)} detail={L("What Noob wants to do differently from now on, with the evidence.", "Noob 想改进的做法，附依据。")}
                 mark={<Icon name="skill" size={16} tint={colors.accent} />} aside={<Icon name="chevron" size={15} tint={colors.faint} />} onPress={() => d.open({ name: "skills" })} />
             </If>
           </View>

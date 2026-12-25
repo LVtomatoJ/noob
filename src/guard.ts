@@ -37,7 +37,7 @@ const approved = (m: Meta, rel: string, before: string | null, after: string | n
 
 export type Held = { file: string; kept: string; tasks: string[]; diff: string };
 /** Undo unapproved changes to the rules. `task`: set in a process an agent started, which may run beside the daemon. */
-export function holdUnapproved(host: string, task = process.env.NOOP_TASK): Held[] {
+export function holdUnapproved(host: string, task = process.env.NOOB_TASK): Held[] {
   const held: Held[] = [], first = !existsSync(SEEN());
   let runs: Meta[] | undefined;
   for (const rel of files()) {

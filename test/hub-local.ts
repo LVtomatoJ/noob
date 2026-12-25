@@ -21,7 +21,8 @@ export async function localHub(file = ":memory:", env: Record<string, string> = 
     return { toArray: () => rows, one: () => rows[0], rowsRead: rows.length, rowsWritten: 0, [Symbol.iterator]: () => rows[Symbol.iterator]() };
   };
   const ctx = { storage: { sql: { exec, databaseSize: 0 }, transactionSync: (f: () => void) => db.transaction(f)(), setAlarm() {}, getAlarm: async () => null }, setWebSocketAutoResponse() {}, getWebSockets: () => [], getTags: () => [], waitUntil() {} };
-  const hub = new Hub(ctx, { HUB_TOKEN: MACHINE, HUB_TELEMETRY: "off", ...env });
+  const hub = new Hub(ctx, { HUB_TOKEN: MACHINE, ...env });
+  Object.assign(hub, { ctx, env: { HUB_TOKEN: MACHINE, ...env } }); // another test file may have stubbed DurableObject with an empty class
   const session: string = await hub.newSession("owner@example.com", "test");
   const call = async (token: string, path: string, init: { method?: string; body?: unknown } = {}, host = "h1") => {
     const r: Response = await hub.fetch(new Request(`http://hub${path}`, { method: init.method ?? (init.body ? "POST" : "GET"), body: init.body === undefined ? undefined : JSON.stringify(init.body), headers: { authorization: `Bearer ${token}`, "x-noop-host": host } }));

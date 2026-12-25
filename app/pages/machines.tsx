@@ -1,4 +1,4 @@
-// 执行节点: the machines Noop runs on, what each can do and still has in quota, and how work is spread over them.
+// 执行节点: the machines Noob runs on, what each can do and still has in quota, and how work is spread over them.
 import { signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Input } from "nsh/base";

@@ -56,7 +56,7 @@ for (const [name, width, height, mobile] of [["phone", 390, 844, true], ["deskto
 ## Compare and record
 - Before and after in one picture: `ffmpeg -y -i before.png -i after.png -filter_complex hstack cmp.png`. The heights
   must be equal, so use one viewport for both.
-- App windows, native menus and recordings go through `noop visual`:
+- App windows, native menus and recordings go through `noob visual`:
   [references/visual-session.md](references/visual-session.md), read it before starting a session or working on macOS.
 - You cannot watch a recording. Turn it into frames and look at those:
   `ffmpeg -y -i flow.mp4 -vf "fps=1,scale=320:-2,tile=6x5" -frames:v 1 frames.png`. One sheet holds 30 frames, here 30 s; for

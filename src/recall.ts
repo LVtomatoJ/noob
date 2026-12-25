@@ -1,6 +1,6 @@
 // Memory that finds the task instead of filling every prompt: the lines of memory/ and knowledge/ (facts about one
 // project or tool per file), of the lessons runs left behind and of the owner's past answers that share words with it.
-// `noop recall "<words>"` asks the same question by hand.
+// `noob recall "<words>"` asks the same question by hand.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { MEMORY_LOGS, P, asText, isMemoryArchive, list, readDoc, today } from "./core";

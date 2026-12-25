@@ -1,6 +1,6 @@
 // `hub visual …` — headless GUI sessions for agents: run apps without a monitor, screenshot, record, send input.
 // Backends: sway (headless Wayland, GPU) → Xvfb (X11, always available) on Linux; native screencapture on macOS.
-// State is per session name under ~/.noop/visual/<name>/ so parallel reviews never share a display.
+// State is per session name under ~/.noob/visual/<name>/ so parallel reviews never share a display.
 import { $ } from "bun";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";

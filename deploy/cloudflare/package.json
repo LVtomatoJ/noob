@@ -1,7 +1,7 @@
 {
-  "name": "noop-cloudflare",
+  "name": "noob-cloudflare",
   "private": true,
-  "description": "Deploy your own Noop Worker to Cloudflare with one click.",
+  "description": "Deploy your own Noob Worker to Cloudflare with one click.",
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
@@ -11,7 +11,7 @@
     "wrangler": "^4"
   },
   "cloudflare": {
-    "label": "Noop",
+    "label": "Noob",
     "products": ["Workers", "Durable Objects"],
     "categories": [],
     "bindings": {

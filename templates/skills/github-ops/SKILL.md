@@ -10,7 +10,7 @@ or acting past the policy.
 
 ## The quota is shared
 - Every machine and the owner use one account: 5,000 REST calls and 5,000 GraphQL points an hour, and 30 searches a
-  minute. Below 1,000 left Noop holds back GitHub-heavy tasks. Your prompt shows what is left; `gh api rate_limit` is free.
+  minute. Below 1,000 left Noob holds back GitHub-heavy tasks. Your prompt shows what is left; `gh api rate_limit` is free.
 - `gh api` on `repos/`, `users/`, `orgs/` and `search/` paths, and `--paginate`, is off limits, single calls included: a
   gate cannot tell one call from a loop. Not every agent CLI blocks it, but the rule is about the quota, so another
   spelling or `curl` breaks it just the same.
@@ -36,7 +36,7 @@ or acting past the policy.
 - `gh secret`, `gh repo delete` and whatever the owner added to the blocked list stay denied after an approval too. Ask the
   owner to do that step themselves instead of asking for a go-ahead you cannot use.
 - A denial is an answer, not an obstacle. Do not look for a spelling that passes.
-- `noop pr merge <url>` merges green PRs in repositories the owner listed; `--dry-run` tells you whether it would and
+- `noob pr merge <url>` merges green PRs in repositories the owner listed; `--dry-run` tells you whether it would and
   why not. It trusts the checks GitHub reports, so see first that the tests are among them (next section). It squashes
   unless you pass `--method merge`, which a PR that syncs a fork needs (upstream-sync skill).
 - When you carry out an approved merge, add `--match-head-commit <sha>` so that a later push is not merged unseen.

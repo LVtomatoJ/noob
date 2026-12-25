@@ -1,4 +1,4 @@
-// Hard rule: Noop runs on Cloudflare's free plan (cloud/src/budget.ts, AGENTS.md). One simulated fleet day — three
+// Hard rule: Noob runs on Cloudflare's free plan (cloud/src/budget.ts, AGENTS.md). One simulated fleet day — three
 // machines ticking every minute, three idle guest workers, each writing a heartbeat and journal lines and working through tasks — must stay
 // under TARGET (a fifth of the free plan) in requests and rows written. Raising a pace or adding a sync round trip
 // that breaks this needs a design change, not a bigger number here.
@@ -29,7 +29,7 @@ const OTHER_ROWS = RECEIPT_ROWS + (HOSTS.length * TASKS_PER_HOST * 2 + 96) * 2 +
 let W = "", t: sync.Transport;
 const saved = { ...sync.syncTiming };
 beforeAll(async () => {
-  W = mkdtempSync(join(tmpdir(), "noop-budget-"));
+  W = mkdtempSync(join(tmpdir(), "noob-budget-"));
   // All hosts share this transport in one process; durability is irrelevant to billing.
   // Avoid thousands of disk fsyncs on macOS while exercising the same Worker SQL.
   t = await sync.fakeTransport(":memory:", "budget");

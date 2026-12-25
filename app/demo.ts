@@ -1,4 +1,4 @@
-// noop: the demo server. Signing in as the test account (demo@noop.dev), or entering "demo" as the server address, talks to this
+// noob: the demo server. Signing in as the test account (demo@noob.dev), or entering "demo" as the server address, talks to this
 // in-memory hub instead of a Worker: a small simulated fleet with tasks, cards, projects, automations, skills and files. Nothing leaves
 // the device, so it serves App Store review, screenshots and UI work without anyone's real server.
 // `scripts/demo-server.ts` serves the same hub over HTTP and WebSocket for local development of the real network path.
@@ -10,7 +10,7 @@ import { createDemoSkills } from "./demo-skills";
 /** normalizeUrl("demo"): the address that selects the demo. */
 export const DEMO_URL = "http://demo";
 export const DEMO_TOKEN = "demo";
-export const DEMO_EMAIL = "demo@noop.dev";
+export const DEMO_EMAIL = "demo@noob.dev";
 /** The demo accepts any codes; these are the ones the sign-in page and the review notes suggest. */
 export const DEMO_CODE = "DEMO2026";
 export const DEMO_TOTP = "000000";
@@ -58,7 +58,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
   // ---------------------------------------------------------------- the seeded team
   function seed() {
     const t = (id: string, title: string, on: string, state: string, ago: number, extra: Partial<Task> = {}): Task => ({
-      id, title, agent: "noop", state, host: on, created: iso(ago + 30), started: iso(ago + 25),
+      id, title, agent: "noob", state, host: on, created: iso(ago + 30), started: iso(ago + 25),
       updated: iso(ago), ...(state === "done" ? { finished: iso(ago) } : {}), cli: "claude", ...extra,
     });
     tasks.push(
@@ -99,8 +99,8 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       "# Gates\n\nMerging, releasing and publishing always need the owner's decision.\n",
       "# 门禁\n\n合并、发布、上架永远需要我来决定。\n") });
     files.set("policies/autonomy.md", { updated: iso(60 * 72), content: L(
-      "# What Noop may do\n\n## Without asking\n- Read code and issues, build and test.\n- Open draft pull requests.\n\n## The owner decides\n- Merges, releases, money, secrets, production.\n",
-      "# Noop 可以做什么\n\n## 不用问\n- 读代码和 issue，构建和测试。\n- 开草稿 PR。\n\n## 由我决定\n- 合并、发布、付款、密钥、生产环境。\n") });
+      "# What Noob may do\n\n## Without asking\n- Read code and issues, build and test.\n- Open draft pull requests.\n\n## The owner decides\n- Merges, releases, money, secrets, production.\n",
+      "# Noob 可以做什么\n\n## 不用问\n- 读代码和 issue，构建和测试。\n- 开草稿 PR。\n\n## 由我决定\n- 合并、发布、付款、密钥、生产环境。\n") });
     files.set("memory/lessons.md", { updated: iso(60 * 20), content: L("# Lessons\n\n- The login test races the session cookie: wait for it (T-0116).\n", "# 经验\n\n- 登录测试和 session cookie 有竞争，要先等 cookie（T-0116）。\n") });
     files.set("memory/archive/lessons-2025.md", { updated: iso(60 * 24 * 90), content: L("# Lessons, 2025\n\n- Replaced by later entries.\n", "# 2025 年的经验\n\n- 已被后来的条目取代。\n") });
     files.set("knowledge/website.md", { updated: iso(60 * 6), content: L("# Website\n\n- Deploys go out from main within five minutes.\n- Images live in `public/`, at most 300 KB each.\n", "# 网站\n\n- main 上的改动五分钟内自动上线。\n- 图片放在 `public/`，每张不超过 300 KB。\n") });
@@ -135,7 +135,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         slack: {
           state: "connected", team: "Acme", user: L("you", "你"), received: 6, replied: 2, waiting: 0,
           rules: { enabled: true, channels: ["C0123ABCD"], daily_limit: 10, signature: "" },
-          manifest: { display_information: { name: "Noop" } },
+          manifest: { display_information: { name: "Noob" } },
         },
       },
       options: { clis: [["claude"], ["codex", "claude"], ["claude", "codex"], ["codex"], ["agy", "claude"], ["claude", "agy"], ["agy"], ["claude", "codex", "agy"]], autonomy: ["onboarding", "assisted", "autonomous"] },
@@ -145,12 +145,12 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
     const at = (ago: number) => ({ ts: iso(ago) });
     emit({ ...at(60 * 26), from: "owner", kind: "owner", text: L("Summarise this week's issues for me", "帮我汇总一下本周的 issue") });
     emit({ ...at(60 * 26 - 1), from: "hub", kind: "notice", ref: "T-0114", text: L("On it: T-0114 Summarise this week's issues.", "收到，已建任务 T-0114：汇总本周 issue。") });
-    emit({ ...at(60 * 25), from: "noop@studio", kind: "notice", ref: "T-0114", text: L("Done: 23 new issues, 4 are bugs (2 urgent), the rest are feature ideas. Full list in reports/2026-weekly.md.", "完成：本周新增 23 个 issue，4 个是 bug（2 个紧急），其余是功能建议。详见 reports/2026-weekly.md。") });
+    emit({ ...at(60 * 25), from: "noob@studio", kind: "notice", ref: "T-0114", text: L("Done: 23 new issues, 4 are bugs (2 urgent), the rest are feature ideas. Full list in reports/2026-weekly.md.", "完成：本周新增 23 个 issue，4 个是 bug（2 个紧急），其余是功能建议。详见 reports/2026-weekly.md。") });
     emit({ ...at(190), from: "owner", kind: "owner", channel: "website", text: L("The homepage feels slow on phones", "首页在手机上有点慢") });
-    emit({ ...at(180), from: "noop@studio", kind: "notice", ref: "T-0115", text: L("Compressed 38 images (14.2 MB → 3.1 MB). The homepage now loads in 1.1 s on 4G.", "压缩了 38 张图片（14.2 MB → 3.1 MB），首页在 4G 下 1.1 秒打开。") });
+    emit({ ...at(180), from: "noob@studio", kind: "notice", ref: "T-0115", text: L("Compressed 38 images (14.2 MB → 3.1 MB). The homepage now loads in 1.1 s on 4G.", "压缩了 38 张图片（14.2 MB → 3.1 MB），首页在 4G 下 1.1 秒打开。") });
     emit({ ...at(75), from: "owner", kind: "owner", text: L("The login test keeps failing on CI, please look into it", "CI 上登录测试老是挂，帮我看看") });
     emit({ ...at(74), from: "hub", kind: "notice", ref: "T-0116", text: L("On it: T-0116 Fix the flaky login test.", "收到，已建任务 T-0116：修复不稳定的登录测试。") });
-    emit({ ...at(40), from: "noop@linux-box", kind: "notice", ref: "T-0116", text: L("Fixed: the test raced the session cookie. PR #42 waits for it; 50 CI runs passed. [Report](/media/demo-report.md)", "修好了：测试和 session cookie 有竞争。PR #42 改为等待 cookie，CI 连跑 50 次全过。[报告](/media/demo-report.md)") });
+    emit({ ...at(40), from: "noob@linux-box", kind: "notice", ref: "T-0116", text: L("Fixed: the test raced the session cookie. PR #42 waits for it; 50 CI runs passed. [Report](/media/demo-report.md)", "修好了：测试和 session cookie 有竞争。PR #42 改为等待 cookie，CI 连跑 50 次全过。[报告](/media/demo-report.md)") });
     const d = cards[0];
     emit({ ...at(39), from: "hub", kind: "decision", ref: d.id, text: L(`${d.question}\n\nThe fix is small and CI is green. Recommended: A`, `${d.question}\n\n改动很小，CI 全绿。建议：A`), options: d.options });
     emit({ ...at(20), from: "hub", kind: "proposals", ref: "P-0007", text: L("Routines I could take over. Pick the ones to approve:\n1. Check broken links on the website every day\n2. Post a Friday summary of finished work", "这些例行工作我可以接手，选你要批准的：\n1. 每天检查网站死链\n2. 每周五总结完成的工作"), options: cards[1].options });
@@ -173,7 +173,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       ],
       running: active.filter((t) => t.host === name).map((t) => ({ id: t.id, title: t.title, agent: t.agent, started: t.started, activity: t.activity })),
       recent: tasks.filter((t) => t.host === name && t.state === "done").slice(0, 3).map((t) => ({ id: t.id, title: t.title, state: "done", finished: t.finished })),
-      rev: "e2ddc14b7f0c3d9a8e6f5b4c3d2e1f0a9b8c7d6e", rev_url: "https://github.com/huacnlee/noop",
+      rev: "e2ddc14b7f0c3d9a8e6f5b4c3d2e1f0a9b8c7d6e", rev_url: "https://github.com/LVtomatoJ/noop",
     });
     return {
       tasks: { proposed: 0, inbox: count("inbox"), active: count("active"), blocked: 0, failed: count("failed"), done: count("done") + 40 },
@@ -200,7 +200,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
 
   // ---------------------------------------------------------------- the team at work
   function newTask(title: string, request: string, channel?: string): Task {
-    const t: Task = { id: `T-${String(++taskSeq).padStart(4, "0")}`, title, agent: "noop", host: "studio", state: "active", request, source: "owner",
+    const t: Task = { id: `T-${String(++taskSeq).padStart(4, "0")}`, title, agent: "noob", host: "studio", state: "active", request, source: "owner",
       created: iso(), started: iso(), updated: iso(), cli: "claude", activity: { at: iso(), step: "Read · README.md", steps: 1 }, ...(channel ? { channels: [channel] } : {}) };
     tasks.unshift(t);
     return t;
@@ -216,7 +216,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       return later(900, () => say({ from: "hub", kind: "notice", ref, text: n ? L(`Approved ${n} routine${n > 1 ? "s" : ""}. They start on their next schedule.`, `已批准 ${n} 个例行任务，到点就会开始。`) : L("Noted, none of them.", "好的，都不要。") }));
     }
     later(900, () => say({ from: "hub", kind: "notice", ref: card.task ?? ref, text: L(`Got ${id}: ${choice}.`, `收到 ${id}：${choice}。`) }));
-    if (/^A/i.test(choice)) later(2500, () => say({ from: "noop@linux-box", kind: "notice", ref: card.task, text: L("Merged PR #42 (squash). CI on main is green.", "已合并 PR #42（squash），main 上 CI 全绿。") }));
+    if (/^A/i.test(choice)) later(2500, () => say({ from: "noob@linux-box", kind: "notice", ref: card.task, text: L("Merged PR #42 (squash). CI on main is green.", "已合并 PR #42（squash），main 上 CI 全绿。") }));
   }
 
   /** What the demo team reports back: a plausible result for the usual kinds of request. */
@@ -233,10 +233,10 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
     if (m) return answer(m[1], m[2].trim(), owner.ref);
     if (owner.ref && /^[DLP]-/.test(owner.ref)) return answer(owner.ref, text, owner.ref);
     if (owner.thread && owner.ref) {
-      return later(1200, () => say({ from: "noop@studio", kind: "notice", ref: owner.ref, thread: true, text: L("Noted, I'll take that into account for this task.", "好的，这个任务里我会照这个来。") }));
+      return later(1200, () => say({ from: "noob@studio", kind: "notice", ref: owner.ref, thread: true, text: L("Noted, I'll take that into account for this task.", "好的，这个任务里我会照这个来。") }));
     }
     if (/^(hi|hello|hey|你好|嗨|在吗)/i.test(text)) {
-      return later(900, () => say({ from: "hub", kind: "notice", ...(owner.channel ? { channel: owner.channel } : {}), text: L("Hi! This is the Noop demo. Ask the team for anything, for example \"check the website for broken links\", and watch it work.", "你好！这是 Noop 演示。随便交代一件事，比如「检查一下网站有没有死链」，看看团队怎么干活。") }));
+      return later(900, () => say({ from: "hub", kind: "notice", ...(owner.channel ? { channel: owner.channel } : {}), text: L("Hi! This is the Noob demo. Ask the team for anything, for example \"check the website for broken links\", and watch it work.", "你好！这是 Noob 演示。随便交代一件事，比如「检查一下网站有没有死链」，看看团队怎么干活。") }));
     }
     const title = text.split("\n")[0].replace(/[。.!！?？]+$/, "").slice(0, 60);
     later(1000, () => {
@@ -250,7 +250,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         delete t.activity;
         const summary = resultOf(text, title);
         t.runs = [{ ts: iso(), host: "studio", cli: "claude", status: "done", summary }];
-        say({ from: "noop@studio", kind: "notice", ref: t.id, text: summary }); // results show in the main chat too
+        say({ from: "noob@studio", kind: "notice", ref: t.id, text: summary }); // results show in the main chat too
         pushStatus();
       });
     });

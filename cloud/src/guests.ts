@@ -97,7 +97,7 @@ export async function guestsAdmin(sql: SqlStorage, req: Request, url: URL, who: 
       .map((r: Record<string, unknown>) => ({ id: r.id, label: r.label, created: r.created, last_seen: r.last_seen, revoked: !!r.revoked }));
     return json({ guests });
   }
-  if (p === "/api/guests/code" && m === "POST") { // owner (app) or a machine (`noop guest invite`): both already outrank a guest
+  if (p === "/api/guests/code" && m === "POST") { // owner (app) or a machine (`noob guest invite`): both already outrank a guest
     const { label } = (await req.json().catch(() => ({}))) as { label?: unknown };
     const l = clean(label, 60).trim();
     if (!l) return json({ error: "label required" }, 400);

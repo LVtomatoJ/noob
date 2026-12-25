@@ -5,9 +5,9 @@ set -euo pipefail
 trap 'echo "FAIL: e2e.sh line $LINENO: $BASH_COMMAND" >&2' ERR
 SRC=$(cd "$(dirname "$0")/.." && pwd)
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-# ticks scan and clean ~/.noop/work: never the real one. Git still reads the caller's ~/.gitconfig (CI sets its identity there)
+# ticks scan and clean ~/.noob/work: never the real one. Git still reads the caller's ~/.gitconfig (CI sets its identity there)
 export GIT_CONFIG_GLOBAL="${GIT_CONFIG_GLOBAL:-$HOME/.gitconfig}" HOME="$W/home"; mkdir "$HOME"
-export NOOP_HOME="$W" HUB_DATA="$W/data" HUB_HOST=pc HUB_SYNC_FAKE="$W/worker.sqlite"
+export NOOB_HOME="$W" HUB_DATA="$W/data" HUB_HOST=pc HUB_SYNC_FAKE="$W/worker.sqlite"
 cd "$SRC"; hub() { bun "$SRC/src/cli.ts" "$@"; }
 hub init --primary >/dev/null
 cd "$W/data"
@@ -102,7 +102,7 @@ grep -q "⚠ $DT.*followups.*child task" journal/*.md
 grep -q "Followups not created" tasks/done/$DT.md
 grep -qs "source: followup:$DT" tasks/*/*.md && { echo "FAIL: a followup was created past the depth limit"; exit 1; }
 # a second host joins and mirrors the same data
-NOOP_HOME="$W/w2" HUB_DATA="$W/w2/data" HUB_HOST=w2 bun "$SRC/src/cli.ts" init --worker http://unused --token x >/dev/null
+NOOB_HOME="$W/w2" HUB_DATA="$W/w2/data" HUB_HOST=w2 bun "$SRC/src/cli.ts" init --worker http://unused --token x >/dev/null
 cmp tasks/done/T-0001.md "$W/w2/data/tasks/done/T-0001.md"
 test ! -e "$W/w2/data/config.local.toml.pc" && ! grep -q fake-agent "$W/w2/data/config.local.toml"
 echo "E2E OK"; cat journal/*.md

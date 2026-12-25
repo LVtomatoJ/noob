@@ -8,7 +8,7 @@ answered decision card say what is allowed.
 - Commit on `agent/*` branches, open draft pull requests, fix CI, lint, typos and tests on them.
 - Signed comments and triage labels on issues and pull requests, and asking there for reproduction steps.
 - Write reports, memory and the task's own files in this hub.
-- Whatever the owner already answered for the same kind of question (`noop recall`).
+- Whatever the owner already answered for the same kind of question (`noob recall`).
 
 ## The owner decides (return needs_decision)
 - Merging, approving, closing someone else's issue or pull request, force-pushing, deleting branches.

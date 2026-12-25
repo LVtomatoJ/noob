@@ -1,5 +1,5 @@
-// `noop migrate [<bundle>] [--apply]`: move a fleet that was set up around agent roles to skills. Without --apply it only
-// shows the change. Everything is worked out on a scratch copy first; what it replaces is kept in ~/.noop/migrated/.
+// `noob migrate [<bundle>] [--apply]`: move a fleet that was set up around agent roles to skills. Without --apply it only
+// shows the change. Everything is worked out on a scratch copy first; what it replaces is kept in ~/.noob/migrated/.
 //   - what was set per role (CLI order, autonomy) becomes the same setting of the automations that role ran
 //   - the method policies every run had to read move to memory/archive/policies/: skills replace them
 //   - <bundle>, a folder the owner prepared: data.patch (a git diff of the data folder: their prompts, notes and rules in
@@ -121,7 +121,7 @@ export async function migrate(argv: string[]): Promise<number> {
   const cfg = loadConfig(), host = hostName(cfg);
   if (apply && !isPrimary(cfg, host)) { console.error("run this on the primary machine: it owns the fleet's settings"); return 1; }
   if (apply) await pull();
-  const scratch = mkdtempSync(join(tmpdir(), "noop-migrate-"));
+  const scratch = mkdtempSync(join(tmpdir(), "noob-migrate-"));
   try {
     return await locked(async () => {
       holdUnapproved(host);
@@ -149,7 +149,7 @@ export async function migrate(argv: string[]): Promise<number> {
       const p = plan(loadConfig(), join(scratch, "again"), bundle);
       let failed = 0;
       for (const s of p.skills) {
-        const said = await proposeFolder(s.dir, { scope: s.scope, note: "Brought over from the fleet's former roles, policies and notes.", evidence: ["noop migrate"] }).catch((e) => { failed++; return String(e.message ?? e); });
+        const said = await proposeFolder(s.dir, { scope: s.scope, note: "Brought over from the fleet's former roles, policies and notes.", evidence: ["noob migrate"] }).catch((e) => { failed++; return String(e.message ?? e); });
         console.log(said);
       }
       return failed ? 1 : 0;

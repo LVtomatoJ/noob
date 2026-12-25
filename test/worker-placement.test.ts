@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { delimiter, resolve } from "node:path";
 
 test("planning and soft-pin recovery use eligible workers even while the coordinator is online", () => {
-  const bin = resolve(process.env.NOOP_HOME!, "bin");
+  const bin = resolve(process.env.NOOB_HOME!, "bin");
   mkdirSync(bin, { recursive: true });
   const claude = resolve(bin, process.platform === "win32" ? "claude.cmd" : "claude");
   writeFileSync(claude, process.platform === "win32" ? "@exit /b 1\r\n" : "#!/bin/sh\nexit 1\n", { mode: 0o755 });

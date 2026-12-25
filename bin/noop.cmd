@@ -1,2 +1,2 @@
 @echo off
-bun "%~dp0..\src\cli.ts" %*
+"%~dp0noob.cmd" %*

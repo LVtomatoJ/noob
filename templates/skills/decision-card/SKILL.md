@@ -11,7 +11,7 @@ policies/autonomy.md says what has to be asked. This is about asking well. Every
 
 ## Is it a card
 
-- Look for an answer first: `noop recall "<words of the question>"`, then decisions/open in the hub. What the owner has decided is not asked again. Follow it and say so in the summary. One yes to a merge, a release or a payment is no precedent for the next.
+- Look for an answer first: `noob recall "<words of the question>"`, then decisions/open in the hub. What the owner has decided is not asked again. Follow it and say so in the summary. One yes to a merge, a release or a payment is no precedent for the next.
 - An ordinary detail is not a card. Assume what is reasonable and state it in the summary.
 - "Should I start?", a status report and an open question are not cards either.
 - Do everything first that does not need the answer: branch pushed, gate run, open points checked, message drafted word for word, command ready. The test: after "A" you can finish in this task without a second card.

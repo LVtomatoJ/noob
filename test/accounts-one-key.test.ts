@@ -1,5 +1,5 @@
 // One Claude API account holds one API key and one host (owner, T-13927, 2026-12-07); another key is another account.
-// Noop 1.2.11 (#587) could store extra keys as numbered siblings, and an account may be left with only those.
+// Noob 1.2.11 (#587) could store extra keys as numbered siblings, and an account may be left with only those.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -40,7 +40,7 @@ test("an account left with only a numbered key still runs on it", async () => {
   await share({ CLAUDE_ACCOUNT_CLAUDE_API_SE_API_KEY_2: "k2", CLAUDE_ACCOUNT_CLAUDE_API_SE_BASE_URL: "https://gw.example" });
   const [a] = named("claude_api_se");
   expect(a).toMatchObject({ auth: "api", shared: "CLAUDE_API_SE" });
-  expect(accountEnv(a)).toMatchObject({ NOOP_CLAUDE_AUTH: "api", ANTHROPIC_API_KEY: "k2", ANTHROPIC_BASE_URL: "https://gw.example" });
+  expect(accountEnv(a)).toMatchObject({ NOOB_CLAUDE_AUTH: "api", ANTHROPIC_API_KEY: "k2", ANTHROPIC_BASE_URL: "https://gw.example" });
   expect(sharedKeyId(a)).toBe(Bun.hash("k2").toString(36));
 });
 

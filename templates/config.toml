@@ -22,7 +22,7 @@ caps = []                             # extra capability tags, e.g. ["gpu", "doc
 
 [resources]
 work_dirs = ["~/work"]                # where repo target/ and node_modules/ live (Codex may write there too)
-# workspace_dir = "~/.noop/work"      # every task's own worktree and scratch; delete it to clear all of Noop's copies
+# workspace_dir = "~/.noob/work"      # every task's own worktree and scratch; delete it to clear all of Noob's copies
 disk_min_gb = 30                      # below this → tiered cleanup
 disk_min_pct = 10
 disk_hard_min_gb = 5                  # below this → stop starting new agents
@@ -33,7 +33,7 @@ heavy_max_load = 0.5                  # heavy tasks (bench/full build) start onl
 stale_repo_days = 7                   # target/ of repos (and, on macOS, Xcode DerivedData / ccache entries) untouched this long may be removed
 
 [clis]
-# Which CLI runs a task, strongest first: a `cli` pinned on the task (`noop add --cli …`, a routine's cli) > the
+# Which CLI runs a task, strongest first: a `cli` pinned on the task (`noob add --cli …`, a routine's cli) > the
 # owner's list for the automation or project below (set in the app too) > the planner's per-task suggestion > either, Claude first.
 # Claude Opus = challenging work (development, debugging, architecture, UI, judge, learning, evolution).
 # Codex (ChatGPT) = routine work. The planner only suggests, so it can never override a list given here.
@@ -88,7 +88,7 @@ quiet_hours = "23:30-08:30"           # no menus at night (tasks keep running)
 
 [medic]                               # AI self-repair (hub fix; auto on install/update/daemon failures)
 enabled = true
-push = true                           # framework fixes → branch + PR on the Noop repo
+push = true                           # framework fixes → branch + PR on the Noob repo
 timeout_minutes = 30
 
 [judge]
@@ -120,21 +120,21 @@ on_failure = true
 
 [gates]
 extra = []                            # more Claude Code tool patterns to hard-block, e.g. "Bash(kubectl delete:*)"; an owner decision does not unlock these
-# agent_merge = ["owner/repo"]          # repos whose green PRs agents may merge with `noop pr merge` (gh pr merge stays denied)
+# agent_merge = ["owner/repo"]          # repos whose green PRs agents may merge with `noob pr merge` (gh pr merge stays denied)
 
 # ------------------------------------------------------------------ routines (signal → task generators)
 # every: "15m" | "hourly" | "daily HH:MM" | "weekdays HH:MM" | "weekly MON HH:MM"
 # skip_while_decision_open = true: while a previous copy of this routine waits on an unanswered decision, do not start
 # new copies (each would only repeat the same report); the parked copy resumes when the owner answers.
-# More examples (PR review, CI, uptime, nightly builds): presets/routines.toml in the Noop code.
+# More examples (PR review, CI, uptime, nightly builds): presets/routines.toml in the Noob code.
 # requires = hard capability (task waits for such a host) ; prefer = soft (falls back to anyone)
 
 [[routine]]
 name = "workflow-coach"
 every = "weekdays 10:00"
-prompt = """Help a new Noop owner find the automations and skills that fit their real work (any job, not only engineering),
+prompt = """Help a new Noob owner find the automations and skills that fit their real work (any job, not only engineering),
 one step at a time, in plain words.
-Know them first: memory/owner.md, memory/focus.md, last week's journal and tasks, the automations in config.toml, `noop skill list`.
+Know them first: memory/owner.md, memory/focus.md, last week's journal and tasks, the automations in config.toml, `noob skill list`.
 If memory/owner.md lacks what matters most (role, a normal week, recurring chores, tools), ask for the one or two most
 important gaps, as numbered options plus "other: tell me".
 Otherwise offer the one next step that would save them the most time, from what they really asked for lately: a recurring job
@@ -168,7 +168,7 @@ name = "evolve"
 every = "daily 03:30"
 prompt = """Learn from the last 7 days. The metrics and records below list what failed, what the owner corrected or turned down,
 what runs noted and how the skills did. For what has a cause we can fix, change that cause: propose a new version of the skill
-that misled or was missing (`noop skill propose`), correct or merge the memory entry, or open a pull request for a defect of Noop itself.
+that misled or was missing (`noob skill propose`), correct or merge the memory entry, or open a pull request for a defect of Noob itself.
 Permissions, policies and settings are the owner's: propose those as a card. Changing nothing is a good result when the evidence is thin."""
 
 [[routine]]
@@ -192,7 +192,7 @@ autonomy? Bring those as one card with the evidence. Do the first two yourself t
 # port = 465
 # user = ""
 # pass = ""                           # secret: put it in config.local.toml (never synced), not here
-# from = "Noop <hub@example.com>"
+# from = "Noob <hub@example.com>"
 
 # Optional: run automatic Worker/web deployments on a different machine from the primary.
 # That machine needs Cloudflare credentials for the existing account. Omitted = primary.

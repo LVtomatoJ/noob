@@ -1,4 +1,4 @@
-// Remote MCP server for noop: lets Claude (claude.ai connectors, Claude Code) and ChatGPT (connectors / developer mode)
+// Remote MCP server for noob: lets Claude (claude.ai connectors, Claude Code) and ChatGPT (connectors / developer mode)
 // read the fleet's state, talk to it like the owner does in chat, and receive live events.
 //
 // Transport: MCP Streamable HTTP (spec 2025-06-18 / 2025-11-25), hand-rolled JSON-RPC — no SDK dependency.
@@ -9,8 +9,8 @@
 // Sessions: 400 without Mcp-Session-Id, 404 when unknown or idle > 24h (client re-initializes); MCP-Protocol-Version validated.
 // Every SSE message has an id (<stream>.<seq>) and is kept for replay (15 min / 500 per stream); `retry:` hint, keep-alive comments.
 // notifications/cancelled aborts the matching in-flight request (no response is sent); resources/list_changed when open tasks/decisions change.
-// Notifications: every hub event as notifications/message (logger "noop", honours logging/setLevel), and
-//   notifications/resources/updated for subscribed resources (noop://status, noop://feed, noop://tasks/<id>).
+// Notifications: every hub event as notifications/message (logger "noob", honours logging/setLevel), and
+//   notifications/resources/updated for subscribed resources (noob://status, noob://feed, noob://tasks/<id>).
 //   Clients that ignore notifications can poll with the `wait_for_events` tool.
 // Auth (Bearer): HUB_TOKEN, an owner session, or an OAuth 2.1 access token (which *is* an owner session, minted by
 //   /oauth/token after the owner signs in with the email code). Unauthenticated → 401 + WWW-Authenticate pointing at
@@ -49,7 +49,7 @@ export interface McpHost {
 }
 
 export const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
-const SERVER_INFO = { name: "noop", title: "Noop", version: "1.0.0" };
+const SERVER_INFO = { name: "noob", title: "Noob", version: "1.0.0" };
 const LEVELS = ["debug", "info", "notice", "warning", "error", "critical", "alert", "emergency"];
 const OAUTH_CODE_TTL = 5 * 60_000;
 
@@ -148,14 +148,14 @@ export class Mcp {
   /** Called by the Hub for every appended event. */
   onEvent(ev: Ev) {
     for (const w of [...this.waiters]) w();
-    const uris = ["noop://feed"];
+    const uris = ["noob://feed"];
     for (const id of new Set([ev.ref, ...String(ev.text ?? "").matchAll(/\bT-[\w]*\d{4}\b/g)].map((x) => (Array.isArray(x) ? x[0] : x)).filter((x): x is string => typeof x === "string" && TASK_ID.test(x))))
-      uris.push(`noop://tasks/${id}`);
-    if (ev.kind === "decision") uris.push("noop://decisions");
+      uris.push(`noob://tasks/${id}`);
+    if (ev.kind === "decision") uris.push("noob://decisions");
     this.broadcast({ level: ev.kind === "decision" ? "warning" : ev.kind === "system" ? "debug" : "info", data: ev }, uris, ev.kind === "decision" && this.listChanged());
   }
   /** Status snapshot or task/decision files changed. */
-  onChanged(uris: string[]) { this.broadcast(null, uris, uris.some((u) => u.startsWith("noop://tasks/") || u === "noop://decisions") && this.listChanged()); }
+  onChanged(uris: string[]) { this.broadcast(null, uris, uris.some((u) => u.startsWith("noob://tasks/") || u === "noob://decisions") && this.listChanged()); }
 
   /** Did the set of listed resources (open tasks, open decisions) change since we last looked? */
   listChanged() {
@@ -173,7 +173,7 @@ export class Mcp {
       // Keep writing for a disconnected stream for a while, so a reconnect with Last-Event-ID can replay it.
       if (!this.conns.has(`${sid} g`) && now - Number(row.g_seen) > REPLAY_KEEP_MS) continue;
       const min = LEVELS.indexOf((row.level as string) || "info");
-      if (log && LEVELS.indexOf(log.level) >= min) this.send(sid, "g", { jsonrpc: "2.0", method: "notifications/message", params: { level: log.level, logger: "noop", data: log.data } });
+      if (log && LEVELS.indexOf(log.level) >= min) this.send(sid, "g", { jsonrpc: "2.0", method: "notifications/message", params: { level: log.level, logger: "noob", data: log.data } });
       const subs: string[] = JSON.parse(row.subs as string || "[]");
       for (const uri of uris) if (subs.includes(uri)) this.send(sid, "g", { jsonrpc: "2.0", method: "notifications/resources/updated", params: { uri, title: uri } });
       if (listChanged) this.send(sid, "g", { jsonrpc: "2.0", method: "notifications/resources/list_changed" });
@@ -250,7 +250,7 @@ export class Mcp {
     if (p === "/oauth/token" && req.method === "POST") return this.token(req);
     if (p !== "/mcp") return json({ error: "not found" }, 404);
     if (!who) return json({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "unauthorized" } }, 401,
-      { "www-authenticate": `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource", scope="noop"` });
+      { "www-authenticate": `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource", scope="noob"` });
     if (!["GET", "POST", "DELETE"].includes(req.method)) return json({ error: "method not allowed" }, 405, { allow: "GET, POST, DELETE, OPTIONS" });
 
     const pv = req.headers.get("mcp-protocol-version");
@@ -346,11 +346,11 @@ export class Mcp {
   // -------- JSON-RPC
   resourceList() {
     return [
-      { uri: "noop://status", name: "status", title: "Fleet status", mimeType: "application/json" },
-      { uri: "noop://feed", name: "feed", title: "Latest feed events", mimeType: "application/json" },
-      { uri: "noop://decisions", name: "decisions", title: "Open decisions", mimeType: "application/json" },
-      ...listDecisions(this.store(), "open", 100).filter((d) => d.id).map((d) => ({ uri: `noop://decisions/${d.id}`, name: d.id!, title: `${d.id} ${d.question ?? ""}`, mimeType: "application/json" })),
-      ...listTasks(this.store(), "open", "", 50).map((t) => ({ uri: `noop://tasks/${t.id}`, name: t.id, title: `${t.id} ${t.title}`, mimeType: "application/json" })),
+      { uri: "noob://status", name: "status", title: "Fleet status", mimeType: "application/json" },
+      { uri: "noob://feed", name: "feed", title: "Latest feed events", mimeType: "application/json" },
+      { uri: "noob://decisions", name: "decisions", title: "Open decisions", mimeType: "application/json" },
+      ...listDecisions(this.store(), "open", 100).filter((d) => d.id).map((d) => ({ uri: `noob://decisions/${d.id}`, name: d.id!, title: `${d.id} ${d.question ?? ""}`, mimeType: "application/json" })),
+      ...listTasks(this.store(), "open", "", 50).map((t) => ({ uri: `noob://tasks/${t.id}`, name: t.id, title: `${t.id} ${t.title}`, mimeType: "application/json" })),
     ];
   }
 
@@ -366,7 +366,7 @@ export class Mcp {
           return ok({ protocolVersion: v, serverInfo: SERVER_INFO,
             // Same feature set in every supported version. Tools are fixed (listChanged false); the resource list follows open tasks/decisions.
             capabilities: { tools: { listChanged: false }, resources: { subscribe: true, listChanged: true }, logging: {} },
-            instructions: "noop is the owner's AI agent fleet. Read state with get_status / list_tasks / list_decisions / get_feed. "
+            instructions: "noob is the owner's AI agent fleet. Read state with get_status / list_tasks / list_decisions / get_feed. "
               + "Talk to the fleet with send_message, hand it work with create_task, adjust work with amend_task / set_priority / cancel_task, "
               + "answer decision cards with answer_decision, write durable memory with remember, correct or delete it with edit_memory (read it with read_memory). "
               + "Live events arrive as notifications/message on the GET stream (resumable with Last-Event-ID); without notifications, poll with wait_for_events." });
@@ -383,8 +383,8 @@ export class Mcp {
         }
         case "resources/list": return ok({ resources: this.resourceList() });
         case "resources/templates/list": return ok({ resourceTemplates: [
-          { uriTemplate: "noop://tasks/{id}", name: "task", title: "A task", mimeType: "application/json" },
-          { uriTemplate: "noop://decisions/{id}", name: "decision", title: "A decision card", mimeType: "application/json" }] });
+          { uriTemplate: "noob://tasks/{id}", name: "task", title: "A task", mimeType: "application/json" },
+          { uriTemplate: "noob://decisions/{id}", name: "decision", title: "A decision card", mimeType: "application/json" }] });
         case "resources/read": {
           const data = this.resource(String(p.uri ?? ""));
           if (data === undefined) return err(m.id, -32002, "resource not found");
@@ -410,12 +410,13 @@ export class Mcp {
   }
 
   resource(uri: string): unknown {
-    if (uri === "noop://status") return this.statusView();
-    if (uri === "noop://feed") return this.feed(undefined, 50);
-    if (uri === "noop://decisions") return listDecisions(this.store());
-    const d = uri.match(/^noop:\/\/decisions\/(.+)$/)?.[1];
+    uri = uri.replace(/^noop:/, "noob:"); // links handed out before the rename
+    if (uri === "noob://status") return this.statusView();
+    if (uri === "noob://feed") return this.feed(undefined, 50);
+    if (uri === "noob://decisions") return listDecisions(this.store());
+    const d = uri.match(/^noob:\/\/decisions\/(.+)$/)?.[1];
     if (d) return DECISION_ID.test(d) ? listDecisions(this.store(), "open", 100).find((x) => x.id === d) : undefined;
-    const t = uri.match(/^noop:\/\/tasks\/(.+)$/)?.[1];
+    const t = uri.match(/^noob:\/\/tasks\/(.+)$/)?.[1];
     if (t && TASK_ID.test(t)) return getTask(this.store(), t) ?? undefined;
     return undefined;
   }
@@ -474,12 +475,12 @@ export class Mcp {
 
   // -------- OAuth 2.1 (authorization server + protected resource, same origin)
   resourceMeta(base: string) {
-    return { resource: `${base}/mcp`, authorization_servers: [base], scopes_supported: ["noop"], bearer_methods_supported: ["header"], resource_name: "Noop" };
+    return { resource: `${base}/mcp`, authorization_servers: [base], scopes_supported: ["noob"], bearer_methods_supported: ["header"], resource_name: "Noob" };
   }
   asMeta(base: string) {
     return { issuer: base, authorization_endpoint: `${base}/oauth/authorize`, token_endpoint: `${base}/oauth/token`, registration_endpoint: `${base}/oauth/register`,
       response_types_supported: ["code"], grant_types_supported: ["authorization_code", "refresh_token"], code_challenge_methods_supported: ["S256"],
-      token_endpoint_auth_methods_supported: ["none"], scopes_supported: ["noop"] };
+      token_endpoint_auth_methods_supported: ["none"], scopes_supported: ["noob"] };
   }
 
   async register(req: Request) {
@@ -500,7 +501,7 @@ export class Mcp {
     const f: Record<string, string> = Object.fromEntries(url.searchParams);
     if (req.method === "POST") Object.assign(f, Object.fromEntries([...(await req.formData()).entries()].map(([k, v]) => [k, String(v)])));
     const client = this.client(f.client_id ?? "");
-    if (!client) return page(L("Cannot authorize", "无法授权"), L(`<p>Unknown app (client_id). Add Noop again in the client.</p>`, `<p>未知的应用（client_id）。请在客户端里重新添加 Noop。</p>`), 400);
+    if (!client) return page(L("Cannot authorize", "无法授权"), L(`<p>Unknown app (client_id). Add Noob again in the client.</p>`, `<p>未知的应用（client_id）。请在客户端里重新添加 Noob。</p>`), 400);
     if (!client.redirect_uris.includes(f.redirect_uri)) return page(L("Cannot authorize", "无法授权"), L(`<p>The callback address does not match the registered one.</p>`, `<p>回调地址和注册的不一致。</p>`), 400);
     if (!okRedirect(f.redirect_uri)) return page(L("Cannot authorize", "无法授权"), L(`<p>This callback address is not allowed.</p>`, `<p>这个回调地址不在允许范围内。</p>`), 400); // clients registered before the host allow-list
     const back = (q: Record<string, string>) => {
@@ -514,15 +515,15 @@ export class Mcp {
 
     const keep = ["response_type", "client_id", "redirect_uri", "code_challenge", "code_challenge_method", "state", "scope", "resource"]
       .filter((k) => f[k]).map((k) => `<input type="hidden" name="${k}" value="${esc(f[k])}">`).join("");
-    const who = L(`<p><b>${esc(client.client_name)}</b> wants to access your Noop: view tasks, decisions and activity, and message the team and answer decisions on your behalf.</p>
-      <p class="muted">You will return to <code>${esc(new URL(f.redirect_uri).host)}</code>. If you did not start this, close this page.</p>`, `<p><b>${esc(client.client_name)}</b> 想访问你的 Noop：查看任务、决策和动态，以你的名义给团队发消息、回答决策。</p>
+    const who = L(`<p><b>${esc(client.client_name)}</b> wants to access your Noob: view tasks, decisions and activity, and message the team and answer decisions on your behalf.</p>
+      <p class="muted">You will return to <code>${esc(new URL(f.redirect_uri).host)}</code>. If you did not start this, close this page.</p>`, `<p><b>${esc(client.client_name)}</b> 想访问你的 Noob：查看任务、决策和动态，以你的名义给团队发消息、回答决策。</p>
       <p class="muted">授权后会跳回 <code>${esc(new URL(f.redirect_uri).host)}</code>。不是你本人发起的请直接关闭页面。</p>`);
-    const emailForm = (msg = "") => page(L("Authorize Noop", "授权 Noop"), `${who}${msg}<form method="post">${keep}<input type="hidden" name="step" value="send">
+    const emailForm = (msg = "") => page(L("Authorize Noob", "授权 Noob"), `${who}${msg}<form method="post">${keep}<input type="hidden" name="step" value="send">
       <label>${L("Email", "邮箱")}<input name="email" type="email" required autofocus value="${esc(f.email)}"></label>
       <div class="row"><button>${L("Send code", "发送验证码")}</button><button name="step" value="deny" class="ghost" formnovalidate>${L("Deny", "拒绝")}</button></div></form>`);
-    const codeForm = (msg = "") => page(L("Authorize Noop", "授权 Noop"), `${who}${msg}<form method="post">${keep}<input type="hidden" name="step" value="verify">
+    const codeForm = (msg = "") => page(L("Authorize Noob", "授权 Noob"), `${who}${msg}<form method="post">${keep}<input type="hidden" name="step" value="verify">
       <input type="hidden" name="email" value="${esc(f.email)}">
-      <label>${L(`Code (sent to ${esc(f.email)}${f.delivery === "cli" ? "; email is not configured, run <code>noop login</code> on your computer to see it" : ""})`, `验证码（已发到 ${esc(f.email)}${f.delivery === "cli" ? "；邮件未配置，请在你的电脑上运行 <code>noop login</code> 查看" : ""}）`)}
+      <label>${L(`Code (sent to ${esc(f.email)}${f.delivery === "cli" ? "; email is not configured, run <code>noob login</code> on your computer to see it" : ""})`, `验证码（已发到 ${esc(f.email)}${f.delivery === "cli" ? "；邮件未配置，请在你的电脑上运行 <code>noob login</code> 查看" : ""}）`)}
       <input name="code" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="12" required autofocus autocomplete="one-time-code" style="text-transform:uppercase;letter-spacing:.15em"></label>
       <label>${L("2FA code (6 digits from your authenticator app)", "两步验证码（验证器 App 上的 6 位数字）")}
       <input name="totp" inputmode="numeric" pattern="\\d{6}" maxlength="6" required autocomplete="off"></label>
@@ -578,7 +579,7 @@ export class Mcp {
     const refresh = rand(32);
     this.h.sql.exec("INSERT INTO oauth_refresh (hash, client_id, email, session, created) VALUES (?, ?, ?, ?, ?)",
       await sha256(refresh), client.client_id, email, await sha256(access), Date.now());
-    return json({ access_token: access, token_type: "Bearer", refresh_token: refresh, scope: "noop" }, 200, { "cache-control": "no-store" });
+    return json({ access_token: access, token_type: "Bearer", refresh_token: refresh, scope: "noob" }, 200, { "cache-control": "no-store" });
   }
 }
 

@@ -236,7 +236,7 @@ function checkRegression(sql: FilesSql, id: string): number | undefined {
   if (judged(now) < REGRESSION.minRuns || judged(before) < REGRESSION.minRuns) return;
   const rate = (x: Record<string, number>) => bad(x) / judged(x);
   if (rate(now) - rate(before) < REGRESSION.margin) return;
-  activate(sql, id, v.prev, "noop", "rolled back", `v${v.version}: ${bad(now)} of ${judged(now)} runs failed or were reopened, v${v.prev}: ${bad(before)} of ${judged(before)}`);
+  activate(sql, id, v.prev, "noob", "rolled back", `v${v.version}: ${bad(now)} of ${judged(now)} runs failed or were reopened, v${v.prev}: ${bad(before)} of ${judged(before)}`);
   return v.prev;
 }
 
@@ -331,8 +331,8 @@ export async function handleSkills(sql: FilesSql, req: Request, url: URL, who: {
     let added = 0;
     for (const { name, h } of ready) {
       if (skillOf(sql, name)) continue;
-      create(sql, "", name, "noop");
-      activate(sql, name, addVersion(sql, name, h, { state: "active", origin: "builtin", note: str(b.note, 300) || "shipped with Noop", evidence: "[]", risk: "", by: who.actor }), who.actor, "seeded");
+      create(sql, "", name, "noob");
+      activate(sql, name, addVersion(sql, name, h, { state: "active", origin: "builtin", note: str(b.note, 300) || "shipped with Noob", evidence: "[]", risk: "", by: who.actor }), who.actor, "seeded");
       added++;
     }
     return json({ ok: true, added });

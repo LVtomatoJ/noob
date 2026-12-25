@@ -12,14 +12,14 @@ export function trayMenu(chat: TrayChat | null, show: () => void): { tooltip: st
   const n = chat?.pending ?? 0;
   const waiting = n === 1 ? L("1 decision waiting", "1 件事等你拍板") : L(`${n} decisions waiting`, `${n} 件事等你拍板`);
   const items: (MenuItem | false)[] = [
-    { label: L("Open Noop", "打开 Noop"), onSelect: show },
+    { label: L("Open Noob", "打开 Noob"), onSelect: show },
     n > 0 && { label: waiting, onSelect: () => { show(); chat!.review(); } },
     !!chat && { type: "separator" },
     !!chat && { label: L("Settings…", "设置…"), onSelect: () => { show(); chat.settings(); } },
     { type: "separator" },
-    { role: "quit", label: L("Quit Noop", "退出 Noop") },
+    { role: "quit", label: L("Quit Noob", "退出 Noob") },
   ];
-  return { tooltip: n > 0 ? `Noop · ${waiting}` : "Noop", menu: items.filter((i): i is MenuItem => !!i) };
+  return { tooltip: n > 0 ? `Noob · ${waiting}` : "Noob", menu: items.filter((i): i is MenuItem => !!i) };
 }
 
 /** Shows the tray icon on desktops, following `chat` and the language. On macOS a click opens the menu, as menu bar
@@ -31,8 +31,8 @@ export function setupTray(chat: () => TrayChat | null) {
   effect(() => Tray.set({ icon, onClick, ...trayMenu(chat(), show) }));
 }
 
-/** On macOS closing the main window (its close button, Command-W) hides it, as a chat app's does: Noop keeps running
- * (its connection, notifications and tray icon), and clicking the Dock icon or "Open Noop" shows it again. Without
+/** On macOS closing the main window (its close button, Command-W) hides it, as a chat app's does: Noob keeps running
+ * (its connection, notifications and tray icon), and clicking the Dock icon or "Open Noob" shows it again. Without
  * this the window is gone and nothing can bring it back. Windows and Linux quit when it closes, as before. */
 export function keepMainWindow() {
   if (!hasWindow || platform.os !== "macos") return;

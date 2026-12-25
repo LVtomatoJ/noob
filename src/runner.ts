@@ -8,7 +8,7 @@ import { codexExec, codexMessage, codexTurnError } from "./codex-output";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import {
-  type Cfg, type PlanItem, HOME_DIR, L, P, ROOT, agentActivity, isMemoryArchive, list, readDoc, readPolicies, readIf, unshim, signature, promptStdin,
+  type Cfg, type PlanItem, HOME_DIR, WORK_DIR, L, P, ROOT, agentActivity, isMemoryArchive, list, readDoc, readPolicies, readIf, unshim, signature, promptStdin,
 } from "./core";
 import { agyDenied, claudeDisallowed } from "./gates";
 import { mergePrompt } from "./merge";
@@ -115,7 +115,7 @@ export function buildPrompt(meta: Record<string, string>, body: string, cfg: Cfg
   const owner = cfg.owner?.name ?? "the owner";
   const known = recall(`${meta.title ?? ""}\n${body.slice(0, 6000)}`, { projects: (meta.channels ?? "").split(",") });
   const others = alsoRunning(meta.id);
-  const shared = `You are Noop, ${owner}'s autonomous AI agent, running headless on host \`${meta.claimed_by || "?"}\`. Nobody watches this run: what you return is all the owner and the next run see.
+  const shared = `You are Noob, ${owner}'s autonomous AI agent, running headless on host \`${meta.claimed_by || "?"}\`. Nobody watches this run: what you return is all the owner and the next run see.
 
 # How to work
 Take the task from its goal to a verified result. The way there is yours: what to look at, the plan and when to change it, which skills to use, how much effort it deserves. A small clear request is done end to end without ceremony.
@@ -133,7 +133,7 @@ ${opening(P("memory", "focus.md"), 2500)}
 
 ${skillNote(set, cli, cfg)}# What is known
 ${known.length ? `Lines from memory and the owner's past answers that share words with this task; some will be beside the point. A question they already answer is not asked again, but an approval covers only what it named.\n${known.map((h) => `- ${h.text.replace(/^[-*]\s+/, "")} [${h.src}]`).join("\n")}` : "Nothing recorded matches this task."}
-More: \`noop recall "<words>"\` searches all of it. Files (read one before judging in the owner's place on its subject):
+More: \`noob recall "<words>"\` searches all of it. Files (read one before judging in the owner's place on its subject):
 ${memoryIndex() || "(none yet)"}
 ${meta.agent && meta.agent !== AGENT && existsSync(P("agents", meta.agent, "profile.md")) ? `This task was written for the former role \`${meta.agent}\`; its notes are in ${P("agents", meta.agent)}. They are background, not orders.\n` : ""}
 ${projectPrompt(meta.channels)}
@@ -172,11 +172,11 @@ const FOLLOWUP_LIMIT_NOTE = `
 This task is at the fleet's follow-up depth limit: followups you return (verification checks included) are not created, and "delegated" has nothing to wait for. Finish the work in this run. Name anything left that needs its own task in the summary instead of returning it as a followup, and never tell anyone a follow-up task was created.`;
 
 /** workspace-write only covers the cwd and /tmp; agents also need project checkouts, scratch, the hub, its feed
- *  (where `noop notify` appends) and cargo's caches.
+ *  (where `noob notify` appends) and cargo's caches.
  *  `workDirs` is the owner's `[resources].work_dirs`: wherever they keep their repos, not only the default `~/work`. */
 export function codexWritableDirs(home = homedir(), workDirs: string[] = [], root = ROOT): string[] {
   const configured = workDirs.map((d) => d.replace(/^~/, home));
-  const dirs = [join(home, "work"), join(home, ".noop", "work"), join(home, ".agent-hub", "work"), root, join(root, "..", "feed"), join(home, ".cargo"), ...configured];
+  const dirs = [join(home, "work"), WORK_DIR, join(home, ".noop", "work"), join(home, ".agent-hub", "work"), root, join(root, "..", "feed"), join(home, ".cargo"), ...configured];
   const real = dirs.filter((d) => existsSync(d)).map((d) => realpathSync(d));
   return [...new Set(real)];
 }
@@ -218,7 +218,7 @@ export function cliCommand(cli: string, cfg: Cfg, gateOverride = false, mcpArgs:
     return [...cmd, "-"];
   }
   if (cli === "agy") {
-    // Antigravity: official headless stream-json protocol; session-only --settings enforces Noop's hard gates
+    // Antigravity: official headless stream-json protocol; session-only --settings enforces Noob's hard gates
     // (Deny > Allow under toolPermission: "always-proceed") without writing to ~/.gemini/antigravity-cli/settings.json.
     // The prompt is sent over stdin as an NDJSON user event (no temp file, no 128 KB arg limit, no read_file truncation).
     const cmd = ["agy", "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands"];
@@ -227,7 +227,7 @@ export function cliCommand(cli: string, cfg: Cfg, gateOverride = false, mcpArgs:
     if (c.effort) cmd.push("--effort", String(c.effort));
     if (c.mode) cmd.push("--mode", String(c.mode));
     if (c.sandbox) cmd.push("--sandbox");
-    cmd.push("--settings", agySettingsJson(agyDenied(cfg, gateOverride), { apiKey: extraEnv.NOOP_AGY_AUTH === "api" }));
+    cmd.push("--settings", agySettingsJson(agyDenied(cfg, gateOverride), { apiKey: extraEnv.NOOB_AGY_AUTH === "api" }));
     cmd.push(...mcpArgs);
     return cmd;
   }
@@ -286,15 +286,15 @@ export function startModel(cli: string, cmd: string[], codexHome?: string): stri
   return undefined;
 }
 
-/** Where the task runs and where scratch goes. Every Noop working copy lives under ~/.noop/work so the owner can
+/** Where the task runs and where scratch goes. Every Noob working copy lives under ~/.noob/work so the owner can
  *  delete them all at once; the owner's own checkouts (and the folders around them) are never written to. */
 export function workspaceNote(meta: Record<string, string | undefined>, root = ROOT): string {
-  const ws = meta.workspace || root;
+  const ws = meta.workspace || root, work = WORK_DIR.replace(homedir(), "~");
   const repoLine = !meta.repo || !meta.workspace ? ws
     : !statSync(join(ws, ".git"), { throwIfNoEntry: false })?.isFile() // a linked worktree has a .git file, a clone a folder
-    ? `${ws} — a folder for this task; Noop made no git worktree of ${meta.repo} in it. If you need the code and it is not there yet, clone it into this folder.`
-    : `${ws} — your own git worktree of ${meta.repo}, made by Noop for this task (detached at the remote's default branch: fetch and create your branch here). The owner has their own checkout of it: never switch its branch, write files in it, or create worktrees or folders inside it or next to it (no \`../<repo>-x\`).`;
-  return `${repoLine}   Scratch space (more checkouts, worktrees, logs, build targets): ~/.noop/work only — never the owner's source folders, never inside the hub folder ${root}, which syncs to the cloud. Name anything you add there after the task (e.g. ~/.noop/work/<repo>-${meta.id}, ~/.noop/work/${meta.id}-logs); if you need a second worktree, \`git worktree add ~/.noop/work/<repo>-${meta.id}-2\`. Remove extra worktrees (\`git worktree remove\`) once their branch is pushed and you return done; Noop removes the task's own workspace after the task closes.`;
+    ? `${ws} — a folder for this task; Noob made no git worktree of ${meta.repo} in it. If you need the code and it is not there yet, clone it into this folder.`
+    : `${ws} — your own git worktree of ${meta.repo}, made by Noob for this task (detached at the remote's default branch: fetch and create your branch here). The owner has their own checkout of it: never switch its branch, write files in it, or create worktrees or folders inside it or next to it (no \`../<repo>-x\`).`;
+  return `${repoLine}   Scratch space (more checkouts, worktrees, logs, build targets): ${work} only — never the owner's source folders, never inside the hub folder ${root}, which syncs to the cloud. Name anything you add there after the task (e.g. ${work}/<repo>-${meta.id}, ${work}/${meta.id}-logs); if you need a second worktree, \`git worktree add ${work}/<repo>-${meta.id}-2\`. Remove extra worktrees (\`git worktree remove\`) once their branch is pushed and you return done; Noob removes the task's own workspace after the task closes.`;
 }
 
 /** Running agent processes by task id (so the owner can cancel one). */
@@ -383,8 +383,8 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   const proc = Bun.spawn(unshim(cmd), {
     cwd: existsSync(dir) ? dir : ROOT, stdin: input.stdin, stdout: "pipe", stderr: "pipe",
     // Claude -p stops background subagents 10 min after the last turn; our own run limit bounds the run instead
-    // NOOP_MODEL: the run's model, for signatures the agent's commands add (`noop slack reply`)
-    env: { ...process.env, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "0", NOOP_MODEL: startModel(cli, cmd, extraEnv.CODEX_HOME) ?? "", ...mcp.env, ...extraEnv, HUB_DATA: ROOT },
+    // NOOB_MODEL: the run's model, for signatures the agent's commands add (`noob slack reply`)
+    env: { ...process.env, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "0", NOOB_MODEL: startModel(cli, cmd, extraEnv.CODEX_HOME) ?? "", ...mcp.env, ...extraEnv, HUB_DATA: ROOT },
   });
   input.done();
   if (mcp.file) void proc.exited.finally(() => { try { rmSync(mcp.file!, { force: true }); } catch {} });
@@ -662,7 +662,7 @@ export async function quickAsk(prompt: string, cfg: Cfg, logFile: string): Promi
       const cmd = r.cli === "claude"
         ? ["claude", "-p", "--output-format", "text", "--tools", "", "--strict-mcp-config", ...(model ? ["--model", model] : []), ...claudeAuthArgs(env)]
         : isAgy
-          ? ["agy", "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands", "--model", model, "--settings", agySettingsJson([], { readOnly: true, apiKey: env.NOOP_AGY_AUTH === "api" })]
+          ? ["agy", "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands", "--model", model, "--settings", agySettingsJson([], { readOnly: true, apiKey: env.NOOB_AGY_AUTH === "api" })]
           : [...codexExec(cfg, "low"), "--sandbox", "read-only", ...(model ? ["-m", model] : []), "-"];
       const input = promptStdin(isAgy ? agyUserMessage(prompt) : prompt);
       const proc = Bun.spawn(unshim(cmd), { cwd: ROOT, stdin: input.stdin, stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env } });
@@ -702,7 +702,7 @@ export async function ask(prompt: string, cfg: Cfg, logFile: string): Promise<an
       const cmd = cli === "claude"
         ? ["claude", "-p", "--output-format", "text", "--model", model, ...(effort ? ["--effort", effort] : []), "--tools", "", ...claudeAuthArgs(env)]
         : isAgy
-          ? ["agy", "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands", "--model", model, "--settings", agySettingsJson([], { readOnly: true, apiKey: env.NOOP_AGY_AUTH === "api" })]
+          ? ["agy", "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands", "--model", model, "--settings", agySettingsJson([], { readOnly: true, apiKey: env.NOOB_AGY_AUTH === "api" })]
           : [...codexExec(cfg), "-"];
       const input = promptStdin(isAgy ? agyUserMessage(prompt) : prompt);
       const proc = Bun.spawn(unshim(cmd), { cwd: ROOT, stdin: input.stdin, stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env } });

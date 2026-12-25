@@ -1,4 +1,4 @@
-// noop: the server's shapes and the pure logic of the timeline (no UI, no I/O), shared by App.tsx and the tests.
+// noob: the server's shapes and the pure logic of the timeline (no UI, no I/O), shared by App.tsx and the tests.
 import { L } from "./i18n";
 import { isWaiting } from "./badge";
 
@@ -368,11 +368,11 @@ export type Autonomy = "onboarding" | "assisted" | "autonomous" | (string & {});
  *  from a primary older than skills. */
 export type Automation = {
   name: string; desc?: string; every: string; enabled: boolean;
-  /** Shipped with Noop / made in the app / looks but changes nothing. */
+  /** Shipped with Noob / made in the app / looks but changes nothing. */
   builtin?: boolean; custom?: boolean; readonly?: boolean;
   prompt?: string; project?: string; requires?: string;
   /** "discord": runs only while the Discord watch is on. `on_change`: skipped while its signal is unchanged. `each`: every
-   *  machine runs its own copy. `task` false: Noop's own housekeeping, no agent runs. */
+   *  machine runs its own copy. `task` false: Noob's own housekeeping, no agent runs. */
   only_if?: string; on_change?: boolean; each?: boolean; task?: boolean;
   last?: string; next?: string;
   clis?: string[]; clis_own?: string[] | null; autonomy?: Autonomy; autonomy_own?: Autonomy | null;
@@ -499,12 +499,12 @@ export type SlackView = {
   rules: SlackRules;
   manifest: unknown;
 };
-/** The page on api.slack.com that creates the Noop app from its manifest, filled in. */
+/** The page on api.slack.com that creates the Noob app from its manifest, filled in. */
 export const slackCreateUrl = (manifest: unknown) => `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify(manifest))}`;
 /** Channel IDs typed by the owner ("C0123ABCD, C0456" or links to them) → the IDs. */
 export const slackChannels = (text: string): string[] => [...new Set((text.toUpperCase().match(/\b[CGD](?=[A-Z0-9]*\d)[A-Z0-9]{6,14}\b/g) ?? []))];
-/** How Noop's default signature reads in Slack (src/slack.ts `signature`), for the settings preview. */
-export const slackSignature = (user?: string) => `🤖 Noop (lead) · Opus 5.6 acting for @${user || "you"}`;
+/** How Noob's default signature reads in Slack (src/slack.ts `signature`), for the settings preview. */
+export const slackSignature = (user?: string) => `🤖 Noob (lead) · Opus 5.6 acting for @${user || "you"}`;
 
 export type DiscordGuildRule = { id: string; name?: string; channels: string[] };
 export type DiscordRules = { enabled: boolean; guilds: DiscordGuildRule[]; daily_limit: number; signature: string; keywords?: string[] };
@@ -528,7 +528,7 @@ export function toggleDiscordChannel(guilds: DiscordGuildRule[], guild: { id: st
   g.channels = on ? [...new Set([...g.channels, channel])] : g.channels.filter((c) => c !== channel);
   return list.filter((x) => x.channels.length);
 }
-export const discordSignature = () => "🤖 Noop · Opus 5.6 acting for the maintainers";
+export const discordSignature = () => "🤖 Noob · Opus 5.6 acting for the maintainers";
 
 /** What the owner set for one area of work (an automation's name, a project's slug, "general"), or null while it follows
  *  the default. Areas that only config.toml names are reported with their automation (`clis_own`, `autonomy_own`). */

@@ -11,7 +11,7 @@ const googleNew = "AQ." + body(50);
 const googleOld = "AIza" + body(35);
 
 const jsonl = (rows: unknown[]) => {
-  const f = join(mkdtempSync(join(tmpdir(), "noop-sessions-")), "s.jsonl");
+  const f = join(mkdtempSync(join(tmpdir(), "noob-sessions-")), "s.jsonl");
   writeFileSync(f, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
   return f;
 };
@@ -85,7 +85,7 @@ test("ownerText: a secret across the length cap is redacted, not cut", () => {
 });
 
 test("readers: fleet planner and medic sessions are dropped whole", () => {
-  for (const p of ["You place tasks for an AI agent fleet running on several machines.", "You are the Noop MEDIC on this machine. Something is broken; fix it."]) {
+  for (const p of ["You place tasks for an AI agent fleet running on several machines.", "You are the Noob MEDIC on this machine. Something is broken; fix it."]) {
     expect(readCodex(jsonl([codexMsg("user", p), codexMsg("user", "should not appear")]))).toEqual([]);
     expect(readClaude(jsonl([claudeUser(p), claudeUser("should not appear")]), "proj")).toEqual([]);
   }
@@ -98,7 +98,7 @@ test("readers: the previous AI message is redacted before it is shortened", () =
 });
 
 test("collect: a session file that changes only re-sends turns newer than the last read", () => {
-  const dir = mkdtempSync(join(tmpdir(), "noop-learn-"));
+  const dir = mkdtempSync(join(tmpdir(), "noob-learn-"));
   const f = join(dir, "claude", "-home-me-proj", "s.jsonl");
   mkdirSync(join(f, ".."), { recursive: true });
   const cfg = { learn: { claude_dir: join(dir, "claude"), codex_dir: join(dir, "codex") } } as any;

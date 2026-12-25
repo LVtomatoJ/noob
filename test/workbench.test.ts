@@ -1,13 +1,17 @@
 // The overview's words and the knowledge page's groups: what the owner is told is wrong, waits, or is history.
-import { expect, test } from "bun:test";
-import { groupRules, type Status } from "../app/hub";
-import { lang } from "../app/i18n";
-import { headline, problems, results } from "../app/workbench";
+import { expect, mock, test } from "bun:test";
+import type { Status } from "../app/hub";
+
+// app/hub.ts reaches "nsh" only through i18n's language signal; a plain stand-in is enough here
+mock.module("nsh", () => ({ signal: <T>(v: T) => Object.assign(() => v, { set: (n: T) => { v = n; } }) }));
+const { groupRules } = await import("../app/hub");
+const { lang } = await import("../app/i18n");
+const { headline, problems, results } = await import("../app/workbench");
 
 const NOW = Date.parse("2026-12-25T12:00:00Z");
 const at = (h: number) => new Date(NOW - h * 3_600_000).toISOString();
 const status = (over: Partial<Status> = {}): Status => ({ tasks: { proposed: 0, inbox: 0, active: 0, blocked: 0, failed: 0, done: 0 }, active: [], recent: [], decisions: [], hosts: [], ...over });
-const task = (id: string, state: string, over = {}) => ({ id, title: id, agent: "noop", state, updated: at(1), ...over });
+const task = (id: string, state: string, over = {}) => ({ id, title: id, agent: "noob", state, updated: at(1), ...over });
 
 test("problems: only what needs a look now, worst first", () => {
   lang.set("en");

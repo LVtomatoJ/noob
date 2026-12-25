@@ -5,7 +5,10 @@ import type { Channel } from "./channels";
 import type { HubEvent, SettingsView, Status } from "./hub";
 import type { Api } from "./parts";
 import type { Skills } from "./skills";
+import type { PageRoute } from "./workbench";
 import type { IconName } from "./ui";
+
+export type { PageRoute };
 
 /** The pages of the navigation, in order. The workbench is the root of the stack; the others open over it. */
 export type Place = "workbench" | "projects" | "automations" | "skills" | "machines" | "knowledge";
@@ -17,23 +20,6 @@ export const PLACES = (): [Place, string, IconName][] => [
   ["machines", L("Machines", "执行节点"), "machine"],
   ["knowledge", L("Knowledge", "知识库"), "knowledge"],
 ];
-
-/** The pages the navigation and the pages themselves open. App.tsx adds the ones only it knows (settings). */
-export type PageRoute =
-  | { name: "projects" }
-  | { name: "automations" }
-  /** One automation; "" makes a new one. */
-  | { name: "automation"; id: string }
-  | { name: "skills" }
-  /** One skill; "" makes a new one. */
-  | { name: "skill"; id: string }
-  | { name: "machines" }
-  | { name: "host"; host: string }
-  | { name: "knowledge" }
-  | { name: "doc"; path: string }
-  | { name: "tasks" }
-  | { name: "reports" }
-  | { name: "task"; id: string };
 
 export type ProjectTab = "chat" | "tasks" | "about";
 export type ProjectPatch = { name?: string; goal?: string; notes?: string; repos?: string[]; archived?: boolean };

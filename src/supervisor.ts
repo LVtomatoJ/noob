@@ -177,7 +177,7 @@ const taskNum = (id: string) => Number(id.match(/^T-(\d+)/)?.[1] ?? 0);
 export function refreshCardFace(card: Meta, tasks: { id: string; title?: string }[], body: string): { question?: string; body: string } {
   const n = tasks.length;
   // The 60-char cap belongs to the regenerated face, not to text the supervisor never wrote: slicing on every heal
-  // truncated a hand-written question on the first pass even when no task count was rewritten (noop#505 review nit).
+  // truncated a hand-written question on the first pass even when no task count was rewritten (noob#505 review nit).
   const rewritten = card.question === undefined ? undefined : card.question
     .replace(/\b\d+ task\(s\)\?/, `${n} task(s)?`)
     .replace(/\d+ 个任务怎么办/, `${n} 个任务怎么办`);

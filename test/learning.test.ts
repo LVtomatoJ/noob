@@ -10,7 +10,7 @@ import { forgetCatalogue } from "../src/skills";
 import { fakeTransport, setTransport, type Transport } from "../src/sync";
 
 if (!DATA.startsWith(tmpdir())) throw new Error("refusing to touch real data");
-const DB = join(tmpdir(), `noop-learning-${process.pid}.sqlite`);
+const DB = join(tmpdir(), `noob-learning-${process.pid}.sqlite`);
 let owner: Transport;
 const wipe = () => { for (const d of [P("tasks"), P("decisions"), P("memory", "experience"), join(HOME_DIR, "skills"), DB, `${DB}-wal`, `${DB}-shm`]) rmSync(d, { recursive: true, force: true }); };
 beforeEach(async () => { wipe(); forgetCatalogue(); owner = await fakeTransport(DB, "owner", true); setTransport(await fakeTransport(DB, "h1")); });

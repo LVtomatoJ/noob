@@ -1,6 +1,6 @@
 # Reading the fleet's numbers
 
-The `evolve` routines get a metrics snapshot in the task. Otherwise `noop metrics` prints the last 7 days. Do not pass another
+The `evolve` routines get a metrics snapshot in the task. Otherwise `noob metrics` prints the last 7 days. Do not pass another
 number of days: that overwrites the shared `fleet/metrics.json`.
 
 - `areas` and `decisions` cover the window. `shadow_judge…`, `proposal_batches` and `rejected_task_reasons` count every record that is

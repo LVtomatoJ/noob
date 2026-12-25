@@ -1,5 +1,5 @@
 // The web client the primary and the Worker serve comes from the latest release, not from git: machines
-// have no nsh to build it. It lands in app/dist/web/noop, which `app/build-web.sh` writes in development.
+// have no nsh to build it. It lands in app/dist/web/noob, which `app/build-web.sh` writes in development.
 import { $ } from "bun";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
@@ -19,7 +19,7 @@ const fetched = async (url: string, seconds: number) => {
  * (one with no record of a release) stays. Returns whether a client is in place: a failed download keeps the
  * one there, so this never throws or leaves less than it found.
  */
-export async function ensureWebClient(dir = WEB_DIR, base = process.env.NOOP_CLIENT_BASE_URL ?? LATEST): Promise<boolean> {
+export async function ensureWebClient(dir = WEB_DIR, base = process.env.NOOB_CLIENT_BASE_URL ?? LATEST): Promise<boolean> {
   const client = join(dir, "noop");
   const record = join(dir, ".release"); // beside the client: the Worker uploads everything inside it
   const present = () => existsSync(join(client, "index.html"));

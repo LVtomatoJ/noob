@@ -1,6 +1,6 @@
 import type { Cfg } from "./core";
 
-/** Override only the settings the owner pinned for Noop. Otherwise Codex keeps its own
+/** Override only the settings the owner pinned for Noob. Otherwise Codex keeps its own
  *  preferences, except for the low effort used by the quick router. */
 export function codexExec(cfg: Cfg, defaultEffort?: "low"): string[] {
   const { service_tier: tier, reasoning_effort: effort } = cfg.clis?.codex ?? {};

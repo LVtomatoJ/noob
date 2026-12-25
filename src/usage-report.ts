@@ -1,6 +1,6 @@
 // Built-in weekly usage report: what the fleet did in the last 7 days, compared with the 7 days before, in the style
 // of a hosting provider's weekly analytics email. Computed from the hub files (no AI run, no model cost), written to
-// reports/usage/<date>.md and posted to the main chat so everyone using this Noop sees it.
+// reports/usage/<date>.md and posted to the main chat so everyone using this Noob sees it.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { P, list, readDoc } from "./core";
 import { areaOf } from "./work";
@@ -72,7 +72,7 @@ export function usageReport(end = Date.now()) {
   const rate = (w: Window) => (w.finished ? Math.round((w.done / w.finished) * 100) : 0);
   const row = (label: string, a: number, b: number, suffix = "") => `| ${label} | ${fmt(a)}${suffix} | ${fmt(b)}${suffix} | ${delta(a, b)} |`;
   const lines = [
-    `# Noop weekly usage · ${day(end - week)} → ${day(end - 1)}`,
+    `# Noob weekly usage · ${day(end - week)} → ${day(end - 1)}`,
     "",
     `**${now.done}** tasks done, **${now.prs.size}** pull requests touched, **${fmt(now.hours)} h** of agent time. Success rate ${rate(now)}% (previous week ${rate(prev)}%).`,
     "",

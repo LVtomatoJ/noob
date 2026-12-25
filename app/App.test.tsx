@@ -80,7 +80,7 @@ describe("login", () => {
   test("email and authenticator codes log in and keep the session", async () => {
     const log = newLog();
     const app = await open("./App.tsx", { network: { ...hub([]), ...auth(log) } });
-    await app.waitFor("Sign in to Noop");
+    await app.waitFor("Sign in to Noob");
     await app.clear("id:url");
     await app.type("id:url", "hub.test:8787/");
     await app.type("id:email", "ceo@example.com");
@@ -104,7 +104,7 @@ describe("login", () => {
       storage: { "hub.email": "ceo@example.com" },
       network: { ...hub([]), ...auth(log) },
     });
-    await app.waitFor("Sign in to Noop");
+    await app.waitFor("Sign in to Noob");
     expect(app.shows("id:url")).toBe(false);
     expect(app.value("id:email")).toBe("ceo@example.com");
     await app.submit("id:email");
@@ -171,17 +171,17 @@ describe("login", () => {
     await app.press("id:settings");
     await app.press("id:settings-tab-account");
     await app.press("id:logout");
-    await app.waitFor("Sign in to Noop");
+    await app.waitFor("Sign in to Noob");
     expect(log.logouts).toBe(1);
     expect(app.storage()["hub.token"]).toBe(undefined);
   });
   test("the server address, email and IPs show as **** until the one privacy switch shows them", async () => {
     const app = await open("./App.tsx", {
-      storage: { ...STORAGE, "hub.url": "https://noop.example.io", "hub.email": "ceo@example.com" }, width: 1200, height: 800, platform: "macos",
+      storage: { ...STORAGE, "hub.url": "https://noob.example.io", "hub.email": "ceo@example.com" }, width: 1200, height: 800, platform: "macos",
       network: {
-        ...Object.fromEntries(Object.entries(hub([])).map(([k, v]) => [k.replace(URL, "https://noop.example.io"), v])),
-        "GET https://noop.example.io/api/settings": { status: 500 },
-        "GET https://noop.example.io/api/allow-ips": { body: { entries: [{ value: "203.0.113.7", mine: true }], on: true, ip: "203.0.113.7", machines: [], pending: null } },
+        ...Object.fromEntries(Object.entries(hub([])).map(([k, v]) => [k.replace(URL, "https://noob.example.io"), v])),
+        "GET https://noob.example.io/api/settings": { status: 500 },
+        "GET https://noob.example.io/api/allow-ips": { body: { entries: [{ value: "203.0.113.7", mine: true }], on: true, ip: "203.0.113.7", machines: [], pending: null } },
       },
     });
     await app.press("id:user-menu");
@@ -195,8 +195,8 @@ describe("login", () => {
     expect(app.shows("203.0")).toBe(false);
     expect(app.count("text:****")).toBeGreaterThanOrEqual(3); // sidebar tile, account row, allow-list row
     await app.press("id:show-private");
-    await app.waitFor("text:noop.example.io");
-    expect(app.count("text:noop.example.io")).toBe(2);
+    await app.waitFor("text:noob.example.io");
+    expect(app.count("text:noob.example.io")).toBe(2);
     expect(app.shows("text:203.0.113.7")).toBe(true);
     expect(app.storage()["hub.showPrivate"]).toBe("1");
     await app.press("id:show-private");
@@ -514,7 +514,7 @@ describe("channel", () => {
     const last = app.layout("text:手机上也正常，截图附上")!;
     const box = app.layout("id:task-composer")!;
     expect(box.y - (last.y + last.height)).toBeLessThan(120);
-    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/task-page.png`);
+    if (process.env.NOOB_SHOT) await app.screenshot(`${process.env.NOOB_SHOT}/task-page.png`);
     await app.type("id:task-composer", "再看下 iPad");
     await app.press("id:task-send");
     expect(app.value("id:task-composer")).toBe(""); // reads as sent before the hub answers
@@ -536,7 +536,7 @@ describe("channel", () => {
     const box = app.layout("id:task-composer")!;
     expect(box.y - (only.y + only.height)).toBeLessThan(120);
     expect(app.layout("id:task-head")!.y).toBeGreaterThan(300);
-    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/task-short.png`);
+    if (process.env.NOOB_SHOT) await app.screenshot(`${process.env.NOOB_SHOT}/task-short.png`);
   });
 
   test("a running task shows its agent's plan as a checklist", async () => {
@@ -559,7 +559,7 @@ describe("channel", () => {
     expect(app.shows("text:· 2 of 5 done")).toBe(true);
     expect(app.shows("text:Building the plan checklist")).toBe(true);
     expect(app.shows("text:Open the PR")).toBe(true);
-    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/task-plan.png`).catch(() => {});
+    if (process.env.NOOB_SHOT) await app.screenshot(`${process.env.NOOB_SHOT}/task-plan.png`).catch(() => {});
   });
 
   test("a task page labels its conversation and folds the activity log behind a counted section head", async () => {
@@ -573,10 +573,10 @@ describe("channel", () => {
     await app.waitFor("id:task-activity-toggle");
     expect(app.shows("id:task-talk-head")).toBe(true);
     expect(app.shows("text:Opened the PR")).toBe(false);
-    await app.screenshot("/tmp/noop-frame.png").catch(() => {}); // a frame must land before the press registers
+    await app.screenshot("/tmp/noob-frame.png").catch(() => {}); // a frame must land before the press registers
     await app.press("id:task-activity-toggle");
     await app.waitFor("text:Opened the PR");
-    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/task-sections.png`).catch(() => {});
+    if (process.env.NOOB_SHOT) await app.screenshot(`${process.env.NOOB_SHOT}/task-sections.png`).catch(() => {});
   });
 
   test("a task page lists its reports and files under Outputs, newest first, and opens a report in the reader", async () => {
@@ -601,8 +601,8 @@ describe("channel", () => {
     // a report sent again (uploaded anew) lists once, at its newest place
     expect(at("first-pass")).toBeLessThan(at("final-review"));
     expect(at("final-review")).toBeLessThan(at("build.log"));
-    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/task-outputs.png`).catch(() => {});
-    await app.screenshot("/tmp/noop-frame.png").catch(() => {}); // a frame must land before the press registers
+    if (process.env.NOOB_SHOT) await app.screenshot(`${process.env.NOOB_SHOT}/task-outputs.png`).catch(() => {});
+    await app.screenshot("/tmp/noob-frame.png").catch(() => {}); // a frame must land before the press registers
     await app.press("id:task-output >> nth=0");
     await app.waitUntil(() => app.shows("text:All checks pass."));
   });
@@ -618,8 +618,8 @@ describe("channel", () => {
       app.setColorScheme(scheme);
       await app.waitFor("id:task-ref-T-0005");
       expect(app.shows("text:· Needs your decision")).toBe(true);
-      if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/task-ref-${scheme}.png`).catch(() => {});
-      await app.screenshot("/tmp/noop-frame.png").catch(() => {}); // a frame must land before the press registers
+      if (process.env.NOOB_SHOT) await app.screenshot(`${process.env.NOOB_SHOT}/task-ref-${scheme}.png`).catch(() => {});
+      await app.screenshot("/tmp/noob-frame.png").catch(() => {}); // a frame must land before the press registers
       await app.press("id:task-ref-T-0005");
       await app.waitFor("id:task-head");
     }
@@ -646,7 +646,7 @@ describe("channel", () => {
       await app.waitFor("text:/D-0101 · A: Merge now/");
       await app.waitFor("text:/D-0102 · Needs your decision/");
       await app.waitFor("id:task-result");
-      if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/task-decisions-${scheme}.png`).catch(() => {});
+      if (process.env.NOOB_SHOT) await app.screenshot(`${process.env.NOOB_SHOT}/task-decisions-${scheme}.png`).catch(() => {});
     }
   });
 
@@ -1030,7 +1030,7 @@ describe("channel", () => {
       await app.waitFor("Fix ScrollView blank space after a taller window");
       await app.waitFor("text:/Opened PR #5771/");
       await app.waitFor("Needs your decision");
-      if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/task-history-${scheme}.png`);
+      if (process.env.NOOB_SHOT) await app.screenshot(`${process.env.NOOB_SHOT}/task-history-${scheme}.png`);
     }
   });
 
@@ -1056,14 +1056,14 @@ describe("channel", () => {
       await app.waitFor("Release NsVim v0.2.7");
       // a frame has to land before the trigger takes a press in the headless window; a capture waits for one
       // without --target there is no platform to draw, and no frame to wait for either
-      await app.screenshot(`${process.env.NOOP_SHOT ?? "/tmp"}/task-filter-closed-${scheme}.png`).catch(() => {});
+      await app.screenshot(`${process.env.NOOB_SHOT ?? "/tmp"}/task-filter-closed-${scheme}.png`).catch(() => {});
       await app.press("id:task-filter");
       await app.waitFor("id:task-filter-done");
       await app.press("id:task-filter-done");
       await app.waitFor("id:task-filter-count");
       expect(app.shows("Release NsVim v0.2.7")).toBe(false);
       expect(app.shows("Measure Spotish sidebar frames")).toBe(true);
-      if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/task-filter-done-${scheme}.png`);
+      if (process.env.NOOB_SHOT) await app.screenshot(`${process.env.NOOB_SHOT}/task-filter-done-${scheme}.png`);
       await app.press("id:task-filter-clear");
       await app.waitFor("Release NsVim v0.2.7");
       // the same menu orders the list: newest created first
@@ -1563,7 +1563,7 @@ describe("images", () => {
     await app.waitUntil(() => app.shows("text:T-9170 Push notifications"));
     expect(app.shows("id:task-chip-T-9170")).toBe(false);
     expect(app.shows("text:100%")).toBe(true);
-    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/report-dialog.png`);
+    if (process.env.NOOB_SHOT) await app.screenshot(`${process.env.NOOB_SHOT}/report-dialog.png`);
     // a single report: no list or switcher in the dialog
     expect(app.shows("id:doc-list")).toBe(false);
     expect(app.shows("id:doc-older")).toBe(false);
@@ -1574,7 +1574,7 @@ describe("images", () => {
     await app.waitUntil(() => app.shows("text:88%"));
     await app.press("id:doc-expand");
     await app.waitFor("label:Restore reader");
-    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/report-dialog-maximized.png`);
+    if (process.env.NOOB_SHOT) await app.screenshot(`${process.env.NOOB_SHOT}/report-dialog-maximized.png`);
     await app.keyboard.press("Shift+Escape");
     await app.waitFor("label:Maximize reader");
     await app.press("id:doc-close");
@@ -1607,7 +1607,7 @@ describe("images", () => {
     expect(app.count("id:doc-list-item")).toBe(3);
     await app.waitFor("label:Alpha body");
     expect(app.shows("text:alpha.md")).toBe(false);
-    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/reports-page.png`);
+    if (process.env.NOOB_SHOT) await app.screenshot(`${process.env.NOOB_SHOT}/reports-page.png`);
     await app.press("id:doc-list-item >> nth=1");
     await app.waitUntil(() => app.shows("text:Alpha body"));
     await app.press("id:doc-older");
@@ -2320,7 +2320,7 @@ describe("notifications", () => {
     await app.press("id:settings-section-account");
     app.onDialog((d) => (d.title === "Sign out?" ? "Sign out" : null));
     await app.press("id:logout");
-    await app.waitFor("Sign in to Noop");
+    await app.waitFor("Sign in to Noob");
     expect(app.dialogs()[0].title).toBe("Sign out?");
     expect(log.unsubs).toEqual([{ endpoint: "https://push.test/e1" }]);
   });
@@ -2535,7 +2535,7 @@ describe("phones", () => {
     await app.press("id:settings-section-account");
     app.onDialog((d) => d.title === "Sign out?" ? "Sign out" : null);
     await app.press("id:logout");
-    await app.waitFor("Sign in to Noop");
+    await app.waitFor("Sign in to Noob");
     expect(log.logouts).toBe(1);
   });
 
@@ -2990,7 +2990,7 @@ describe("commands", () => {
     await app.waitFor("id:account-peek-gw");
     expect(app.shows("text:sk-ant-api03-AbCd••••wxyz")).toBe(true);
     expect(asked[0]).toEqual(["CLAUDE_ACCOUNT_GW_API_KEY"]);
-    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/account-peek.png`);
+    if (process.env.NOOB_SHOT) await app.screenshot(`${process.env.NOOB_SHOT}/account-peek.png`);
     await app.press("id:account-gw");
     await app.waitFor("id:account-keys");
     // stored values come back as labels: the host in full, the key masked until shown
@@ -3008,7 +3008,7 @@ describe("commands", () => {
     // Edit turns the key into a field showing the full stored value, not dots
     await app.press("id:account-cred-claude_account_gw_api_key-edit");
     expect(app.value("id:account-cred-claude_account_gw_api_key-input")).toBe("sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-wxyz");
-    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/account-key-edit.png`);
+    if (process.env.NOOB_SHOT) await app.screenshot(`${process.env.NOOB_SHOT}/account-key-edit.png`);
     // Edit turns the host into a field holding its old value
     await app.press("id:account-cred-claude_account_gw_base_url-edit");
     expect(app.value("id:account-cred-claude_account_gw_base_url-input")).toBe("https://a.example.com");
@@ -3021,7 +3021,7 @@ describe("commands", () => {
     // an untouched editor writes no credential
     await app.press("id:account-gw");
     await app.waitFor("text:https://a2.example.com");
-    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/one-key-editor.png`);
+    if (process.env.NOOB_SHOT) await app.screenshot(`${process.env.NOOB_SHOT}/one-key-editor.png`);
     await app.press("id:account-save");
     await app.waitUntil(() => app.count("id:account-editor") === 0);
     expect(sent.length).toBe(1);
@@ -3177,10 +3177,10 @@ describe("commands", () => {
     expect(puts.find((p) => p.claude_accounts?.huacnlee_apply?.enabled === false).claude_accounts.huacnlee_apply.enabled).toBe(false);
     await app.waitFor("id:account-status-huacnlee_apply-paused");
     // Antigravity sits beside them, signed in on each machine
-    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/accounts.png`);
+    if (process.env.NOOB_SHOT) await app.screenshot(`${process.env.NOOB_SHOT}/accounts.png`);
     await app.press("id:account-agy.default");
     await app.waitFor("text:Antigravity · each machine's own sign-in");
-    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/agy-editor.png`);
+    if (process.env.NOOB_SHOT) await app.screenshot(`${process.env.NOOB_SHOT}/agy-editor.png`);
     await app.clear("id:account-priority");
     await app.type("id:account-priority", "2");
     await app.press("id:account-save");
@@ -3188,10 +3188,10 @@ describe("commands", () => {
     expect(puts.find((p) => p.claude_accounts?.["agy.default"]).claude_accounts).toEqual({ "agy.default": { label: "", priority: 2 } });
   });
 
-  test("settings connects Slack: turn it on, paste the two tokens, and set what Noop may answer", async () => {
+  test("settings connects Slack: turn it on, paste the two tokens, and set what Noob may answer", async () => {
     const puts: any[] = [], sent: any[] = [];
     let keys: { name: string; updated: string }[] = [];
-    const manifest = { display_information: { name: "Noop" }, settings: { socket_mode_enabled: true } };
+    const manifest = { display_information: { name: "Noob" }, settings: { socket_mode_enabled: true } };
     let slack = { state: "off", received: 0, replied: 0, waiting: 0, names: { C0456EFGH: "eng-release" } as Record<string, string>, rules: { enabled: false, channels: [] as string[], daily_limit: 10, signature: "" }, manifest };
     const view = () => ({ current: {}, effective: { agents: [], autonomy: "onboarding", routines: [], max_parallel: 2, slack }, options: { clis: [], autonomy: [] } });
     const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 800, platform: "macos", network: {
@@ -3267,13 +3267,13 @@ describe("commands", () => {
     await app.press("id:slack-check-run");
     await app.waitFor("text:2 of 5 checks need attention");
     await app.waitFor("id:slack-check-item-scope:channels:read");
-    await app.waitFor("text:You are not in this channel: Noop only sees conversations you are in");
+    await app.waitFor("text:You are not in this channel: Noob only sees conversations you are in");
     await app.press("id:slack-check-summary");
     await app.waitUntil(() => app.count("id:slack-check-item-scope:channels:read") === 0);
     await app.press("id:slack-check-summary");
     await app.waitFor("id:slack-check-item-app_token");
-    // the signature: Noop's own by default, previewed as the muted line under a reply
-    await app.waitFor("text:🤖 Noop (lead) · Opus 5.6 acting for @you");
+    // the signature: Noob's own by default, previewed as the muted line under a reply
+    await app.waitFor("text:🤖 Noob (lead) · Opus 5.6 acting for @you");
     await app.type("id:slack-signature", "Sent by my assistant");
     await app.waitFor("text:Sent by my assistant");
     await app.press("id:slack-save");
@@ -3313,7 +3313,7 @@ describe("commands", () => {
     await app.waitFor("text:Waiting for the bot token");
     await app.waitFor("id:discord-step-intent");
     await app.waitFor("id:discord-no-servers");
-    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/discord-setup.png`);
+    if (process.env.NOOB_SHOT) await app.screenshot(`${process.env.NOOB_SHOT}/discord-setup.png`);
     await app.press("id:discord-key-set");
     await app.waitFor("id:secret-editor");
     await app.type("id:secret-value", "MTIz.bot.token");
@@ -3322,13 +3322,13 @@ describe("commands", () => {
     expect(sent[0]).toEqual({ name: "DISCORD_BOT_TOKEN", value: "MTIz.bot.token" });
     expect(app.shows("text:MTIz.bot.token")).toBe(false);
     // the primary connects: the bot's servers and channels appear (the next settings answer carries them)
-    discord = { ...discord, state: "connected", bot: "noop-bot", app: "123", received: 4, replied: 1,
+    discord = { ...discord, state: "connected", bot: "noob-bot", app: "123", received: 4, replied: 1,
       guilds: [{ id: G, name: "NSH Community", channels: [{ id: HELP, name: "help" }, { id: FORUM, name: "questions", forum: true }, { id: "2200000000000000003", name: "general" }] }] };
     await app.press("id:discord-limit-menu");
     await app.press("id:discord-limit-0");
     await app.waitUntil(() => puts.length === 2);
     expect(puts[1]).toEqual({ discord: { daily_limit: 0 } });
-    await app.waitFor("text:@noop-bot · 1 server");
+    await app.waitFor("text:@noob-bot · 1 server");
     await app.press(`id:discord-add-${G}`);
     await app.press(`id:discord-add-${HELP}`);
     await app.waitUntil(() => puts.length === 3);
@@ -3338,7 +3338,7 @@ describe("commands", () => {
     await app.waitUntil(() => puts.length === 4);
     expect(puts[3].discord.guilds[0].channels).toEqual([HELP, FORUM]);
     await app.waitFor(`id:discord-channel-${FORUM}`);
-    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/discord-connected.png`);
+    if (process.env.NOOB_SHOT) await app.screenshot(`${process.env.NOOB_SHOT}/discord-connected.png`);
     await app.press(`id:discord-channel-remove-${HELP}`);
     await app.waitUntil(() => puts.length === 5);
     expect(puts[4].discord.guilds[0].channels).toEqual([FORUM]);

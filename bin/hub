@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
-# compatibility alias for older installs
+# the name before 2026-12-25
 SELF="$(readlink -f "$0" 2>/dev/null || python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$0")"
-exec "$(dirname "$SELF")/noop" "$@"
+exec "$(dirname "$SELF")/noob" "$@"

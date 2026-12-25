@@ -11,7 +11,7 @@ const enc = (s: string) => new TextEncoder().encode(s);
 const md = (name: string, body: string, front = "") => `---\nname: ${name}\ndescription: Use when testing ${name}.\n${front}---\n${body}\n`;
 const files = (name: string, body: string, more: { path: string; text: string; exec?: boolean }[] = []) => [{ path: "SKILL.md", text: md(name, body) }, ...more];
 let dir = "", owner: Transport, machine: Transport, n = 0;
-beforeAll(() => { dir = mkdtempSync(join(tmpdir(), "noop-skills-")); });
+beforeAll(() => { dir = mkdtempSync(join(tmpdir(), "noob-skills-")); });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 beforeEach(async () => {
   const f = join(dir, `${n++}.sqlite`);
@@ -106,7 +106,7 @@ test("use is read from committed task files; a learned version that fails more g
   const s = await get("fix");
   expect(s).toMatchObject({ version: 1, uses: 10 });
   expect(s.versions.find((v: any) => v.version === 2)).toMatchObject({ state: "rolled_back", outcomes: { failed: 4, reopened: 1 } });
-  expect(s.log[0]).toMatchObject({ action: "rolled back", by: "noop" });
+  expect(s.log[0]).toMatchObject({ action: "rolled back", by: "noob" });
   expect(s.recent[0]).toMatchObject({ host: "h1", cli: "codex" });
 });
 

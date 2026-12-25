@@ -87,7 +87,7 @@ test("agy push gates deny protected destinations and allow ordinary Git commands
     expect([push, denies(push, true)]).toEqual([push, false]);
   }
   for (const command of [
-    "git status", "git checkout -b agent/fix", "noop push",
+    "git status", "git checkout -b agent/fix", "noob push",
     "git push origin agent/fix", "git push -u origin HEAD:agent/fix",
     "git -C project status --short", "git -C project log -1",
     "git -C project -C nested status --short",
@@ -113,7 +113,7 @@ test("agy push gates match full command lines on Windows", () => {
     expect([push, denies(push)]).toEqual([push, true]);
     expect([push, denies(push, true)]).toEqual([push, false]);
   }
-  expect(denies("noop push")).toBe(false);
+  expect(denies("noob push")).toBe(false);
   expect(denies("git status")).toBe(false);
   expect(denies("git -C project status --short")).toBe(false);
   expect(denies('git -C "C:/my project" status --short')).toBe(false);
@@ -250,7 +250,7 @@ test("agy failures, accounts and failover support region block, account verifica
   expect(classify("Eligibility check failed: Your current account is not eligible for Antigravity in your region.")).toBeNull();
 
   // T-6049: Google account verification carries "not eligible for Antigravity" without a location block.
-  // It is an account-level auth wall, not a network block, so Noop must park agy and fail over.
+  // It is an account-level auth wall, not a network block, so Noob must park agy and fail over.
   const verifyOut = agyMessages(RESULT_VERIFY);
   expect(networkBlocked(verifyOut)).toBe(false);
   expect(classify(verifyOut)).toBe("auth");
@@ -312,7 +312,7 @@ test("agy command: stream-json stdin/stdout, session-only --settings with hard g
   const defCmd = cliCommand("agy", {} as any);
   expect(startModel("agy", defCmd)).toBe(AGY_DEFAULT_MODEL);
 
-  const cmd = cliCommand("agy", { clis: { agy: { model: "gemini-x", effort: "high", mode: "auto", sandbox: true } } } as any, false, [], { NOOP_AGY_AUTH: "api" });
+  const cmd = cliCommand("agy", { clis: { agy: { model: "gemini-x", effort: "high", mode: "auto", sandbox: true } } } as any, false, [], { NOOB_AGY_AUTH: "api" });
   expect(cmd.slice(0, 6)).toEqual(["agy", "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands"]);
   expect(cmd).not.toContain("--dangerously-skip-permissions");
   expect(cmd).toContain("--add-dir");
@@ -420,7 +420,7 @@ test("guestCommand restricts agy to workspace edits with no shell, network, or M
 });
 
 test.skipIf(process.platform === "win32")("runAgent streams a 200 KB prompt over agy stream-json stdin with no temp files", async () => {
-  const bin = mkdtempSync(join(tmpdir(), "noop-agy-"));
+  const bin = mkdtempSync(join(tmpdir(), "noob-agy-"));
   // a fake agy: reads the NDJSON user message from stdin, checks the full prompt arrived, prints init + step_update + result
   writeFileSync(join(bin, "agy"), `#!/usr/bin/env bun
 const line = (await Bun.stdin.text()).trim();

@@ -1,5 +1,5 @@
 import "./test-isolation";
-// Data sync: ~/.noop/data is a local working mirror of the fleet files stored in the owner's own
+// Data sync: ~/.noob/data is a local working mirror of the fleet files stored in the owner's own
 // Cloudflare Worker (cloud/src/files.ts). Agents and code keep reading/writing plain files; this module
 //   pull()        applies remote changes since the last seen rev (remote wins for paths changed on both sides,
 //                 except pure appends on both sides, which are merged so journals/memory don't lose lines),
@@ -42,7 +42,7 @@ export function writeHubToml(patch: Record<string, Record<string, string>>) {
   const cur = readHubToml();
   for (const [s, kv] of Object.entries(patch)) cur[s] = { ...(cur[s] ?? {}), ...kv };
   const q = (v: unknown) => JSON.stringify(String(v));
-  const text = "# machine-local Noop bootstrap (never synced): your Worker URL + this machine's token\n" +
+  const text = "# machine-local Noob bootstrap (never synced): your Worker URL + this machine's token\n" +
     Object.entries(cur).map(([s, kv]) => `[${s}]\n${Object.entries(kv as object).map(([k, v]) => `${k} = ${q(v)}`).join("\n")}\n`).join("\n");
   mkdirSync(dirname(hubTomlPath()), { recursive: true });
   writeFileSync(hubTomlPath(), text);

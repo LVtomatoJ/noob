@@ -71,6 +71,6 @@ gh api graphql -f query='{search(query:"is:pr is:open archived:false author:@me"
   whole diff again. The github-ops skill has the call. A different design or a larger scope is a decision, not a repair.
 
 ## Quiet runs
-When a sweep has nothing to report, write "no changes" in the summary: Noop then keeps it in the journal and out of the chat.
+When a sweep has nothing to report, write "no changes" in the summary: Noob then keeps it in the journal and out of the chat.
 The filter is crude. In a routine's `done` result without followups or attachments, any such phrase ("no change needed on the
 rest", 「没有改动」) hides the whole summary. Leave it out when you repaired something or found a PR that waits for the owner.

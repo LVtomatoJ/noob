@@ -1,4 +1,4 @@
-// `noop status` reports the service itself, read from the OS service manager; these parse what each one prints.
+// `noob status` reports the service itself, read from the OS service manager; these parse what each one prints.
 import { expect, test } from "bun:test";
 import { parseLaunchctl, parseSchtasks, parseSystemctl } from "../src/setup";
 import { ago } from "../src/cli";
@@ -18,8 +18,8 @@ test("systemd: loaded/active with its main pid and start time", () => {
 });
 
 test("Task Scheduler: Running vs Ready", () => {
-  expect(parseSchtasks("TaskName:      \\noop\nStatus:        Running\nLast Result:   267009\n")).toEqual({ running: true, lastExit: "267009" });
-  expect(parseSchtasks("TaskName:      \\noop\nStatus:        Ready\nLast Result:   0\n").running).toBe(false);
+  expect(parseSchtasks("TaskName:      \\noob\nStatus:        Running\nLast Result:   267009\n")).toEqual({ running: true, lastExit: "267009" });
+  expect(parseSchtasks("TaskName:      \\noob\nStatus:        Ready\nLast Result:   0\n").running).toBe(false);
 });
 
 test("ago() rounds to the largest useful unit", () => {

@@ -20,7 +20,7 @@ test("an area is the automation, else the first project, else the role an old ta
   expect(areaOf({ source: "approved:routine:pr-review", channels: "site" })).toBe("pr-review");
   expect(areaOf({ channels: "site, docs" })).toBe("site");
   expect(areaOf({ agent: "reviewer" })).toBe("reviewer");
-  expect(areaOf({ agent: "noop" })).toBe("general");
+  expect(areaOf({ agent: "noob" })).toBe("general");
 });
 
 test("CLIs come from the area, then from settings made for roles; no work loses its list", () => {
@@ -28,12 +28,12 @@ test("CLIs come from the area, then from settings made for roles; no work loses 
   expect(clisFor({ source: "routine:own-prs", channels: "site" }, cfg)).toEqual(["claude", "codex"]); // the automation is the narrower word
   expect(clisFor({ source: "routine:pr-review" }, cfg)).toEqual(["codex", "claude"]);
   expect(clisFor({ agent: "reviewer" }, cfg)).toEqual(["codex", "claude"]);
-  expect(clisFor({ agent: "noop" }, cfg)).toEqual(["claude"]);
+  expect(clisFor({ agent: "noob" }, cfg)).toEqual(["claude"]);
   expect(clisFor({}, {} as any)).toBeUndefined();
 });
 
 test("autonomy given to a role never spreads to work that does not name it", () => {
-  expect(level(cfg, { agent: "noop" })).toBe("assisted"); // lead was autonomous; that said nothing about everything else
+  expect(level(cfg, { agent: "noob" })).toBe("assisted"); // lead was autonomous; that said nothing about everything else
   expect(level(cfg, { agent: "lead" })).toBe("autonomous");
   expect(level(cfg, { source: "routine:pr-review" })).toBe("onboarding");
   expect(level(cfg, { channels: "site" })).toBe("autonomous");
@@ -87,8 +87,8 @@ test("the prompt names no role to play, and says where an old task's role notes 
   mkdirSync(P("agents", "reviewer"), { recursive: true });
   writeFileSync(P("agents", "reviewer", "profile.md"), "# Reviewer — reads every PR twice\n");
   const p = buildPrompt({ id: "T-6", title: "x", agent: "reviewer" }, "body", {} as any);
-  expect(p).toStartWith("You are Noop, ");
+  expect(p).toStartWith("You are Noob, ");
   expect(p).toContain(P("agents", "reviewer"));
   expect(p).not.toContain("reads every PR twice"); // pointed at, not poured in
-  expect(buildPrompt({ id: "T-7", title: "x", agent: "noop" }, "body", {} as any)).not.toContain("former role");
+  expect(buildPrompt({ id: "T-7", title: "x", agent: "noob" }, "body", {} as any)).not.toContain("former role");
 });

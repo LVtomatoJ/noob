@@ -4,7 +4,7 @@
 import type { Cfg } from "./core";
 
 /** Who runs every task. Records from before skills carry a role in `agent` (lead, reviewer, …); it stays as history. */
-export const AGENT = "noop";
+export const AGENT = "noob";
 type Meta = Record<string, string | undefined>;
 
 export const routineOf = (source?: string): string => source?.match(/^(?:approved:)?routine:(.+)$/)?.[1] ?? "";

@@ -27,7 +27,7 @@ What the daemon does with a parked task. In its front matter under tasks/waiting
 - Every kind wakes when the owner writes on the task, and once when all linked PRs of the task are merged. A PR
   closed without a merge wakes nothing by itself. If all of them were settled before the task was created, they do not
   count. In a task with a repo, `#12` in the title counts as a link.
-- If GitHub holds the PR's checks for approval, Noop turns the wait into `human` and puts the request into `waiting_on` and
+- If GitHub holds the PR's checks for approval, Noob turns the wait into `human` and puts the request into `waiting_on` and
   the journal. The owner gets no message.
 - Copies of one routine that wait on the same `waiting_on` do not all wake, only the newest does.
 

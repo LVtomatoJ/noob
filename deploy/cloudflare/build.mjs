@@ -1,13 +1,13 @@
-// Downloads the Noop release this Worker runs: the Worker source (cloud/ and the app/ modules it imports) and the
+// Downloads the Noob release this Worker runs: the Worker source (cloud/ and the app/ modules it imports) and the
 // prebuilt web client, checked against the release's sha256sums. Runs on Cloudflare Workers Builds (Node + tar).
-// NOOP_VERSION picks a release tag (e.g. v1.0.10); the default is the latest release.
+// NOOB_VERSION picks a release tag (e.g. v1.0.10); the default is the latest release.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const REPO = process.env.NOOP_REPO ?? "huacnlee/noop";
-const OUT = "noop";
+const REPO = process.env.NOOB_REPO ?? "LVtomatoJ/noop";
+const OUT = "noob";
 
 async function get(url) {
   const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(180_000) });
@@ -27,8 +27,8 @@ function untar(file, dir, strip = 0) {
   execFileSync("tar", ["-xzf", file, "-C", dir, ...(strip ? [`--strip-components=${strip}`] : [])], { stdio: "inherit" });
 }
 
-const tag = process.env.NOOP_VERSION || (await latestTag());
-console.log(`Noop ${tag}`);
+const tag = process.env.NOOB_VERSION || (await latestTag());
+console.log(`Noob ${tag}`);
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
 
@@ -39,7 +39,7 @@ untar(src, OUT, 1);
 rmSync(src);
 if (!existsSync(join(OUT, "cloud", "src", "index.ts"))) throw new Error(`${tag} has no cloud/src/index.ts`);
 
-// the web client of the same release, verified like `noop cloud deploy` does (src/webclient.ts)
+// the web client of the same release, verified like `noob cloud deploy` does (src/webclient.ts)
 const base = `https://github.com/${REPO}/releases/download/${tag}`;
 const ASSET = "noop-web.tar.gz";
 const sums = await (await get(`${base}/sha256sums`)).text();
@@ -53,4 +53,4 @@ writeFileSync(join(OUT, ASSET), bytes);
 untar(join(OUT, ASSET), join(web, "noop"));
 rmSync(join(OUT, ASSET));
 if (!existsSync(join(web, "noop", "index.html"))) throw new Error(`${ASSET}: not a web client`);
-console.log(`✓ Worker source and web client of Noop ${tag} are in ./${OUT}`);
+console.log(`✓ Worker source and web client of Noob ${tag} are in ./${OUT}`);

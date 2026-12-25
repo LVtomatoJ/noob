@@ -1,6 +1,6 @@
-# Noop design rules
+# Noob design rules
 
-How Noop's desktop client looks and why. `app/ui/README.md` covers the component layer (which control to use, the
+How Noob's desktop client looks and why. `app/ui/README.md` covers the component layer (which control to use, the
 radius ladder, states); this file covers the window, its materials and transparency, and the details that keep them
 legible. When a change here and the code disagree, fix one of them in the same change.
 

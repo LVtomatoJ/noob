@@ -11,7 +11,7 @@ export function messageTags(document: TextViewDocument, os: string): TextViewDoc
     if (node.type === "custom" && (node.name === "task" || node.name === "item") && typeof node.text === "string") {
       const code = { type: "code", code: node.text };
       return node.name === "task"
-        ? { type: "link", url: `noop-task:${node.text}`, content: [code] }
+        ? { type: "link", url: `noob-task:${node.text}`, content: [code] }
         : code;
     }
     const result = { ...node };
@@ -24,5 +24,5 @@ export function messageTags(document: TextViewDocument, os: string): TextViewDoc
 }
 
 export function taskTagId(url: string): string | undefined {
-  return /^noop-task:(T-[A-Z]?\d{4})$/.exec(url)?.[1];
+  return /^noob-task:(T-[A-Z]?\d{4})$/.exec(url)?.[1];
 }

@@ -1,5 +1,5 @@
 import "./test-isolation";
-// noop core — shared files as the world (stigmergy; synced via the owner's Worker, src/sync.ts), task queue, agent runner, journal, memory.
+// noob core — shared files as the world (stigmergy; synced via the owner's Worker, src/sync.ts), task queue, agent runner, journal, memory.
 import { OFFLINE_AFTER_MINUTES } from "../cloud/src/budget";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync, appendFileSync } from "node:fs";
 import { homedir, networkInterfaces } from "node:os";
@@ -12,19 +12,21 @@ import { BUILTIN_ROUTINES } from "./builtin-routines";
 
 /** Framework code (this repo, self-updating). */
 export const CODE = resolve(import.meta.dir, "..");
-/** Machine-local home: $NOOP_HOME, else ~/.noop if it exists, else ~/.noop (older installs) if it exists, else ~/.noop. */
+/** Machine-local home: $NOOB_HOME, else the folder of an older install (~/.noop, ~/.agent-hub), else ~/.noob. */
 export function homeDir(): string {
-  if (process.env.NOOP_HOME) return resolve(process.env.NOOP_HOME.replace(/^~/, homedir()));
+  if (process.env.NOOB_HOME) return resolve(process.env.NOOB_HOME.replace(/^~/, homedir()));
   for (const d of [".noop", ".agent-hub"]) if (existsSync(join(homedir(), d))) return join(homedir(), d);
-  return join(homedir(), ".noop");
+  return join(homedir(), ".noob");
 }
 export const HOME_DIR = homeDir();
+/** Where agents work: task worktrees and scratch. */
+export const WORK_DIR = join(HOME_DIR, "work");
 /** Fleet state: local mirror of the files shared by all machines through the owner's Worker (tasks, journal, decisions, agents, memory, config). */
 export const DATA = resolve((process.env.HUB_DATA || join(HOME_DIR, "data")).replace(/^~/, homedir()));
 export const ROOT = DATA;
 export const P = (...p: string[]) => join(DATA, ...p);
 // sync state (noop.toml, sync.json) lives in HOME_DIR; a custom HUB_DATA (tests, extra mirrors) keeps its own next to it
-sync.setSyncData(DATA, process.env.HUB_DATA && !process.env.NOOP_HOME ? dirname(DATA) : HOME_DIR);
+sync.setSyncData(DATA, process.env.HUB_DATA && !process.env.NOOB_HOME ? dirname(DATA) : HOME_DIR);
 
 // ------------------------------------------------------------------ config
 export type Cfg = Record<string, any>;
@@ -199,7 +201,7 @@ export type TaskOpts = {
   extra?: Record<string, string>;
 };
 
-/** Agent CLIs Noop can run tasks on. */
+/** Agent CLIs Noob can run tasks on. */
 export const AGENT_CLIS = ["claude", "codex", "agy"] as const;
 export type AgentCli = (typeof AGENT_CLIS)[number];
 export const isAgentCli = (c: unknown): c is AgentCli => typeof c === "string" && (AGENT_CLIS as readonly string[]).includes(c);
@@ -337,7 +339,7 @@ export function unshim(cmd: string[], platform: string = process.platform, find:
 }
 
 /** Which CLI runs a task, strongest first:
- *  1. a CLI pinned on the task itself (`noop add --cli …`, a routine's `cli`): the owner naming one for this task;
+ *  1. a CLI pinned on the task itself (`noob add --cli …`, a routine's `cli`): the owner naming one for this task;
  *  2. the owner's list for this automation or project (work.ts clisFor): policy for that work, not a suggestion;
  *  3. `cli_hint`, what the planner (an AI call, see planInbox) suggested for this task — a hint, so it may not
  *     override policy. It used to be written into `cli`, which made every planned task look owner-pinned;
@@ -394,7 +396,7 @@ export const workerDisabled = (cfg: Cfg): boolean =>
 
 export type HostBeat = { host: string; caps: string[]; seen: string; busy: number; version: string; stats?: any;
   /** True when this host has disabled task execution; older heartbeats omit it. */ worker_disabled?: boolean;
-  /** The noop code this host runs: its commit and that commit's page. */ rev?: string; rev_url?: string;
+  /** The noob code this host runs: its commit and that commit's page. */ rev?: string; rev_url?: string;
   /** Its private IPv4 address on the local network; absent when none can be found. */ lan?: string;
   /** How this host is doing with the owner's latest "update every machine". */ update?: UpdateState;
   /** Per running task: when its agent last showed a sign of life and what it was doing. */ activity?: Record<string, Activity>;
@@ -563,7 +565,7 @@ function yieldHeavy(meta: Record<string, string>, cfg: Cfg, myLoad: number, heav
  *  A task that requires `bench` is NOT exclusive any more (T-15718): it held the host for its whole run while it mostly
  *  read code and built, and every Linux/Windows-VM task queued behind it. Bench tasks run one at a time per host
  *  (`benchRunning`, so measurements never overlap, T-13698) beside ordinary tasks, and isolate each measurement with
- *  `noop bench -- <cmd>` (src/bench.ts), which pauses the other agents for that command only. */
+ *  `noob bench -- <cmd>` (src/bench.ts), which pauses the other agents for that command only. */
 export const isExclusive = (meta: Record<string, string>): boolean => meta.weight === "exclusive";
 
 /** A measurement task: needs the quiet `bench` host and runs one at a time there. */
@@ -754,12 +756,12 @@ const TEMPLATE_GITHUB = "your-github";
 export function signature(cfg: Cfg) {
   const gh = (cfg.owner?.github ?? "").trim().replace(/^@/, "");
   const who = gh && gh !== TEMPLATE_GITHUB ? `@${gh}` : "its owner"; // no login → no mention at all
-  return `🤖 [Noop](https://huacnlee.github.io/noop) · AI agent acting for ${who}`;
+  return `🤖 [Noob](https://github.com/LVtomatoJ/noop) · AI agent acting for ${who}`;
 }
 
-/** How a record's `agent` is shown: "Noop", or the name of the role that wrote it before skills. */
+/** How a record's `agent` is shown: "Noob", or the name of the role that wrote it before skills. */
 export function agentName(agent: string | undefined): string {
-  if (!agent || agent === AGENT) return "Noop";
+  if (!agent || agent === AGENT) return "Noob";
   const p = P("agents", agent, "profile.md");
   const m = existsSync(p) ? readFileSync(p, "utf8").match(/^Name:\s*(.+)$/m) : null;
   return m ? m[1].trim() : agent;

@@ -1,11 +1,11 @@
-// `noop migrate` on a fleet set up around roles: the same work keeps its CLIs, nothing is lost, nothing runs again.
+// `noob migrate` on a fleet set up around roles: the same work keeps its CLIs, nothing is lost, nothing runs again.
 import { afterAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { clisFor } from "../src/work";
 
-const root = mkdtempSync(join(tmpdir(), "noop-migrate-test-")), home = join(root, "home"), data = join(home, "data"), bundle = join(root, "bundle");
+const root = mkdtempSync(join(tmpdir(), "noob-migrate-test-")), home = join(root, "home"), data = join(home, "data"), bundle = join(root, "bundle");
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 const put = (p: string, s: string) => { mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, s); };
 const CONFIG = `[fleet]
@@ -64,12 +64,12 @@ diff --git a/policies/autonomy.md b/policies/autonomy.md
 put(join(bundle, "skills", "shop", "shop-deploy", "SKILL.md"), "---\nname: shop-deploy\ndescription: Deploy the shop. Use when a change to the shop goes live.\n---\n# Deploy\nBuild, copy, check the front page.\n");
 
 const run = (...args: string[]) => {
-  const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "..", "src", "cli.ts"), ...args], { env: { ...process.env, NOOP_HOME: home, HUB_DATA: data, HUB_HOST: "pc", NOOP_TASK: "" }, stdout: "pipe", stderr: "pipe" });
+  const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "..", "src", "cli.ts"), ...args], { env: { ...process.env, NOOB_HOME: home, HUB_DATA: data, HUB_HOST: "pc", NOOB_TASK: "" }, stdout: "pipe", stderr: "pipe" });
   return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
 };
 const files = (dir: string): Record<string, string> => Object.fromEntries(readdirSync(dir).flatMap((f) => { const p = join(dir, f); return statSync(p).isDirectory() ? Object.entries(files(p)) : [[p, readFileSync(p, "utf8")]]; }));
 const cfg = () => { const c = Bun.TOML.parse(readFileSync(join(data, "config.toml"), "utf8")) as any, ui = JSON.parse(readFileSync(join(data, "settings.json"), "utf8")); return { ...c, clis: { ...c.clis, ...ui.clis, agents: { ...c.clis?.agents, ...ui.clis?.agents } } }; };
-const work = [{ source: "routine:inbound", agent: "noop" }, { source: "routine:own-prs", agent: "noop" }, { source: "owner", agent: "noop" }, { source: "owner", agent: "rust-maintainer" }];
+const work = [{ source: "routine:inbound", agent: "noob" }, { source: "routine:own-prs", agent: "noob" }, { source: "owner", agent: "noob" }, { source: "owner", agent: "rust-maintainer" }];
 
 test("a dry run shows the change and makes none", () => {
   const before = files(data), r = run("migrate", bundle);
@@ -111,8 +111,8 @@ test("applied: same CLIs for the same work, records untouched, a second run chan
 });
 
 test("a run cannot migrate, and a machine that is not the primary only looks", () => {
-  const env = { ...process.env, NOOP_HOME: home, HUB_DATA: data, HUB_HOST: "laptop" };
+  const env = { ...process.env, NOOB_HOME: home, HUB_DATA: data, HUB_HOST: "laptop" };
   const as = (extra: Record<string, string>) => Bun.spawnSync([process.execPath, join(import.meta.dir, "..", "src", "cli.ts"), "migrate", "--apply"], { env: { ...env, ...extra }, stdout: "pipe", stderr: "pipe" });
-  expect(as({ NOOP_TASK: "T-0001", HUB_HOST: "pc" }).stderr.toString()).toContain("for the owner");
+  expect(as({ NOOB_TASK: "T-0001", HUB_HOST: "pc" }).stderr.toString()).toContain("for the owner");
   expect(as({}).stderr.toString()).toContain("primary");
 });

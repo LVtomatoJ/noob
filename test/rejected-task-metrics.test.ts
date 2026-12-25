@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { writeDoc } from "../src/core";
 
 test("metrics attribute retained rejected tasks to their recorded disposition", () => {
-  const root = mkdtempSync(join(tmpdir(), "noop-rejected-metrics-"));
+  const root = mkdtempSync(join(tmpdir(), "noob-rejected-metrics-"));
   const data = join(root, "data");
   const rejected = (id: string, meta: Record<string, string>) =>
     writeDoc(join(data, "tasks", "rejected", id + ".md"), { id, created: "2000-01-01T00:00:00Z", ...meta }, "");
@@ -38,7 +38,7 @@ test("metrics attribute retained rejected tasks to their recorded disposition", 
     rejected("T-16", { approval: "superseded:resolved" }); // what rules.ts writes when it retires an open card
 
     const run = Bun.spawnSync([process.execPath, "src/cli.ts", "metrics", "1"], {
-      env: { ...process.env, NOOP_HOME: root, HUB_DATA: data, HUB_SYNC: "local" },
+      env: { ...process.env, NOOB_HOME: root, HUB_DATA: data, HUB_SYNC: "local" },
     });
     expect(run.exitCode).toBe(0);
     const metrics = JSON.parse(readFileSync(join(data, "fleet", "metrics.json"), "utf8"));

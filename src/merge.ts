@@ -1,4 +1,4 @@
-// `noop pr merge`: the only way an agent merges a PR without an owner card.
+// `noob pr merge`: the only way an agent merges a PR without an owner card.
 // `gh pr merge` stays hard-gated for every repo (gates.ts). The owner lists the repos whose green PRs agents may merge
 // in config.toml `[gates] agent_merge = ["owner/repo", …]`; this command checks the repo and the PR in code, then
 // merges pinned to the head SHA it checked. Repos not listed (e.g. longbridge/nsh) still need an owner decision.
@@ -20,7 +20,7 @@ const repoList = (v: unknown): string[] => [v ?? []].flat().map((r) => String(r)
  *  e.g. longbridge/nsh-docs (owner T-13717, 2026-12-06: "以后 nsh-docs 不需要开 PR，直接合并"). */
 export const directPushRepos = (cfg: Cfg): string[] => repoList(cfg.gates?.direct_push);
 
-/** Repos whose PRs `noop pr merge` may merge: `[gates] agent_merge` plus `direct_push`. */
+/** Repos whose PRs `noob pr merge` may merge: `[gates] agent_merge` plus `direct_push`. */
 export const agentMergeRepos = (cfg: Cfg): string[] => [...new Set([...repoList(cfg.gates?.agent_merge), ...directPushRepos(cfg)])];
 
 /** `https://github.com/o/r/pull/12`, `o/r#12`, or `12` with `-R o/r`. */
@@ -68,7 +68,7 @@ async function gh(args: string[]): Promise<{ code: number; out: string; err: str
 
 export async function prMergeCmd(cfg: Cfg, ref: string, o: { repo?: string; method?: string; dryRun?: boolean }): Promise<string> {
   const target = parsePrRef(ref, o.repo);
-  if (!target) throw new Error("usage: noop pr merge <PR url | owner/repo#N | N -R owner/repo> [--method squash|merge|rebase] [--dry-run]");
+  if (!target) throw new Error("usage: noob pr merge <PR url | owner/repo#N | N -R owner/repo> [--method squash|merge|rebase] [--dry-run]");
   const method = o.method ?? "squash";
   if (!["squash", "merge", "rebase"].includes(method)) throw new Error(`unknown --method ${method}`);
   const label = `${target.repo}#${target.number}`;
@@ -98,7 +98,7 @@ async function git(cwd: string, args: string[]): Promise<{ code: number; out: st
   return { code: await p.exited, out, err };
 }
 
-/** `noop push`: push the checkout's HEAD to origin's default branch, only for `[gates] direct_push` repos.
+/** `noob push`: push the checkout's HEAD to origin's default branch, only for `[gates] direct_push` repos.
  *  `git push origin main` stays gated for agents everywhere; this checks the repo in code first. */
 export async function pushCmd(cfg: Cfg, cwd: string, o: { dryRun?: boolean } = {}): Promise<string> {
   // --push: the URL git really pushes to (pushurl / pushInsteadOf), every one of them must be listed
@@ -126,11 +126,11 @@ export function mergePrompt(cfg: Cfg): string {
   const direct = directPushRepos(cfg);
   if (!repos.length && !direct.length) return "";
   const directText = direct.length
-    ? `In ${direct.join(", ")} the owner wants no PRs: commit, \`git pull --rebase\` onto the default branch, then run \`noop push\` in the checkout (it pushes HEAD to the default branch; any \`git push\` to main or master stays denied). Their open PRs merge with \`noop pr merge\` without waiting for CI.\n\n`
+    ? `In ${direct.join(", ")} the owner wants no PRs: commit, \`git pull --rebase\` onto the default branch, then run \`noob push\` in the checkout (it pushes HEAD to the default branch; any \`git push\` to main or master stays denied). Their open PRs merge with \`noob pr merge\` without waiting for CI.\n\n`
     : "";
   if (!repos.length) return `# Merging PRs\n${directText}`;
   return `# Merging PRs
-\`gh pr merge\` is denied to you unless an owner decision approved it. In ${repos.join(", ")} the owner lets agents merge green PRs: run \`noop pr merge <PR url>\` (add \`--method merge|rebase\` if the repo disallows squash). It merges only an open, non-draft PR without conflicts or requested changes whose CI checks all passed, pinned to the head it checked. If it refuses, do not work around it: wait for CI or ask the owner. Every other repo still needs the owner's decision.
+\`gh pr merge\` is denied to you unless an owner decision approved it. In ${repos.join(", ")} the owner lets agents merge green PRs: run \`noob pr merge <PR url>\` (add \`--method merge|rebase\` if the repo disallows squash). It merges only an open, non-draft PR without conflicts or requested changes whose CI checks all passed, pinned to the head it checked. If it refuses, do not work around it: wait for CI or ask the owner. Every other repo still needs the owner's decision.
 
 ${directText}`;
 }

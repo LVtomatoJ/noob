@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 
-const site = 'https://huacnlee.github.io/noop';
+const site = 'https://github.com/LVtomatoJ/noop';
 const primaryCommand = `curl -fsSL ${site}/install.sh | bash -s -- --primary`;
 
 test('English and Chinese routes keep correct links, language and metadata', async ({ page }) => {
@@ -9,15 +9,15 @@ test('English and Chinese routes keep correct links, language and metadata', asy
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('./');
   await expect(page.locator('h1')).toHaveText('Your day can be a no-op.');
-  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://huacnlee.github.io/noop/');
-  await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', '/noop/icon.png');
-  expect((await page.request.get('/noop/icon.png')).ok()).toBe(true);
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://github.com/LVtomatoJ/noop');
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', '/noob/icon.png');
+  expect((await page.request.get('/noob/icon.png')).ok()).toBe(true);
   await expect(page.getByRole('link', { name: 'Download on the App Store for iPhone' })).toHaveAttribute('href', 'https://apps.apple.com/app/id6835723652');
-  await expect(page.getByRole('link', { name: 'Download the APK for Android' })).toHaveAttribute('href', 'https://github.com/huacnlee/noop/releases/latest/download/noop-android.apk');
+  await expect(page.getByRole('link', { name: 'Download the APK for Android' })).toHaveAttribute('href', 'https://github.com/LVtomatoJ/noop/releases/latest/download/noop-android.apk');
   await expect(page.getByRole('link', { name: /Mac App Store/ })).toHaveAttribute('href', 'https://apps.apple.com/app/id6835723652?platform=mac');
-  await expect(page.locator('#desktop-download')).toHaveAttribute('href', /noop-(macos-arm64\.zip|windows-x86_64\.zip|linux-x86_64\.tar\.gz)$/);
+  await expect(page.locator('#desktop-download')).toHaveAttribute('href', /noob-(macos-arm64\.zip|windows-x86_64\.zip|linux-x86_64\.tar\.gz)$/);
   for (const [name, file] of [['Windows', 'noop-windows-x86_64.zip'], ['Linux', 'noop-linux-x86_64.tar.gz']]) {
-    await expect(page.locator('.get-app-note').getByRole('link', { name, exact: true })).toHaveAttribute('href', `https://github.com/huacnlee/noop/releases/latest/download/${file}`);
+    await expect(page.locator('.get-app-note').getByRole('link', { name, exact: true })).toHaveAttribute('href', `https://github.com/LVtomatoJ/noop/releases/latest/download/${file}`);
   }
   await expect(page.getByRole('link', { name: 'Native Shell' })).toHaveAttribute('href', 'https://nsh.dev');
 
@@ -25,15 +25,15 @@ test('English and Chinese routes keep correct links, language and metadata', asy
   await page.getByRole('menuitemradio', { name: '简体中文' }).click();
   await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
   await expect(page.locator('h1')).toHaveText('你的一天，可以是 no-op');
-  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://huacnlee.github.io/noop/zh-CN/');
-  await expect(page.getByRole('link', { name: 'GitHub', exact: true })).toHaveAttribute('href', 'https://github.com/huacnlee/noop');
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://lvtomatoj.github.io/noop/zh-CN/');
+  await expect(page.getByRole('link', { name: 'GitHub', exact: true })).toHaveAttribute('href', 'https://github.com/LVtomatoJ/noop');
   await expect(page.locator('#command-first-0')).toHaveText(primaryCommand);
   expect(errors).toEqual([]);
 });
 
 test('published installers are the repository installers', async ({ page }) => {
   for (const file of ['install.sh', 'install.ps1', 'install-client.sh', 'install-client.ps1']) {
-    const response = await page.request.get(`/noop/${file}`);
+    const response = await page.request.get(`/noob/${file}`);
     expect(response.ok()).toBe(true);
     const body = await response.text();
     expect(body).toBe(readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8'));
@@ -57,7 +57,7 @@ test('gallery images load and link to full size', async ({ page }) => {
     await image.scrollIntoViewIfNeeded();
     await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(2000);
   }
-  await expect(page.locator('.gallery a').first()).toHaveAttribute('href', '/noop/screenshot-task.png');
+  await expect(page.locator('.gallery a').first()).toHaveAttribute('href', '/noob/screenshot-task.png');
 });
 
 test('related projects link to the other projects in both languages', async ({ page }) => {
@@ -118,9 +118,9 @@ test('tabs switch with mouse and keyboard and copy the chosen command', async ({
   await first.focus();
   await page.keyboard.press('ArrowRight');
   await expect(page.getByRole('tab', { name: 'One-click deploy', exact: true })).toBeFocused();
-  await expect(page.getByRole('tabpanel').getByRole('link', { name: 'Deploy to Cloudflare' })).toHaveAttribute('href', 'https://deploy.workers.cloudflare.com/?url=https://github.com/huacnlee/noop/tree/main/deploy/cloudflare');
+  await expect(page.getByRole('tabpanel').getByRole('link', { name: 'Deploy to Cloudflare' })).toHaveAttribute('href', 'https://deploy.workers.cloudflare.com/?url=https://github.com/LVtomatoJ/noop/tree/main/deploy/cloudflare');
   await page.locator('[data-copy="command-cloudflare-0"]').click();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`curl -fsSL ${site}/install.sh | bash -s -- --primary https://noop.<you>.workers.dev --token <HUB_TOKEN>`);
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`curl -fsSL ${site}/install.sh | bash -s -- --primary https://noob.<you>.workers.dev --token <HUB_TOKEN>`);
   await page.keyboard.press('Tab');
   await page.getByRole('tab', { name: 'One-click deploy', exact: true }).focus();
   await page.keyboard.press('ArrowRight');
@@ -134,8 +134,8 @@ test('tabs switch with mouse and keyboard and copy the chosen command', async ({
   await page.keyboard.press('End');
   await expect(client).toBeFocused();
   await expect(page.getByRole('tabpanel').getByRole('link', { name: /App Store/ })).toHaveAttribute('href', 'https://apps.apple.com/app/id6835723652');
-  await expect(page.getByRole('tabpanel').getByRole('link', { name: /Android/ })).toHaveAttribute('href', 'https://github.com/huacnlee/noop/releases/latest/download/noop-android.apk');
-  await expect(page.getByRole('tabpanel').getByRole('link', { name: /iOS/ })).toHaveAttribute('href', 'https://github.com/huacnlee/noop/releases/latest/download/noop-ios-unsigned.ipa');
+  await expect(page.getByRole('tabpanel').getByRole('link', { name: /Android/ })).toHaveAttribute('href', 'https://github.com/LVtomatoJ/noop/releases/latest/download/noop-android.apk');
+  await expect(page.getByRole('tabpanel').getByRole('link', { name: /iOS/ })).toHaveAttribute('href', 'https://github.com/LVtomatoJ/noop/releases/latest/download/noop-ios-unsigned.ipa');
   await page.locator('[data-copy="command-client-0"]').click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`curl -fsSL ${site}/install-client.sh | bash`);
   await page.keyboard.press('Tab');

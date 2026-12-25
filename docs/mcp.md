@@ -1,8 +1,8 @@
-# MCP: connect Claude and ChatGPT to Noop
+# MCP: connect Claude and ChatGPT to Noob
 
-Noop's Cloudflare Worker serves a remote MCP server at `https://<your-noop>/mcp` (Streamable HTTP, protocol
+Noob's Cloudflare Worker serves a remote MCP server at `https://<your-noob>/mcp` (Streamable HTTP, protocol
 2025-11-25 / 2025-06-18 / 2025-03-26). Claude or ChatGPT can then read the fleet's state, talk to it the way you do
-in the Noop app, and receive live events.
+in the Noob app, and receive live events.
 
 ## What it can do
 
@@ -30,16 +30,16 @@ the same module. Over MCP, reads come from the Worker's mirror of the data files
 `answer_decision` are queued on the owner→fleet inbox and performed by the primary daemon (it owns the data), so they
 answer `{queued: true}` and show up in the feed within seconds.
 
-Resources: `noop://status`, `noop://feed`, `noop://decisions`, `noop://tasks/{id}` (subscribable).
+Resources: `noob://status`, `noob://feed`, `noob://decisions`, `noob://tasks/{id}` (subscribable).
 
 ### Events
 
 Open the session's SSE stream (`GET /mcp`, which clients do on their own) and you get:
 
-- `notifications/message` (logger `noop`) for every feed event: agent results, decisions (level `warning`),
+- `notifications/message` (logger `noob`) for every feed event: agent results, decisions (level `warning`),
   owner messages, system notices (level `debug`). `logging/setLevel` filters them.
 - `notifications/resources/updated` for subscribed resources: a task's file changing or an event mentioning it
-  (`noop://tasks/T-…`), the fleet snapshot (`noop://status`), decisions (`noop://decisions`), any event (`noop://feed`).
+  (`noob://tasks/T-…`), the fleet snapshot (`noob://status`), decisions (`noob://decisions`), any event (`noob://feed`).
 
 - `notifications/resources/list_changed` when the set of open tasks or decisions changes (re-run `resources/list`).
 
@@ -58,7 +58,7 @@ Clients that drop notifications (most chat UIs today) can call `wait_for_events`
 
 Clients discover OAuth 2.1 from the 401 on `/mcp` (`/.well-known/oauth-protected-resource` →
 `/.well-known/oauth-authorization-server`), register themselves (dynamic client registration) and open the sign-in
-page. You enter your email and the same login code the app uses (mail, or `noop login` on your machine when mail
+page. You enter your email and the same login code the app uses (mail, or `noob login` on your machine when mail
 isn't set up). The page names the app and the site it returns to; close it if you didn't start it.
 
 The access token is an owner session, so revoking all sessions (`POST /api/host/revoke-sessions` with the machine
@@ -69,20 +69,20 @@ Local clients can skip OAuth and send `Authorization: Bearer <session or HUB_TOK
 ## Claude
 
 - **claude.ai / Claude desktop / mobile**: Settings → Connectors → Add custom connector → URL
-  `https://<your-noop>/mcp` → Connect, then sign in with your email code.
-- **Claude Code**: `claude mcp add --transport http noop https://<your-noop>/mcp`, then `/mcp` in a session to sign in.
-  (Or skip OAuth: `claude mcp add --transport http noop https://<your-noop>/mcp --header "Authorization: Bearer <token>"`.)
+  `https://<your-noob>/mcp` → Connect, then sign in with your email code.
+- **Claude Code**: `claude mcp add --transport http noob https://<your-noob>/mcp`, then `/mcp` in a session to sign in.
+  (Or skip OAuth: `claude mcp add --transport http noob https://<your-noob>/mcp --header "Authorization: Bearer <token>"`.)
 
 ## ChatGPT
 
-Settings → Apps & Connectors → Advanced → turn on Developer mode → Create → URL `https://<your-noop>/mcp`,
+Settings → Apps & Connectors → Advanced → turn on Developer mode → Create → URL `https://<your-noob>/mcp`,
 authentication OAuth → sign in with your email code. Use it from a chat (pick it under "+" → Developer mode) or
 deep research (`search` / `fetch`).
 
 ## Checking it
 
 ```sh
-npx @modelcontextprotocol/inspector            # UI: Streamable HTTP, URL https://<your-noop>/mcp, OAuth flow
+npx @modelcontextprotocol/inspector            # UI: Streamable HTTP, URL https://<your-noob>/mcp, OAuth flow
 # local end to end against wrangler dev:
 cd cloud && bunx wrangler dev --port 8799 --var HUB_TOKEN:machinetok
 BASE=http://localhost:8799 TOKEN=machinetok bun test/cloud-auth/mcp-e2e.ts

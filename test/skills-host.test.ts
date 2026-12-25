@@ -14,7 +14,7 @@ const files = (name: string, body: string, more: object[] = []) => [{ path: "SKI
 let owner: Transport, asked: string[] = [], down: "" | "offline" | "old" = "";
 const save = (name: string, body: string, x: object = {}, more: object[] = []) => owner("/api/skills/save", { method: "POST", body: { name, files: files(name, body, more), note: "n", ...x } });
 const read = (set: { dir: string }, name: string, f = "SKILL.md") => readFileSync(join(set.dir, "skills", name, f), "utf8");
-const SKILLS = join(HOME_DIR, "skills"), DB = join(tmpdir(), `noop-skills-host-${process.pid}.sqlite`);
+const SKILLS = join(HOME_DIR, "skills"), DB = join(tmpdir(), `noob-skills-host-${process.pid}.sqlite`);
 
 beforeEach(async () => {
   for (const f of [SKILLS, DB, `${DB}-wal`, `${DB}-shm`]) rmSync(f, { recursive: true, force: true });
@@ -59,7 +59,7 @@ test("a project's skill joins only that project's tasks and wins over the shared
   expect(read(docs, "review")).toContain("Docs way.");
 });
 
-test("offline keeps the last versions; an old or empty hub uses the skills Noop ships", async () => {
+test("offline keeps the last versions; an old or empty hub uses the skills Noob ships", async () => {
   down = "old";
   const shipped = await shippedSkills();
   expect((await skillSet({})).skills.map((s) => s.name)).toEqual(shipped.map((s) => s.name));
@@ -74,7 +74,7 @@ test("each CLI gets the skills the way it loads them, never twice", async () => 
   await save("ship", "Build it.");
   const set = await skillSet({}), cfg = {} as any;
   expect(skillArgs(set, "claude", cfg)).toEqual(["--plugin-dir", set.dir]);
-  expect(JSON.parse(readFileSync(join(set.dir, ".claude-plugin", "plugin.json"), "utf8")).name).toBe("noop");
+  expect(JSON.parse(readFileSync(join(set.dir, ".claude-plugin", "plugin.json"), "utf8")).name).toBe("noob");
   expect(skillArgs(set, "agy", cfg)).toEqual(["--add-dir", set.dir]);
   expect(existsSync(join(set.dir, ".agents", "skills", "ship", "SKILL.md"))).toBe(true);
   expect(skillArgs(set, "codex", cfg)).toEqual([]);
@@ -84,7 +84,7 @@ test("each CLI gets the skills the way it loads them, never twice", async () => 
   expect([listed("claude"), listed("agy"), listed("codex"), listed("claude", custom)]).toEqual([false, false, true, true]);
   expect(buildPrompt({ id: "T-1", title: "x", agent: "lead" }, "b", {} as any, "", undefined, new Set(), set, "codex")).toContain("# Skills\n");
   // Claude Code keeps only the last --settings: attribution, the list's budget and the login must be one
-  const claude = cliCommand("claude", cfg, false, skillArgs(set, "claude", cfg), { NOOP_CLAUDE_AUTH: "oauth" });
+  const claude = cliCommand("claude", cfg, false, skillArgs(set, "claude", cfg), { NOOB_CLAUDE_AUTH: "oauth" });
   expect(claude.filter((a) => a === "--settings").length).toBe(1);
   expect(JSON.parse(claude[claude.indexOf("--settings") + 1])).toMatchObject({ includeCoAuthoredBy: false, apiKeyHelper: "", skillListingBudgetFraction: 0.05 });
 });
@@ -99,7 +99,7 @@ test("the versions a run opened are recorded from each CLI's own events", async 
     await runAgent(cli, "p", dir, { ...cfg, clis: { [cli]: { command: ["printf", "%s\n", lines, ...flags] } } }, join(HOME_DIR, `${cli}.log`), false, {}, false, s);
     return [...s.used];
   };
-  expect(await run("claude", ["stream-json"], () => [{ type: "assistant", message: { content: [{ type: "tool_use", id: "1", name: "Skill", input: { skill: "noop:ship" } }] } }])).toEqual(["ship@1"]);
+  expect(await run("claude", ["stream-json"], () => [{ type: "assistant", message: { content: [{ type: "tool_use", id: "1", name: "Skill", input: { skill: "noob:ship" } }] } }])).toEqual(["ship@1"]);
   expect(await run("codex", ["--json"], (s) => [
     { type: "item.completed", item: { type: "command_execution", command: `bash -lc "cat ${path(s, "skills", "review")}"`, exit_code: 0 } },
     { type: "item.completed", item: { type: "command_execution", command: `cat ${path(s, "skills", "ship")}`, exit_code: 1 } }])).toEqual(["review@1"]);
@@ -137,7 +137,7 @@ test("an agent proposes a change from a folder, with its reason and evidence", a
   expect(await skillCmd(["get", "ship", W])).toBe(0);
   writeFileSync(join(W, "ship", "SKILL.md"), readFileSync(join(W, "ship", "SKILL.md"), "utf8") + "Check the size.\n");
   expect(await skillCmd(["propose", join(W, "ship"), "--note", "size errors were missed"])).toBe(1); // no evidence
-  process.env.NOOP_TASK = "T-5";
-  try { expect(await skillCmd(["propose", join(W, "ship"), "--note", "size errors were missed", "--evidence", "T-1,T-2"])).toBe(0); } finally { delete process.env.NOOP_TASK; }
+  process.env.NOOB_TASK = "T-5";
+  try { expect(await skillCmd(["propose", join(W, "ship"), "--note", "size errors were missed", "--evidence", "T-1,T-2"])).toBe(0); } finally { delete process.env.NOOB_TASK; }
   expect((await owner("/api/skills/get?id=ship&version=2"))!.json.versions[0]).toMatchObject({ state: "proposed", by: "h1/T-5", evidence: ["T-1", "T-2"], note: "size errors were missed" });
 });

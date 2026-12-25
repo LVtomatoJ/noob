@@ -85,7 +85,7 @@ test("TOTP: RFC 6238 vectors, ±1 step, single use", async () => {
   expect(await totpMatch(b32, now, step, at)).toBeNull(); // already used
   expect(await totpMatch(b32, "12345", -1, at)).toBeNull();
   expect(newSecret()).toMatch(/^[A-Z2-7]{32}$/);
-  expect(otpauthUri("ABC", "a@b.c")).toBe("otpauth://totp/Noop%3Aa%40b.c?secret=ABC&issuer=Noop&algorithm=SHA1&digits=6&period=30");
+  expect(otpauthUri("ABC", "a@b.c")).toBe("otpauth://totp/Noob%3Aa%40b.c?secret=ABC&issuer=Noob&algorithm=SHA1&digits=6&period=30");
 });
 
 test("security check bounds every Worker call with a timeout signal", async () => {
@@ -117,8 +117,8 @@ test("IP allow-list edits from the app: parse, never lock out the editor, ask be
 test("IP allow-list edits land in config.toml's [cloud] block", () => {
   const toml = '[fleet]\nprimary = "a"\n\n[cloud]\nurl = "https://x"\nallow_ips = "1.1.1.1"\n\n[[routine]]\nname = "r"\n';
   expect(withAllowIps(toml, "1.1.1.1,2.2.2.2")).toBe(toml.replace('allow_ips = "1.1.1.1"', 'allow_ips = "1.1.1.1,2.2.2.2"'));
-  const noLine = '[cloud]\nurl = "https://x"\nname = "noop"\n\n[[routine]]\nname = "r"\n';
-  expect(withAllowIps(noLine, "2.2.2.2")).toBe('[cloud]\nurl = "https://x"\nname = "noop"\nallow_ips = "2.2.2.2"\n\n[[routine]]\nname = "r"\n');
+  const noLine = '[cloud]\nurl = "https://x"\nname = "noob"\n\n[[routine]]\nname = "r"\n';
+  expect(withAllowIps(noLine, "2.2.2.2")).toBe('[cloud]\nurl = "https://x"\nname = "noob"\nallow_ips = "2.2.2.2"\n\n[[routine]]\nname = "r"\n');
   expect(withAllowIps('[cloud]\nurl = "https://x"\n', "")).toBe('[cloud]\nurl = "https://x"\nallow_ips = ""\n');
   expect(withAllowIps('[fleet]\nprimary = "a"\n', "2.2.2.2")).toBe('[fleet]\nprimary = "a"\n\n[cloud]\nallow_ips = "2.2.2.2"\n');
   expect(Bun.TOML.parse(withAllowIps(noLine, "2.2.2.2"))).toMatchObject({ cloud: { allow_ips: "2.2.2.2" } });
@@ -127,6 +127,6 @@ test("IP allow-list edits land in config.toml's [cloud] block", () => {
 test("shared config.toml: secrets that sync would upload are flagged", () => {
   expect(sharedSecrets({ email: { to: "a@b.c", host: "smtp.example.com", pass: "abcd" }, server: { token: "" } })).toEqual(["[email] pass"]);
   expect(sharedSecrets({ server: { token: "x".repeat(40) }, notify: { slack_bot_token: "xoxb-1", discord_bot_token: " " } })).toEqual(["[server] token", "[notify] slack_bot_token"]);
-  expect(sharedSecrets({ email: { to: "a@b.c", from: "Noop <hub@x.y>" } })).toEqual([]);
+  expect(sharedSecrets({ email: { to: "a@b.c", from: "Noob <hub@x.y>" } })).toEqual([]);
   expect(sharedSecrets({})).toEqual([]);
 });
