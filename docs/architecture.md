@@ -1,25 +1,73 @@
-# Noop architecture
+# Noob architecture
 
 ## Architecture
 
 ```
-  app (NSH: web / macOS / Linux / mobile) ── HTTPS ──┐
-                                                     ▼
+  app (NSH: web / macOS / Windows / Linux / phone) ── HTTPS ──┐
+                                                              ▼
             Owner's Cloudflare Worker + Durable Object (SQLite)
-            files + history · chat feed · inbox · status · media
-            email OTP login · Web Push
+            files + history · skills · chat feed · inbox · status · media
+            sign-in (emailed code + authenticator) · Web Push · MCP
                 ▲                                  ▲
-                │ outbound HTTPS                   │
-       primary (macOS / Linux, always on)  workers (macOS, Linux, Windows)
-       routines, triage, judge, agents      claim tasks when online
+                │ outbound HTTPS + WebSocket       │ outbound HTTPS
+       primary (macOS / Linux, always on)   workers (macOS, Linux, Windows)
+       automations, planner, chat, judge    claim tasks when online
+       and tasks
+                └──────────── each run: ───────────┘
+              Claude Code, Codex or Antigravity + the task's skills
 ```
 
 - Machines never accept inbound connections; they call the Worker.
-- Shared state is a set of files. Each machine keeps a local mirror (`DATA`) so agents read and write plain Markdown; `src/sync.ts` syncs it with the Worker (`cloud/src/files.ts`).
+- Shared state is a set of files: tasks, decisions, memory, policies, projects, settings. Each machine keeps a local mirror (`DATA`) so runs read and write plain Markdown; `src/sync.ts` syncs it with the Worker (`cloud/src/files.ts`).
 - Commits are compare-and-swap per path (`base_version`). A 409 means another host won; task claims rely on this, so exactly one host claims a task.
-- Every file version is kept in `history` (90 days / 20k rows, latest per path always kept; past 500 MB only that latest version, and none for `reports/`) and can be reverted — this is how self-evolution edits are audited and undone.
-- The primary mirrors chat events to the Worker and long-polls its inbox (`GET /api/host/inbox?wait=25`: the Worker holds the request until something arrives) for the owner's messages, settings and MCP writes (`src/cloud.ts`).
-- Chat brain (`src/brain.ts`): every owner message that isn't a bare `D-0012 A` goes to a fast model (Claude Haiku via the local `claude` CLI, a pre-spawned warm process) that runs a short agent loop over Noop's tools (`cloud/src/tools.ts`, shared with the MCP server): answer, look up, create/amend/cancel/reprioritise/reassign tasks, answer decisions, remember, edit or delete memories. The owner's model login stays on the primary; only the message and the reply cross the Worker. Latency per message: `~/.noop/brain.jsonl`.
+- The Worker keeps `history` for 90 days, at most 20k rows and 30 versions per path, and always the latest version of a path. Past 500 MB of storage only the latest version stays, and none for `reports/`. Journals, logs, heartbeats, `memory/experience/`, `memory/lessons.md` and `memory/judge-feedback.md` have no history. An owner session can list the kept versions of a file and put one back (`/api/files/history`, `/revert`); neither the app nor the command line offers it yet.
+- Skills are not part of this sync. They have a store of their own in the same Durable Object, with their own versions ([skills.md](skills.md)).
+- The primary mirrors chat events to the Worker and takes the owner's messages, settings and MCP writes from its inbox (`src/cloud.ts`). A hibernating WebSocket (`/api/host/stream`) says that something arrived; the primary then fetches the items (`GET /api/host/inbox`). It polls, once a minute, only while the socket is down.
+- Chat brain (`src/brain.ts`): every owner message that isn't a bare `D-0012 A` goes to a fast model (Claude Haiku via the local `claude` CLI, a pre-spawned warm process; other models and CLIs take over when it fails) that runs a short loop over Noob's tools (`cloud/src/tools.ts`, shared with the MCP server): answer, look up, create/amend/cancel/reprioritise tasks, answer decisions, remember, edit or delete memories. It can read skills but not change them. The owner's model login stays on the primary; only the message and the reply cross the Worker. Latency per message: `~/.noob/brain.jsonl`.
+
+## One agent, and its skills
+
+Every task is run by the same agent, Noob. What differs between tasks is what the run is given:
+
+- **Skills**: the shared ones and those of the task's projects. The run opens the ones that fit ([skills.md](skills.md)).
+- **Project**: goal, repositories and notes of the projects the task belongs to ([channels.md](channels.md)).
+- **What is known**: the lines of `memory/`, `knowledge/`, earlier lessons and past answers that match the task (`src/recall.ts`), plus the beginning of `memory/owner.md` and `memory/focus.md`.
+- **Policy**: the files in `policies/`. They say what a run may do; nothing else in the prompt can. A prompt holds 18,000 characters of them (`POLICY_BUDGET`). What does not fit is cut from the other files before `autonomy.md`, and the prompt names the files that lost text, so keep them short.
+
+`src/runner.ts` builds this prompt, runs the CLI headless and reads the result: `done`, `needs_decision`, `waiting`, `delegated` or `failed`. A task with a repository runs in its own git worktree, never in the owner's checkout; any other task runs in the data folder.
+
+The run decides how much process the work needs. It starts a sub-agent for independent pieces that can run side by side, or for a review by a reader who has not seen its reasoning. What it cannot do itself (another machine, later, a separate result) it returns as a followup task. There is no hand-over through a chain of agents.
+
+**Which CLI runs a task**, first match wins (`allowedClis` in `src/core.ts`):
+
+1. the CLI pinned on the task (`noob add --cli`),
+2. the owner's list for its automation or project, `[clis.areas]`; `general` there covers all other work. This list also limits which CLI may take over when an account runs out,
+3. the planner's suggestion for this task,
+4. `[clis] preference`, otherwise Claude Code, Codex, Antigravity.
+
+**Which machine** depends on `requires` (such as `os:macos`), a pinned `host`, and on what the machine has free. `prefer` is a wish: another machine may take the task.
+
+## Safety
+
+What a run may do is decided by code and by the owner, never by a skill or by memory.
+
+- **Hard gates** (`src/gates.ts`) are deny rules for the CLI, not model judgment: `--disallowedTools` for Claude Code, `permissions.deny` for Antigravity. They cover merge, approve, release, publish, force-push, pushing to main, repo/secret admin, killing processes by name and GitHub REST loops. An owner's answer to a card unlocks merge, approve, release, publish, repository settings, push and the REST loops for that task only, until it ends. Repo deletion, secrets, `rm -rf /` or `~`, `pkill`/`killall` and `[gates] extra` stay blocked.
+- **Codex and a custom `[clis.x] command` get no deny rules.** Codex runs in its `workspace-write` sandbox with network access, and the policy in the prompt is what holds it back from a merge or a release. Leave Codex out of the list of an automation or project where that is not enough.
+- **Two exceptions the owner sets**: `noob pr merge` merges a green pull request of a repository listed in `[gates] agent_merge`, and `noob push` pushes to one listed in `[gates] direct_push`.
+- **The owner's rules are guarded** (`src/guard.ts`). When `config.toml`, `settings.json`, a file in `policies/`, or `[autonomy]`, `[gates]`, `[judge]`, `[clis]`, `[[routine]]`, `[slack]`, `[discord]` or the machine's name in this machine's `config.local.toml` changes while a run is working on that machine, the change is undone before anything syncs, a copy stays in `HOME_DIR/held/`, and the owner gets the difference. It stands when a task running there has an answered card of the owner behind it that names the file, by itself or by its full path; the owner is then told what changed under which card. It also stands when the owner gave one of those tasks directly and only automations changed; a followup, or the Slack watch, does not count as that. A file that cannot be read is never accepted. Every `noob` command makes this check before it reads the settings. Edits in the app, with `noob edit`, or by hand while nothing runs, are the owner's.
+- **Autonomy** (`src/autonomy.ts`, `src/work.ts`): `[autonomy] level`, and `[autonomy.areas]` for one automation or project.
+
+  | Level | Work Noob starts by itself | Cards |
+  |---|---|---|
+  | `onboarding` (default) | waits for approval, except read-only automations, `auto_routines` and its own housekeeping | the owner answers; the judge only records what it would have said |
+  | `assisted`, `autonomous` | starts (`assisted_approve_followups` makes followups wait under `assisted`) | the judge may answer |
+
+  At every level merge cards, Slack replies and cards marked `owner_approval_required` wait for the owner. The judge (`src/decisions.ts`) goes by policies, memory and the owner's past answers. It is not given skills.
+- **Signature**: anything posted outside Noob ends with Noob's signature, and its commits carry the trailer `Agent: noob`.
+- **Failures** are retried; tooling problems go to the medic; the owner is told only about failures of work they asked for or marked urgent, in one plain sentence.
+- **The machine key is the root of trust.** Every full machine holds it, and the Worker cannot tell the daemon from another process that uses it. It cannot answer cards, change settings or publish skills through the Worker, but it can write the files those end up in. The primary's own port (`[server]`, 8787) has no other credential, so there the key acts as the owner. The checks above stop mistakes and ordinary learning, not a program that sets out to abuse that key. A machine you do not trust that far joins as a [guest](guest-workers.md).
+
+Installations from before skills had agents with roles. `noob migrate` shows what it would change and `noob migrate --apply`, on the primary, does it: per-role CLI lists and autonomy become settings of the automations those roles ran, and policies that described methods move to `memory/archive/policies/`. Tasks, decisions, the journal and the old `agents/` folder stay.
 
 ## Layout
 
@@ -29,40 +77,101 @@
 | `src/core.ts` | config, local paths (`HOME_DIR`), tasks, claims, journal, `locked()` |
 | `src/sync.ts` | file sync with the Worker (CAS commit, pull, merge of append-only files) |
 | `src/integrity.ts` | torn-write protection: spots zero-filled files, durable writes, restores memory files, daily memory snapshots |
-| `src/runner.ts` | prompt building and running Claude Code / Codex |
+| `src/runner.ts` | prompt building, running Claude Code / Codex / Antigravity, reading the result |
+| `src/skills.ts` | skills on this machine: catalogue, download, the folder a run gets, use, `noob skill …`, offering the shipped ones |
+| `src/work.ts` | the owner's settings per automation or project: which CLIs, how much autonomy |
+| `src/guard.ts` | undoes unapproved changes to the owner's rules |
+| `src/recall.ts` | finds the lines of memory, knowledge, lessons and past answers that fit a task |
+| `src/learning.ts`, `src/metrics.ts` | what the review runs read: failed, sent-back and turned-down work, skill use, and numbers per area |
+| `src/rules.ts` | `rules.md` for CLIs the owner runs by hand; asks for compaction of memory files that grew too long |
 | `src/decisions.ts`, `src/autonomy.ts` | the judge, proposals, graduated autonomy |
-| `src/gates.ts`, `src/github.ts` | hard gates, GitHub quota etiquette |
+| `src/gates.ts`, `src/merge.ts`, `src/github.ts` | hard gates, `noob pr merge` and `noob push`, GitHub quota etiquette |
+| `src/schedule.ts`, `src/builtin-routines.ts` | when an automation is due; the ones that come with the code |
+| `src/channels.ts` | projects (`channels/<slug>.md`) |
+| `src/workspaces.ts` | a git worktree for each task that has a repository |
+| `src/waits.ts`, `src/supervisor.ts`, `src/stall.ts` | waiting tasks, and chasing the ones that got stuck |
 | `src/accounts.ts` | multiple AI accounts, quota cooldown, remote login links |
-| `src/resources.ts` | resource governor and disk cleanup |
+| `src/resources.ts`, `src/bench.ts` | resource governor and disk cleanup; exclusive use of a machine for a measurement |
+| `src/brain.ts`, `src/briefing.ts` | the chat; the list of conclusions worth reading |
 | `src/notify.ts`, `src/server.ts`, `src/cloud.ts` | events, local API, Worker bridge and deploy |
+| `src/slack.ts`, `src/discord.ts`, `src/guest.ts` | [Slack](slack.md) and Discord watches, [guest workers](guest-workers.md) |
+| `src/secrets.ts`, `src/security.ts` | shared keys on this machine, `noob security` |
+| `src/visual.ts` | headless GUI sessions for runs that must see an app |
 | `src/medic.ts` | AI self-repair for install/update/daemon failures |
 | `src/sessions.ts` | learning the owner from local Claude/Codex history (redacted, never uploaded raw) |
 | `src/setup.ts` | init, join, install as a service, self-update with rollback |
-| `cloud/` | the Worker: `index.ts` (routes, auth, feed), `files.ts`, `smtp.ts`, `push.ts` |
-| `app/` | the NSH client; machines download the web package from the latest release (`src/webclient.ts`), and `app/build-web.sh` builds it locally |
-| `templates/` | default config, agents, policies and memory seeded into a new install |
+| `src/migrate.ts` | `noob migrate`: from roles to skills |
+| `src/env.ts` | `NOOP_*` environment variables fill `NOOB_*` and the other way round |
+| `cloud/src/index.ts` | the Worker's routes, sign-in and feed |
+| `cloud/src/files.ts`, `cloud/src/skills.ts` | file sync and history; the skill store |
+| `cloud/src/tools.ts`, `cloud/src/mcp.ts` | tools shared by the chat and the [MCP server](mcp.md) |
+| `cloud/src/budget.ts` | the daily Cloudflare budget and what is dropped when it runs short |
+| `app/App.tsx` | the NSH client: window, navigation, chat, task pages, settings |
+| `app/pages/` | the places: workbench, projects, automations, skills, machines, knowledge |
+| `app/desk.ts`, `app/parts.tsx`, `app/ui/` | what a page is given, the pieces pages share, the component layer |
+| `templates/` | default config, policies and memory seeded into a new install, and the shipped skills |
+| `presets/routines.toml` | optional automations to copy |
 
-Machine-local files live in `HOME_DIR` (`$NOOP_HOME`, else `~/.noop`, falling back to an existing `~/.agent-hub`): `noop.toml` (Worker URL + machine token), `sync.json`, `sync-base/` (last synced content of each file), `memory-snapshots/<day>/` (one copy of the memory files per day, newest 14 kept, never synced), `data/` (the mirror), accounts, logs.
+Machines download the web client from the latest release (`src/webclient.ts`); `app/build-web.sh` builds it locally.
+
+### Files on one machine
+
+`HOME_DIR` is `$NOOB_HOME`, else an existing `~/.noop` or `~/.agent-hub`, else `~/.noob`. Nothing in it is synced except `data/`.
+
+| In `HOME_DIR` | What |
+|---|---|
+| `noop.toml` | Worker URL and machine key (readable only by you). The owner's rules are not read from it: `[autonomy]`, `[gates]`, `[judge]`, `[clis]`, `[[routine]]`, `[discord]`, and of `[slack]` only the tokens |
+| `data/` | the mirror (`DATA`). In it `config.local.toml`, `logs/` and `locks/` stay on this machine; `logs/runs/` has the full log of each run |
+| `sync.json`, `sync-base/` | sync state, and the last synced content of each file |
+| `skills/` | catalogue, downloaded versions and the folders runs read. Without a Worker also the store itself, `store.sqlite` |
+| `work/` | worktrees of tasks (`[resources] workspace_dir` moves it) |
+| `accounts/` | extra AI accounts |
+| `memory-snapshots/<day>/` | one copy of the memory files per day, newest 14 kept |
+| `rules-seen/`, `held/` | the rules as the owner last left them; changes the guard undid. Both sit beside the sync state |
+| `migrated/<time>/` | files `noob migrate` replaced |
+| `rules.md` | policies and memory in one file, for CLIs the owner runs by hand |
+
+With a Worker, everything in `skills/` can be deleted; it is downloaded again.
 
 ## Worker API
 
-Auth: the machine token (hosts) or an owner session from email login (clients). `?token=` is accepted only for WebSocket and media URLs.
+Auth: `Authorization: Bearer` with the machine key or an owner session from sign-in. Every route also takes it as `?token=`; use that only for WebSocket and image URLs, which cannot send headers. In the table, *owner* needs an owner session, *machine* needs the machine key, and *both* takes either.
 
 | Route | Who | Purpose |
 |---|---|---|
-| `POST /api/auth/start`, `/verify`, `/logout` | public / session | email one-time code login |
-| `GET /api/feed`, `WS /api/stream`, `POST /api/messages` | session | chat timeline |
-| `GET /api/status`, `GET/PUT /api/settings` | session | dashboard, UI-adjustable settings |
-| `POST /api/media`, `GET /media/<id>` | both | screenshots and recordings |
-| `/api/push/*` | session | Web Push subscribe / test / answer from a notification |
+| `POST /api/auth/start`, `/verify`, `/logout` | public | sign-in with an emailed code and the authenticator |
+| `GET /api/feed`, `WS /api/stream?v=2` | both | chat timeline; with `v=2` the stream also pushes status |
+| `POST /api/messages` | owner | a message, or the answer to a card |
+| `GET /api/status`, `/api/settings` | both | dashboard, UI-adjustable settings |
+| `PUT /api/settings` | owner | change them |
+| `GET /api/usage` | both | today's requests, rows and storage against the budget |
+| `GET /api/tasks`, `/api/tasks/get` | both | task list and one task |
+| `POST /api/tasks/cancel`, `/api/routines/run` | owner | cancel a task, start an automation now |
+| `GET /api/channels`, `/api/channels/feed` | both | projects and their digest |
+| `POST /api/channels` | owner | open, edit, archive a project |
+| `POST /api/uploads`, `/api/media`, `GET /media/<id>` | both | images sent with a message, screenshots and recordings |
+| `/api/push/vapid` | both | Web Push key |
+| `/api/push/answer` | owner | answer from a notification |
+| `/api/push/subscribe`, `/unsubscribe`, `/test` | owner | Web Push for a device |
+| `GET /api/files/list`, `/read`, `/search` | both | read policies, memory, knowledge, closed decisions, reports |
+| `POST /api/files/write` | owner | edit a Markdown file in `policies/`, `memory/` or `knowledge/` |
+| `/api/files/history`, `/revert` | owner | audit and undo |
 | `/api/files/changes`, `/commit` | machine | file sync |
-| `/api/files/history`, `/revert` | session | audit and undo |
-| `POST /api/events`, `PUT /api/host/state`, `GET /api/host/inbox` | machine | primary bridge |
-| `POST /api/host/join` | session | a new machine gets its token |
+| `GET /api/skills`, `/get`, `/log`, `POST /api/skills/fetch` | both | catalogue, one skill, changes, file contents |
+| `POST /api/skills/propose`, `/seed`, `/rollback` | both | offer a change, fill an empty store, take a version back; a machine can roll back only a learned version |
+| `POST /api/skills/save`, `/publish`, `/reject`, `/archive`, `/restore`, `/lock`, `/mode` | owner | decide about skills |
+| `POST /api/events`, `PUT /api/host/state`, `GET /api/host/inbox` | both | the primary's bridge: events and status up, the owner's messages down |
+| `WS /api/host/stream` | machine | tells the primary that its inbox has something, and how many clients are watching |
+| `POST /api/host/join` | owner | a new machine gets the key |
+| `/api/host/2fa*`, `/login-code`, `/revoke-sessions`, `/export`, `/import` | machine | authenticator setup, sign-in without email, sign everyone out, move to another Worker |
+| `POST /api/fleet/update`, `/api/fleet/auth`, `/api/slack/check`, `/api/briefing/feedback` | owner | requests the primary carries out |
+| `GET /api/allow-ips`, `/api/secrets`, `/api/mcp-oauth` | both | allowed addresses, names of shared keys, remote MCP servers signed in to |
+| `PUT /api/allow-ips`, `/api/secrets`, `POST /api/secrets/reveal`, `/api/mcp-oauth/start`, `DELETE /api/mcp-oauth` | owner | change them; only keys of AI accounts can be shown again |
+| `GET /api/secrets/values`, `POST /api/host/allow-ips` | machine | the values for runs; how applying the address list went |
+| `/api/guests*`, `/api/guest/*` | see [guest-workers.md](guest-workers.md) | guest machines |
+| `/mcp`, `/oauth/*`, `/.well-known/*` | see [mcp.md](mcp.md) | Claude and ChatGPT as clients |
+| `GET /api/updates/direct/*` | public | where installed apps look for an update; redirects to the latest GitHub release |
 
-## Agents and safety
+Everything fits the Cloudflare Free plan with room for the owner's other projects: no polling where the Worker can push, and no history for logs. Once a day passes 70 % of what the plan allows (`SHED`), the Worker drops routine notices and puts off journals and heartbeats. The owner's messages, tasks and cards go on, and so do notices about a task and Noob's answers to the owner.
 
-- The lead agent owns every task and decides how much process it needs; other roles are spawned as parallel sub-agents.
-- Hard gates (`src/gates.ts`) are enforced through Claude Code's `--disallowedTools`, not model judgment: merge, approve, release, publish, force-push, pushing to main, repo/secret admin, GitHub REST loops. Running one requires an owner decision, which unlocks the approvable gates (merge, approve, release, publish, push) for that task only; repo deletion, secrets, `rm -rf /` or `~` and `[gates] extra` stay blocked.
-- Anything posted outside Noop carries the agent's signature.
-- Failures are retried; tooling problems go to the medic; the owner is told only about failures of work they asked for, in one plain sentence.
+On the Workers Paid plan, set `plan = "paid"` under `[cloud]` in `config.toml`. From its next deploy the Worker measures against that plan, and shortens the files' history only past 5 GB instead of 500 MB. In both cases `policies/`, `memory/`, `knowledge/`, `config.toml` and `settings.json` keep their last ten versions.

@@ -27,7 +27,7 @@ test("isLocalCheck: only checks made of local file, process and clock commands",
 
 test("checkWaits: a local check runs every time, an external one backs off", async () => {
   const { checkWaits } = await import("../src/cli");
-  const flag = `${tmpdir()}/noop-local-${process.pid}`.replace(/\\/g, "/");
+  const flag = `${tmpdir()}/noob-local-${process.pid}`.replace(/\\/g, "/");
   rmSync(flag, { force: true });
   const files = ["T-9111", "T-9112"].map((id) => P("tasks", "waiting", `${id}.md`));
   const wake = new Date(Date.now() + 3600_000).toISOString();

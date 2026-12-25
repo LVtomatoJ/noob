@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { classify } from "../src/accounts";
-import { checkpointFallback, checkpointRecoveryBody, due, recordRunLimit, validEvery, waitProgressIsNew } from "../src/cli";
+import { checkpointFallback, checkpointRecoveryBody, recordRunLimit, waitProgressIsNew } from "../src/cli";
+import { due, nextRun, validEvery } from "../src/schedule";
 import { matches, signature, type Cfg } from "../src/core";
 import { dirtyPaths } from "../src/setup";
 import { RUN_LIMIT, cliCommand, deadlinePrompt, parseResult, runAgent, runLimits, stripImages, planOf } from "../src/runner";
@@ -68,15 +69,15 @@ test("capability matching", () => {
   expect(matches({ host: "mbp" }, caps)).toBe(false);
 });
 
-test("external signature links the Noop name to its site", () => {
+test("external signature links the Noob name to its site", () => {
   const cfg = { owner: { github: "huacnlee" } } as Cfg;
-  expect(signature("lead", "host", cfg)).toBe(
-    "🤖 [Noop](https://huacnlee.github.io/noop) (lead) · AI agent acting for @huacnlee",
+  expect(signature(cfg)).toBe(
+    "🤖 [Noob](https://github.com/LVtomatoJ/noop) · AI agent acting for @huacnlee",
   );
 });
 
 test("external signature never mentions the template's placeholder login", () => {
-  const tail = (github?: string) => signature("lead", "host", { owner: { github } } as Cfg).split(" · ")[1];
+  const tail = (github?: string) => signature({ owner: { github } } as Cfg).split(" · ")[1];
   expect(tail("your-github")).toBe("AI agent acting for its owner");
   expect(tail(undefined)).toBe("AI agent acting for its owner");
   expect(tail("")).toBe("AI agent acting for its owner");
@@ -192,7 +193,7 @@ test("owner images are downloaded and named by absolute path in the task text", 
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const { saveAttachments, withAttachments } = await import("../src/server");
-  const root = mkdtempSync(join(tmpdir(), "noop-att-"));
+  const root = mkdtempSync(join(tmpdir(), "noob-att-"));
   const got: string[] = [];
   const files = await saveAttachments("ev-1", ["/media/1-shot.png", "/media/2-gone.png"], async (p) => {
     got.push(p);
@@ -218,8 +219,8 @@ test("media older than media_days is pruned", async () => {
   expect(mediaDays({} as any)).toBe(7);
   expect(mediaDays({ media_days: 30 } as any)).toBe(30);
   expect(mediaDays({ media_days: 5 } as any)).toBe(7);
-  const media = mkdtempSync(join(tmpdir(), "noop-media-"));
-  const att = mkdtempSync(join(tmpdir(), "noop-att-"));
+  const media = mkdtempSync(join(tmpdir(), "noob-media-"));
+  const att = mkdtempSync(join(tmpdir(), "noob-att-"));
   const now = Date.now();
   const age = (f: string, days: number) => utimesSync(f, (now - days * 86_400_000) / 1000, (now - days * 86_400_000) / 1000);
   writeFileSync(join(media, "old.png"), "x"); age(join(media, "old.png"), 8);
@@ -237,9 +238,9 @@ test("repo language → host requirements (only when the repo is on disk)", asyn
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const { capOk, repoRequires } = await import("../src/core");
-  const rust = mkdtempSync(join(tmpdir(), "noop-rust-"));
+  const rust = mkdtempSync(join(tmpdir(), "noob-rust-"));
   writeFileSync(join(rust, "Cargo.toml"), "[package]\n");
-  const js = mkdtempSync(join(tmpdir(), "noop-js-"));
+  const js = mkdtempSync(join(tmpdir(), "noob-js-"));
   writeFileSync(join(js, "package.json"), "{}");
   expect(repoRequires(rust)).toEqual(["cli:cargo"]);
   expect(repoRequires("/nonexistent/repo/xyz")).toEqual([]);
@@ -297,7 +298,7 @@ test("restart throttle: at most one voluntary restart per hour unless forced", a
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const { restartAllowed } = await import("../src/cli");
-  const f = join(mkdtempSync(join(tmpdir(), "noop-rs-")), "last-restart");
+  const f = join(mkdtempSync(join(tmpdir(), "noob-rs-")), "last-restart");
   expect(restartAllowed(false, f)).toBe(true); // never restarted
   const t = Date.parse("2026-11-02T17:00:00Z");
   writeFileSync(f, "2026-11-02T16:30:00Z");
@@ -314,7 +315,7 @@ test("selfUpdate defers while tasks run on this host", async () => {
 test("a blocked self-update is reported once per distinct state", async () => {
   const { join } = await import("node:path");
   const { updateBlocked } = await import("../src/setup");
-  const f = join(mkdtempSync(join(tmpdir(), "noop-blocked-")), "update-blocked");
+  const f = join(mkdtempSync(join(tmpdir(), "noob-blocked-")), "update-blocked");
   const dirty = "local edits: src/accounts.ts (HEAD aaaa, origin bbbb)";
   expect(updateBlocked(dirty, f)).toBe(dirty); // first sighting → the caller journals it
   expect(updateBlocked(dirty, f)).toBeNull(); // same state every 30 min → one line, not a flood
@@ -326,7 +327,7 @@ test("a release whose tests failed here is not installed again until origin move
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const { updateRejected } = await import("../src/setup");
-  const f = join(mkdtempSync(join(tmpdir(), "noop-up-")), "update-rejected");
+  const f = join(mkdtempSync(join(tmpdir(), "noob-up-")), "update-rejected");
   expect(updateRejected("1c6ae5a", f)).toBe(false); // nothing refused yet
   writeFileSync(f, "1c6ae5a\n");
   expect(updateRejected("1c6ae5a", f)).toBe(true); // the same bad release is skipped, no reinstall, no medic
@@ -364,7 +365,7 @@ test("a release refused only on timeouts is retried after a cooldown", async () 
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const { updateRejected, TIMEOUT_RETRY_MS } = await import("../src/setup");
-  const f = join(mkdtempSync(join(tmpdir(), "noop-up-")), "update-rejected");
+  const f = join(mkdtempSync(join(tmpdir(), "noob-up-")), "update-rejected");
   const now = 1_800_000_000_000;
   writeFileSync(f, `1c6ae5a ${now} timeout\n`);
   expect(updateRejected("1c6ae5a", f, now + TIMEOUT_RETRY_MS - 1)).toBe(true); // still cooling down
@@ -381,7 +382,7 @@ test("taskView shows the original ask, not daemon requeue notes", async () => {
   const { join } = await import("node:path");
   const { writeDoc } = await import("../src/core");
   const { taskView } = await import("../src/server");
-  const dir = mkdtempSync(join(tmpdir(), "noop-tv-"));
+  const dir = mkdtempSync(join(tmpdir(), "noob-tv-"));
   const old = join(dir, "T-1.md"); // legacy body: note appended as a quote, no owner quote
   writeDoc(old, { id: "T-1", title: "Fix build" }, "Fix the Rust build on CI.\n\n> Requeued after daemon restart on pc; check for partial work.\n");
   expect(taskView(old, "inbox").request).toBe("Fix the Rust build on CI.");
@@ -537,7 +538,7 @@ test("a result block survives a later turn from a background task notification",
     { type: "result", result: "that notification changes nothing" },
   ].map((l) => JSON.stringify(l)).join("\n");
   const cfg = { clis: { fake: { command: [shellBash(), "-c", 'printf "%s\\n" "$1"', "stream-json", lines] } } } as unknown as Cfg;
-  const log = `${tmpdir()}/noop-run-${process.pid}.log`;
+  const log = `${tmpdir()}/noob-run-${process.pid}.log`;
   const res = parseResult(await runAgent("fake", "", tmpdir(), cfg, log));
   rmSync(log, { force: true });
   expect(res).toMatchObject({ status: "done", summary: "tested" });
@@ -565,7 +566,7 @@ test("run logs keep screenshot events but not their base64 payloads", () => {
 });
 
 test("a run log exists and grows while the agent runs, and has the usual layout at exit", async () => {
-  const dir = mkdtempSync(`${tmpdir()}/noop-live-log-`);
+  const dir = mkdtempSync(`${tmpdir()}/noob-live-log-`);
   const go = `${dir}/go`;
   const first = JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "working" }] } });
   const last = JSON.stringify({ type: "result", result: '```json\n{"status":"done","summary":"ok"}\n```' });
@@ -595,7 +596,7 @@ test("a run log exists and grows while the agent runs, and has the usual layout 
 test("an empty completion (no text, no tool call, exit 0) is retried once instead of failing the task", async () => {
   // The provider sometimes answers with nothing at all and the CLI still exits 0; Claude Code's own
   // "no visible output" retry gets nothing either. runAgent must not hand that back as the task's result.
-  const dir = mkdtempSync(`${tmpdir()}/noop-empty-`);
+  const dir = mkdtempSync(`${tmpdir()}/noob-empty-`);
   const mark = `${dir}/ran`;
   const block = JSON.stringify({ type: "result", result: '```json\n{"status":"done","summary":"second try"}\n```' });
   // first spawn: no output at all; second one: the normal result line (a marker file carries the state)
@@ -615,7 +616,7 @@ test("an empty completion (no text, no tool call, exit 0) is retried once instea
 
 test.each(["failed", "timed out"])("a run whose workspace routing discovery %s is retried once instead of failing the task", async (how) => {
   // Workspace routing discovery can fail or time out before the CLI reaches the API, burning no tokens or touching anything.
-  const dir = mkdtempSync(`${tmpdir()}/noop-unreachable-`);
+  const dir = mkdtempSync(`${tmpdir()}/noob-unreachable-`);
   const mark = `${dir}/ran`;
   const block = JSON.stringify({ type: "result", result: '```json\n{"status":"done","summary":"second try"}\n```' });
   // first spawn: the routing error on stderr and exit 1; second one: the normal result (a marker file carries the state)
@@ -634,7 +635,7 @@ test.each(["failed", "timed out"])("a run whose workspace routing discovery %s i
 }, 20_000);
 
 test("a run stopped by its work limit uses a distinct checkpoint marker", async () => {
-  const dir = mkdtempSync(`${tmpdir()}/noop-run-limit-`);
+  const dir = mkdtempSync(`${tmpdir()}/noob-run-limit-`);
   const script = `setTimeout(() => {}, 5000)`;
   const cfg = { clis: { fake: { command: [process.execPath, "-e", script] }, timeout_minutes: 0.001 } } as unknown as Cfg;
   const log = `${dir}/run.log`;
@@ -649,12 +650,12 @@ test("a run stopped by its work limit uses a distinct checkpoint marker", async 
 }, 5_000);
 
 test("a work-limit run hands off to a checkpoint-only run end to end", async () => {
-  const dir = mkdtempSync(`${tmpdir()}/noop-checkpoint-e2e-`);
+  const dir = mkdtempSync(`${tmpdir()}/noob-checkpoint-e2e-`);
   const script = `let input = "";
 process.stdin.on("data", chunk => input += chunk);
 process.stdin.on("end", () => {
   if (input.includes("# Checkpoint-only recovery")) {
-    console.log('\`\`\`json\\n{"status":"waiting","wait_kind":"ci","wait_minutes":5,"wait_check":"test -f /tmp/noop-ready","waiting_on":"saved checkpoint","summary":"progress saved"}\\n\`\`\`');
+    console.log('\`\`\`json\\n{"status":"waiting","wait_kind":"ci","wait_minutes":5,"wait_check":"test -f /tmp/noob-ready","waiting_on":"saved checkpoint","summary":"progress saved"}\\n\`\`\`');
   } else setTimeout(() => {}, 5000);
 });`;
   const workCfg = { clis: { fake: { command: [process.execPath, "-e", script] }, timeout_minutes: 0.001 } } as unknown as Cfg;
@@ -667,7 +668,7 @@ process.stdin.on("end", () => {
     const body = checkpointRecoveryBody("do work", workLog, Date.now() + 300_000, 5);
     const checkpoint = parseResult(await runAgent("fake", body, dir, checkpointCfg, checkpointLog));
     expect(checkpoint).toMatchObject({ status: "waiting", wait_kind: "ci", wait_minutes: 5, waiting_on: "saved checkpoint" });
-    expect(checkpoint.wait_check).toBe("test -f /tmp/noop-ready");
+    expect(checkpoint.wait_check).toBe("test -f /tmp/noob-ready");
     expect(readFileSync(checkpointLog, "utf8")).toContain("progress saved");
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -677,7 +678,7 @@ process.stdin.on("end", () => {
 test("a failed run that already did work is not retried, however its text reads", async () => {
   // The medic reports connection errors in its own result text. Replaying a run that ran a tool would repeat its
   // side effects, so only a run that did nothing at all may be spawned again.
-  const dir = mkdtempSync(`${tmpdir()}/noop-unreachable-work-`);
+  const dir = mkdtempSync(`${tmpdir()}/noob-unreachable-work-`);
   const counter = `${dir}/n`;
   const lines = [
     { type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "curl api" } }] } },
@@ -703,7 +704,7 @@ test("a failed run that already did work is not retried, however its text reads"
 test("a completed tool call with an empty result is not retried", async () => {
   // A stream that already ran a tool and then ended with result:"" must not be replayed: the first run may have
   // posted, committed, or done other work, and a fresh prompt would repeat it.
-  const dir = mkdtempSync(`${tmpdir()}/noop-tool-empty-`);
+  const dir = mkdtempSync(`${tmpdir()}/noob-tool-empty-`);
   const counter = `${dir}/n`;
   const lines = [
     { type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "echo hi" } }] } },
@@ -729,7 +730,7 @@ test("a completed tool call with an empty result is not retried", async () => {
 test("visible assistant text with an empty result is not retried", async () => {
   // An empty result currently masks earlier visible assistant text via `resultText ?? assistantText`; that must not
   // trigger a replay either.
-  const dir = mkdtempSync(`${tmpdir()}/noop-text-empty-`);
+  const dir = mkdtempSync(`${tmpdir()}/noob-text-empty-`);
   const counter = `${dir}/n`;
   const lines = [
     { type: "assistant", message: { content: [{ type: "text", text: "I looked around" }] } },
@@ -777,13 +778,13 @@ test("codex can write to project checkouts and scratch, not only its cwd", async
   const { mkdtempSync, mkdirSync, symlinkSync, realpathSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
-  const home = realpathSync(mkdtempSync(join(tmpdir(), "noop-home-")));
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "noob-home-")));
   mkdirSync(join(home, "work"));
-  mkdirSync(join(home, ".noop", "work"), { recursive: true });
-  symlinkSync(join(home, ".noop"), join(home, ".agent-hub"));
+  mkdirSync(join(home, ".noob", "work"), { recursive: true });
+  symlinkSync(join(home, ".noob"), join(home, ".agent-hub"));
   const dirs = codexWritableDirs(home);
   expect(dirs).toContain(join(home, "work"));
-  expect(dirs.filter((d) => d === join(home, ".noop", "work")).length).toBe(1); // the symlinked alias collapses
+  expect(dirs.filter((d) => d === join(home, ".noob", "work")).length).toBe(1); // the symlinked alias collapses
   expect(dirs).not.toContain(join(home, ".cargo")); // missing dirs are left out
   const cmd = cliCommand("codex", {} as any);
   expect(cmd.at(-1)).toBe("-");
@@ -794,7 +795,7 @@ test("checkWaits: a waiting task wakes early once its wait_check exit code chang
   const { writeDoc, P } = await import("../src/core");
   const { checkWaits } = await import("../src/cli");
   // The check runs in bash, which reads a Windows "C:\..." path as an escape, so keep it POSIX-style.
-  const flag = `${tmpdir()}/noop-waitcheck-${process.pid}`.replace(/\\/g, "/");
+  const flag = `${tmpdir()}/noob-waitcheck-${process.pid}`.replace(/\\/g, "/");
   rmSync(flag, { force: true });
   const wake = new Date(Date.now() + 3600_000).toISOString();
   writeDoc(P("tasks", "waiting", "T-9101.md"), { id: "T-9101", title: "wait for CI", wake_at: wake, wait_check: `test -f ${flag}` }, "x");
@@ -833,7 +834,7 @@ test("wakeParents: a changed wait_check restarts the no-progress count; seven ti
 test("checkWaits: a wait that finished while the daemon was down still wakes after a restart", async () => {
   const { writeDoc, P } = await import("../src/core");
   const { checkWaits } = await import("../src/cli");
-  const flag = `${tmpdir()}/noop-waitcheck-r-${process.pid}`.replace(/\\/g, "/");
+  const flag = `${tmpdir()}/noob-waitcheck-r-${process.pid}`.replace(/\\/g, "/");
   rmSync(flag, { force: true });
   const wake = new Date(Date.now() + 3600_000).toISOString();
   const cmd = `test -f ${flag}`;
@@ -847,7 +848,7 @@ test("checkWaits: a wait that finished while the daemon was down still wakes aft
 test("checkWaits: a wait whose condition came true before the daemon's first check still wakes (T-J0186)", async () => {
   const { writeDoc, P } = await import("../src/core");
   const { checkWaits, parkedWaitBase } = await import("../src/cli");
-  const flag = `${tmpdir()}/noop-waitcheck-p-${process.pid}`.replace(/\\/g, "/");
+  const flag = `${tmpdir()}/noob-waitcheck-p-${process.pid}`.replace(/\\/g, "/");
   rmSync(flag, { force: true });
   const cmd = `test -f ${flag}`;
   // T-11872: parked at 16:10:47, the awaited task finished at 16:11:25, before the daemon first ran the check.
@@ -863,7 +864,7 @@ test("checkWaits: a wait whose condition came true before the daemon's first che
 test("checkWaits: a missing command (exit 127) ends a wait only on the host that parked it", async () => {
   const { writeDoc, P } = await import("../src/core");
   const { checkWaits } = await import("../src/cli");
-  const cmd = "noop-no-such-tool -q DONE progress.log"; // parked with exit 1 by a host that has the tool
+  const cmd = "noob-no-such-tool -q DONE progress.log"; // parked with exit 1 by a host that has the tool
   writeDoc(P("tasks", "waiting", "T-9106.md"), { id: "T-9106", title: "wait", wait_kind: "human", host_caps: "os:linux,host:worker", wait_check: cmd, wait_check_base: `1 ${cmd}` }, "x");
   try {
     expect([...(await checkWaits(Date.now(), 0, "primary"))]).not.toContain("T-9106"); // never had the tool
@@ -874,7 +875,7 @@ test("checkWaits: a missing command (exit 127) ends a wait only on the host that
 test("checkWaits: a re-park of the same check uses its new baseline, not the daemon's old one", async () => {
   const { writeDoc, readDoc, P } = await import("../src/core");
   const { checkWaits } = await import("../src/cli");
-  const flag = `${tmpdir()}/noop-waitcheck-q-${process.pid}`.replace(/\\/g, "/");
+  const flag = `${tmpdir()}/noob-waitcheck-q-${process.pid}`.replace(/\\/g, "/");
   rmSync(flag, { force: true });
   const cmd = `test ! -f ${flag}`; // exits 0 until the flag exists
   const path = P("tasks", "waiting", "T-9104.md");
@@ -906,7 +907,7 @@ test("Claude prompt hook failures keep the submitted text out of results and log
   ].map((event) => JSON.stringify(event)).join("\n");
   const echoStdin = 'process.stdout.write(require("node:fs").readFileSync(0))';
   const cfg = { clis: { claude: { command: [process.execPath, "-e", echoStdin, "--", "stream-json"] } } } as Cfg;
-  const dir = mkdtempSync(join(tmpdir(), "noop-claude-hook-"));
+  const dir = mkdtempSync(join(tmpdir(), "noob-claude-hook-"));
   const log = join(dir, "run.log");
   try {
     const out = await runAgent("claude", events, dir, cfg, log);
@@ -936,7 +937,7 @@ test("Codex keeps the completed result before an empty hook turn and ignores too
     { type: "turn.completed" },
   ].map((e) => JSON.stringify(e)).join("\n");
   const cfg = { clis: { codex: { command: [shellBash(), "-c", 'printf "%s\\n" "$1"', "--json", lines] } } } as unknown as Cfg;
-  const log = `${tmpdir()}/noop-codex-${process.pid}.log`;
+  const log = `${tmpdir()}/noob-codex-${process.pid}.log`;
   try {
     expect(parseResult(await runAgent("codex", "", tmpdir(), cfg, log))).toMatchObject({ status: "done", summary: "captured" });
     expect(parseResult(codexMessages(lines))).toMatchObject({ status: "done", summary: "captured" });
@@ -958,7 +959,7 @@ test("a Codex workspace credit error reaches classify instead of looking like a 
   ].map((e) => JSON.stringify(e)).join("\n");
   const stderr = "2026-11-26T12:36:11.380112Z ERROR codex_models_manager::manager: failed to refresh available models: request timed out";
   const cfg = { clis: { codex: { command: [shellBash(), "-c", 'printf "%s\\n" "$1"; printf "%s\\n" "$2" >&2; exit 1', "--json", lines, stderr] } } } as unknown as Cfg;
-  const log = `${tmpdir()}/noop-codex-credits-${process.pid}.log`;
+  const log = `${tmpdir()}/noob-codex-credits-${process.pid}.log`;
   try {
     const out = await runAgent("codex", "", tmpdir(), cfg, log);
     expect(out).toContain(`ERROR: ${message}`);
@@ -994,7 +995,7 @@ const ruleHits = (rule: string, command: string) => {
   return new RegExp(`^${re}$`, "s").test(command);
 };
 
-test("every way of pushing to main or master is gated; agent branches and noop push are not", () => {
+test("every way of pushing to main or master is gated; agent branches and noob push are not", () => {
   const deny = cliCommand("claude", {} as Cfg);
   const rules = deny.filter((a) => a.startsWith("Bash("));
   const gated = (c: string) => rules.some((r) => ruleHits(r, c));
@@ -1010,7 +1011,7 @@ test("every way of pushing to main or master is gated; agent branches and noop p
   for (const c of [
     "git push origin agent/T-J0438-push-gate", "git push -u origin agent/fix-main", "git push origin HEAD:agent/main-docs",
     "git push origin HEAD:refs/heads/agent/x", "git push origin main-docs", "git -C /tmp/repo push origin agent/x",
-    "git push", "git pull --rebase origin main", "noop push", "noop push --dry-run", "git log origin/main",
+    "git push", "git pull --rebase origin main", "noob push", "noob push --dry-run", "git log origin/main",
   ]) expect([c, gated(c)]).toEqual([c, false]);
   // a `*` rule must never end in the legacy `:*`, or Claude Code would read its `*` literally
   for (const r of rules) expect(r.includes("*") && /:\*\)$/.test(r) && r.slice(0, -3).includes("*")).toBe(false);
@@ -1051,73 +1052,6 @@ test("a followup whose requires is a list or another non-string cannot abort the
   expect(odd.priority).toBe('{"p":1}');
 });
 
-test("lessons sent as a bare string are kept, not fatal", async () => {
-  const { readIf, remember, P } = await import("../src/core");
-  const dir = P("agents", "crashguard-test", "memory.md");
-  rmSync(dir, { force: true });
-  expect(() => remember("crashguard-test", "one lesson" as any, "T-1")).not.toThrow();
-  expect(readIf(dir)).toContain("- one lesson _(T-1");
-  rmSync(dir, { force: true });
-  remember("crashguard-test", ["first", "", 5 as any], "T-2");
-  expect(readIf(dir)).toContain("- first _(T-2");
-  expect(readIf(dir)).toContain("- 5 _(T-2");
-  expect(readIf(dir)).not.toContain("-  _("); // blanks dropped
-  rmSync(dir, { force: true });
-  expect(() => remember("crashguard-test", undefined, "T-3")).not.toThrow();
-  expect(() => remember("crashguard-test", { length: 2 } as any, "T-4")).not.toThrow(); // no write, no crash
-});
-
-test("agent memory over budget moves its oldest entries verbatim to a dated archive", async () => {
-  const { remember, P, today, AGENT_MEMORY_BUDGET, AGENT_MEMORY_KEEP } = await import("../src/core");
-  const dir = P("agents", "archive-test");
-  rmSync(dir, { recursive: true, force: true });
-  mkdirSync(dir, { recursive: true });
-  const f = join(dir, "memory.md");
-  const entries = Array.from({ length: 400 }, (_, i) => `- 经验 ${i} ${"字".repeat(10)} _(T-${i}, 2026-11-01)_`);
-  writeFileSync(f, `# archive-test memory\n\n## standing rule\nkeep me\n- curated rule without a remember() tag (T-1)\n\n${entries.join("\n")}\n`);
-  remember("archive-test", ["newest lesson"], "T-9");
-  const kept = readFileSync(f, "utf8");
-  expect(kept.length).toBeLessThanOrEqual(AGENT_MEMORY_KEEP);
-  expect(kept).toContain("## standing rule\nkeep me"); // non-entry lines stay
-  expect(kept).toContain("- curated rule without a remember() tag (T-1)\n"); // a hand-written rule is not a lesson
-  expect(kept).toContain("- newest lesson _(T-9");
-  expect(kept).toContain(entries[399]);
-  expect(kept).not.toContain(entries[0]);
-  const archives = readdirSync(dir).filter((n) => n.startsWith(`memory-archive-${today()}`)).sort();
-  expect(archives.length).toBeGreaterThan(1); // more than 140 entries moved: split, each file < 150 lines
-  const moved = archives.map((n) => readFileSync(join(dir, n), "utf8"));
-  for (const m of moved) expect(m.split("\n").length).toBeLessThan(150);
-  const all = moved.join("\n");
-  for (const e of entries) expect(kept.includes(e) || all.includes(e)).toBe(true); // nothing is lost
-  // under budget: untouched
-  writeFileSync(f, "# small\n\n- one\n");
-  remember("archive-test", ["two"], "T-10");
-  expect(readFileSync(f, "utf8").length).toBeLessThan(AGENT_MEMORY_BUDGET);
-  expect(readFileSync(f, "utf8")).toContain("- one\n- two");
-  rmSync(dir, { recursive: true, force: true });
-});
-
-test("CJK memory is measured in characters, the unit of the prompt tail", async () => {
-  const { remember, P } = await import("../src/core");
-  const dir = P("agents", "archive-cjk-test");
-  rmSync(dir, { recursive: true, force: true });
-  mkdirSync(dir, { recursive: true });
-  const f = join(dir, "memory.md");
-  // 250 entries ≈ 6.5k characters but ≈ 11 KB of UTF-8: over a byte budget, under the 8000-character prompt tail
-  const entries = Array.from({ length: 250 }, (_, i) => `- 经验 ${i} ${"字".repeat(6)} _(T-${i})_`);
-  const text = `# archive-cjk-test memory\n\n${entries.join("\n")}\n`;
-  expect(text.length).toBeLessThan(7500);
-  expect(Buffer.byteLength(text)).toBeGreaterThan(9000);
-  writeFileSync(f, text);
-  remember("archive-cjk-test", ["newest"], "T-1");
-  const kept = readFileSync(f, "utf8");
-  expect(kept.length).toBeLessThanOrEqual(8000); // still fits readTail(…, 8000) whole
-  expect(kept).toContain(entries[0]); // nothing moved: the bytes are irrelevant to the prompt
-  expect(kept).toContain("- newest _(T-1");
-  expect(readdirSync(dir).filter((n) => n.startsWith("memory-archive-"))).toHaveLength(0);
-  rmSync(dir, { recursive: true, force: true });
-});
-
 test("runsCheckHere: the host that parked a wait runs its check; the primary runs the rest it can", async () => {
   const { runsCheckHere } = await import("../src/cli");
   const mac = { host_caps: "os:macos,host:mbp", wait_check: "test -f /Users/j/done" };
@@ -1129,7 +1063,7 @@ test("runsCheckHere: the host that parked a wait runs its check; the primary run
 
 test("a prompt says when it cuts the start of a file", async () => {
   const { readTail } = await import("../src/core");
-  const dir = mkdtempSync(join(tmpdir(), "noop-tail-"));
+  const dir = mkdtempSync(join(tmpdir(), "noob-tail-"));
   try {
     const f = join(dir, "memory.md");
     writeFileSync(f, "STANDING-RULES\n" + "x".repeat(100) + "\nnewest lesson\n");
@@ -1145,7 +1079,7 @@ test("a prompt says when it cuts the start of a file", async () => {
 
 test("readAll names the files that no longer fit instead of dropping them silently", async () => {
   const { readAll } = await import("../src/core");
-  const dir = mkdtempSync(join(tmpdir(), "noop-readall-"));
+  const dir = mkdtempSync(join(tmpdir(), "noob-readall-"));
   try {
     writeFileSync(join(dir, "a-principles.md"), "A".repeat(300));
     writeFileSync(join(dir, "b-focus.md"), "B".repeat(300));
@@ -1163,7 +1097,7 @@ test("readAll names the files that no longer fit instead of dropping them silent
 
 test("readAll keeps the named files and cuts the others first", async () => {
   const { readAll } = await import("../src/core");
-  const dir = mkdtempSync(join(tmpdir(), "noop-readall-keep-"));
+  const dir = mkdtempSync(join(tmpdir(), "noob-readall-keep-"));
   try {
     writeFileSync(join(dir, "focus.md"), "F".repeat(200));
     writeFileSync(join(dir, "lessons.md"), "L".repeat(300));
@@ -1184,7 +1118,7 @@ test("readAll keeps the named files and cuts the others first", async () => {
 
 test("policies keep autonomy.md, the alphabetically first file, when the folder outgrows its window", async () => {
   const { readAll, POLICY_BUDGET, POLICY_KEEP } = await import("../src/core");
-  const dir = mkdtempSync(join(tmpdir(), "noop-policies-"));
+  const dir = mkdtempSync(join(tmpdir(), "noob-policies-"));
   try {
     writeFileSync(join(dir, "autonomy.md"), "MUST ASK\n" + "A".repeat(4000));
     for (const f of ["experiments.md", "review.md", "verification.md", "writing-code.md"]) writeFileSync(join(dir, f), f + "\n" + "x".repeat(4000));
@@ -1197,7 +1131,7 @@ test("policies keep autonomy.md, the alphabetically first file, when the folder 
 
 test("memory prompts keep principles.md last, so it is the last kept file cut", async () => {
   const { readAll, MEMORY_BUDGET, MEMORY_KEEP } = await import("../src/core");
-  const dir = mkdtempSync(join(tmpdir(), "noop-memory-"));
+  const dir = mkdtempSync(join(tmpdir(), "noob-memory-"));
   try {
     writeFileSync(join(dir, "principles.md"), "HARD RULE\n" + "P".repeat(8000) + "\nLAST RULE");
     writeFileSync(join(dir, "focus.md"), "F".repeat(9000));
@@ -1210,7 +1144,7 @@ test("memory prompts keep principles.md last, so it is the last kept file cut", 
 
 test("readAll cuts a kept file at its end, so its opening rules stay, and skips archives", async () => {
   const { readAll } = await import("../src/core");
-  const dir = mkdtempSync(join(tmpdir(), "noop-readall-head-"));
+  const dir = mkdtempSync(join(tmpdir(), "noob-readall-head-"));
   try {
     writeFileSync(join(dir, "principles.md"), ["HARD RULE", ...Array.from({ length: 40 }, (_, i) => `rule ${i}`), "CLOSING STATS"].join("\n"));
     writeFileSync(join(dir, "focus.md"), "F".repeat(100));
@@ -1295,7 +1229,7 @@ test("pickTask: a bench task runs beside other work, but never beside another be
 
 test("bench lease: pauses other agents' trees, never the measuring agent's ancestors (T-15718)", async () => {
   const { pauseTargets } = await import("../src/bench");
-  // 1 daemon → 10 measuring agent → 11 bash → 12 noop bench (self); 1 → 20 other agent → 21 cargo → 22 rustc; 30 unrelated
+  // 1 daemon → 10 measuring agent → 11 bash → 12 noob bench (self); 1 → 20 other agent → 21 cargo → 22 rustc; 30 unrelated
   const table = new Map([[1, 0], [10, 1], [11, 10], [12, 11], [20, 1], [21, 20], [22, 21], [30, 1]]);
   expect(pauseTargets([10, 20], table, 12).sort()).toEqual([20, 21, 22]);
   expect(pauseTargets([10, 99], table, 12)).toEqual([]); // the agent itself and a gone pid: nothing to pause
@@ -1335,13 +1269,13 @@ test("bench lease: a lease past its deadline is void even while its holder pid i
   expect(leaseHeld()).toBeNull();
 });
 
-test("bench lease: noop bench refuses a --max outside 1-120 minutes", async () => {
+test("bench lease: noob bench refuses a --max outside 1-120 minutes", async () => {
   const { benchCmd } = await import("../src/bench");
   expect(await benchCmd(["--max", "5000", "--", "true"])).toBe(2);
   expect(await benchCmd(["--"])).toBe(2);
 });
 
-test("bench lease: noop bench pauses a registered agent only for the command", async () => {
+test("bench lease: noob bench pauses a registered agent only for the command", async () => {
   const { benchCmd, registerAgent, unregisterAgent, LEASE_FILE } = await import("../src/bench");
   const { existsSync } = await import("node:fs");
   const other = Bun.spawn(["sleep", "30"]);
@@ -1380,7 +1314,7 @@ test("pasted long text attachments are inlined for the chat brain", async () => 
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const { withAttachments } = await import("../src/server");
-  const root = mkdtempSync(join(tmpdir(), "noop-paste-"));
+  const root = mkdtempSync(join(tmpdir(), "noob-paste-"));
   const md = join(root, "pasted-3.md");
   writeFileSync(md, "第一点：修复滚动\n第二点：改图标\n");
   const text = withAttachments("", [md]);
@@ -1403,7 +1337,7 @@ test("an update overrides local edits, commits and branches, keeping a copy of e
   const { existsSync, readdirSync, readFileSync } = await import("node:fs");
   const { join } = await import("node:path");
   const { forceToUpstream } = await import("../src/setup");
-  const root = mkdtempSync(join(tmpdir(), "noop-force-"));
+  const root = mkdtempSync(join(tmpdir(), "noob-force-"));
   const origin = join(root, "origin.git"), dev = join(root, "dev"), install = join(root, "install"), backup = join(root, "backup");
   const git = (dir: string, ...a: string[]) => $`git -c user.name=t -c user.email=t@t -c commit.gpgSign=false -c init.defaultBranch=main ${a}`.cwd(dir).quiet();
   await $`git init -q --bare -b main ${origin}`.quiet();
@@ -1434,22 +1368,22 @@ test("an update overrides local edits, commits and branches, keeping a copy of e
   expect(readFileSync(join(install, "a.ts"), "utf8")).toBe("v2\n");
   expect((await git(install, "log", "-1", "--format=%s", "agent/x")).stdout.toString().trim()).toBe("branch work");
 
-  // an unpushed commit on main: kept on a noop/local-* branch
+  // an unpushed commit on main: kept on a noob/local-* branch
   writeFileSync(join(install, "a.ts"), "local commit\n");
   await git(install, "commit", "-qam", "local");
   const sha = (await git(install, "rev-parse", "--short=7", "HEAD")).stdout.toString().trim();
   r = await forceToUpstream(install, null, "@{u}", backup);
   expect(r.ok).toBe(true);
   expect(readFileSync(join(install, "a.ts"), "utf8")).toBe("v2\n");
-  expect(r.note).toContain(`noop/local-${sha}`);
-  expect(existsSync(join(install, ".git", "refs", "heads", "noop", `local-${sha}`))).toBe(true);
+  expect(r.note).toContain(`noob/local-${sha}`);
+  expect(existsSync(join(install, ".git", "refs", "heads", "noob", `local-${sha}`))).toBe(true);
 
   await git(install, "checkout", "--detach", "-q", "main");
   writeFileSync(join(install, "a.ts"), "detached work\n");
   await git(install, "commit", "-qam", "detached work");
   const detached = (await git(install, "rev-parse", "HEAD")).stdout.toString().trim();
   const short = (await git(install, "rev-parse", "--short=7", "HEAD")).stdout.toString().trim();
-  const saved = `noop/local-${short}`;
+  const saved = `noob/local-${short}`;
 
   await git(install, "branch", saved, "main");
   r = await forceToUpstream(install, "main", "origin/main", backup);
@@ -1485,4 +1419,15 @@ test("a TodoWrite list becomes the run's plan, the step in progress named by its
   ]);
   expect(planOf({})).toBeNull();
   expect(planOf({ todos: [{ content: "x".repeat(300), status: "pending" }] })![0].text.length).toBe(120);
+});
+
+test("nextRun: when the app says an automation runs next", () => {
+  const t = new Date("2026-11-18T10:00:00");
+  const next = (every: string, last?: string) => { const x = nextRun(every, last, t); return x && new Date(x).toLocaleString("sv-SE"); };
+  expect(next("30m", "2026-11-18T09:45:00")).toBe("2026-11-18 10:15:00");
+  expect(next("30m")).toBe("2026-11-18 10:00:00"); // never ran: due now
+  expect(next("daily 09:00", "2026-11-18T09:01:00")).toBe("2026-11-19 09:00:00");
+  expect(next("weekdays 09:00", "2026-11-18T09:01:00")).toBe("2026-11-19 09:00:00");
+  expect(next("weekly MON 09:00", "2026-11-16T09:01:00")).toBe("2026-11-23 09:00:00");
+  expect(next("1hr")).toBeUndefined();
 });

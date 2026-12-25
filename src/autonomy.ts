@@ -1,24 +1,22 @@
 // Graduated autonomy. Start conservative ("onboarding"): self-generated work needs owner approval,
-// the judge only shadows. Graduation is proposed by the architect from metrics, decided by the owner.
+// the judge only shadows. The weekly review may propose graduation from the metrics; the owner decides.
 import { existsSync, unlinkSync } from "node:fs";
 import { type Cfg, L, P, fileId, journal, list, nextId, now, readDoc, writeDoc } from "./core";
 import { notify } from "./notify";
+import { type Level, areaOf, level, startLevel } from "./work";
 
-export type Level = "onboarding" | "assisted" | "autonomous";
-/** Global level, optionally overridden per agent ([autonomy.agents] reviewer = "assisted") as trust is earned. */
-export const level = (cfg: Cfg, agent?: string): Level =>
-  (agent && cfg.autonomy?.agents?.[agent]) || cfg.autonomy?.level || "onboarding";
+export { type Level, level };
 
 /** Should a task from this source wait for owner approval? Owner-created & approved work never does. */
-export function needsApproval(cfg: Cfg, source: string): boolean {
+export function needsApproval(cfg: Cfg, source: string, channels?: string): boolean {
   if (/^owner|^override|^approved|^decision/.test(source)) return false;
-  const l = level(cfg);
+  const l = startLevel(cfg, { source, channels });
   if (l === "autonomous") return false;
   if (l === "assisted") return /^followup/.test(source) && cfg.autonomy?.assisted_approve_followups === true;
   // read-only routines ([[routine]] readonly = true, or [autonomy] auto_routines) only observe; whatever they
   // want changed comes back as followups, which are still gated
   const rn = source.match(/^routine:(.+)$/)?.[1];
-  if (rn && ((cfg.autonomy?.auto_routines ?? []).includes(rn) || (cfg.routine ?? []).some((r: any) => r.name === rn && r.readonly === true))) return false;
+  if (rn && ((cfg.autonomy?.auto_routines ?? []).includes(rn) || (cfg.routine ?? []).some((r: any) => r.name === rn && (r.readonly === true || r.kind === "learn")))) return false;
   // onboarding: everything self-generated, except the hub's own housekeeping. Match the exact source, not a prefix:
   // `routine:evolve` used to pass `routine:evolve-deep` (and `learn` would pass any `learn-*` routine), so a new
   // routine could bypass the owner's approval just by starting with one of these words.
@@ -81,7 +79,7 @@ export function noteStuckRoutine(cfg: Cfg, name: string, id: string, state: Reco
   const mins = Math.floor((Date.now() - Date.parse(m.parked ?? "")) / 60_000);
   if (!(mins >= 30)) return; // not parked (NaN), or parked only briefly
   state[key] = id;
-  void notify(`例行任务 ${name} 已经 ${mins} 分钟没有新的一轮：上一次的 ${id} 在等一台满足 ${m.requires} 的在线主机，之后每轮都被跳过。`, cfg, { kind: "notice", ref: id });
+  void notify(L(`Automation ${name} has had no new run for ${mins} minutes: its last one, ${id}, waits for a machine that is online and has ${m.requires}. Every run after it is skipped.`, `自动化 ${name} 已经 ${mins} 分钟没有新的一轮：上一次的 ${id} 在等一台满足 ${m.requires} 的在线主机，之后每轮都被跳过。`), cfg, { kind: "notice", ref: id });
 }
 
 /** Routines that fire on schedule but can only start once the owner approves a batch: their copies wait in
@@ -94,7 +92,7 @@ export function routinesAwaitingApproval(cfg: Cfg): { name: string; copies: stri
     const m = readDoc(p).meta;
     const source = m.source ?? "";
     const name = source.match(/^routine:(.+)$/)?.[1];
-    if (!name || !needsApproval(cfg, source)) continue; // runs without approval, or not a routine copy
+    if (!name || !needsApproval(cfg, source, m.channels)) continue; // runs without approval, or not a routine copy
     // The routine itself may have been removed from config.toml (its copies then sit in tasks/proposed for good).
     // Nothing will ever mint or approve it again, so it is a leftover, not a routine waiting on the owner.
     if (!(cfg.routine ?? []).some((r: any) => r.name === name)) continue;
@@ -196,7 +194,7 @@ export function retireUnrunnableCopy(id: string, missing: (reqs: string[]) => st
 }
 
 /** Judge may only auto-decide outside onboarding. */
-export const judgeMayDecide = (cfg: Cfg, agent?: string) => level(cfg, agent) !== "onboarding";
+export const judgeMayDecide = (cfg: Cfg, card?: Record<string, string | undefined>) => level(cfg, card) !== "onboarding";
 
 /** Batch tasks/proposed into one numbered approval message. */
 export async function proposeBatch(cfg: Cfg, host: string) {
@@ -256,7 +254,7 @@ export async function proposeBatch(cfg: Cfg, host: string) {
   const id = nextId("P", P("decisions"));
   const lines = items.map((p, i) => {
     const m = readDoc(p).meta;
-    return `${i + 1}. ${m.title}（${m.agent}）`;
+    return `${i + 1}. ${m.title}`;
   });
   writeDoc(P("decisions", "open", `${id}.md`), {
     id, kind: "proposals", created: now(), notified: now(), host, items: itemIds.join(","),
@@ -328,8 +326,8 @@ export function resolveProposals(id: string, answer: string, by: string): boolea
 }
 
 /** Shadow-judge accuracy: how often the judge's would-be answer matched the owner's. */
-export function judgeAccuracy(agent?: string, closedCards = list(P("decisions", "closed")).map((p) => readDoc(p).meta)) {
-  const rows = closedCards.filter((m) => m.shadow_verdict && /^owner/.test(m.answered_by ?? "") && (!agent || m.agent === agent));
+export function judgeAccuracy(area?: string, closedCards = list(P("decisions", "closed")).map((p) => readDoc(p).meta)) {
+  const rows = closedCards.filter((m) => m.shadow_verdict && /^owner/.test(m.answered_by ?? "") && (!area || areaOf(m) === area));
   // every owner-answered decision the judge also answered counts (held ones too): shadow_agree is set by closeDecision
   const scored = rows.filter((m) => m.shadow_agree === "yes" || m.shadow_agree === "no");
   const agree = scored.filter((m) => m.shadow_agree === "yes");

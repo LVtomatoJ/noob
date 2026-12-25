@@ -30,7 +30,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run build
         env:
-          SITE_URL: https://huacnlee.github.io
+          SITE_URL: https://lvtomatoj.github.io
           BASE_PATH: /noop
       - run: bun --bun x playwright install --with-deps chromium
       - run: bun run test

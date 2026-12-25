@@ -6,7 +6,7 @@ describe("demo server", () => {
     expect(isDemo("http://demo")).toBe(true);
     expect(isDemo("demo")).toBe(true);
     expect(isDemo("https://demo.example.com")).toBe(false);
-    expect(isDemo("https://noop.acme.workers.dev")).toBe(false);
+    expect(isDemo("https://noob.acme.workers.dev")).toBe(false);
   });
 
   test("signs in with any code and a message becomes a finished task", async () => {
@@ -19,7 +19,7 @@ describe("demo server", () => {
     await hub.handle("POST", "/api/messages", { text: "Check the website for broken links" });
     expect(hub.status().tasks.done).toBe(before + 1);
     const feed = (await hub.handle("GET", "/api/feed")).data as { events: { from: string; text: string }[] };
-    expect(feed.events.some((e) => e.from === "lead@studio" && e.text.includes("214 links"))).toBe(true);
+    expect(feed.events.some((e) => e.from === "noob@studio" && e.text.includes("214 links"))).toBe(true);
     expect(frames.some((f) => f.includes("$status"))).toBe(true);
   });
 
@@ -48,13 +48,26 @@ describe("demo server", () => {
 describe("demo in the app", () => {
   test("the test account opens a working chat at once, without codes or any network", async () => {
     const app = await open("./App.tsx", { network: {} });
-    await app.waitFor("Sign in to Noop");
-    await app.type("id:email", "Demo@noop.dev");
+    await app.waitFor("Sign in to Noob");
+    await app.type("id:email", "Demo@example.com");
     await app.press("id:send-code");
     await app.waitFor("id:composer");
     await app.waitFor("text:/Merge PR #42/");
     expect(app.storage()["hub.url"]).toBe("http://demo");
-    expect(app.storage()["hub.email"]).toBe("demo@noop.dev");
+    expect(app.storage()["hub.email"]).toBe("demo@example.com");
+  });
+
+  test("a cancelled task's open page says how it ended, and its skills open their page", async () => {
+    const app = await open("./App.tsx", { storage: { "hub.url": "http://demo", "hub.token": "demo", "hub.notifyAsked": "1", "hub.lang": "zh" }, width: 1280, height: 820, platform: "macos" });
+    await app.press("label:/T-0117/ >> nth=0");
+    await app.waitFor("id:cancel-task");
+    app.onDialog(() => "取消任务");
+    await app.press("id:cancel-task");
+    await app.waitUntil(() => app.shows("text:已取消") && !app.shows("id:cancel-task"), { timeout: 6000 });
+    await app.press("id:nav-workbench");
+    await app.press("label:T-0116 修复不稳定的登录测试");
+    await app.press("id:task-skills >> text:deliver-change v2");
+    await app.waitFor("id:skill-page");
   });
 
   test("the visible Try the demo link opens the demo on every platform", async () => {
@@ -67,7 +80,7 @@ describe("demo in the app", () => {
 
   test("the address demo signs in with the codes it shows", async () => {
     const app = await open("./App.tsx", { network: {} });
-    await app.waitFor("Sign in to Noop");
+    await app.waitFor("Sign in to Noob");
     await app.clear("id:url");
     await app.type("id:url", "demo");
     await app.type("id:email", "review@example.com");

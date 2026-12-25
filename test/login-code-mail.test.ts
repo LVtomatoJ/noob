@@ -7,13 +7,13 @@ const unb64 = (s: string) => Buffer.from(s.replace(/\r\n/g, ""), "base64").toStr
 test("the code leads the subject and the first text line, unsplit, next to 'verification code'", () => {
   setLang("en");
   const m = loginCodeMail("K7MPQ3XR");
-  expect(m.subject).toBe("K7MPQ3XR is your Noop verification code");
-  expect(m.text.split("\n")[0]).toBe("Your Noop verification code is K7MPQ3XR.");
+  expect(m.subject).toBe("K7MPQ3XR is your Noob verification code");
+  expect(m.text.split("\n")[0]).toBe("Your Noob verification code is K7MPQ3XR.");
   expect(m.html).toContain(">K7MPQ3XR</div>");
-  expect(m.html).toContain('<div style="display:none;max-height:0;overflow:hidden;">Your Noop verification code is K7MPQ3XR.');
+  expect(m.html).toContain('<div style="display:none;max-height:0;overflow:hidden;">Your Noob verification code is K7MPQ3XR.');
   setLang("zh");
   const zh = loginCodeMail("K7MPQ3XR");
-  expect(zh.subject).toBe("K7MPQ3XR 是你的 Noop 验证码");
+  expect(zh.subject).toBe("K7MPQ3XR 是你的 Noob 验证码");
   expect(zh.text).toContain("10 分钟内有效");
 });
 

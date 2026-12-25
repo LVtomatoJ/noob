@@ -1,2 +1,2 @@
-# Lessons learned (auto-appended by agents)
+# Lessons learned
 

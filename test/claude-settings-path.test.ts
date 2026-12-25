@@ -13,7 +13,7 @@ test("claudeSettingsPath: CLAUDE_CONFIG_DIR wins, then HOME, then the OS home di
 });
 
 test("userSettingsEnv: reads the env block of the settings file, string values only", () => {
-  const dir = join(tmpdir(), `noop-settings-${process.pid}`);
+  const dir = join(tmpdir(), `noob-settings-${process.pid}`);
   mkdirSync(dir, { recursive: true });
   const f = join(dir, "settings.json");
   writeFileSync(f, JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://gw.example", N: 1 } }));

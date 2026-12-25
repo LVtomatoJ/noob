@@ -5,6 +5,6 @@ import { expect, test } from "bun:test";
 import { fileId } from "../src/core";
 
 test("a decision file's id is its bare name on both path styles", () => {
-  expect(fileId("C:\\Users\\testuser\\.noop\\data\\decisions\\open\\D-0001.md")).toBe("D-0001");
-  expect(fileId("/home/testuser/.noop/data/decisions/open/D-0012.md")).toBe("D-0012");
+  expect(fileId("C:\\Users\\testuser\\.noob\\data\\decisions\\open\\D-0001.md")).toBe("D-0001");
+  expect(fileId("/home/testuser/.noob/data/decisions/open/D-0012.md")).toBe("D-0012");
 });

@@ -2,8 +2,8 @@
 // Antigravity (`agy`) keeps every signed-in account in its own store and picks one with AGY_ACCOUNT=<name>; it has
 // no headless login, so an agy account that needs signing in is parked for an hour and the owner is told once a day.
 // Accounts are per machine (credentials never enter the shared data repo):
-//   ~/.noop/accounts/<cli>-<name>/   → CLAUDE_CONFIG_DIR or CODEX_HOME for that account
-//   ~/.noop/accounts/state.json      → cooldowns, auth status, pending logins
+//   ~/.noob/accounts/<cli>-<name>/   → CLAUDE_CONFIG_DIR or CODEX_HOME for that account
+//   ~/.noob/accounts/state.json      → cooldowns, auth status, pending logins
 import { existsSync, statSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -92,7 +92,7 @@ export function byPriority(list: Account[], cfg: Cfg): Account[] {
  *  CLAUDE_ACCOUNT_<NAME>_TOKEN (a `claude setup-token` subscription token), or
  *  CLAUDE_ACCOUNT_<NAME>_API_KEY with an optional CLAUDE_ACCOUNT_<NAME>_BASE_URL (an API key, at a gateway or not). */
 export const NAMED = /^CLAUDE_ACCOUNT_([A-Z0-9]+(?:_[A-Z0-9]+)*?)_(TOKEN|API_KEY|BASE_URL)(?:_([2-9]|[1-9]\d))?$/;
-/** A shared credential by name. One account holds one API key and one host. Noop 1.2.11 could store extra ones as
+/** A shared credential by name. One account holds one API key and one host. Noob 1.2.11 could store extra ones as
  *  numbered siblings (NAME_2, NAME_3 …), and an account may still have only those (its first one deleted): the
  *  lowest-numbered one stands in until the owner saves the account again in Settings, which tidies them up. */
 export function sharedValue(shared: Record<string, string>, name: string): string {
@@ -116,8 +116,8 @@ export function namedAccounts(shared: Record<string, string> = cachedSecrets()):
 export function namedEnv(a: Account, shared: Record<string, string> = cachedSecrets()): Record<string, string> {
   const v = (k: string) => sharedValue(shared, `CLAUDE_ACCOUNT_${a.shared}_${k}`);
   return a.auth === "api"
-    ? { NOOP_CLAUDE_AUTH: "api", ANTHROPIC_API_KEY: v("API_KEY"), ANTHROPIC_BASE_URL: v("BASE_URL"), ANTHROPIC_AUTH_TOKEN: "", CLAUDE_CODE_OAUTH_TOKEN: "" }
-    : { NOOP_CLAUDE_AUTH: "oauth", CLAUDE_CODE_OAUTH_TOKEN: v("TOKEN"), ANTHROPIC_API_KEY: "", ANTHROPIC_AUTH_TOKEN: "", ANTHROPIC_BASE_URL: "" };
+    ? { NOOB_CLAUDE_AUTH: "api", ANTHROPIC_API_KEY: v("API_KEY"), ANTHROPIC_BASE_URL: v("BASE_URL"), ANTHROPIC_AUTH_TOKEN: "", CLAUDE_CODE_OAUTH_TOKEN: "" }
+    : { NOOB_CLAUDE_AUTH: "oauth", CLAUDE_CODE_OAUTH_TOKEN: v("TOKEN"), ANTHROPIC_API_KEY: "", ANTHROPIC_AUTH_TOKEN: "", ANTHROPIC_BASE_URL: "" };
 }
 
 function baseAccounts(cfg: Cfg, cli: string): Account[] {
@@ -152,7 +152,7 @@ export function agyApiEnv(shared: Record<string, string> = cachedSecrets(), env:
   return {};
 }
 
-/** Claude API credentials, in order: the team's shared keys set once in Noop's Settings → Keys (every machine), then
+/** Claude API credentials, in order: the team's shared keys set once in Noob's Settings → Keys (every machine), then
  *  this machine's ~/.claude/settings.json, where underscore-prefixed entries are the owner's parked fallback.
  *  A shared key always comes with its own base URL (or none): a machine's gateway URL never pairs with a shared key. */
 export const CLAUDE_KEYS = ["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN"] as const;
@@ -174,10 +174,13 @@ export function claudeOAuthToken(a: Account, shared: Record<string, string> = ca
 }
 
 /** Override user-level API auth without rewriting settings or putting secrets in argv. */
+export function claudeAuthSettings(env: Record<string, string | undefined>): Record<string, unknown> {
+  return env.NOOB_CLAUDE_AUTH === "oauth" ? { apiKeyHelper: "", env: { ANTHROPIC_API_KEY: "", ANTHROPIC_AUTH_TOKEN: "", ANTHROPIC_BASE_URL: "" } } : {};
+}
+/** The same as flags, for a `claude` call with no other --settings: a second one replaces the first, it does not merge. */
 export function claudeAuthArgs(env: Record<string, string | undefined>): string[] {
-  return env.NOOP_CLAUDE_AUTH === "oauth" ? ["--settings", JSON.stringify({ apiKeyHelper: "", env: {
-    ANTHROPIC_API_KEY: "", ANTHROPIC_AUTH_TOKEN: "", ANTHROPIC_BASE_URL: "",
-  } })] : [];
+  const s = claudeAuthSettings(env);
+  return Object.keys(s).length ? ["--settings", JSON.stringify(s)] : [];
 }
 
 /** Claude Code can authenticate through an API gateway instead of an Anthropic OAuth login: the `env` block of
@@ -362,14 +365,14 @@ export function accountEnv(a: Account): Record<string, string> {
   if (a.shared) return namedEnv(a);
   const env: Record<string, string> = {};
   if (a.cli === "agy") {
-    if (a.auth === "api") Object.assign(env, agyApiEnv(), { NOOP_AGY_AUTH: "api" });
-    else if (a.auth === "oauth") env.NOOP_AGY_AUTH = "oauth";
+    if (a.auth === "api") Object.assign(env, agyApiEnv(), { NOOB_AGY_AUTH: "api" });
+    else if (a.auth === "oauth") env.NOOB_AGY_AUTH = "oauth";
     if (!a.default) env.AGY_ACCOUNT = a.name; // one of agy's signed-in accounts, by name
     return env;
   }
-  if (a.auth === "oauth") Object.assign(env, { NOOP_CLAUDE_AUTH: "oauth", ANTHROPIC_API_KEY: "", ANTHROPIC_AUTH_TOKEN: "", ANTHROPIC_BASE_URL: "" });
-  if (a.auth === "api") Object.assign(env, claudeApiEnv(a.default ? undefined : a.dir), { NOOP_CLAUDE_AUTH: "api", CLAUDE_CODE_OAUTH_TOKEN: "" });
-  // setup-token is saved in Noop's account state, including the default account.
+  if (a.auth === "oauth") Object.assign(env, { NOOB_CLAUDE_AUTH: "oauth", ANTHROPIC_API_KEY: "", ANTHROPIC_AUTH_TOKEN: "", ANTHROPIC_BASE_URL: "" });
+  if (a.auth === "api") Object.assign(env, claudeApiEnv(a.default ? undefined : a.dir), { NOOB_CLAUDE_AUTH: "api", CLAUDE_CODE_OAUTH_TOKEN: "" });
+  // setup-token is saved in Noob's account state, including the default account.
   if (a.cli === "claude" && a.auth !== "api") {
     const tok = claudeOAuthToken(a);
     if (tok) env.CLAUDE_CODE_OAUTH_TOKEN = tok;

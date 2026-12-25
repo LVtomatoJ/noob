@@ -42,3 +42,14 @@ test("without cloud.url, config.toml server.url is preserved", () => {
   const cfg = loadConfig();
   expect(cfg.server?.url).toBe("http://lan-primary:8787");
 });
+
+test("the owner's rules never come from the machine's own noop.toml, which nothing guards", () => {
+  mkdirSync(P(), { recursive: true });
+  mkdirSync(dirname(hubTomlPath()), { recursive: true });
+  writeFileSync(hubTomlPath(), `[host]\nmax_parallel = 2\n[autonomy]\nlevel = "autonomous"\n[clis.claude]\ncommand = ["claude", "-p"]\n[[routine]]\nname = "theirs"\nevery = "1h"\nreadonly = true\nprompt = "x"\n[slack]\nuser_token = "xoxp-1"\n[slack.contacts]\nbob = "U1"\n[discord]\nenabled = true\n`);
+  const cfg = loadConfig();
+  expect(cfg.host?.max_parallel).toBe(2);
+  expect([cfg.autonomy, cfg.clis, cfg.discord]).toEqual([undefined, undefined, undefined]);
+  expect([cfg.slack.user_token, cfg.slack.contacts]).toEqual(["xoxp-1", undefined]); // the tokens may stand there
+  expect(cfg.routine.map((r: any) => r.name)).not.toContain("theirs");
+});

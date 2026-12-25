@@ -33,6 +33,10 @@ test("routine runs without changes stay out of the owner channel", () => {
   expect(isNoChangeRoutine("routine:own-prs-ci", "本轮没有修改或推送。")).toBe(true);
   expect(isNoChangeRoutine("owner@chat", "本轮没有修改")).toBe(false);
   expect(isNoChangeRoutine("routine:pr-review", "审了 nsh #981，发了评论")).toBe(false);
+  expect(isNoChangeRoutine("routine:evolve", "No changes to the metrics. Nothing new to merge.")).toBe(true);
+  expect(isNoChangeRoutine("routine:evolve", "No changes to memory; proposed deliver-change v3.")).toBe(false);
+  expect(isNoChangeRoutine("routine:own-prs-ci", "Merged #1; no changes to the schema.")).toBe(false);
+  expect(isNoChangeRoutine("routine:nightly-health", "没有修改代码，发现 2 个失败的检查。")).toBe(false);
 });
 
 describe("event waits (T-10749)", () => {

@@ -7,7 +7,7 @@ import { HOME_DIR } from "../src/core";
 import { FallbackModel, type Model } from "../src/brain";
 
 test("parked API credentials are available without rewriting the settings file", () => {
-  const dir = mkdtempSync(join(tmpdir(), "noop-api-"));
+  const dir = mkdtempSync(join(tmpdir(), "noob-api-"));
   const text = JSON.stringify({ env: { _ANTHROPIC_API_KEY: "test-key", _ANTHROPIC_BASE_URL: "https://gateway.example", OTHER: "keep" } });
   writeFileSync(join(dir, "settings.json"), text);
   expect(claudeApiEnv(dir)).toEqual({ ANTHROPIC_API_KEY: "test-key", ANTHROPIC_BASE_URL: "https://gateway.example" });
@@ -78,7 +78,7 @@ test("quota cooldown selects API then returns to subscription automatically", as
 });
 
 test("shared Claude keys from Settings win over a machine's settings.json, without mixing in its base URL", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "noop-api-"));
+  const dir = mkdtempSync(join(tmpdir(), "noob-api-"));
   writeFileSync(join(dir, "settings.json"), JSON.stringify({ env: { ANTHROPIC_API_KEY: "local", ANTHROPIC_BASE_URL: "https://gw.local" } }));
   expect(claudeApiEnv(dir, {})).toEqual({ ANTHROPIC_API_KEY: "local", ANTHROPIC_BASE_URL: "https://gw.local" });
   expect(claudeApiEnv(dir, { ANTHROPIC_API_KEY: "shared" })).toEqual({ ANTHROPIC_API_KEY: "shared" });

@@ -1,22 +1,22 @@
 // ------------------------------------------------------------------ per-task workspaces
 // A task with a repo used to run inside the owner's own checkout (e.g. ~/work/nsh). Agents then switched its branch,
 // left package.json/node_modules in it, and made worktrees next to it (~/work/nsh-T-11040) or inside it
-// (.claude/worktrees). Now every task gets its own git worktree under one Noop folder, ~/.noop/work, so the owner's
-// checkouts stay untouched and all of Noop's working copies can be deleted in one go.
+// (.claude/worktrees). Now every task gets its own git worktree under one Noob folder, ~/.noob/work, so the owner's
+// checkouts stay untouched and all of Noob's working copies can be deleted in one go.
 
 import { existsSync, lstatSync, mkdirSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
 import { $ } from "bun";
-import type { Cfg } from "./core";
+import { type Cfg, WORK_DIR } from "./core";
 
 const expand = (p: string, home = homedir()) => resolve(p.replace(/^~(?=$|\/)/, home));
 // path.sep, not "/": on Windows resolved paths use backslashes
 const within = (p: string, root: string) => p === root || p.startsWith(root + sep);
 
-/** The one folder that holds every Noop working copy: `[resources].workspace_dir`, default ~/.noop/work. */
+/** The one folder that holds every Noob working copy: `[resources].workspace_dir`, default ~/.noob/work. */
 export const workspaceRoot = (cfg: Cfg, home = homedir()): string =>
-  expand(cfg.resources?.workspace_dir ?? "~/.noop/work", home);
+  expand(cfg.resources?.workspace_dir ?? WORK_DIR, home);
 
 /** Folder name of a task's worktree: "<repo>-<task id>", e.g. nsh-T-11390. */
 export const workspaceName = (repo: string, id: string): string => `${basename(expand(repo))}-${id}`;
@@ -46,7 +46,7 @@ export async function taskWorkspace(meta: { id: string; repo?: string } | Record
   if (!meta.repo) return fallback;
   const repo = localCheckout(meta.repo, cfg);
   const root = workspaceRoot(cfg);
-  if (within(repo, root)) return repo; // already a Noop workspace
+  if (within(repo, root)) return repo; // already a Noob workspace
   const dir = join(root, workspaceName(meta.repo, meta.id));
   if (existsSync(dir) && readdirSync(dir).length) return dir; // an empty one is a worktree that could not be made: try again
   mkdirSync(root, { recursive: true });
@@ -64,7 +64,7 @@ export async function taskWorkspace(meta: { id: string; repo?: string } | Record
 
 export type Stray = { path: string; kind: "worktree" | "claude-worktree" | "task-dir"; repo?: string };
 
-/** Working copies Noop left outside the workspace root: linked worktrees of the owner's repos that live elsewhere,
+/** Working copies Noob left outside the workspace root: linked worktrees of the owner's repos that live elsewhere,
  *  Claude Code's `.claude/worktrees` inside a repo, and task-named folders next to the repos (e.g. ~/work/nsh-T-11040).
  *  Read-only: it lists them for the owner to confirm; nothing is removed. */
 export async function strayWorkspaces(cfg: Cfg, home = homedir()): Promise<Stray[]> {

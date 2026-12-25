@@ -14,7 +14,7 @@ export function agyUserMessage(content: string): string {
 }
 
 /** Session-only `--settings` JSON for headless `agy` runs (never written to user settings.json).
- *  Deny rules still win under `toolPermission: "always-proceed"`, mechanically enforcing Noop's hard gates. */
+ *  Deny rules still win under `toolPermission: "always-proceed"`, mechanically enforcing Noob's hard gates. */
 export function agySettingsJson(deny: string[], opts: { apiKey?: boolean; readOnly?: boolean } = {}): string {
   const settings: Record<string, unknown> = opts.readOnly
     ? {

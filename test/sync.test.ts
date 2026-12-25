@@ -42,6 +42,16 @@ test("push, pull, binary-safe, ignored paths", async () => {
   expect(await sync.commitPush("b: nothing")).toBe(true); // nothing changed
 });
 
+test("a pulled file is known as the server's before it can be seen here", async () => {
+  as("a"); put("a", "policies/new.md", "# New\n"); expect(await sync.commitPush("a")).toBe(true);
+  as("b"); mkdirSync(join(hosts.b, "policies/new.md/x"), { recursive: true }); // the file itself cannot be written
+  await sync.pull().catch(() => {});
+  expect(readFileSync(join(sync.syncBaseDir(), "policies/new.md"), "utf8")).toBe("# New\n");
+  rmSync(join(hosts.b, "policies/new.md"), { recursive: true });
+  expect(await sync.pull()).toBe(true);
+  expect(get("b", "policies/new.md")).toBe("# New\n");
+});
+
 test("task claim race: exactly one host wins, loser gets the winner's state", async () => {
   const claim = (h: "a" | "b") => {
     const src = join(hosts[h], "tasks/inbox/T-0001.md");
@@ -143,6 +153,16 @@ test("history pruning caps versions per path and drops journals and heartbeats",
   pruneHistory(sql);
   const rows = sql.exec("SELECT path, COUNT(*) AS n, MIN(version) AS lo, MAX(version) AS hi FROM history GROUP BY path ORDER BY path").toArray();
   expect(rows).toEqual([{ path: "tasks/done/T-1.md", n: 30, lo: 11, hi: 40 }]);
+
+  // rules, memory and settings keep their last ten versions however large the database and however old they are
+  const { TARGET } = await import("../cloud/src/budget"), day = 86_400_000;
+  for (let v = 1; v <= 40; v++) for (const p of ["policies/autonomy.md", "settings.json", "memory/lessons.md"]) sql.exec("INSERT INTO history (path, version, ts) VALUES (?, ?, ?)", p, v, ts);
+  const left = () => sql.exec("SELECT path, COUNT(*) AS n, MAX(version) AS hi FROM history GROUP BY path ORDER BY path").toArray();
+  const cut = [{ path: "policies/autonomy.md", n: 10, hi: 40 }, { path: "settings.json", n: 10, hi: 40 }, { path: "tasks/done/T-1.md", n: 1, hi: 40 }];
+  pruneHistory(sql, Date.now() + 2 * day, TARGET.storageBytes + 1);
+  expect(left()).toEqual(cut);
+  pruneHistory(sql, Date.now() + 200 * day);
+  expect(left()).toEqual(cut);
 });
 
 test("worker API: a journal keeps no history; its history view is the current version", async () => {

@@ -47,7 +47,7 @@ function Preview() {
     <Scroll style={{ flex: 1, backgroundColor: colors.background }}>
       <View style={{ padding: 32, gap: space.xxl, maxWidth: 880 }}>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-          <Text style={{ fontSize: 22, lineHeight: 28, fontWeight: "700", color: colors.text }}>Noop UI</Text>
+          <Text style={{ fontSize: 22, lineHeight: 28, fontWeight: "700", color: colors.text }}>Noob UI</Text>
           <Button size="sm" variant="ghost" icon={colorScheme() === "dark" ? "sun" : "moon"} label={colorScheme() === "dark" ? "Light" : "Dark"} onPress={() => setColorScheme(colorScheme() === "dark" ? "light" : "dark")} />
         </View>
         <Group title="Button · md">

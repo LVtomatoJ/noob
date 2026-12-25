@@ -1,4 +1,4 @@
-// noop coordination plane — runs in the owner's own Cloudflare account (free plan). Not a shared service.
+// noob coordination plane — runs in the owner's own Cloudflare account (free plan). Not a shared service.
 // One Durable Object (SQLite) holds: chat feed, owner→fleet inbox, the fleet's status/settings snapshot, media.
 // The machines (which run Claude/Codex) only make outbound HTTPS calls here; nothing needs to reach them.
 //
@@ -17,9 +17,9 @@
 // MCP (Claude / ChatGPT connectors): /mcp + OAuth 2.1 at /oauth/* and /.well-known/oauth-* — see mcp.ts and docs/mcp.md.
 // Every other /api/* and /media/* needs Bearer <HUB_TOKEN|session> (or ?token= for WebSocket / <img>).
 import { DurableObject } from "cloudflare:workers";
-import { b64dec, b64enc, handleFiles, handleReadFiles, initFilesSchema } from "./files";
-import { FREE, LEAN, SHED, TARGET, latestOnly } from "./budget";
-import { CHANNEL_SLUG, channelDigest, channelsView, taskHistory, taskInfo } from "./tools";
+import { b64dec, b64enc, handleFiles, handleReadFiles, initFilesSchema, writeOwnerFile } from "./files";
+import { FREE, LEAN, PLANS, SHED, TARGET, latestOnly } from "./budget";
+import { channelDigest, channelEdit, channelsView, historyQuery, taskHistory, taskInfo } from "./tools";
 import { CODE_RE, newCode, normCode } from "./authcode";
 import { newSecret, otpauthUri, totpMatch } from "./totp";
 import { mediaResponse, ownerAttachments, sniffImage, uploadId, uploadProblem } from "./uploads";
@@ -27,6 +27,7 @@ import { sendMail, type SmtpCfg } from "./smtp";
 import { loginCodeMail, mimeBody } from "./codemail";
 import { EmailMessage } from "cloudflare:email";
 
+import { handleSkills, initSkillsSchema, learningMode, pendingSkills, recordUses, skillsRev } from "./skills";
 import { GUEST_TOKEN, guestApi, guestJoin, guestWho, guestsAdmin, initGuestSchema } from "./guests";
 import { ACCOUNT_SECRET, seal, secretProblem, unseal } from "./secrets";
 import { type OAuthState, PENDING_TTL_MS, authorizeUrl, callbackPage, discover, freshTokens, oauthVar, pkceChallenge, randomToken, register, tokenRequest } from "./mcp-oauth";
@@ -34,7 +35,7 @@ import { mcpServers } from "../../app/mcp-servers";
 
 const b64 = (t: string) => btoa(String.fromCharCode(...new TextEncoder().encode(t)));
 async function cfMail(binding: SendEmail, from: string, to: string, subject: string, text: string, html?: string) {
-  const raw = [`From: Noop <${from}>`, `To: ${to}`, `Subject: =?UTF-8?B?${b64(subject)}?=`,
+  const raw = [`From: Noob <${from}>`, `To: ${to}`, `Subject: =?UTF-8?B?${b64(subject)}?=`,
     `Message-ID: <${crypto.randomUUID()}@${from.split("@")[1]}>`, `Date: ${new Date().toUTCString()}`,
     ...mimeBody(text, html)].join("\r\n");
   await binding.send(new EmailMessage(from, to, raw));
@@ -42,7 +43,6 @@ async function cfMail(binding: SendEmail, from: string, to: string, subject: str
 import { sendPush, type PushSub, type Vapid } from "./push";
 import { CORS, Mcp } from "./mcp";
 import { L, setLang } from "./i18n";
-import { DailyReport, NSMETRY_URL, telemetryOn } from "./telemetry";
 import { checkAllowEdit, ipAllowed, normalizeAllowList, parseAllowList } from "./ipallow";
 import { notificationFor, type NotifyRules } from "../../app/notify";
 
@@ -51,23 +51,25 @@ interface Env {
   HUB_OWNER_EMAIL?: string; // comma-separated allow-list
   HUB_SMTP?: string;        // JSON SmtpCfg
   EMAIL?: SendEmail;        // Cloudflare Email Routing binding (no SMTP needed)
-  HUB_MAIL_FROM?: string;   // sender on a domain with Email Routing on, e.g. noop@example.com
+  HUB_MAIL_FROM?: string;   // sender on a domain with Email Routing on, e.g. noob@example.com
   HUB_VAPID_PUBLIC?: string;  // b64url raw P-256 point
   HUB_VAPID_PRIVATE?: string; // JWK JSON
   HUB_MOVED_TO?: string;    // the hub moved to another Worker (e.g. another account): forward every request there
   HUB_LANG?: string;        // [owner] language: "en" gives English text, otherwise Simplified Chinese
   HUB_ALLOW_IPS?: string;   // optional source-IP allow-list (IPs / CIDRs, comma or space separated); set → everyone else gets 403
-  HUB_TELEMETRY?: string;   // "off": no daily usage report (telemetry.ts); from [telemetry] enabled
+  HUB_PLAN?: string;        // "paid": measure against the Workers Paid plan (budget.ts PLANS); anything else is the free plan
   HUB_DAILY_WRITE_BUDGET?: string; // optional deployment-specific SQLite row allowance for throttling
-  NOOP_BUILD?: string;      // the Noop build date the primary deployed (a --var of noop cloud deploy)
 }
 
 const json = (d: unknown, status = 200) => Response.json(d, { status });
 const CHUNK = 1_000_000; // SQLite row limit is 2 MB
 const MAX_MEDIA = 30_000_000;
 const STALE_MS = 3 * 60_000;
-// Free-plan budget (cloud/src/budget.ts): every request and every row read/written is metered below.
-const SHEDDABLE = new Set(["system", "daemon", "notice"]);
+// Budget (cloud/src/budget.ts): every request and every row read/written is metered below.
+/** Fleet chatter the feed can miss on a day over budget. A notice about a task is not: it is how the result of what the
+ *  owner asked for, its failure or its being stuck reaches them (src/cli.ts; routine results go out as "system"). Nor is
+ *  what the primary itself ("hub") answers to the owner's chat message or button. */
+const sheddable = (e: Partial<Ev>) => (e.kind === "system" && e.from !== "hub") || e.kind === "daemon" || (e.kind === "notice" && !/^T-/.test(String(e.ref ?? "")));
 const HOT = new Set(["status", "host_seen"]), HOT_PERSIST_MS = 5 * 60_000;
 const CODE_TTL = 10 * 60_000, CODE_TRIES = 5, RESEND_MS = 60_000, SENDS_PER_HOUR = 10, SEEN_EVERY = 3600_000;
 // Wrong code guesses are capped per UTC day across every code (authcode.ts: 31^8 codes), so guessing can't add up over
@@ -75,7 +77,7 @@ const CODE_TTL = 10 * 60_000, CODE_TRIES = 5, RESEND_MS = 60_000, SENDS_PER_HOUR
 const FAILS_PER_DAY = 20;
 // Owner sessions (app, browser, MCP access tokens) die after this long unused.
 const SESSION_IDLE_MS = 30 * 86_400_000;
-const TOTP_MISSING = () => L("2FA (authenticator app) is not bound yet, nobody can log in: run noop 2fa setup on your host first", "还没有绑定两步验证（验证器 App），任何人都无法登录：先在你的主机上运行 noop 2fa setup");
+const TOTP_MISSING = () => L("2FA (authenticator app) is not bound yet, nobody can log in: run noob 2fa setup on your host first", "还没有绑定两步验证（验证器 App），任何人都无法登录：先在你的主机上运行 noob 2fa setup");
 
 const hex = (b: ArrayBuffer | Uint8Array) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
 const sha256 = async (s: string) => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
@@ -162,10 +164,10 @@ function ipBlocked(req: Request, ip: string): Response {
     return Response.json({ error: "ip_blocked", ip, message: msg }, { status: 403, headers });
   const esc = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   return new Response(`<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${L("Noop: IP not allowed", "Noop：IP 未放行")}</title><style>:root{color-scheme:light dark}body{margin:0;font:16px/1.6 -apple-system,system-ui,sans-serif;background:Canvas;color:CanvasText}
+<title>${L("Noob: IP not allowed", "Noob：IP 未放行")}</title><style>:root{color-scheme:light dark}body{margin:0;font:16px/1.6 -apple-system,system-ui,sans-serif;background:Canvas;color:CanvasText}
 main{max-width:420px;margin:18vh auto;padding:0 16px}h1{font-size:20px;margin:0 0 12px}.ip{font:600 24px/1.3 ui-monospace,Menlo,monospace;user-select:all;padding:12px 14px;border:1px solid #8884;border-radius:8px;word-break:break-all}
 p{color:GrayText;font-size:14px}</style></head><body><main><h1>${L("This network is not allowed yet", "这个网络还没放行")}</h1><div class="ip">${esc(ip || L("unknown", "未知"))}</div>
-<p>${L("This is your current network's public IP. To use Noop from here, add it under Settings › IP allow-list in the Noop app on a device that can connect (ranges work, e.g. 1.2.3.0/24; mobile data often uses changing IPv6, so add its /64).", "这是你当前网络的出口 IP。要从这里使用 Noop，在能连上的设备上打开 Noop 的 设置 › IP 白名单，把它加进去（可以写网段，如 1.2.3.0/24；手机流量常用 IPv6，地址会变，写它的 /64 网段）。")}</p></main></body></html>`,
+<p>${L("This is your current network's public IP. To use Noob from here, add it under Settings › IP allow-list in the Noob app on a device that can connect (ranges work, e.g. 1.2.3.0/24; mobile data often uses changing IPv6, so add its /64).", "这是你当前网络的出口 IP。要从这里使用 Noob，在能连上的设备上打开 Noob 的 设置 › IP 白名单，把它加进去（可以写网段，如 1.2.3.0/24；手机流量常用 IPv6，地址会变，写它的 /64 网段）。")}</p></main></body></html>`,
     { status: 403, headers: { ...headers, "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'" } });
 }
 
@@ -211,6 +213,7 @@ export class Hub extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS mcp_oauth_pending (state TEXT PRIMARY KEY, name TEXT, verifier TEXT, created INTEGER);`);
     initFilesSchema(this.sql);
     initGuestSchema(this.sql);
+    initSkillsSchema(this.sql);
     // scope: "owner" (app / browser) or "mcp" (an OAuth access token for a Claude / ChatGPT connector: /mcp only)
     try { this.sql.exec("ALTER TABLE sessions ADD COLUMN scope TEXT"); } catch { /* exists */ }
     try { Object.assign(this.usage, JSON.parse(String(raw.exec("SELECT v FROM kv WHERE k = 'usage'").toArray()[0]?.v ?? "{}"))); } catch { /* fresh */ }
@@ -243,10 +246,13 @@ export class Hub extends DurableObject<Env> {
     });
   }
 
-  statusView() { return { ...(this.get("status") ?? {}), hub: { online: this.hostOnline(), seen: this.get("host_seen") } }; }
+  statusView() {
+    return { ...(this.get("status") ?? {}), hub: { online: this.hostOnline(), seen: this.get("host_seen") },
+      skills: { rev: skillsRev(this.sql), mode: learningMode(this.sql), pending: pendingSkills(this.sql) } };
+  }
 
   /** Sign-in check shared by /api/auth/verify and the OAuth sign-in page: the emailed code AND the authenticator's
-   *  TOTP (mandatory; bound only from a machine with `noop 2fa setup`). A success is a new sign-in: the owners are told
+   *  TOTP (mandatory; bound only from a machine with `noob 2fa setup`). A success is a new sign-in: the owners are told
    *  by email (and in the feed), so a sign-in they didn't make is noticed at once. */
   async checkCode(rawEmail: unknown, rawCode: unknown, rawTotp: unknown, ctx?: { req: Request; via: string }): Promise<{ email?: string; error?: string; status?: number }> {
     const email = normEmail(rawEmail), code = normCode(rawCode), totp = typeof rawTotp === "string" ? rawTotp.replace(/\s/g, "") : "";
@@ -282,7 +288,7 @@ export class Hub extends DurableObject<Env> {
     this.sql.exec("DELETE FROM kv WHERE k = 'cli_code'");
     if (ctx) this.alert(L("New login", "新登录"), [L(`Account: ${email}`, `账号：${email}`), L(`Method: ${ctx.via}`, `方式：${ctx.via}`), ...this.origin(ctx.req),
       "", L("If this was you, nothing to do.", "如果是你本人，无需处理。"),
-      L("If this was not you: run noop revoke-sessions on your host to sign out everything at once (phones, browsers, MCP connectors), then check whether this mailbox is compromised.", "如果不是你：在你的主机上运行 noop revoke-sessions，立即踢掉所有登录（手机、浏览器、MCP 连接器），再检查这个邮箱是否被盗。")]);
+      L("If this was not you: run noob revoke-sessions on your host to sign out everything at once (phones, browsers, MCP connectors), then check whether this mailbox is compromised.", "如果不是你：在你的主机上运行 noob revoke-sessions，立即踢掉所有登录（手机、浏览器、MCP 连接器），再检查这个邮箱是否被盗。")]);
     return { email };
   }
   /** The bound authenticator, or null (then nobody can sign in). */
@@ -296,7 +302,7 @@ export class Hub extends DurableObject<Env> {
   }
 
   // ---- security alerts
-  /** How to send mail, or null when email isn't set up (codes then go through `noop login`). */
+  /** How to send mail, or null when email isn't set up (codes then go through `noob login`). */
   mailer(): ((to: string, subject: string, text: string, html?: string) => Promise<void>) | null {
     let smtp: SmtpCfg | null = null;
     try { smtp = this.env.HUB_SMTP ? JSON.parse(this.env.HUB_SMTP) : null; } catch {}
@@ -317,12 +323,12 @@ export class Hub extends DurableObject<Env> {
     this.append({ from: "hub", kind: "notice", text: `🔐 ${title}\n${lines.filter(Boolean).join("\n")}` });
     const send = this.mailer();
     if (!send) return;
-    const text = L(`Noop security alert: ${title}\n\n${lines.join("\n")}\n`, `Noop 安全提醒：${title}\n\n${lines.join("\n")}\n`);
-    this.ctx.waitUntil(Promise.all(this.owners().map((to) => send(to, L(`Noop security alert: ${title}`, `Noop 安全提醒：${title}`), text)
+    const text = L(`Noob security alert: ${title}\n\n${lines.join("\n")}\n`, `Noob 安全提醒：${title}\n\n${lines.join("\n")}\n`);
+    this.ctx.waitUntil(Promise.all(this.owners().map((to) => send(to, L(`Noob security alert: ${title}`, `Noob 安全提醒：${title}`), text)
       .catch((err) => console.error(`alert mail to ${to}: ${err}`)))));
   }
 
-  // ---- free-plan budget. Past the daily allowance every DO operation of that kind errors until 00:00 UTC, so the Hub
+  // ---- budget. Past the free plan's daily allowance every DO operation of that kind errors until 00:00 UTC, so the Hub
   // meters itself (requests, and the rows each query really read and wrote) and gets frugal well before the cap:
   // "lean" persists hot state rarely, "shed" refuses fleet chatter (heartbeats, journals, routine notices).
   mem = new Map<string, string>();
@@ -353,15 +359,16 @@ export class Hub extends DurableObject<Env> {
       this.ctx.storage.sql.exec("INSERT OR REPLACE INTO kv (k, v) VALUES ('usage', ?)", JSON.stringify(u));
     }
   }
-  /** The tightest of today's allowances, as a fraction of the free plan. */
+  plan(): keyof typeof PLANS { return this.env.HUB_PLAN === "paid" ? "paid" : "free"; }
   writeBudget() {
     const n = Number(this.env.HUB_DAILY_WRITE_BUDGET);
-    return Number.isSafeInteger(n) && n > 0 ? n : FREE.rowsWritten;
+    return Number.isSafeInteger(n) && n > 0 ? n : PLANS[this.plan()].limits.rowsWritten;
   }
-  used() { const u = this.today(); return Math.max(u.requests / FREE.requests, u.rowsRead / FREE.rowsRead, u.rowsWritten / this.writeBudget()); }
+  /** The tightest of today's allowances, as a fraction of the plan's. */
+  used() { const u = this.today(), { requests, rowsRead } = PLANS[this.plan()].limits; return Math.max(u.requests / requests, u.rowsRead / rowsRead, u.rowsWritten / this.writeBudget()); }
   level(): "ok" | "lean" | "shed" { const f = this.used(); return f < LEAN ? "ok" : f < SHED ? "lean" : "shed"; }
   usageView() {
-    return { ...this.today(), level: this.level(), dailyWriteBudget: this.writeBudget(), dbBytes: this.ctx.storage.sql.databaseSize, free: FREE, target: TARGET,
+    return { ...this.today(), level: this.level(), dailyWriteBudget: this.writeBudget(), dbBytes: this.ctx.storage.sql.databaseSize, plan: this.plan(), limits: PLANS[this.plan()].limits, free: FREE, target: TARGET, // `free`: older clients divide by it
       sockets: { owner: this.ctx.getWebSockets("owner").length, host: this.ctx.getWebSockets("host").length } };
   }
 
@@ -498,13 +505,13 @@ export class Hub extends DurableObject<Env> {
   async push(p: string, req: Request, who: "machine" | { session: string; scope: string }): Promise<Response> {
     if (p === "/api/push/vapid") { const v = this.vapid(); return v ? json({ publicKey: v.publicKey }) : json({ error: "push not configured" }, 503); }
     if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
+    if (who === "machine") return json({ error: "owner session required" }, 403); // above /answer: that is the owner's word on a card
     const b = (await req.json().catch(() => ({}))) as any;
     if (p === "/api/push/answer") {
       const ref = typeof b?.ref === "string" ? b.ref.trim() : "", answer = typeof b?.answer === "string" ? b.answer.trim() : "";
       if (!ref || !answer) return json({ error: "ref and answer required" }, 400);
       return json(this.ownerMessage(`${ref} ${answer}`, ref));
     }
-    if (who === "machine") return json({ error: "owner session required" }, 403);
     if (p === "/api/push/subscribe") {
       const s = b?.subscription;
       if (typeof s?.endpoint !== "string" || !/^https:\/\/|^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(s.endpoint) || typeof s?.keys?.p256dh !== "string" || typeof s?.keys?.auth !== "string")
@@ -519,7 +526,7 @@ export class Hub extends DurableObject<Env> {
       return json({ ok: true });
     }
     if (p === "/api/push/test") {
-      const r = await this.pushAll({ title: "Noop", body: L("Test notification: phone push is working.", "测试通知：手机推送已开通。"), kind: "notice", url: "/", tag: "test", options: [], badge: 0 }, "normal", who.session);
+      const r = await this.pushAll({ title: "Noob", body: L("Test notification: phone push is working.", "测试通知：手机推送已开通。"), kind: "notice", url: "/", tag: "test", options: [], badge: 0 }, "normal", who.session);
       return json({ ok: true, ...r });
     }
     return json({ error: "not found" }, 404);
@@ -542,7 +549,7 @@ export class Hub extends DurableObject<Env> {
     const h = req.headers.get("authorization") ?? "";
     return h.startsWith("Bearer ") ? h.slice(7).trim() : url.searchParams.get("token") ?? ""; // WebSocket / <img> can't send headers
   }
-  /** The owner allow-list (HUB_OWNER_EMAIL). Empty only before email is set up, when codes are shown by `noop login`. */
+  /** The owner allow-list (HUB_OWNER_EMAIL). Empty only before email is set up, when codes are shown by `noob login`. */
   owners() { return (this.env.HUB_OWNER_EMAIL ?? "").split(",").map(normEmail).filter(Boolean); }
   ownerOk(email: unknown) { const o = this.owners(); return !o.length || o.includes(normEmail(email)); }
   /** "machine" for HUB_TOKEN, the session for an owner session, null otherwise. A session whose email left the
@@ -577,7 +584,7 @@ export class Hub extends DurableObject<Env> {
       // Only the allow-list may sign in: anyone else is told so at once, with no code, no mail and no row written.
       if (owners.length && !owners.includes(email)) return json({ error: L("This email is not allowed to log in", "这个邮箱不允许登录") }, 403);
       if (!this.totp()) return json({ error: "totp_not_setup", message: TOTP_MISSING() }, 403); // no mail for a sign-in that can't finish
-      // No email set up yet: the code is shown on the owner's own machine instead (`noop login`, needs the machine key).
+      // No email set up yet: the code is shown on the owner's own machine instead (`noob login`, needs the machine key).
       const send = this.mailer(), cli = !send;
       this.sql.exec("DELETE FROM auth_sends WHERE ts < ?", now - 3600_000);
             const recent = this.sql.exec("SELECT COUNT(*) AS n FROM auth_sends WHERE email = ? AND ts > ?", email, now - RESEND_MS).one().n as number;
@@ -659,7 +666,7 @@ export class Hub extends DurableObject<Env> {
     const prev = await this.mcpOAuthRead(name);
     // reuse the registered client while the server's endpoints are unchanged
     const client = prev && prev.meta.token_endpoint === found.meta.token_endpoint ? prev.client : await register(fetch, found.meta, redirect);
-    if (!client) return json({ error: L("This server does not allow registering Noop as a client", "这个服务不允许 Noop 自动注册为客户端") }, 422);
+    if (!client) return json({ error: L("This server does not allow registering Noob as a client", "这个服务不允许 Noob 自动注册为客户端") }, 422);
     const s: OAuthState = { meta: found.meta, resource: found.resource, client, ...(prev?.tokens ? { tokens: prev.tokens } : {}) };
     await this.mcpOAuthWrite(name, s);
     const state = randomToken(), verifier = randomToken(48);
@@ -672,12 +679,12 @@ export class Hub extends DurableObject<Env> {
     const state = url.searchParams.get("state") ?? "";
     const row = this.sql.exec("SELECT name, verifier, created FROM mcp_oauth_pending WHERE state = ?", state).toArray()[0];
     this.sql.exec("DELETE FROM mcp_oauth_pending WHERE state = ?", state); // one use
-    if (!row || Date.now() - (row.created as number) > PENDING_TTL_MS) return fail(L("This sign-in link expired. Start again from Noop.", "登录链接已失效，请回到 Noop 重新开始。"));
+    if (!row || Date.now() - (row.created as number) > PENDING_TTL_MS) return fail(L("This sign-in link expired. Start again from Noob.", "登录链接已失效，请回到 Noob 重新开始。"));
     const name = row.name as string;
     const code = url.searchParams.get("code");
     if (!code) return fail(url.searchParams.get("error_description") ?? url.searchParams.get("error") ?? L("No authorization code", "没有收到授权码"));
     const s = await this.mcpOAuthRead(name);
-    if (!s) return fail(L("Start again from Noop.", "请回到 Noop 重新开始。"));
+    if (!s) return fail(L("Start again from Noob.", "请回到 Noob 重新开始。"));
     const tokens = await tokenRequest(fetch, s, { grant_type: "authorization_code", code, redirect_uri: `${url.origin}/api/mcp-oauth/callback`, code_verifier: row.verifier as string });
     if (!tokens) return fail(L("The server did not issue a token.", "服务没有签发令牌。"));
     await this.mcpOAuthWrite(name, { ...s, tokens });
@@ -685,34 +692,8 @@ export class Hub extends DurableObject<Env> {
     return callbackPage(true, L(`Signed in to ${name}`, `已登录 ${name}`), L("Every machine can use it now. You can close this page.", "所有机器都可以使用了，可以关闭这个页面。"));
   }
 
-  /** Once a day, the usage counts to NsMetry (telemetry.ts). */
-  report = new DailyReport({
-    enabled: () => telemetryOn(this.env.HUB_TELEMETRY),
-    build: () => this.env.NOOP_BUILD || "unknown",
-    lastDay: () => String(this.get("nsmetry_day") ?? ""),
-    markDay: (day) => this.set("nsmetry_day", day),
-    installId: () => {
-      const id = this.get("nsmetry_id");
-      if (typeof id === "string") return id;
-      const fresh = crypto.randomUUID();
-      this.set("nsmetry_id", fresh);
-      return fresh;
-    },
-    seen: () => ({
-      machines: ((this.get("status")?.hosts ?? []) as unknown[]).length,
-      // the sessions table holds a handful of rows (one per signed-in device); read once a day
-      sessions: this.sql.exec("SELECT ua, scope FROM sessions WHERE last_seen > ?", Date.now() - 86_400_000).toArray()
-        .map((r) => ({ ua: String(r.ua ?? ""), scope: r.scope == null ? null : String(r.scope) })),
-    }),
-    post: (body) => fetch(NSMETRY_URL, { method: "POST", headers: { "content-type": "text/plain" }, body: JSON.stringify(body), signal: AbortSignal.timeout(5000) }).then((r) => r.status),
-  });
-
   async fetch(req: Request): Promise<Response> {
-    try { return await this.handle(req); } finally {
-      this.settle(1, routeKey(req));
-      const send = this.report.tick();
-      if (send) this.ctx.waitUntil(send);
-    }
+    try { return await this.handle(req); } finally { this.settle(1, routeKey(req)); }
   }
 
   async handle(req: Request): Promise<Response> {
@@ -739,7 +720,11 @@ export class Hub extends DurableObject<Env> {
     if (p.startsWith("/api/push/")) return this.push(p, req, who);
     const ga = await guestsAdmin(this.sql, req, url, who === "machine" ? "machine" : "owner");
     if (ga) return ga;
-    if ((p === "/api/files/list" || p === "/api/files/read") && m === "GET") { // owner (and machine) read of READABLE prefixes
+    const actor = who === "machine" ? (req.headers.get("x-noop-host") ?? "machine") : "owner";
+    const sk = await handleSkills(this.sql, req, url, { owner: who !== "machine", actor });
+    if (sk) { if (m === "POST" && p !== "/api/skills/fetch" && sk.ok) this.pushStatus(); return sk; }
+    if (p === "/api/files/write" && m === "POST") return who === "machine" ? json({ error: "forbidden" }, 403) : writeOwnerFile(this.sql, req, PLANS[this.plan()].historyBytes);
+    if ((p === "/api/files/list" || p === "/api/files/read" || p === "/api/files/search") && m === "GET") { // owner (and machine) read of READABLE prefixes
       const r = handleReadFiles(this.sql, url);
       if (r) return r;
     }
@@ -751,18 +736,21 @@ export class Hub extends DurableObject<Env> {
     if (p.startsWith("/api/files/")) {
       const ownerOnly = p === "/api/files/history" || p === "/api/files/revert";
       if (ownerOnly ? who === "machine" : who !== "machine") return json({ error: "forbidden" }, 403);
-      const actor = who === "machine" ? (req.headers.get("x-noop-host") ?? "machine") : "owner";
       const rev0 = Number(this.sql.exec("SELECT COALESCE(MAX(rev), 0) AS n FROM files").one().n);
-      const r = await handleFiles(this.sql, req, url, actor);
+      const r = await handleFiles(this.sql, req, url, actor, PLANS[this.plan()].historyBytes);
       if (r && m === "POST") { // tasks / decisions changed → MCP resources/updated
         const paths = this.sql.exec("SELECT path FROM files WHERE rev > ?", rev0).toArray().map((x) => String(x.path));
         const uris = new Set<string>();
         for (const f of paths) {
           const t = f.match(/^tasks\/[^/]+\/(T-[^/]+)\.md$/)?.[1];
-          if (t) { uris.add(`noop://tasks/${t}`); uris.add("noop://status"); }
-          if (f.startsWith("decisions/")) uris.add("noop://decisions");
+          if (t) { uris.add(`noob://tasks/${t}`); uris.add("noob://status"); }
+          if (f.startsWith("decisions/")) uris.add("noob://decisions");
         }
         if (uris.size) this.mcp.onChanged([...uris]);
+        for (const b of recordUses(this.sql, paths)) {
+          this.append({ from: "hub", kind: "notice", text: L(`Skill ${b.id} went back to v${b.version}: the learned version did worse.`, `能力 ${b.id} 已退回 v${b.version}：学习得到的新版本表现更差。`) });
+          this.pushStatus();
+        }
       }
       if (r) return r;
     }
@@ -772,7 +760,7 @@ export class Hub extends DurableObject<Env> {
     if (p.startsWith("/api/host/2fa")) {
       if (who !== "machine") return json({ error: "forbidden" }, 403);
       const host = req.headers.get("x-noop-host") ?? L("a host holding the machine key", "持有机器密钥的主机");
-      if (p === "/api/host/2fa" && m === "GET") { // also what `noop security` can't see from config.toml: the live allow-list
+      if (p === "/api/host/2fa" && m === "GET") { // also what `noob security` can't see from config.toml: the live allow-list
         const t = this.totp(), allow = parseAllowList(this.env.HUB_ALLOW_IPS);
         return json({ bound: !!t, since: t?.bound ?? null, allow_ips: this.env.HUB_ALLOW_IPS?.trim() ? allow.nets.length : null });
       }
@@ -784,7 +772,7 @@ export class Hub extends DurableObject<Env> {
       if (p === "/api/host/2fa/confirm" && m === "POST") {
         const { totp } = (await req.json().catch(() => ({}))) as { totp?: unknown };
         const pend = this.get("totp_pending");
-        if (!pend?.secret || pend.expires < Date.now()) return json({ error: L("No binding waiting for confirmation (valid for 10 minutes), run noop 2fa setup again", "没有待确认的绑定（10 分钟内有效），重新运行 noop 2fa setup") }, 400);
+        if (!pend?.secret || pend.expires < Date.now()) return json({ error: L("No binding waiting for confirmation (valid for 10 minutes), run noob 2fa setup again", "没有待确认的绑定（10 分钟内有效），重新运行 noob 2fa setup") }, 400);
         const step = await totpMatch(pend.secret, totp);
         if (step === null) return json({ error: L("The 2FA code is wrong: check your phone's clock and enter the latest number in the authenticator app", "两步验证码不对：确认手机时间准确，输入验证器 App 上的最新数字") }, 400);
         const was = !!this.totp();
@@ -796,7 +784,7 @@ export class Hub extends DurableObject<Env> {
       }
       return json({ error: "not found" }, 404);
     }
-    if (p === "/api/host/login-code") { // `noop login` on the owner's machine, when email isn't configured
+    if (p === "/api/host/login-code") { // `noob login` on the owner's machine, when email isn't configured
       if (who !== "machine") return json({ error: "forbidden" }, 403);
       const c = this.get("cli_code");
       return c && c.expires > Date.now() ? json(c) : json({ error: "no pending code" }, 404);
@@ -868,7 +856,8 @@ export class Hub extends DurableObject<Env> {
       return json({ events: rows.map((r) => JSON.parse(r.json as string)) });
     }
 
-    if (p === "/api/messages" && m === "POST") {
+    if (p === "/api/messages" && m === "POST") { // the owner's words answer cards: a run that finds the machine key cannot speak for them
+      if (who === "machine") return json({ error: "forbidden" }, 403);
       const { text = "", reply_to, attachments, thread, client_id, channel } = (await req.json()) as { text?: string; reply_to?: string; attachments?: unknown; thread?: unknown; client_id?: unknown; channel?: unknown };
       const room = typeof channel === "string" && channel ? channelsView(this.mcp.store()).channels.find((c) => c.slug === channel)?.slug : undefined;
       if (channel !== undefined && channel !== "" && !room) return json({ error: "channel not found" }, 400);
@@ -909,7 +898,7 @@ export class Hub extends DurableObject<Env> {
       if (!r.ok) {
         const msg = r.code === "bad" ? L(`Not an IP address or range: ${r.ips.join(" ")}`, `不是有效的 IP 或网段：${r.ips.join(" ")}`)
           : r.code === "self" ? L(`This device's IP ${requester || "unknown"} would no longer be allowed: you would lock yourself out. Keep an entry that covers it.`, `这台设备的 IP ${requester || "未知"} 将不在名单里，保存后你会被挡在外面。请保留覆盖它的一项。`)
-          : r.code === "machines" ? L(`Machines connected from ${r.ips.join(", ")} recently; they could no longer reach Noop.`, `最近有机器从 ${r.ips.join("、")} 连接，保存后它们会连不上 Noop。`)
+          : r.code === "machines" ? L(`Machines connected from ${r.ips.join(", ")} recently; they could no longer reach Noob.`, `最近有机器从 ${r.ips.join("、")} 连接，保存后它们会连不上 Noob。`)
           : L("Too many entries (200 at most)", "条目太多（最多 200 项）");
         return json({ error: msg, code: r.code, ips: r.ips }, r.code === "machines" ? 409 : 400);
       }
@@ -982,7 +971,7 @@ export class Hub extends DurableObject<Env> {
     }
     if (p === "/api/settings" && m === "GET") return json(this.get("settings") ?? { current: {}, effective: {}, options: {} });
     if (p === "/api/tasks" && m === "GET") {
-      return json(taskHistory(this.mcp.store(), { query: url.searchParams.get("q") ?? "", offset: Number(url.searchParams.get("offset")), limit: Number(url.searchParams.get("limit")), state: url.searchParams.get("state") ?? "", sort: url.searchParams.get("sort") ?? "" }));
+      return json(taskHistory(this.mcp.store(), historyQuery(url.searchParams)));
     }
     if (p === "/api/tasks/get" && m === "GET") {
       const t = taskInfo(this.mcp.store(), url.searchParams.get("id") ?? "");
@@ -1006,17 +995,24 @@ export class Hub extends DurableObject<Env> {
       const rows = this.sql.exec("SELECT json FROM events WHERE ref IN (SELECT value FROM json_each(?)) OR json_extract(json, '$.channel') = ? ORDER BY seq DESC LIMIT 5000", JSON.stringify(c.refs ?? []), c.slug).toArray().reverse();
       return json({ events: channelDigest(rows.map((r) => JSON.parse(r.json as string)), c.refs ?? [], c.slug) });
     }
-    if (p === "/api/channels" && m === "POST") { // owner: edit a channel's goal / archive it; the primary writes the file
+    if (p === "/api/channels" && m === "POST") { // owner: open a project (no slug), edit or archive one; the primary writes the file
       if (who === "machine") return json({ error: "forbidden" }, 403);
-      const { slug, goal, archived } = (await req.json().catch(() => ({}))) as { slug?: string; goal?: unknown; archived?: unknown };
-      if (!slug || !CHANNEL_SLUG.test(slug)) return json({ error: "slug required" }, 400);
-      this.toInbox({ type: "channel", slug, ...(typeof goal === "string" ? { goal: goal.slice(0, 500) } : {}), ...(typeof archived === "boolean" ? { archived } : {}) });
+      const e = channelEdit(await req.json().catch(() => null));
+      if (typeof e === "string") return json({ error: e }, 400);
+      this.toInbox({ type: "channel", ...e });
+      return json({ ok: true, slug: e.slug });
+    }
+    if (p === "/api/routines/run" && m === "POST") { // owner: run an automation now; the primary makes the task
+      if (who === "machine") return json({ error: "forbidden" }, 403);
+      const { name } = (await req.json().catch(() => ({}))) as { name?: unknown };
+      if (typeof name !== "string" || !name || name.length > 80) return json({ error: "name required" }, 400);
+      this.toInbox({ type: "run_routine", name });
       return json({ ok: true });
     }
     if (p === "/api/briefing/feedback" && m === "POST") { // owner: "useful" / "not important" on an agent's flag
       if (who === "machine") return json({ error: "forbidden" }, 403);
       const { agent, useful } = (await req.json().catch(() => ({}))) as { agent?: unknown; useful?: unknown };
-      if (typeof agent !== "string" || !/^[\w-]{1,40}$/.test(agent) || typeof useful !== "boolean") return json({ error: "agent and useful required" }, 400);
+      if (typeof agent !== "string" || !/^[\p{L}\p{N}_-]{1,60}$/u.test(agent) || typeof useful !== "boolean") return json({ error: "agent and useful required" }, 400);
       this.toInbox({ type: "brief", agent, useful });
       return json({ ok: true });
     }
@@ -1033,11 +1029,12 @@ export class Hub extends DurableObject<Env> {
     if (p === "/api/fleet/auth" && m === "POST") { // owner: pin how one machine signs in to a CLI; the primary writes fleet/auth.json
       if (who === "machine") return json({ error: "forbidden" }, 403);
       const { host, cli, mode } = (await req.json().catch(() => ({}))) as { host?: unknown; cli?: unknown; mode?: unknown };
-      if (typeof host !== "string" || !/^[\w.-]{1,64}$/.test(host) || (cli !== "claude" && cli !== "codex") || typeof mode !== "string" || !/^[\w.-]{1,40}$/.test(mode)) return json({ error: "host, cli and mode required" }, 400);
+      if (typeof host !== "string" || !/^[\w.-]{1,64}$/.test(host) || (cli !== "claude" && cli !== "codex" && cli !== "agy") || typeof mode !== "string" || !/^[\w.-]{1,40}$/.test(mode)) return json({ error: "host, cli and mode required" }, 400);
       this.toInbox({ type: "auth", host, cli, mode });
       return json({ ok: true });
     }
     if (p === "/api/settings" && m === "PUT") {
+      if (who === "machine") return json({ error: "forbidden" }, 403);
       const patch = await req.json();
       this.toInbox({ type: "settings", patch });
       const view = this.get("settings") ?? { current: {} };
@@ -1070,7 +1067,7 @@ export class Hub extends DurableObject<Env> {
     if (p === "/api/events" && m === "POST") {
       const e = (await req.json()) as Partial<Ev>;
       // over budget, routine fleet chatter is dropped (still in the local journal); what the owner must see still goes through
-      if (this.level() === "shed" && SHEDDABLE.has(String(e.kind ?? ""))) return json({ dropped: "write budget" });
+      if (this.level() === "shed" && sheddable(e)) return json({ dropped: "write budget" });
       // the event id is the idempotency key: a host that never saw the reply (timeout, Worker restart, a retry after a
       // dropped response) posts the same event again, and storing it twice shows the same message twice in the chat.
       // Same rule ownerMessage already applies to client_id. The check and the insert below run without an await in
@@ -1083,8 +1080,9 @@ export class Hub extends DurableObject<Env> {
       const { status, settings } = (await req.json()) as { status?: unknown; settings?: unknown };
       // over budget the dashboard refreshes at most every 10 minutes
       const shed = this.level() === "shed" && Date.now() - (this.flushed.get("status_at") ?? 0) < 10 * 60_000;
-      if (status && !shed) { this.flushed.set("status_at", Date.now()); this.set("status", status); this.mcp.onChanged(["noop://status"]); this.pushStatus(); }
       if (settings) this.set("settings", settings);
+      if (status && !shed) { this.flushed.set("status_at", Date.now()); this.set("status", status); this.mcp.onChanged(["noob://status"]); this.pushStatus(); }
+      else if (settings) this.pushStatus(); // the primary has taken over what the owner saved: open pages read it again
       this.touchHost();
       // watchers: owner clients connected right now. With none, the primary skips live-activity-only refreshes.
       return json({ ok: true, watchers: this.ctx.getWebSockets("owner").length, level: this.level() });

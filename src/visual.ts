@@ -1,6 +1,6 @@
-// `hub visual …` — headless GUI sessions for agents: run apps without a monitor, screenshot, record, send input.
+// `noob visual …` — headless GUI sessions for agents: run apps without a monitor, screenshot, record, send input.
 // Backends: sway (headless Wayland, GPU) → Xvfb (X11, always available) on Linux; native screencapture on macOS.
-// State is per session name under ~/.noop/visual/<name>/ so parallel reviews never share a display.
+// State is per session name under ~/.noob/visual/<name>/ so parallel reviews never share a display.
 import { $ } from "bun";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -46,7 +46,7 @@ async function start(name: string, size = "1600x1000") {
     s.env = { DISPLAY: disp, WAYLAND_DISPLAY: "", XDG_SESSION_TYPE: "x11" };
   }
   save(s);
-  console.log(JSON.stringify({ session: name, backend, env: s.env, hint: `hub visual run ${name} -- <cmd>` }));
+  console.log(JSON.stringify({ session: name, backend, env: s.env, hint: `noob visual run ${name} -- <cmd>` }));
 }
 
 async function run(name: string, cmd: string[]) {
@@ -132,12 +132,12 @@ export async function visual(args: string[]) {
     case "input": return input(name, rest);
     case "stop": return stop(name);
     default:
-      console.log(`hub visual start <name> [WxH]        headless display (${backendFor()})
-hub visual run <name> -- <cmd...>     launch an app inside it
-hub visual shot <name> [out.png]      screenshot
-hub visual record <name> [out.mp4]    start recording;  hub visual stop-record <name>
-hub visual input <name> type <text> | key <Return> | click <x> <y>
-hub visual stop <name>`);
+      console.log(`noob visual start <name> [WxH]        headless display (${backendFor()})
+noob visual run <name> -- <cmd...>     launch an app inside it
+noob visual shot <name> [out.png]      screenshot
+noob visual record <name> [out.mp4]    start recording;  noob visual stop-record <name>
+noob visual input <name> type <text> | key <Return> | click <x> <y>
+noob visual stop <name>`);
   }
 }
 

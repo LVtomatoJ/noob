@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 test.skipIf(process.platform === "win32")("quickAsk injects shared Claude OAuth token via onAccounts", () => {
-  const bin = mkdtempSync(join(tmpdir(), "noop-bin-"));
+  const bin = mkdtempSync(join(tmpdir(), "noob-bin-"));
   const claude = join(bin, "claude");
   writeFileSync(claude, `#!/bin/sh
 cat >/dev/null
@@ -44,7 +44,7 @@ fi
 }, 30_000);
 
 test.skipIf(process.platform === "win32")("ask (judge) falls back from agy to claude with shared token on quota", () => {
-  const bin = mkdtempSync(join(tmpdir(), "noop-bin-"));
+  const bin = mkdtempSync(join(tmpdir(), "noob-bin-"));
   const agy = join(bin, "agy");
   const claude = join(bin, "claude");
   writeFileSync(agy, `#!/bin/sh
@@ -96,7 +96,7 @@ fi
 }, 30_000);
 
 test.skipIf(process.platform === "win32")("ask (judge) falls back to another installed CLI when the configured CLI hits quota", () => {
-  const bin = mkdtempSync(join(tmpdir(), "noop-bin-"));
+  const bin = mkdtempSync(join(tmpdir(), "noob-bin-"));
   const codex = join(bin, "codex");
   const claude = join(bin, "claude");
   writeFileSync(codex, `#!/bin/sh

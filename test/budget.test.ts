@@ -1,4 +1,4 @@
-// Hard rule: Noop runs on Cloudflare's free plan (cloud/src/budget.ts, AGENTS.md). One simulated fleet day — three
+// Hard rule: Noob runs on Cloudflare's free plan (cloud/src/budget.ts, AGENTS.md). One simulated fleet day — three
 // machines ticking every minute, three idle guest workers, each writing a heartbeat and journal lines and working through tasks — must stay
 // under TARGET (a fifth of the free plan) in requests and rows written. Raising a pace or adding a sync round trip
 // that breaks this needs a design change, not a bigger number here.
@@ -16,7 +16,9 @@ const INDEX_FACTOR = 3;
  *  plus one every ~15 min, two inbox reads per owner message, owner sends, socket pings at 1/20 of a request, and the
  *  owner app's status fetch on each reconnect. Each costs about two rows written where it writes at all. */
 const CHANNEL_REQUESTS = (HOSTS.length * TASKS_PER_HOST * 2 + 1) * 3; // three owner clients, pushed membership changes only
-const OTHER_REQUESTS = CHANNEL_REQUESTS + (HOSTS.length * TASKS_PER_HOST * 2 + 96) + 50 * 3 + Math.ceil(DAY_MIN / 20) + 50;
+/** Skills: before a run a machine asks for the catalogue (at most once a minute), and downloads a version once. */
+const SKILL_REQUESTS = HOSTS.length * TASKS_PER_HOST * 2 + HOSTS.length * 10;
+const OTHER_REQUESTS = SKILL_REQUESTS + CHANNEL_REQUESTS + (HOSTS.length * TASKS_PER_HOST * 2 + 96) + 50 * 3 + Math.ceil(DAY_MIN / 20) + 50;
 /** Three guest workers running as services all day (src/guest.ts): one request per idle ask, and the Worker rewrites
  *  each guest's last_seen (no index on it) at most once a minute, so at most one row per ask. */
 const GUESTS = 3, GUEST_ASKS = GUESTS * Math.ceil(DAY_MIN * 60_000 / GUEST_IDLE_MS);
@@ -27,7 +29,7 @@ const OTHER_ROWS = RECEIPT_ROWS + (HOSTS.length * TASKS_PER_HOST * 2 + 96) * 2 +
 let W = "", t: sync.Transport;
 const saved = { ...sync.syncTiming };
 beforeAll(async () => {
-  W = mkdtempSync(join(tmpdir(), "noop-budget-"));
+  W = mkdtempSync(join(tmpdir(), "noob-budget-"));
   // All hosts share this transport in one process; durability is irrelevant to billing.
   // Avoid thousands of disk fsyncs on macOS while exercising the same Worker SQL.
   t = await sync.fakeTransport(":memory:", "budget");
@@ -38,6 +40,8 @@ test("a fleet day stays under the free-plan target", async () => {
   let clock = Date.parse("2026-11-07T00:00:00Z");
   Object.assign(sync.syncTiming, { now: () => clock, pullMinMs: PULL_MIN_MS, lazyPushMs: LAZY_PUSH_MS });
   const dirs = Object.fromEntries(HOSTS.map((h) => { const d = join(W, h, "data"); mkdirSync(d, { recursive: true }); return [h, d]; }));
+  const skill = (name: string) => ({ name, files: [{ path: "SKILL.md", text: `---\nname: ${name}\ndescription: Use when testing.\n---\nDo it.\n` }] });
+  expect((await t("/api/skills/seed", { method: "POST", body: { skills: ["one", "two", "three"].map(skill) } }))?.status).toBe(200);
   const as = (h: string) => { sync.setSyncData(dirs[h]); sync.setTransport(t); return dirs[h]; };
   for (const [h, d] of Object.entries(dirs)) {
     mkdirSync(join(d, "channels"), { recursive: true });
@@ -59,6 +63,7 @@ test("a fleet day stays under the free-plan target", async () => {
         writeFileSync(join(d, "tasks", "active", `${id}.md`), `---\nid: ${id}\nchannels: ${h}-quality\n---\nwork\n`);
         await sync.pull(); expect(await sync.commitPush(`claim ${id}`)).toBe(true);
         appendFileSync(join(d, "journal", "2026-11-07.md"), `- ${minute} [${h}] ✅ ${id}\n`);
+        writeFileSync(join(d, "tasks", "active", `${id}.md`), `---\nid: ${id}\nchannels: ${h}-quality\nstatus: done\nskills_used: one@1, two@1, three@1\n---\nwork\n`);
         renameSync(join(d, "tasks", "active", `${id}.md`), join(d, "tasks", "done", `${id}.md`));
         await sync.pull(); expect(await sync.commitPush(`done ${id}`)).toBe(true);
       }
@@ -67,6 +72,7 @@ test("a fleet day stays under the free-plan target", async () => {
     clock += 60_000;
   }
 
+  expect((await t("/api/skills"))!.json.skills[0].uses).toBe(HOSTS.length * TASKS_PER_HOST); // the day did record its skill use
   const requests = t.meter!.requests + OTHER_REQUESTS + GUEST_ASKS;
   const rowsWritten = t.meter!.rowsWritten * INDEX_FACTOR + OTHER_ROWS + GUEST_ASKS;
   console.log(`fleet day: ${requests} requests (target ${TARGET.requests}), ~${rowsWritten} rows written (target ${TARGET.rowsWritten})`);

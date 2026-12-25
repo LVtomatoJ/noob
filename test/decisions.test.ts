@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Result } from "../src/runner";
+import { choice } from "../src/waits";
 
 const W = mkdtempSync(join(tmpdir(), "hub-decisions-"));
 let judgeReply: any = null;
@@ -89,10 +90,10 @@ test("judge failure is recorded as error; judge auto-decision keeps its shadow f
 });
 
 test("choice() normalises option answers", () => {
-  expect(dec.choice("B: wait")).toBe("B");
-  expect(dec.choice(" a ")).toBe("A");
-  expect(dec.choice("1, 3")).toBe("1,3");
-  expect(dec.choice("Approve it")).toBe("approve it");
+  expect(choice("B: wait")).toBe("B");
+  expect(choice(" a ")).toBe("A");
+  expect(choice("1, 3")).toBe("1,3");
+  expect(choice("Approve it")).toBe("approve it");
 });
 
 test("linkRefs links PR references using the repositories the decision mentions", () => {

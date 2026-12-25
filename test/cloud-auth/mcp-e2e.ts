@@ -27,11 +27,11 @@ ok(client.client_id, `registered ${client.client_id}`);
 // 3. authorize: email → code (CLI delivery) → redirect with code
 const verifier = crypto.randomUUID() + crypto.randomUUID();
 const q = new URLSearchParams({ response_type: "code", client_id: client.client_id, redirect_uri: redirect, state: "xyz",
-  code_challenge: await pkceChallenge(verifier), code_challenge_method: "S256", scope: "noop", resource: prm.resource });
+  code_challenge: await pkceChallenge(verifier), code_challenge_method: "S256", scope: "noob", resource: prm.resource });
 ok((await (await fetch(`${asm.authorization_endpoint}?${q}`)).text()).includes("发送验证码"), "sign-in page");
 const step = (b: Record<string, string>) => fetch(`${asm.authorization_endpoint}?${q}`, { method: "POST", body: new URLSearchParams(b), redirect: "manual" });
 const sent = await (await step({ step: "send", email: "owner@example.com" })).text();
-ok(sent.includes("noop login"), "code page (code shown by `noop login`)");
+ok(sent.includes("noob login"), "code page (code shown by `noob login`)");
 const { code: emailCode } = await (await fetch(`${BASE}/api/host/login-code`, { headers: M })).json() as any;
 r = await step({ step: "verify", email: "owner@example.com", code: emailCode });
 const loc = new URL(r.headers.get("location") ?? "http://x/");
@@ -55,7 +55,7 @@ const call = async (method: string, params: unknown = {}) => {
   return (await res.json() as any);
 };
 const init = await call("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "e2e", version: "1" } });
-ok(init.result?.serverInfo?.name === "noop" && sid, `initialize (session ${sid.slice(0, 8)}…)`);
+ok(init.result?.serverInfo?.name === "noob" && sid, `initialize (session ${sid.slice(0, 8)}…)`);
 await fetch(`${BASE}/mcp`, { method: "POST", headers: { ...A, "content-type": "application/json", "mcp-session-id": sid }, body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) });
 const tools = (await call("tools/list")).result.tools.map((t: any) => t.name);
 ok(tools.length === 11 && tools.includes("search") && tools.includes("fetch"), `tools/list: ${tools.join(", ")}`);
@@ -63,7 +63,7 @@ const tool = async (name: string, args = {}) => { const x = await call("tools/ca
 ok((await tool("get_status")).hub, "get_status");
 const { cursor } = await tool("get_feed", { limit: 5 });
 ok(typeof cursor === "number", `get_feed cursor ${cursor}`);
-await call("resources/subscribe", { uri: "noop://tasks/T-9001" });
+await call("resources/subscribe", { uri: "noob://tasks/T-9001" });
 
 // 6. notifications over SSE
 const ctl = new AbortController();
@@ -78,7 +78,7 @@ const deadline = Date.now() + 5000;
 while (Date.now() < deadline && !(buf.includes(marker) && buf.includes("resources/updated"))) buf += dec.decode((await reader.read()).value);
 const notes = buf.split("\n").filter((l) => l.startsWith("data: ")).map((l) => JSON.parse(l.slice(6)));
 ok(notes.some((n) => n.method === "notifications/message" && n.params.data.text.includes(marker)), "fleet event → notifications/message");
-ok(notes.some((n) => n.method === "notifications/resources/updated" && n.params.uri === "noop://tasks/T-9001"), "subscribed task → resources/updated");
+ok(notes.some((n) => n.method === "notifications/resources/updated" && n.params.uri === "noob://tasks/T-9001"), "subscribed task → resources/updated");
 ctl.abort();
 
 // 7. fallback polling + an owner-level write
@@ -144,7 +144,7 @@ const commit = await fetch(`${BASE}/api/files/commit`, { method: "POST", headers
 ok(commit.ok, `machine commits tasks/active/${tid}.md (${commit.status})`);
 ok((await lcP).some((x) => x.data?.method === "notifications/resources/list_changed"), "→ notifications/resources/list_changed");
 const list = (await call("resources/list")).result.resources.map((x: any) => x.uri);
-ok(list.includes(`noop://tasks/${tid}`), "resources/list has the new task");
+ok(list.includes(`noob://tasks/${tid}`), "resources/list has the new task");
 
 // 8c. progress over a POST SSE response, then cancel
 const wait = (rid: string, cur: number, secs: number) => fetch(`${BASE}/mcp`, { method: "POST", headers: H({ accept: "application/json, text/event-stream" }),

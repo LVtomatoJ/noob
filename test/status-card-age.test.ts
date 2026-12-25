@@ -1,4 +1,4 @@
-// `noop tasks` lists the open decision cards; with ten unread cards the useful number is how long each has waited.
+// `noob tasks` lists the open decision cards; with ten unread cards the useful number is how long each has waited.
 import { expect, test } from "bun:test";
 import { cardAge } from "../src/cli";
 

@@ -1,12 +1,16 @@
-# Shared fleet config (committed). Per-machine overrides & secrets → config.local.toml (gitignored).
+# Settings every machine shares: they sync through your Worker. What you change in the app goes to settings.json and wins
+# over this file. Per-machine overrides & secrets → config.local.toml (never synced), which wins over both.
+# Runs may not change this file, settings.json or policies/: an unapproved change is undone and kept in ~/.noob/held.
 
 [owner]
 name = "Your Name"
 github = "your-github"
+# language = "en"                     # what Noob writes to you in: "en" for English, without this line Simplified Chinese.
+                                      # `noob cloud deploy` copies it to the Worker (sign-in, notices)
 
 [fleet]
 max_followup_depth = 4                # stop runaway follow-up chains
-primary = "__PRIMARY__"            # always-on macOS or Linux machine: runs routines, judge, Slack/Discord polling, reaping
+primary = "__PRIMARY__"            # always-on macOS or Linux machine: starts the automations, runs the chat, the judge, Slack and Discord
 offline_after_minutes = 8             # no heartbeat for this long → host considered offline (at least 8: heartbeats go up every ~5 min)
 reap_after_minutes = 20               # active task on an offline host → requeued
 prefer_wait_minutes = 10              # soft 'prefer' waits at most this long for an online preferred host
@@ -22,26 +26,28 @@ caps = []                             # extra capability tags, e.g. ["gpu", "doc
 
 [resources]
 work_dirs = ["~/work"]                # where repo target/ and node_modules/ live (Codex may write there too)
-# workspace_dir = "~/.noop/work"      # every task's own worktree and scratch; delete it to clear all of Noop's copies
+# workspace_dir = "~/.noob/work"      # every task's own worktree and scratch; delete it to clear all of Noob's copies
 disk_min_gb = 30                      # below this → tiered cleanup
 disk_min_pct = 10
 disk_hard_min_gb = 5                  # below this → stop starting new agents
 mem_min_pct = 10
-load_mid = 0.7                        # load/cores ratio → halve parallelism
+load_mid = 0.7                        # share of the CPU in use → halve parallelism
 load_high = 0.9                       # → stop adding agents
 heavy_max_load = 0.5                  # heavy tasks (bench/full build) start only below this
 stale_repo_days = 7                   # target/ of repos (and, on macOS, Xcode DerivedData / ccache entries) untouched this long may be removed
 
 [clis]
-# Which CLI runs a task, strongest first: a `cli` pinned on the task (`noop add --cli …`, a routine's cli) > the
-# owner's per-member config below (Settings → Members) > the planner's per-task suggestion > either, Claude first.
-# Claude Opus = challenging work (development, debugging, architecture, UI, judge, learning, evolution).
-# Codex (ChatGPT) = routine work. The planner only suggests, so it can never override a member pinned here.
+# Which CLI runs a task, strongest first: a `cli` pinned on the task (`noob add --cli …`, a routine's cli) > your list
+# in [clis.areas] (set in the app too) > the planner's suggestion for the task > Claude, Codex, Antigravity in that order.
+# The planner suggests Claude or Antigravity (agy) for development, debugging, design, UI and judgement, Codex for routine
+# work. It only suggests, so it can never override a list given here.
 timeout_minutes = 90
 # Runs of 30+ minutes reserve 10 minutes for checkpoint recovery by default. Set 0 to disable or another value to override.
 # checkpoint_minutes = 10
-[clis.agents]
-# reviewer = ["codex", "claude"]      # per-member order; ["codex"] = codex only (unless codex has no usable account)
+[clis.areas]                          # per area of work: who may run it, in order. An area is an automation (its name) or a
+                                      # project (its slug, the file name in channels/); an automation's list goes first
+# pr-review = ["codex", "claude"]     # nobody outside the list: ["codex"] waits while codex has no usable account
+# general = ["claude", "codex"]       # everything without a list of its own
 [clis.claude]
 permission_mode = "bypassPermissions" # hard gates still apply via --disallowedTools (src/gates.ts)
 model = "claude-opus-5-6"
@@ -54,14 +60,18 @@ model = "claude-opus-5-6"
 # model = "gemini-4-neon-high"        # Antigravity CLI (`agy`); hard gates apply via session-only --settings permissions.deny
 # effort = "high"                     # optional: low | medium | high | xhigh | max
 
-# [router]                            # chat brain + task placement router
+# [router]                            # the chat, and the planner that places tasks
 # cli = "claude"                      # "claude" | "agy" | "codex"
 # model = "claude-haiku-5-5"          # default chat order: Claude Haiku → Sonnet → Agy Carbon Low → Codex GPT-6 Luna
 # fallback = ["claude-sonnet-5-6", "agy:gemini-4-carbon-low", "codex:gpt-6-luna"]
 
 [autonomy]
-level = "onboarding"                  # onboarding → assisted → autonomous. Only the owner changes this
-                                      # (the architect proposes graduation from metrics: shadow-judge accuracy, approval rate).
+level = "onboarding"                  # onboarding: work Noob starts by itself waits for your approval, and you answer every
+                                      # card (the judge only notes what it would have said). Read-only automations and a
+                                      # few of Noob's own (evolve, learn, daily-report, triage-inbound) do not wait.
+                                      # assisted, autonomous: it starts, and the judge may answer cards, never a merge.
+                                      # Only you change this; the weekly review may propose it, from the judge's accuracy.
+                                      # For one automation or project: [autonomy.areas] weekly-report = "autonomous"
 batch_minutes = 15                    # onboarding: self-generated tasks are batched into one approval message (P-xxxx)
 renotify_hours = 3                    # an unanswered batch is rebuilt (stale/new items) at most this often
 rotate_hours = 24                     # proposals older than the batch that never made its nine rotate in this often
@@ -69,7 +79,7 @@ rotate_hours = 24                     # proposals older than the batch that neve
 
 [idle]
 enabled = true
-after_minutes = 20                    # queue empty this long → Chief of Staff sends you a numbered menu
+after_minutes = 20                    # queue empty this long → a numbered menu of next steps comes to you
 cooldown_minutes = 180                # re-offer an unanswered menu after this
 quiet_hours = "23:30-08:30"           # no menus at night (tasks keep running)
 
@@ -77,7 +87,7 @@ quiet_hours = "23:30-08:30"           # no menus at night (tasks keep running)
 # Multiple accounts rotate automatically: usage limit → cooldown + next account; expired login → link sent to you.
 # [[accounts]]
 # cli = "claude"
-# name = "work"          # isolated CLAUDE_CONFIG_DIR at ~/.agent-hub/accounts/claude-work
+# name = "work"          # isolated CLAUDE_CONFIG_DIR at ~/.noob/accounts/claude-work
 # [[accounts]]
 # cli = "claude"
 # name = "personal"
@@ -85,9 +95,9 @@ quiet_hours = "23:30-08:30"           # no menus at night (tasks keep running)
 # cli = "codex"
 # name = "chatgpt-pro"   # isolated CODEX_HOME
 
-[medic]                               # AI self-repair (hub fix; auto on install/update/daemon failures)
+[medic]                               # AI self-repair (noob fix; auto on install/update/daemon failures)
 enabled = true
-push = true                           # framework fixes → branch + PR on the Noop repo
+push = true                           # framework fixes → branch + PR on the Noob repo
 timeout_minutes = 30
 
 [judge]
@@ -95,12 +105,7 @@ enabled = true
 cli = "claude"
 model = "claude-opus-5-6"
 
-[tunnel]                              # Cloudflare Tunnel → public HTTPS for the client, no LAN/VPN needed
-mode = "quick"                        # quick (no account, URL changes on restart) | named (stable: `cloudflared tunnel login` once) | off
-# name = "agent-hub"
-# hostname = "hub.example.com"
-
-[server]                              # runs on the primary; chat API for the NSH client + built-in web chat
+[server]                              # runs on the primary; local API for the client + built-in web chat
 enabled = true
 port = 8787
 host = "0.0.0.0"                      # reach it via Tailscale (MagicDNS name = hostname)
@@ -110,80 +115,84 @@ host = "0.0.0.0"                      # reach it via Tailscale (MagicDNS name = 
 
 [notify]
 on_failure = true
-# ntfy_url = "http://<primary>:2586/agent-hub"   # optional phone push (self-hosted ntfy or ntfy.sh topic)
+# ntfy_url = "http://<primary>:2586/noob"   # optional phone push (self-hosted ntfy or ntfy.sh topic)
 # Put tokens in config.local.toml or env (HUB_SLACK_BOT_TOKEN / HUB_DISCORD_BOT_TOKEN ...)
 # slack_channel = "C0123456"
 # discord_channel = "123456789012345678"
 # slack_owner_user_id = "U0123"       # only accept decision replies from you
 # discord_owner_user_id = "1234"
 
-[gates]
+[gates]                               # enforced on Claude and Antigravity runs; Codex has no deny list, only its sandbox
 extra = []                            # more Claude Code tool patterns to hard-block, e.g. "Bash(kubectl delete:*)"; an owner decision does not unlock these
-# agent_merge = ["owner/repo"]          # repos whose green PRs agents may merge with `noop pr merge` (gh pr merge stays denied)
+# agent_merge = ["owner/repo"]          # repos whose green PRs agents may merge with `noob pr merge` (gh pr merge stays denied)
+# direct_push = ["owner/docs"]          # repos without review or CI: agents push to the default branch with `noob push`
 
-# ------------------------------------------------------------------ routines (signal → task generators)
-# every: "15m" | "hourly" | "daily HH:MM" | "weekdays HH:MM" | "weekly MON HH:MM"
+# ------------------------------------------------------------------ routines (the app's Automations): work on a schedule
+# A prompt says what is wanted; how to do it well is in the skills, which the run picks itself.
+# every: "15m" | "2h" | "1d" | "hourly" | "daily HH:MM" | "weekdays HH:MM" | "weekly MON HH:MM"
+# signal = a quick shell command: the AI runs only when its output changed since the last time
+# project = the slug of the project its tasks belong to; cli, repo, weight and priority work as on a task
 # skip_while_decision_open = true: while a previous copy of this routine waits on an unanswered decision, do not start
 # new copies (each would only repeat the same report); the parked copy resumes when the owner answers.
-# More examples (PR review, CI, uptime, nightly builds): presets/routines.toml in the Noop code.
-# requires = hard capability (task waits for such a host) ; prefer = soft (falls back to anyone)
+# requires = hard capability (task waits for such a machine) ; prefer = soft (any machine takes it after a while)
+# Noob brings security-check, usage-report and discord-digest itself; a routine of the same name here replaces one.
+# More examples (PR review, CI, uptime, nightly builds): presets/routines.toml in the Noob code.
 
 [[routine]]
 name = "workflow-coach"
 every = "weekdays 10:00"
-agent = "chief-of-staff"
-prompt = """Workflow coach for a new Noop owner. Noop ships with only a small, general team; your job is to help the owner
-build, step by step, the routines and members that fit THEIR role (any job, not only engineering). Plain words, no jargon.
-1. Read memory/owner.md, memory/focus.md, the last week's journal and tasks, and agents/*/profile.md + config.toml routines.
-   If memory/owner.md still has blanks (role, what a normal week looks like, recurring chores, tools they use), ask about the
-   most important missing one or two first, as numbered options plus "other: tell me".
-2. Otherwise suggest ONE next step that would save the owner real time, based on what they actually asked for recently:
-   a recurring task to add (what, how often, what they get), a member to add (pick from the presets/agents/ library of the
-   Noop code or write a new profile), or an existing default to change or turn off. Use needs_decision with 2-3 options,
-   recommendation first, and "not now".
-3. When the owner agrees, make the change yourself (config.toml [[routine]], agents/<id>/profile.md, memory/owner.md) and
-   say in one line what was added. Never repeat a suggestion the owner declined.
-4. When the owner says the setup fits, or nothing useful is left to add, say so and suggest turning this routine off in Settings."""
+prompt = """Help a new Noob owner find the automations and skills that fit their real work (any job, not only engineering),
+one step at a time, in plain words.
+Know them first: memory/owner.md, memory/focus.md, last week's journal and tasks, the automations in config.toml, `noob skill list`.
+If memory/owner.md lacks what matters most (job, a normal week, recurring chores, tools), ask for the one or two most
+important gaps, as numbered options plus "other: tell me".
+Otherwise offer the one next step that would save them the most time, from what they really asked for lately: a recurring job
+(what, how often, what they get), a skill for work that keeps coming back, or a default to change or switch off. Return
+needs_decision with 2-3 options, the best first, and "not now". Once they agree, set it up and say in one line what was added.
+Something they declined is not offered again. When the setup fits, say so and suggest switching this automation off."""
 
 [[routine]]
 name = "daily-report"
 every = "weekdays 19:00"
-agent = "reporter"
-prompt = "Write today's short daily report to reports/daily/<date>.md from the journal and finished tasks. Send a 5-line summary notification."
+prompt = "Write today's short report to reports/daily/<date>.md from the journal, finished tasks and decisions. The summary is what the owner reads: at most five lines."
 
 [[routine]]
 name = "weekly-report"
 every = "weekly FRI 17:00"
-agent = "reporter"
-prompt = "Draft this week's report from the journal, finished tasks and reports/daily, in the format the owner set in memory/projects.md (if any). Ask before submitting anywhere official."
+prompt = "Draft this week's report from the journal, finished tasks and reports/daily, in the format memory/projects.md gives, if any. Ask before submitting it anywhere official."
 
 [[routine]]
 name = "focus-check"
 readonly = true                       # only observes: runs without approval; changes come back as gated followups
 every = "weekly MON 09:30"
-agent = "chief-of-staff"
-prompt = "Weekly focus check. Read memory/focus.md and last week's journal/reports. Return needs_decision with a numbered list: current focus items to KEEP / likely-finished items to DROP / newly observed items to ADD (each with evidence). After the owner answers, rewrite memory/focus.md (dated) accordingly."
+prompt = "Is memory/focus.md still true? Compare it with last week's journal and reports. Return needs_decision: one option \"A: rewrite it as below\" with what to keep, what looks finished and what is new, each with its evidence, and \"B: leave it\". After the owner answers, rewrite the file, dated."
 
 [[routine]]
-name = "learn-ceo"
-kind = "learn"                        # runs on EVERY host over its local Claude/Codex history (incremental)
+name = "learn"
+kind = "learn"                        # what the owner prefers and decides: runs on EVERY machine over its local Claude/Codex
+                                      # history (incremental); the history itself stays on that machine
 every = "daily 04:00"
 
 [[routine]]
 name = "evolve"
 every = "daily 03:30"
-agent = "architect"
-prompt = "Run your evolve loop (see profile) on the last 7 days."
+prompt = """Learn from the last 7 days. The metrics and records below list what failed, what the owner corrected or turned down,
+what runs noted and how the skills did. For what has a cause we can fix, change that cause: propose a new version of the skill
+that misled or was missing (`noob skill propose`), correct or merge the memory entry, or open a pull request for a defect of Noob itself.
+Permissions, policies and settings are the owner's: propose those as a card. Changing nothing is a good result when the evidence is thin."""
 
 [[routine]]
 name = "evolve-deep"
 every = "weekly SUN 21:00"
-agent = "architect"
 weight = "heavy"
-prompt = "Deep weekly evolution: 30-day window. Re-read every agent profile and policy end to end; rewrite for clarity and remove obsolete rules (Tier 2 for removals). Propose new agents for recurring uncovered work and any framework PR."
+prompt = """Weekly review over 30 days (metrics and records below). Three questions, most valuable first.
+Skills: did last month's changes help (compare versions), which overlap, mislead or go unused, and what recurring work has none?
+Memory: which entries are wrong, outdated or duplicated? Keep what is in force short; superseded entries go to memory/archive/.
+Owner's time: which questions do they always answer the same way, which automation produces nothing, where do the numbers support more
+autonomy? Bring those as one card with the evidence. Do the first two yourself through proposals and edits."""
 
 [email]                               # Used for: owner login codes on the cloud client (`to` = who may log in,
-                                      # comma-separated) and the token-changed notice. `hub cloud deploy` copies this
+                                      # comma-separated) and the token-changed notice. `noob cloud deploy` copies this
                                       # section into Worker secrets — rerun it after edits.
                                       # No SMTP: set only `to` + `from` (an address on a Cloudflare domain with Email
                                       # Routing on; `to` must be a verified destination) → HUB_MAIL_FROM.
@@ -193,9 +202,10 @@ prompt = "Deep weekly evolution: 30-day window. Re-read every agent profile and 
 # port = 465
 # user = ""
 # pass = ""                           # secret: put it in config.local.toml (never synced), not here
-# from = "Noop <hub@example.com>"
+# from = "Noob <noob@example.com>"
 
 # Optional: run automatic Worker/web deployments on a different machine from the primary.
 # That machine needs Cloudflare credentials for the existing account. Omitted = primary.
 # [cloud]
 # deploy_host = "my-macbook"
+# plan = "paid"                       # the account is on the Workers Paid plan: the Worker sheds load and shortens history later

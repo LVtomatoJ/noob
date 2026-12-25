@@ -1,7 +1,7 @@
 // Cloud bridge: connects the fleet to the owner's own Cloudflare Worker (cloud/). Outbound HTTPS only.
 //   primary: mirrors every feed event up, pulls the owner's messages/settings down, pushes status + settings snapshots.
 //   workers: forward events/media straight to the Worker (cfg.server.url points there).
-// `hub cloud deploy` deploys the Worker into the owner's Cloudflare account (wrangler login once) and records the URL.
+// `noob cloud deploy` deploys the Worker into the owner's Cloudflare account (wrangler login once) and records the URL.
 import { $ } from "bun";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -12,11 +12,11 @@ import { type Cfg, CODE, L, P, _commitPush, _pull, hostName, journal, loadConfig
 import { updateChannel } from "./channels";
 import { briefFeedback } from "./briefing";
 import { writeHubToml } from "./sync";
-import { build as telemetryBuild, telemetryEnabled } from "./telemetry";
 import { ensureWebClient } from "./webclient";
 import { checkSlack, slackStatus } from "./slack";
 import { discordStatus } from "./discord";
-import { type Event, MEDIA, appendEvent, applyOp, handleOwnerMessage, saveSettings, setMirror, settingsView, status, cancelTask, setHostAuth, updateFleet } from "./server";
+import { acceptRule } from "./guard";
+import { type Event, MEDIA, appendEvent, applyOp, handleOwnerMessage, saveSettings, setMirror, settingsView, status, cancelTask, setHostAuth, updateFleet, runRoutineNow } from "./server";
 
 const base = (cfg: Cfg) => String(cfg.cloud?.url ?? "").replace(/\/$/, "");
 const headers = (cfg: Cfg) => ({ Authorization: `Bearer ${cfg.server?.token}`, "Content-Type": "application/json" });
@@ -124,6 +124,8 @@ export function startCloudBridge(cfg: Cfg) {
       await cancelTask(it.id, it.done === true);
     } else if (it.type === "channel" && typeof it.slug === "string") {
       await locked(async () => { if (typeof updateChannel(it.slug, it) !== "string") await _commitPush(`channel ${it.slug}`); });
+    } else if (it.type === "run_routine" && typeof it.name === "string") {
+      await runRoutineNow(it.name);
     } else if (it.type === "allow_ips" && typeof it.value === "string") {
       const error = await applyAllowIps(cfg, it.value);
       if (error) await call(cfg, "/api/host/allow-ips", { method: "POST", body: JSON.stringify({ value: it.value, error }) });
@@ -187,7 +189,7 @@ export function startCloudBridge(cfg: Cfg) {
   console.log(`cloud bridge → ${base(cfg)}`);
 }
 
-/** Web Push VAPID keypair: generated once, kept in ~/.noop/vapid.json (0600) so redeploys keep phones subscribed. */
+/** Web Push VAPID keypair: generated once, kept in ~/.noob/vapid.json (0600) so redeploys keep phones subscribed. */
 async function vapidKeys(): Promise<{ publicKey: string; privateJwk: Jwk }> {
   const f = join(HOME_DIR, "vapid.json");
   if (existsSync(f)) return JSON.parse(readFileSync(f, "utf8"));
@@ -246,6 +248,7 @@ export async function applyAllowIps(cfg: Cfg, raw: string): Promise<string> {
     await _pull();
     const f = P("config.toml");
     writeFileSync(f, withAllowIps(existsSync(f) ? readFileSync(f, "utf8") : "", value));
+    acceptRule("config.toml");
     journal(host, `🛡️ IP allow-list set from the app: ${value ? `${value.split(",").length} entries` : "off"}`);
     await _commitPush("cloud allow_ips from the app");
   });
@@ -266,10 +269,10 @@ export async function cloudDeploy(cfg: Cfg) {
   const env = { ...process.env, ...(account ? { CLOUDFLARE_ACCOUNT_ID: account } : {}) };
   const who = await $`${wr} whoami`.cwd(dir).env(env).quiet().nothrow();
   if (who.exitCode !== 0 || !/logged in/i.test(who.stdout.toString()) || /not logged in/i.test(who.stdout.toString())) {
-    return fail(L("Log in to your own Cloudflare account first (the free plan is enough):\n  bunx wrangler login\nThen run again: hub cloud deploy", "先登录你自己的 Cloudflare 账号（免费版即可）：\n  bunx wrangler login\n然后重新运行：hub cloud deploy"));
+    return fail(L("Log in to your own Cloudflare account first (the free plan is enough):\n  bunx wrangler login\nThen run again: noob cloud deploy", "先登录你自己的 Cloudflare 账号（免费版即可）：\n  bunx wrangler login\n然后重新运行：noob cloud deploy"));
   }
-  if (!cfg.server?.token) return fail(L("[server] token is missing, run hub init first", "缺少 [server] token，先运行 hub init"));
-  if (!(await ensureWebClient())) return fail(L("Downloading the web client failed, the Worker was not deployed. Check the network and run again: noop cloud deploy", "客户端网页下载失败，Worker 没有部署。请检查网络后重新运行：noop cloud deploy"));
+  if (!cfg.server?.token) return fail(L("[server] token is missing, run noob init first", "缺少 [server] token，先运行 noob init"));
+  if (!(await ensureWebClient())) return fail(L("Downloading the web client failed, the Worker was not deployed. Check the network and run again: noob cloud deploy", "客户端网页下载失败，Worker 没有部署。请检查网络后重新运行：noob cloud deploy"));
   const name = cfg.cloud?.name ?? "noop";
   // IP allow-list: refuse a list that doesn't parse, or that would shut out the very machine deploying it
   const allow = allowIps(cfg);
@@ -281,11 +284,9 @@ export async function cloudDeploy(cfg: Cfg) {
     if (mine && !ipAllowed(mine, nets)) return fail(L(`This machine's public IP ${mine} is not in [cloud] allow_ips: it could not reach the Worker after deploying. Add it first.`, `本机出口 IP ${mine} 不在 [cloud] allow_ips 里：部署后这台机器会连不上 Worker。先把它加进去再部署。`));
   }
   console.log(L(`Deploying to your Cloudflare account (Worker: ${name})…`, `部署到你的 Cloudflare 账号（Worker：${name}）…`));
-  // [cloud] domain (e.g. noop.example.com on a zone in the same account) attaches a Custom Domain and becomes the URL
+  // [cloud] domain (e.g. noob.example.com on a zone in the same account) attaches a Custom Domain and becomes the URL
   const domain = String(cfg.cloud?.domain ?? "").trim();
-  // the build date lets the Worker's daily usage report (cloud/src/telemetry.ts) say which Noop it runs
-  const buildVar = `NOOP_BUILD:${await telemetryBuild()}`;
-  const deploy = () => $`${wr} deploy --name ${name} ${domain ? ["--domain", domain] : []} --var ${buildVar}`.cwd(dir).env(env).quiet().nothrow();
+  const deploy = () => $`${wr} deploy --name ${name} ${domain ? ["--domain", domain] : []}`.cwd(dir).env(env).quiet().nothrow();
   let dep = await deploy();
   let out = dep.stdout.toString() + dep.stderr.toString();
   // a brand-new Cloudflare account has no workers.dev subdomain yet, and wrangler can only ask for one with a
@@ -294,25 +295,27 @@ export async function cloudDeploy(cfg: Cfg) {
   if (dep.exitCode !== 0 && !domain && /register a workers\.dev subdomain/i.test(out)) {
     const link = out.match(/https:\/\/dash\.cloudflare\.com\/\S+\/workers\/onboarding/)?.[0];
     if (!process.stdin.isTTY)
-      return fail(L(`This Cloudflare account has no workers.dev subdomain yet (every account registers one before its first Worker deploy).\nRegister at: ${link ?? "Cloudflare dashboard → Workers & Pages"}\nor run bunx wrangler deploy once interactively in cloud/ and follow the prompts.\nThen run again: hub cloud deploy`, `这个 Cloudflare 账号还没有 workers.dev 子域名（账号第一次部署 Worker 都要先注册一个）。\n注册入口：${link ?? "Cloudflare 控制台 → Workers & Pages"}\n或在 cloud/ 目录交互式运行一次 bunx wrangler deploy，按提示注册。\n然后重新运行：hub cloud deploy`));
+      return fail(L(`This Cloudflare account has no workers.dev subdomain yet (every account registers one before its first Worker deploy).\nRegister at: ${link ?? "Cloudflare dashboard → Workers & Pages"}\nor run bunx wrangler deploy once interactively in cloud/ and follow the prompts.\nThen run again: noob cloud deploy`, `这个 Cloudflare 账号还没有 workers.dev 子域名（账号第一次部署 Worker 都要先注册一个）。\n注册入口：${link ?? "Cloudflare 控制台 → Workers & Pages"}\n或在 cloud/ 目录交互式运行一次 bunx wrangler deploy，按提示注册。\n然后重新运行：noob cloud deploy`));
     console.log(L("This account has no workers.dev subdomain yet: register one at wrangler's next prompt (one time; every Worker on this account uses it as its prefix)…", "账号还没有 workers.dev 子域名：按 wrangler 接下来的提示注册一个（一次性，之后这个账号的 Worker 都用它做前缀）…"));
     const ask = Bun.spawn([...wr, "deploy", "--name", name], { cwd: dir, env, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
-    if ((await ask.exited) !== 0) return fail(L("The workers.dev subdomain was not registered. Register it, then run again: hub cloud deploy", "workers.dev 子域名没有注册成；注册好之后重新运行：hub cloud deploy"));
+    if ((await ask.exited) !== 0) return fail(L("The workers.dev subdomain was not registered. Register it, then run again: noob cloud deploy", "workers.dev 子域名没有注册成；注册好之后重新运行：noob cloud deploy"));
     dep = await deploy();
     out = dep.stdout.toString() + dep.stderr.toString();
   }
   if (dep.exitCode !== 0) return fail(out.slice(-1500));
   const url = domain ? `https://${domain}` : out.match(/https:\/\/[\w.-]+\.workers\.dev/)?.[0];
-  const secrets: Record<string, string> = { HUB_TOKEN: cfg.server.token, HUB_TELEMETRY: telemetryEnabled(cfg) ? "on" : "off", ...(allow !== undefined ? { HUB_ALLOW_IPS: allow } : {}) };
+  const secrets: Record<string, string> = { HUB_TOKEN: cfg.server.token, ...(allow !== undefined ? { HUB_ALLOW_IPS: allow } : {}) };
   const e = cfg.email ?? {};
-  if (e.to && e.host) {
+  if (e.to && e.host && e.user && !e.pass) console.log(L("The mail password is not on this machine: the Worker keeps the mail settings it has", "这台机器上没有邮箱密码：Worker 保留现有的邮件设置"));
+  else if (e.to && e.host) {
     secrets.HUB_OWNER_EMAIL = String(e.to);
     secrets.HUB_SMTP = JSON.stringify({ host: e.host, port: e.port ?? 465, secure: e.secure ?? (e.port ?? 465) === 465, user: e.user, pass: e.pass, from: e.from ?? e.user });
   } else if (e.to && e.from) { // Cloudflare Email Routing: no SMTP, `from` is an address on a domain with Email Routing on
     secrets.HUB_OWNER_EMAIL = String(e.to);
     secrets.HUB_MAIL_FROM = String(e.from).match(/<([^>]+)>/)?.[1] ?? String(e.from);
-  } else console.log(L("Email is not configured, login codes cannot be sent: fill in [email] in the shared config.toml and run noop cloud deploy again", "还没配置邮箱：登录验证码发不出去，在共享的 config.toml 里填 [email] 后重新运行 noop cloud deploy"));
+  } else console.log(L("Email is not configured, login codes cannot be sent: fill in [email] in the shared config.toml and run noob cloud deploy again", "还没配置邮箱：登录验证码发不出去，在共享的 config.toml 里填 [email] 后重新运行 noob cloud deploy"));
   if (cfg.owner?.language) secrets.HUB_LANG = String(cfg.owner.language);
+  secrets.HUB_PLAN = cfg.cloud?.plan === "paid" ? "paid" : "free"; // cloud/src/budget.ts PLANS
   // Keep the deployed pair when another host takes over; local pairs are machine-specific.
   const existing = await $`${wr} secret list --name ${name}`.cwd(dir).env(env).quiet().nothrow();
   if (existing.exitCode !== 0) return fail("Could not inspect existing Worker secrets; refusing to replace Web Push keys.");
@@ -336,10 +339,11 @@ export async function cloudDeploy(cfg: Cfg) {
     const f = P("config.toml");
     let s = readFileSync(f, "utf8");
     // keep the account too: without it the primary's next redeploy (on every update) may land in another account
-    const block = `[cloud]\n${cfg.cloud?.deploy_host ? `deploy_host = ${JSON.stringify(cfg.cloud.deploy_host)}\n` : ""}url = "${url}"\nname = "${name}"\n${account ? `account = "${account}"\n` : ""}${domain ? `domain = "${domain}"\n` : ""}${allow !== undefined ? `allow_ips = "${allow}"\n` : ""}`;
+    const block = `[cloud]\n${["deploy_host", "plan"].map((k) => (cfg.cloud?.[k] ? `${k} = ${JSON.stringify(cfg.cloud[k])}\n` : "")).join("")}url = "${url}"\nname = "${name}"\n${account ? `account = "${account}"\n` : ""}${domain ? `domain = "${domain}"\n` : ""}${allow !== undefined ? `allow_ips = "${allow}"\n` : ""}`;
     s = /^\[cloud\]/m.test(s) ? s.replace(/^\[cloud\][^\[]*/m, `${block}\n`) : `${s.trimEnd()}\n\n${block}`;
     writeFileSync(f, s);
-    writeFileSync(P("README.md"), L(`# noop data\n\nPrivate data (kept in your own Cloudflare Worker): tasks, decisions, memory, logs.\n\n## Client\n\nAddress: **${url}**\n\nOpen it and paste the token to connect (or log in with an email code; the machine token is in ~/.noop/noop.toml on the host). This address is deployed in your own Cloudflare account and does not change.\n`, `# noop data\n\n私有数据（保存在你自己的 Cloudflare Worker 里）：任务、决策、记忆、日志。\n\n## 客户端\n\n地址：**${url}**\n\n打开后粘贴 token 连接（或用邮箱验证码登录；机器 token 在主机的 ~/.noop/noop.toml 里）。这个地址部署在你自己的 Cloudflare 账号里，固定不变。\n`));
+    acceptRule("config.toml");
+    writeFileSync(P("README.md"), L(`# noob data\n\nPrivate data (kept in your own Cloudflare Worker): tasks, decisions, memory, logs.\n\n## Client\n\nAddress: **${url}**\n\nOpen it and paste the token to connect (or log in with an email code; the machine token is in noop.toml in Noob's home folder on the host). This address is deployed in your own Cloudflare account and does not change.\n`, `# noob data\n\n私有数据（保存在你自己的 Cloudflare Worker 里）：任务、决策、记忆、日志。\n\n## 客户端\n\n地址：**${url}**\n\n打开后粘贴 token 连接（或用邮箱验证码登录；机器 token 在主机上 Noob 目录的 noop.toml 里）。这个地址部署在你自己的 Cloudflare 账号里，固定不变。\n`));
     journal(hostName(cfg), `☁️ cloud hub deployed: ${url}`);
     await _commitPush(`cloud hub ${url}`);
   });

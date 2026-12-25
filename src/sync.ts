@@ -1,5 +1,5 @@
 import "./test-isolation";
-// Data sync: ~/.noop/data is a local working mirror of the fleet files stored in the owner's own
+// Data sync: ~/.noob/data is a local working mirror of the fleet files stored in the owner's own
 // Cloudflare Worker (cloud/src/files.ts). Agents and code keep reading/writing plain files; this module
 //   pull()        applies remote changes since the last seen rev (remote wins for paths changed on both sides,
 //                 except pure appends on both sides, which are merged so journals/memory don't lose lines),
@@ -42,7 +42,7 @@ export function writeHubToml(patch: Record<string, Record<string, string>>) {
   const cur = readHubToml();
   for (const [s, kv] of Object.entries(patch)) cur[s] = { ...(cur[s] ?? {}), ...kv };
   const q = (v: unknown) => JSON.stringify(String(v));
-  const text = "# machine-local Noop bootstrap (never synced): your Worker URL + this machine's token\n" +
+  const text = "# machine-local Noob bootstrap (never synced): your Worker URL + this machine's token\n" +
     Object.entries(cur).map(([s, kv]) => `[${s}]\n${Object.entries(kv as object).map(([k, v]) => `${k} = ${q(v)}`).join("\n")}\n`).join("\n");
   mkdirSync(dirname(hubTomlPath()), { recursive: true });
   writeFileSync(hubTomlPath(), text);
@@ -85,9 +85,10 @@ function httpTransport(url: string, token: string): Transport {
 }
 
 /** In-process fake: the real Worker module over a bun:sqlite file (shared by all processes using the same file). */
-export async function fakeTransport(file: string, actor = hostname()): Promise<Transport> {
+export async function fakeTransport(file: string, actor = hostname(), owner = false): Promise<Transport> {
   const { Database } = await import("bun:sqlite");
   const { initFilesSchema, handleFiles } = await import("../cloud/src/files");
+  const { initSkillsSchema, handleSkills, recordUses } = await import("../cloud/src/skills");
   const db = new Database(file, { create: true });
   db.exec("PRAGMA busy_timeout = 10000; PRAGMA journal_mode = WAL;");
   const conv = (v: unknown) => (v instanceof ArrayBuffer ? new Uint8Array(v) : v);
@@ -99,25 +100,39 @@ export async function fakeTransport(file: string, actor = hostname()): Promise<T
     },
   };
   initFilesSchema(sql);
+  initSkillsSchema(sql);
   const meter = { requests: 0, rowsWritten: 0 }; // what the free plan would bill (rows changed; Cloudflare also counts index rows)
   const changes = () => Number((db.query("SELECT total_changes() AS n").get() as { n: number }).n);
-  const t: Transport = async (path, init = {}) => {
+  let turn: Promise<unknown> = Promise.resolve();
+  const one: Transport = async (path, init = {}) => {
     meter.requests++;
     const c0 = changes();
     const req = new Request(`http://fake${path}`, { method: init.method ?? "GET", body: init.body === undefined ? undefined : JSON.stringify(init.body) });
     // a real DO runs one request at a time; BEGIN IMMEDIATE gives the same isolation across processes
     db.exec("BEGIN IMMEDIATE");
     try {
-      const r = await handleFiles(sql, req, new URL(req.url), process.env.HUB_HOST || actor);
+      const url = new URL(req.url), who = owner ? "owner" : process.env.HUB_HOST || actor;
+      const ended = init.body as Record<string, string>;
+      const r = path === "/local/uses" ? Response.json({ back: recordUses(sql, Object.keys(ended), (p) => ended[p]) }) // noteLocalUses: there the task files are not in this store
+        : await handleSkills(sql, req, url, { owner, actor: who }) ?? await handleFiles(sql, req, url, who);
+      if (r?.ok && path === "/api/files/commit") recordUses(sql, ((init.body as any)?.changes ?? []).map((c: any) => String(c.path)));
       db.exec("COMMIT");
       meter.rowsWritten += changes() - c0;
       return r ? { status: r.status, json: await r.json() } : { status: 404, json: {} };
     } catch (e) { db.exec("ROLLBACK"); throw e; }
   };
+  const t: Transport = (path, init) => { const r = turn.then(() => one(path, init)); turn = r.catch(() => {}); return r; }; // one at a time within this process too
   t.meter = meter;
   return t;
 }
 
+/** One call to the fleet's Worker with this machine's key. undefined = this fleet has no Worker, null = unreachable. */
+export async function hubCall(path: string, init?: { method?: string; body?: unknown }): Promise<Reply | undefined> {
+  const t = await getTransport();
+  return t ? t(path, init) : undefined;
+}
+
+export const hasWorker = async () => !!(await getTransport());
 async function getTransport(): Promise<Transport | null> {
   if (transport !== undefined) return transport;
   if (process.env.HUB_SYNC_FAKE) return (transport = await fakeTransport(process.env.HUB_SYNC_FAKE));
@@ -290,7 +305,7 @@ const text = (b: Uint8Array | null) => { if (!b) return null; try { return dec.d
  *  anything else: null (remote wins, local edit reported lost). Never emits conflict markers. */
 /** Append-only paths: lines are only ever added, so any two versions merge by union (never conflict markers). */
 export const appendOnly = (rel: string) =>
-  rel.startsWith("journal/") || rel.startsWith("logs/") || rel === "memory/lessons.md" || rel === "memory/judge-feedback.md";
+  rel.startsWith("journal/") || rel.startsWith("logs/") || rel === "memory/lessons.md" || rel === "memory/judge-feedback.md" || rel.startsWith("memory/experience/");
 
 const MARKER = /^(<{7}|={7}|>{7})( |$)/;
 export const hasConflictMarkers = (s: string) => s.split("\n").some((l) => MARKER.test(l));
@@ -357,8 +372,9 @@ function applyRemote(st: State, f: Remote): "ok" | "merged" | "lost" {
     if (merged) { write = merged; outcome = "merged"; } else if (local || remote) outcome = "lost";
     if (outcome === "lost") console.error(`sync: ${f.path} changed remotely and locally — keeping the remote version`);
   }
-  if (write) { if (!local || hash(write) !== lh) writeAtomic(abs, write); } else rmFile(abs);
+  // The base goes first: a process that finds the new file without it takes the change for one made here (src/guard.ts).
   if (!badRemote) setBase(f.path, remote); // else keep the last good copy: integrity.recoverMemory restores from it
+  if (write) { if (!local || hash(write) !== lh) writeAtomic(abs, write); } else rmFile(abs);
   if (remote) st.files[f.path] = { v: f.version, h: f.hash ?? hash(remote), ...(outcome === "merged" || badRemote ? { m: -1, s: -1 } : stamp(f.path)) }; // badRemote: local is damaged too and gets restored in place, maybe within the same mtime tick and size
   else delete st.files[f.path];
   return outcome;
@@ -472,7 +488,7 @@ const wire = (c: Change[]) => c.map(({ _bytes, _hash, ...w }) => w);
  *  journals and heartbeats go up once per LAZY_PUSH_MS); false = lost a race or offline. force: push those too. */
 export async function commitPush(msg: string, opts: { force?: boolean } = {}): Promise<boolean> {
   const t = await getTransport();
-  if (!t) return true;
+  if (!t) { await (await import("./skills")).noteLocalUses(); return true; }
   return withLock(async () => {
     const st = loadState();
     for (let attempt = 0; attempt < 4; attempt++) {

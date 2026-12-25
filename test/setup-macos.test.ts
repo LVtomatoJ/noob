@@ -7,7 +7,7 @@ import { machineName } from "../src/machine";
 
 // the folder name "<test>" is not a valid Windows path, and the plist is a macOS service
 test.skipIf(process.platform === "win32")("fresh macOS service directories and XML-safe paths", () => {
-  const root = mkdtempSync(join(tmpdir(), "noop-mac-service-"));
+  const root = mkdtempSync(join(tmpdir(), "noob-mac-service-"));
   try {
     const home = join(root, "Mac & Work <test>");
     const data = join(home, "data");
@@ -31,10 +31,10 @@ test.skipIf(process.platform === "win32")("fresh macOS service directories and X
 });
 
 test("primary initialization works on the current OS and survives reinitialization", () => {
-  const root = mkdtempSync(join(tmpdir(), "noop-primary-"));
+  const root = mkdtempSync(join(tmpdir(), "noob-primary-"));
   try {
     const data = join(root, "data");
-    const env = { ...process.env, NOOP_HOME: root, HUB_DATA: data, HUB_SYNC: "local", HUB_SYNC_FAKE: "" };
+    const env = { ...process.env, NOOB_HOME: root, HUB_DATA: data, HUB_SYNC: "local", HUB_SYNC_FAKE: "" };
     for (const args of [["--primary"], []]) {
       const result = Bun.spawnSync([process.execPath, "src/cli.ts", "init", ...args], { env, cwd: join(import.meta.dir, "..") });
       expect(result.exitCode).toBe(0);

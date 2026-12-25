@@ -4,7 +4,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync
 import { availableParallelism, cpus, freemem, homedir, loadavg, tmpdir, totalmem } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { $ } from "bun";
-import { type Cfg, L, P, homeDir, journal } from "./core";
+import { type Cfg, L, P, WORK_DIR, homeDir, journal } from "./core";
 
 export type Stats = {
   cores: number; load1: number; loadRatio: number;
@@ -233,7 +233,7 @@ function cleanupSteps(cfg: Cfg, busyRepos: Set<string>): Step[] {
         for (const f of readdirSync(t)) {
           const p = join(t, f);
           // never touch live sockets/session dirs (tmux, ssh-agent, Claude scratchpads, X) and don't follow symlinks
-          if (/^(tmux-|ssh-|claude-|\.X|\.ICE|systemd-|agent-hub|noop)/.test(f)) continue;
+          if (/^(tmux-|ssh-|claude-|\.X|\.ICE|systemd-|agent-hub|noo[bp])/.test(f)) continue;
           try { const st = lstatSync(p); if (!st.isFile() && !st.isDirectory()) continue;
             if (st.uid === process.getuid?.() && ageDays(p) > 3) n += await rm(p); } catch {}
         }
@@ -261,7 +261,7 @@ function cleanupSteps(cfg: Cfg, busyRepos: Set<string>): Step[] {
 }
 
 // ------------------------------------------------------------------ agent scratch checkouts / worktrees
-// Agents put one checkout or `git worktree` per task under ~/.noop/work (formerly ~/.agent-hub/work); nothing ever removed them, so a busy
+// Agents put one checkout or `git worktree` per task under ~/.noob/work (formerly ~/.agent-hub/work); nothing ever removed them, so a busy
 // host collected 1000+ directories. Reap the ones whose task is closed; loose files and uncommitted edits go after
 // resources.scratch_stale_days (default 3) idle days, unpushed commits never (a branch whose PR is merged or closed is
 // not unpushed: GitHub keeps it).
@@ -510,10 +510,10 @@ export async function judgeScratch(dir: string, o: { open: Set<string>; busy: Se
   return "keep-work";
 }
 
-/** Scratch roots: resources.scratch_dirs, default the workspace root ~/.noop/work plus the old ~/.agent-hub/work.
+/** Scratch roots: resources.scratch_dirs, default the workspace root ~/.noob/work plus those of older installs.
  *  ~/work is the owner's and is never reaped. */
 const scratchRoots = (cfg: Cfg): string[] =>
-  (cfg.resources?.scratch_dirs ?? [cfg.resources?.workspace_dir ?? "~/.noop/work", "~/.agent-hub/work"]).map((d: string) => d.replace(/^~/, homedir())).filter(existsSync);
+  [...new Set<string>((cfg.resources?.scratch_dirs ?? [cfg.resources?.workspace_dir ?? WORK_DIR, "~/.noop/work", "~/.agent-hub/work"]).map((d: string) => d.replace(/^~/, homedir())))].filter(existsSync);
 
 let lastScratchReap = 0;
 /** Dirs of the current reap pass not judged yet, and what the pass did so far. */
@@ -572,7 +572,7 @@ let lastCleanup = 0;
 // machine: an in-memory value restarted at "never alerted" after every self-update restart, so a host that stays
 // below the threshold paged the owner once per restart (48 restarts and 74 disk alerts in about a day on one host;
 // the daemon log shows a self-update restart followed by one more alert every time).
-// The path follows the machine-local home ($NOOP_HOME, else the legacy ~/.agent-hub), not a hardcoded ~/.noop that
+// The path follows the machine-local home ($NOOB_HOME, else the legacy ~/.agent-hub), not a hardcoded ~/.noob that
 // may not exist on such an install — resolved per call, so it matches HOME_DIR and stays testable.
 export const alertStatePath = () => join(homeDir(), "disk-alert.json");
 /** The persisted last low-disk alert; a missing or corrupt file means "never alerted". */

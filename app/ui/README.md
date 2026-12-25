@@ -1,6 +1,6 @@
-# app/ui — Noop's component layer
+# app/ui — Noob's component layer
 
-`app/ui` is the only place where Noop's controls get their look. App code (`App.tsx` and the files beside it) composes
+`app/ui` is the only place where Noob's controls get their look. App code (`App.tsx` and the files beside it) composes
 these components and passes data and behavior; it does not restyle them with inline colors, radii or paddings.
 
 The window's materials, transparency, fades and other cross-cutting look rules are in [`DESIGN.md`](../../DESIGN.md).

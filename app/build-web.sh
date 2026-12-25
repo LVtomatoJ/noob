@@ -7,7 +7,8 @@ set -e
 # nsh.json is at the repository root, so nsh runs from there.
 cd "$(dirname "$0")/.."
 NSH="${NSH:-nsh}"
-# The package directory is named after the display name (Noop), but the Worker serves dist/web/noop.
+# The package directory is named after nsh.json's display name; the Worker serves dist/web/noop. Installed apps keep the
+# name "Noop" until the owner reinstalls them (docs/cutover.md), so the web page gets the product's own name here.
 OUT="app/dist/web/noop"
 TMP="app/dist/.web-build"
 rm -rf "$TMP"
@@ -20,5 +21,7 @@ cp app/web/sw.js "$OUT/sw.js"
 cp "$OUT"/icons/192.*.png "$OUT/icons/192.png"
 # -i.bak works with both GNU and BSD (macOS) sed
 sed -i.bak 's/"background_color": "[^"]*"/"background_color": "#f7f7f4"/; s/"theme_color": "[^"]*"/"theme_color": "#f7f7f4"/' "$OUT/manifest.webmanifest"
-rm -f "$OUT/manifest.webmanifest.bak"
+sed -i.bak 's/Noop/Noob/g' "$OUT/manifest.webmanifest" "$OUT/index.html"
+# the last two are the compressed copies `nsh package` made, with the old name still in them
+rm -f "$OUT/manifest.webmanifest.bak" "$OUT/index.html.bak" "$OUT/index.html.br" "$OUT/index.html.gz"
 echo "✓ added sw.js, icons/192.png, manifest colors"

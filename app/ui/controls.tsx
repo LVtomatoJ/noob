@@ -1,5 +1,5 @@
 /**
- * Noop's base controls. App code composes these and does not restyle them: a new look goes here, once.
+ * Noob's base controls. App code composes these and does not restyle them: a new look goes here, once.
  * API in gpui-component's shape: an enum `variant` and `size`, positive flags (`loading`, `selected`, `checked`).
  * Look in ReUI / shadcn's: flat fills, no decorative edges, the radius ladder of `tokens.ts`.
  *
@@ -567,11 +567,11 @@ export function SearchField(props: {
               onMouseEnter={() => over.set(true)}
               onMouseLeave={() => over.set(false)}
               style={{
-                width: touch ? 32 : 24,
-                height: touch ? 32 : 24,
+                width: touch ? 40 : 24,
+                height: touch ? 40 : 24,
                 alignItems: "center",
                 justifyContent: "center",
-                borderRadius: (touch ? 32 : 24) / 2,
+                borderRadius: (touch ? 40 : 24) / 2,
                 backgroundColor: over() ? alpha(colors.text, fill.hover) : "transparent",
               }}
             >

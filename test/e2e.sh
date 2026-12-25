@@ -5,9 +5,10 @@ set -euo pipefail
 trap 'echo "FAIL: e2e.sh line $LINENO: $BASH_COMMAND" >&2' ERR
 SRC=$(cd "$(dirname "$0")/.." && pwd)
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-# ticks scan and clean ~/.noop/work: never the real one. Git still reads the caller's ~/.gitconfig (CI sets its identity there)
+# ticks scan and clean ~/.noob/work: never the real one. Git still reads the caller's ~/.gitconfig (CI sets its identity there)
 export GIT_CONFIG_GLOBAL="${GIT_CONFIG_GLOBAL:-$HOME/.gitconfig}" HOME="$W/home"; mkdir "$HOME"
-export NOOP_HOME="$W" HUB_DATA="$W/data" HUB_HOST=pc HUB_SYNC_FAKE="$W/worker.sqlite"
+unset NOOB_TASK NOOP_TASK # set where a run starts this script: what is the owner's is refused there
+export NOOB_HOME="$W" HUB_DATA="$W/data" HUB_HOST=pc HUB_SYNC_FAKE="$W/worker.sqlite"
 cd "$SRC"; hub() { bun "$SRC/src/cli.ts" "$@"; }
 hub init --primary >/dev/null
 cd "$W/data"
@@ -24,7 +25,7 @@ if grep -q "Decision D-" <<<"$p"; then echo '```json
 {"status":"done","summary":"followed owner decision"}
 ```'
 elif grep -q "^# Task T-[0-9]*: SPLIT" <<<"$p" && ! grep -q "Results from delegated subtasks" <<<"$p"; then echo '```json
-{"status":"delegated","summary":"split in two","followups":[{"title":"part one","agent":"reviewer"},{"title":"part two","agent":"rust-maintainer"}]}
+{"status":"delegated","summary":"split in two","followups":[{"title":"part one"},{"title":"part two"}]}
 ```'
 elif grep -q "^# Task T-[0-9]*: part" <<<"$p"; then echo '```json
 {"status":"done","summary":"part finished"}
@@ -33,7 +34,7 @@ elif grep -q "^# Task T-[0-9]*: ASKME" <<<"$p"; then echo '```json
 {"status":"needs_decision","summary":"prepared","question":"Ship it?","options":["A: yes","B: no"],"recommendation":"A","lessons":["owner likes options"]}
 ```'
 else echo '```json
-{"status":"done","summary":"did it","followups":[{"title":"child task","agent":"reviewer"}]}
+{"status":"done","summary":"did it","followups":[{"title":"child task"}]}
 ```'; fi
 F
 chmod +x "$W/fake-agent"
@@ -57,8 +58,8 @@ F
 # judge uses 'claude' binary directly → shim PATH
 mkdir -p "$W/bin"; ln -s "$W/fake-agent" "$W/bin/claude"; export PATH="$W/bin:$PATH"
 sed -i.bak 's/^\[\[routine\]\]/[[routine_disabled]]/' config.toml && rm config.toml.bak
-hub add "plain task" -a rust-maintainer >/dev/null
-hub add "ASKME task" -a release-manager >/dev/null
+hub add "plain task" >/dev/null
+hub add "ASKME task" -a release-manager >/dev/null  # a role from before skills: accepted, ignored
 hub add "windows only" -r os:windows >/dev/null
 # how many tasks one tick runs depends on the host load (a busy macOS runner runs one), so tick until a condition holds
 tick_until() { for _ in 1 2 3 4 5 6 7 8; do hub tick >/dev/null; eval "$1" && return; done; }
@@ -72,7 +73,7 @@ grep -q parked tasks/inbox/T-0003.md
 hub decide D-0001 "A"
 tick_until "test -f tasks/done/T-0002.md"
 test -f tasks/done/T-0002.md && test -f decisions/closed/D-0001.md
-grep -q "owner likes options" agents/release-manager/memory.md
+grep -q "owner likes options" memory/experience/general.md
 test "$(bun -e "import {Database} from 'bun:sqlite'; console.log(new Database('$W/worker.sqlite').query('SELECT COUNT(DISTINCT ts) AS n FROM history').get().n)")" -gt 5
 # onboarding: self-generated (routine) work waits for approval; owner-derived follow-ups do not
 # Earlier tasks can leave a follow-up approval batch open. Close it before creating
@@ -96,13 +97,13 @@ tick_until "grep -qs 'Results from delegated subtasks' tasks/done/$SPL.md"
 grep -q "Results from delegated subtasks" tasks/done/$SPL.md
 ! grep -l "parent: $SPL" tasks/proposed/*.md 2>/dev/null
 # a result at the follow-up depth limit: its followup is not created, and the journal and the task file say so
-DT=$(bun -e "import {newTask} from '$SRC/src/core.ts'; console.log(newTask('plain at the limit','x',{agent:'reviewer',extra:{depth:'4'}}))")
+DT=$(bun -e "import {newTask} from '$SRC/src/core.ts'; console.log(newTask('plain at the limit','x',{extra:{depth:'4'}}))")
 tick_until "test -f tasks/done/$DT.md"
 grep -q "⚠ $DT.*followups.*child task" journal/*.md
 grep -q "Followups not created" tasks/done/$DT.md
 grep -qs "source: followup:$DT" tasks/*/*.md && { echo "FAIL: a followup was created past the depth limit"; exit 1; }
 # a second host joins and mirrors the same data
-NOOP_HOME="$W/w2" HUB_DATA="$W/w2/data" HUB_HOST=w2 bun "$SRC/src/cli.ts" init --worker http://unused --token x >/dev/null
+NOOB_HOME="$W/w2" HUB_DATA="$W/w2/data" HUB_HOST=w2 bun "$SRC/src/cli.ts" init --worker http://unused --token x >/dev/null
 cmp tasks/done/T-0001.md "$W/w2/data/tasks/done/T-0001.md"
 test ! -e "$W/w2/data/config.local.toml.pc" && ! grep -q fake-agent "$W/w2/data/config.local.toml"
 echo "E2E OK"; cat journal/*.md

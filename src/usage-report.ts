@@ -1,8 +1,9 @@
 // Built-in weekly usage report: what the fleet did in the last 7 days, compared with the 7 days before, in the style
 // of a hosting provider's weekly analytics email. Computed from the hub files (no AI run, no model cost), written to
-// reports/usage/<date>.md and posted to the main chat so everyone using this Noop sees it.
+// reports/usage/<date>.md and posted to the main chat so everyone using this Noob sees it.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { P, list, readDoc } from "./core";
+import { areaOf } from "./work";
 
 const FOLDERS = ["done", "failed", "blocked", "rejected", "waiting", "active", "inbox", "proposed"] as const;
 const FINISHED = new Set(["done", "failed", "blocked"]);
@@ -35,7 +36,7 @@ export function usageWindow(from: number, to: number): Window {
       w.finished++;
       w[folder as "done" | "failed" | "blocked"]++;
       if (m.started && m.finished) w.hours += Math.max(0, Date.parse(m.finished) - Date.parse(m.started)) / 3600e3;
-      bump(w.agents, m.agent || "lead");
+      bump(w.agents, areaOf(m));
       bump(w.hosts, m.claimed_by);
       bump(w.models, m.model || m.cli_used);
       for (const c of (m.channels ?? "").split(",").map((s: string) => s.trim()).filter(Boolean)) bump(w.channels, c);
@@ -71,7 +72,7 @@ export function usageReport(end = Date.now()) {
   const rate = (w: Window) => (w.finished ? Math.round((w.done / w.finished) * 100) : 0);
   const row = (label: string, a: number, b: number, suffix = "") => `| ${label} | ${fmt(a)}${suffix} | ${fmt(b)}${suffix} | ${delta(a, b)} |`;
   const lines = [
-    `# Noop weekly usage · ${day(end - week)} → ${day(end - 1)}`,
+    `# Noob weekly usage · ${day(end - week)} → ${day(end - 1)}`,
     "",
     `**${now.done}** tasks done, **${now.prs.size}** pull requests touched, **${fmt(now.hours)} h** of agent time. Success rate ${rate(now)}% (previous week ${rate(prev)}%).`,
     "",
@@ -95,7 +96,7 @@ export function usageReport(end = Date.now()) {
     const t = top(o);
     if (t.length) lines.push("", `**${title}**: ${t.map(([k, v]) => `${k} ${v}`).join(" · ")}`);
   };
-  section("By agent", now.agents);
+  section("By area of work", now.agents);
   section("By machine", now.hosts);
   section("By model", now.models);
   section("By channel", now.channels);

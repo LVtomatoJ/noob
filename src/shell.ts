@@ -10,14 +10,14 @@ const WSL_LAUNCHER_DIR = /\\(windows\\(system32|sysnative)|microsoft\\windowsapp
  * another $HOME, so a wait_check exited 127 for ever and the wait never ended.
  * Git for Windows' default install puts only Git\cmd on PATH (git.exe, no bash), so a Git\cmd entry also offers
  * Git\bin\bash.exe, and the standard install folders are tried last.
- * Order: NOOP_BASH if that file exists, else the first bash.exe on PATH outside the WSL launcher folders, else Git Bash
+ * Order: NOOB_BASH if that file exists, else the first bash.exe on PATH outside the WSL launcher folders, else Git Bash
  * found from Git\cmd or the install folders, else plain `bash`. Everywhere but Windows this is just `bash`.
  */
 export function pickBash(opts: { platform?: string; path?: string; env?: Record<string, string | undefined>; exists?: (p: string) => boolean } = {}): string {
   if ((opts.platform ?? process.platform) !== "win32") return "bash";
   const env = opts.env ?? process.env;
   const exists = opts.exists ?? existsSync;
-  if (env.NOOP_BASH && exists(env.NOOP_BASH)) return env.NOOP_BASH;
+  if (env.NOOB_BASH && exists(env.NOOB_BASH)) return env.NOOB_BASH;
   const gitRoots: string[] = [];
   for (const entry of (opts.path ?? env.PATH ?? env.Path ?? "").split(";")) {
     const dir = entry.trim().replace(/^"|"$/g, "").replace(/[\\/]+$/, "");

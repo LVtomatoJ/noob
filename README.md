@@ -1,116 +1,174 @@
-# Noop
+<img width="88" height="88" alt="" src="app/icon-desktop.png" />
 
-Your own AI team, so your day can be a no-op.
+# Noob
 
-[Website](https://huacnlee.github.io/noop/) · [Download the app](https://github.com/huacnlee/noop/releases) · [Install](#install)
+An AI agent that does the work on your own machines and asks you for the decisions.
 
-<img width="2000" height="1390" alt="The Noop app: the team channel with agent updates, beside lists of tasks" src="website/public/screenshot.png" />
+[Install](#install) · [Desktop app](#apps) · [How it works](docs/architecture.md) · [Contributing](CONTRIBUTING.md)
 
-Noop runs a small team of Claude Code and Codex agents on your own computers. They do your daily work, decide what they can based on how you've decided before, and only ask you when something really needs you — with a short list of options you answer in one tap.
+<img width="2000" height="1390" alt="The workbench: two cards wait for an answer, with the running tasks beside them" src="website/public/screenshot.png" />
 
-- **Works for you, not with you** — give it a goal in one sentence; it breaks the work down, runs it in parallel and comes back with results.
-- **Learns how you decide** — starts cautious, asks more early on, and takes over more as it proves it decides like you.
-- **Quiet** — no noise, no raw errors. You hear about results and decisions, nothing else.
-- **Yours** — runs on your machines and your own free Cloudflare account. No shared service, no one else's server; the only outside calls are anonymous usage statistics ([details](#usage-statistics)).
+Noob is a background service on one or more of your computers, plus a small server in your own Cloudflare account. It runs the AI command-line tools you already have (Claude Code, Codex, Antigravity). You tell it what you need from a browser, a phone or the desktop app, and it comes back with a result or a question.
 
-**If this helps you, please [sponsor me](https://github.com/sponsors/huacnlee).**
+- **One agent does every task.** It plans, does the work and checks it. It calls in a second agent only for an independent review or for parts that can run side by side. Work that must not have your rights goes to a [guest worker](docs/guest-workers.md).
+- **Skills say how.** A skill is a folder with a `SKILL.md`: how to review a pull request, write a report, judge a screen. The agent picks the ones that fit the task. Seventeen come with Noob, and you can add your own, for all work or for one project. More in [docs/skills.md](docs/skills.md).
+- **Skills improve.** Noob learns from failed work and from your corrections, and proposes a new version with its evidence. You publish it or turn it down, or let low-risk changes go live by themselves. Every version is kept, and a learned one that clearly does worse than the one before is taken back automatically.
+- **You decide what matters.** A merge, a release or a choice only you can make arrives as a card with options and a recommendation. Answer it in one tap.
+- **Automations** start work by themselves, at a set time or when something happens: a daily report, a look at open pull requests, a weekly check.
+- **Every machine helps.** Machines take tasks when they are online and are never waited for, unless only one of them can do the job.
+
+It serves one person: you, the owner. There is no shared service and no account to create.
+
+## What you need
+
+- A macOS or Linux machine that is always on. It becomes the *primary*: it plans the work and starts the automations.
+- On every machine: git (and unzip, if bun is not installed yet), and at least one of `claude`, `codex` or `agy`, installed and signed in. For work on GitHub also `gh`.
+- A Cloudflare account. The free plan is enough.
+- An authenticator app on your phone. Every sign-in needs it.
 
 ## Install
 
-On an always-on macOS or Linux machine, once — it becomes the primary:
+### 1. The primary
 
 ```bash
-curl -fsSL https://huacnlee.github.io/noop/install.sh | bash -s -- --primary
+curl -fsSL https://raw.githubusercontent.com/LVtomatoJ/noop/main/install.sh | bash -s -- --primary
 ```
 
-You'll be asked to log in to your Cloudflare account once (the free plan is enough).
+This installs Noob in `~/.noob`, deploys a Worker to your Cloudflare account and starts the background service. If you are not signed in to Cloudflare on that machine, it says so and goes on without the Worker: the next step deploys it.
 
-### Or deploy to Cloudflare with one click
+On macOS, install from a terminal in your logged-in desktop session. Noob starts at login and prevents idle sleep while it runs. Keep that Mac logged in and awake: sleep, logout or a closed lid pauses the work until it is back.
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/huacnlee/noop/tree/main/deploy/cloudflare)
+### 2. Your settings
 
-Prefer the Cloudflare dashboard to logging in from a terminal (for example on a headless server)? The button copies a small template to your GitHub and deploys the Noop Worker, with the web client, to your own account. When it asks, enter:
+Run `noob edit` on the primary. It opens `~/.noob/data/config.toml` in your editor, checks what you saved and applies it:
 
-- `HUB_TOKEN`: a long random string, for example from `openssl rand -hex 32`. Keep it, the primary needs it.
-- `HUB_OWNER_EMAIL`: your email address. Only this address can sign in.
+- `[owner]`: your name, your GitHub name and `language = "en"`. Without that line Noob writes to you in Simplified Chinese.
+- `[email]`: where sign-in codes go. You can leave it for later.
 
-Then connect the primary with your Worker address and that token:
+Then deploy the Worker with them:
 
 ```bash
-curl -fsSL https://huacnlee.github.io/noop/install.sh | bash -s -- --primary https://noop.<you>.workers.dev --token <HUB_TOKEN>
+bunx wrangler login    # only if you are not signed in to Cloudflare here yet
+noob cloud deploy      # prints your Noob address, such as https://noop.<you>.workers.dev
+noob restart --force   # the service starts using it
 ```
 
-The button deploys the latest release. To update the Worker later, retry the latest build of the Worker in the Cloudflare dashboard, or run `bunx wrangler login` once on the primary so it redeploys the Worker on each update. Email login codes also need a sender: see [deploy/cloudflare](deploy/cloudflare/README.md#email-login-codes).
+### 3. Sign-in
 
-On macOS, install from a terminal in your logged-in desktop session. Noop starts at login using a launchd agent and prevents idle sleep while running. Keep the primary Mac logged in and awake; sleep, logout or closing the lid pauses scheduling and chat processing until it returns. The same `--primary` command works on both platforms.
+```bash
+noob 2fa setup   # scan the code it shows, or type the key, into your authenticator app
+```
 
-Add more machines whenever you like — they help when they're online and are never waited for:
+Nobody can sign in before this. Then open your Noob address, enter your email address, the code sent to it and the six digits from the authenticator. Until `[email]` is set up, `noob login` on the primary shows the code instead.
+
+### 4. More machines
 
 ```bash
 # macOS or Linux
-curl -fsSL https://huacnlee.github.io/noop/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/LVtomatoJ/noop/main/install.sh | bash
 ```
 
 ```powershell
 # Windows
-irm https://huacnlee.github.io/noop/install.ps1 | iex
+irm https://raw.githubusercontent.com/LVtomatoJ/noop/main/install.ps1 | iex
 ```
 
-## Client apps
+It asks for your Noob address and signs you in once. For a machine you share with other people, use a [guest worker](docs/guest-workers.md) instead: it sees only the tasks you give it.
 
-The Noop app talks to your Noop from any device. It is optional: your Noop address also works in a browser.
+### Or deploy the Worker from the Cloudflare dashboard
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/LVtomatoJ/noop/tree/main/deploy/cloudflare)
+
+Use this when you cannot sign in to Cloudflare from the primary's terminal. The button asks for two values: `HUB_TOKEN`, a long random string such as the output of `openssl rand -hex 32`, and `HUB_OWNER_EMAIL`, the only address that can sign in. Then connect the primary, and go on with step 3:
 
 ```bash
-# macOS (Apple silicon, macOS 14+) and Linux (x86_64, GTK 4.14+, such as Ubuntu 24.04)
-curl -fsSL https://huacnlee.github.io/noop/install-client.sh | bash
+curl -fsSL https://raw.githubusercontent.com/LVtomatoJ/noop/main/install.sh | bash -s -- --primary https://noop.<you>.workers.dev --token <HUB_TOKEN>
+```
+
+Email codes, language and updates work differently for such a Worker: see [deploy/cloudflare](deploy/cloudflare/README.md).
+
+## Apps
+
+Your Noob address works in any browser. On a phone, add it to the home screen and turn on notifications there; there is no Android or iPhone app to download.
+
+The desktop app is optional. It still installs under the project's earlier name, **Noop**:
+
+```bash
+# macOS 14+ on Apple silicon, or x86_64 Linux with GTK 4.14+ and glibc 2.39+ (Ubuntu 24.04 or newer)
+curl -fsSL https://raw.githubusercontent.com/LVtomatoJ/noop/main/install-client.sh | bash
 ```
 
 ```powershell
-# Windows
-irm https://huacnlee.github.io/noop/install-client.ps1 | iex
+# Windows (x86_64)
+irm https://raw.githubusercontent.com/LVtomatoJ/noop/main/install-client.ps1 | iex
 ```
 
-From v0.1.5 the desktop apps update themselves: when a new version has downloaded, the sidebar offers a restart. Earlier versions update by running the same command again.
+After that it downloads new versions itself and offers a restart. The archives are on the [releases page](https://github.com/LVtomatoJ/noop/releases/latest), with one for Intel Macs (`noop-macos-x86_64.zip`) that the installer does not cover. The macOS app is not notarized, so macOS stops a copy downloaded with a browser until you allow it in System Settings › Privacy & Security.
 
-- **Android** (9+): download [noop-android.apk](https://github.com/huacnlee/noop/releases/latest/download/noop-android.apk) on your phone and open it.
-- **iOS** (15+): [noop-ios-unsigned.ipa](https://github.com/huacnlee/noop/releases/latest/download/noop-ios-unsigned.ipa) is not signed, so sign and install it with your own Apple ID using a tool such as Sideloadly or AltStore.
+To look around first, install the app and choose **Try the demo** on its sign-in screen. It runs on your device with made-up data.
 
 ## Use
 
-Open your Noop address on any device and sign in with a code sent to your email. On your phone, add it to the home screen and turn on notifications.
+Say what you need, in your own words. Noob makes it a task, works on it and reports back. The app has six places:
 
-Then just talk to it. When it needs you, you'll get a notification with the choices; answer right there.
+| Place | What it holds |
+|---|---|
+| Workbench | What waits for you, what is running, problems and recent results, and the conversation |
+| Projects | Long-running goals, each with its own tasks, automations, knowledge and skills |
+| Automations | Work that starts by itself, at a set time or when something happens |
+| Skills | The library, its versions and the changes Noob proposes |
+| Machines | Which computers are online and how work is spread over them |
+| Knowledge | Your rules, what Noob remembers and what it knows about each project |
 
-## Usage statistics
+How much it does without asking is up to you, for everything or for a single automation or project:
 
-Noop counts usage with the author's own [NsMetry](https://github.com/huacnlee/nsmetry) instance on Cloudflare (no cookies, no fingerprinting, no IP address kept):
+- **Onboarding** (the start): most work it came up with itself waits for your approval, and every question comes to you.
+- **Assisted**: it starts work by itself, and a second AI, the *judge*, may answer a question that your rules and earlier answers already settle. The rest comes to you, and so does every merge.
+- **Autonomous**: the same, and follow-up work never waits. Under Assisted you can hold it back with `assisted_approve_followups = true`.
 
-- The apps send the name of each screen opened (`/chat`, `/task`, `/settings`, ...), the app version, the OS and a random install ID, in batches. No email, Noop URL, task, channel, message or file name.
-- The primary machine sends one heartbeat a day with the Noop build date, the OS family and a random install ID.
-- Your Noop Worker sends one report a day with the Noop build date, a random install ID and counts only: machines online, devices signed in during the last day per platform (iOS, Android, macOS, Windows, Linux, web) and MCP connectors. It is redeployed with every Noop update, so it also covers apps that are not updated.
-- The website counts page views.
+Three kinds of text steer it, and they are kept apart. *Skills* say how to do something. *Knowledge* is facts, history and your preferences. *Rules* say what is allowed, and only you change them: no skill can grant a permission, and an unapproved edit a run makes to the rules or settings is undone and kept aside for you. Whatever the level, Claude Code and Antigravity refuse the usual commands for merging, approving, releasing, publishing and pushing to `main` until you say yes. Codex has no such block; there the rules are in its instructions.
 
-The daemon heartbeat and the Worker report can be turned off with any of these (the Worker picks it up at its next deploy, `noop cloud deploy`):
+On a machine:
 
-```toml
-# config.toml
-[telemetry]
-enabled = false
+```bash
+noob status            # service, machines, accounts, today's Cloudflare usage
+noob tasks             # the queue and open decisions
+noob add "…"           # a new task
+noob skill list        # the skills in use, with their versions
+noob update            # update now; this also happens by itself
+noob fix "…"           # let an AI look at a broken install
 ```
 
-```sh
-export NOOP_TELEMETRY=0   # or DO_NOT_TRACK=1
+`noob --help` lists the rest. Noob can also watch your [Slack](docs/slack.md) for messages that need you, and you can talk to it from Claude or ChatGPT through [MCP](docs/mcp.md).
+
+## What leaves your machines
+
+Noob collects no usage statistics. It talks to:
+
+- your Worker, which keeps tasks, decisions, knowledge and skills;
+- the AI providers, through the command-line tools and accounts you signed in to;
+- GitHub: every machine updates itself from this repository, and work on repositories uses your `gh` login;
+- the services you connect, such as Slack or Discord;
+- the push service of your browser, when you turn on notifications;
+- the update address built into the desktop app (`updater` in `nsh.json`), which redirects to this repository's latest release.
+
+When an install or update breaks and the cause is in Noob's own code, the repair agent may open a pull request here with your GitHub account. Set `push = false` under `[medic]` in `config.toml` to keep it local.
+
+## Coming from Noop
+
+A setup from before the new name keeps working: `noop` and `hub` still run, `NOOP_*` variables are still read, and an existing `~/.noop` folder and `noop` service stay where they are. A setup organised around agent roles moves to skills with the commands below. Update every machine first; [docs/cutover.md](docs/cutover.md) (in Chinese) has the whole order.
+
+```bash
+noob migrate           # shows every change, changes nothing
+noob migrate --apply   # on the primary; what it replaces is kept in ~/.noop/migrated
 ```
+
+## Name and origin
+
+Noob began as a fork of [huacnlee/noop](https://github.com/huacnlee/noop) by Jason Lee, whose code much of it still is. It is now a separate product with its own design and releases; please do not report its problems there.
+
+Some things keep the old name so that existing installs go on working: this repository, the release files (`noop-*`), the desktop app, the Worker `noop` and `noop.toml`.
 
 ## License
 
-MIT
-
-## More projects
-
-- [Disktree](https://huacnlee.github.io/disktree/) — A native disk-space explorer for macOS and Linux. See what fills your disk as a nested treemap, and review every path before removing anything.
-- [Omasend](https://huacnlee.github.io/omasend/) — A native LocalSend client. Share files, folders, screenshots, and text over your local network, with no account or cloud upload.
-- [Omamail](https://huacnlee.github.io/omamail/) — A native email and calendar app with multiple accounts and keyboard navigation. Runs as an Omarchy plugin or a standalone desktop app.
-- [huacnlee/cargo](https://huacnlee.github.io/cargo/) — A drop-in Cargo fork: every git worktree of a project shares one build directory, which stays under a size limit on its own.
-- [omarchy-mihoro](https://github.com/huacnlee/omarchy-mihoro) — An Omarchy bar panel for Mihoro. Monitor your proxy, switch between Rule, Global, and Direct modes, and manage subscriptions.
-- [omarchy-which-key](https://github.com/huacnlee/omarchy-which-key) — Which Key for the desktop. Hold Super to see a shortcut guide drawn from your active Omarchy and Hyprland keybindings.
+MIT, see [LICENSE](LICENSE).

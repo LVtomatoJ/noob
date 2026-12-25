@@ -7,8 +7,8 @@ import { cliCommand, codexWritableDirs } from "../src/runner";
 const tmp = (prefix: string) => realpathSync(mkdtempSync(join(tmpdir(), prefix)));
 
 test("codex can write to the owner's configured work_dirs, wherever they are", () => {
-  const home = tmp("noop-home-");
-  const elsewhere = tmp("noop-repos-"); // e.g. a repo root on another drive, outside the home dir
+  const home = tmp("noob-home-");
+  const elsewhere = tmp("noob-repos-"); // e.g. a repo root on another drive, outside the home dir
   mkdirSync(join(home, "projects"));
   const dirs = codexWritableDirs(home, [elsewhere, elsewhere, "~/projects", join(home, "missing")]);
   expect(dirs).toContain(elsewhere);
@@ -18,14 +18,14 @@ test("codex can write to the owner's configured work_dirs, wherever they are", (
 });
 
 test("without work_dirs the writable dirs are unchanged", () => {
-  const home = tmp("noop-home-");
+  const home = tmp("noob-home-");
   mkdirSync(join(home, "work"));
   expect(codexWritableDirs(home)).toEqual(codexWritableDirs(home, []));
   expect(codexWritableDirs(home)).toContain(join(home, "work"));
 });
 
-test("codex can write the hub's feed, where `noop notify` appends", () => {
-  const home = tmp("noop-home-");
+test("codex can write the hub's feed, where `noob notify` appends", () => {
+  const home = tmp("noob-home-");
   const root = join(home, "data");
   mkdirSync(root);
   mkdirSync(join(home, "feed")); // server.ts keeps it next to the data dir, not inside it
@@ -35,7 +35,7 @@ test("codex can write the hub's feed, where `noop notify` appends", () => {
 });
 
 test("the codex command passes the configured work_dirs as --add-dir", () => {
-  const elsewhere = tmp("noop-repos-");
+  const elsewhere = tmp("noob-repos-");
   const cmd = cliCommand("codex", { resources: { work_dirs: [elsewhere] } } as any);
   const added = cmd.filter((_, i) => cmd[i - 1] === "--add-dir");
   expect(added).toContain(elsewhere);

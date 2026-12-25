@@ -28,7 +28,7 @@ test("invalid Claude effort values are ignored and custom commands stay untouche
 });
 
 test.skipIf(process.platform === "win32")("Claude judge defaults to Opus 5.6 and honors explicit judge.effort only", () => {
-  const bin = mkdtempSync(join(tmpdir(), "noop-claude-"));
+  const bin = mkdtempSync(join(tmpdir(), "noob-claude-"));
   try {
     writeFileSync(join(bin, "claude"), `#!${process.execPath}
 await Bun.stdin.text();

@@ -4,7 +4,7 @@
 // API (Bearer token = [server].token in config.local.toml):
 //   GET  /api/feed?since=<iso>            → { events: Event[] }        chat timeline (newest last)
 //   GET  /api/stream                      → WebSocket, pushes Event JSON as it happens
-//   POST /api/messages {text, reply_to?, attachments?}  → owner message: answers D-/P-/L- ids, otherwise becomes a task for `lead`
+//   POST /api/messages {text, reply_to?, attachments?}  → owner message: answers D-/P-/L- ids, otherwise the chat brain answers it
 //   POST /api/uploads (multipart file)    → { url }   (the owner's images for a message: image/*, ≤ 10 MB)
 //   GET  /api/status                      → queue, decisions, hosts, accounts
 //   POST /api/slack/check                → Settings → Slack → Check: tokens, scopes and channels, asked of Slack
@@ -21,11 +21,15 @@ import { cliCommand, startModel } from "./runner";
 import { type Cfg, DATA, JOURNAL_DAY, L, P, _commitPush, _pull, hm, isAgentCli, isEnglish, allowedClis, hostName, hostPriority, ownerTags, TAG_GLOSSARY, locked, list, loadConfig, onlineHosts, readDoc, UPDATE_REQUEST, watchCli } from "./core";
 import { mediaResponse, ownerAttachments, sniffImage, uploadId, uploadProblem } from "../cloud/src/uploads";
 import { timingSafeEqual } from "node:crypto";
-import { readable, validPath } from "../cloud/src/files";
-import { channelDigest, channelsView, parseTaskBody, taskHistory, taskInfo } from "../cloud/src/tools";
+import { SEARCHED, editProblem, readable, searchFiles, validPath } from "../cloud/src/files";
+import { channelDigest, channelEdit, channelsView, historyQuery, parseTaskBody, taskHistory, taskInfo, taskOrigin } from "../cloud/src/tools";
 import { channels, updateChannel } from "./channels";
 import { localStore } from "./brain";
-import { type Brief, briefFeedback } from "./briefing";
+import { AREA, type Brief, briefFeedback } from "./briefing";
+import { acceptRule, guardRules } from "./guard";
+import { nextRun } from "./schedule";
+import { localSkills, skillStore } from "./skills";
+import { level } from "./work";
 import { ensureWebClient } from "./webclient";
 import { localSecretList, localSecretPut, localSecretReveal } from "./secrets";
 import { checkSlack, OLD_MARK, SLACK_MANIFEST, slackOn, slackStatus } from "./slack";
@@ -54,20 +58,21 @@ const sockets = new Set<Sock>();
 const STATUS_PUSH_MS = 5_000;
 let statusPushed = "";
 let statusTimer: ReturnType<typeof setInterval> | null = null;
-function pushStatus(force = false) {
-  const watching = [...sockets].filter((ws) => ws.data?.status);
-  if (!watching.length) {
+async function pushStatus(force = false) {
+  const watched = () => [...sockets].filter((ws) => ws.data?.status);
+  if (!watched().length) {
     if (statusTimer) { clearInterval(statusTimer); statusTimer = null; }
     statusPushed = "";
     return;
   }
-  const s = JSON.stringify({ $status: status() });
+  const skills = await localSkills();
+  const s = JSON.stringify({ $status: { ...status(), skills } });
   // A client that just connected has never seen statusPushed (the last change any client saw), so its first frame
   // must be unconditional: otherwise a second phone or a test that opens right after another watcher waits forever
   // for a change that is not coming.
   if (!force && s === statusPushed) return;
   statusPushed = s;
-  for (const ws of watching) try { ws.send(s); } catch { /* the socket is going away */ }
+  for (const ws of watched()) try { ws.send(s); } catch { /* the socket is going away */ }
 }
 type Inbound = { id: string; answer: string; source: string };
 /** Answers waiting for the daemon's next tick live on disk (primary-local, next to the feed): kept in memory, an answer
@@ -75,7 +80,7 @@ type Inbound = { id: string; answer: string; source: string };
 const INBOUND = join(DATA, "..", "inbound.json");
 const queue = (items: Inbound[]) => items.length ? writeFileSync(INBOUND, JSON.stringify(items)) : rmSync(INBOUND, { force: true });
 const enqueue = (r: Inbound) => queue([...pendingInbound(), r]);
-/** A chat message goes to the chat brain (src/brain.ts), which replies and acts through noop's tools. `reply`: the task
+/** A chat message goes to the chat brain (src/brain.ts), which replies and acts through noob's tools. `reply`: the task
  * whose message the owner replied to ("T-0125"), or whose page they wrote on; `answered`: the decision the owner answered
  * moments ago (the message may change that answer); `sentAt`: when the owner sent it (for latency). */
 type OwnerTask = (text: string, o: { reply?: string; answered?: string; sentAt?: string; thread?: boolean; channel?: string }) => Promise<void>;
@@ -223,7 +228,7 @@ export function taskView(path: string, state: string, log = new Map<string, stri
   const needs = state === "inbox" && m.parked && m.requires ? String(m.requires) : undefined;
   if (needs) state = "nohost";
   return { id: m.id, title: m.title, agent: m.agent, host: m.claimed_by, state, needs, waiting_on: m.waiting_on, wake_at: m.wake_at, started: m.started, created: m.created, cli: m.cli_used, model: m.model,
-    finished: m.finished, updated: m.finished ?? m.started ?? m.created, attempt: m.attempt, decision: m.decision, request, runs, steps };
+    finished: m.finished, updated: m.finished ?? m.started ?? m.created, attempt: m.attempt, decision: m.decision, ...taskOrigin(m, state, runs.at(-1)?.summary), request, runs, steps };
 }
 
 type TaskView = ReturnType<typeof taskView>;
@@ -268,11 +273,15 @@ export function status() {
   return {
     tasks: Object.fromEntries(["proposed", "inbox", "active", "waiting", "blocked", "failed", "done"].map((f) => [f, count(f)])),
     active,
-    // every open task (queued, waiting on sub-tasks or something slow, blocked) and the newest finished ones; a task copied in two folders mid-sync shows once, as running
+    // every open task (queued, waiting on sub-tasks or something slow, blocked), the newest finished ones that did something and
+    // what failed in the last three days (the app's Problems, app/workbench.ts); a task copied in two folders mid-sync shows once, as running
     recent: (() => {
       const rest = others.filter((t) => !active.some((a) => a.id === t.id));
       const open = rest.filter((t) => ["inbox", "nohost", "waiting", "parked", "blocked"].includes(t.state));
-      return [...open, ...rest.filter((t) => !open.includes(t)).slice(0, 12)].sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? ""));
+      const ended = rest.filter((t) => !open.includes(t) && !t.quiet);
+      const failed = ended.slice(20).filter((t) => t.state === "failed" && Date.parse(t.updated ?? "") > Date.now() - 3 * 86_400_000)
+        .slice(0, 50); // shortcut: the newest 50, the Worker keeps the status in one row of at most 2 MB; count them instead if a storm must show whole
+      return [...open, ...ended.slice(0, 20), ...failed].sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? ""));
     })(),
     decisions: list(P("decisions", "open")).map((p) => { const m = readDoc(p).meta; return { id: m.id, kind: m.kind ?? "decision", question: m.question, held: !!m.held, task: m.task }; }),
     channels_revision: JSON.stringify(channels()),
@@ -285,57 +294,8 @@ export function status() {
 // ---------------------------------------------------------------- settings (UI-adjustable, shared via data repo)
 const SETTABLE = ["clis", "router", "autonomy", "routines", "host", "idle", "judge", "resources", "notify_prefs", "commands", "media_days", "mcp_servers", "fleet", "slack", "discord", "claude_accounts"]; // claude_accounts: { <account>: { label, priority, enabled } }; whitelisted (fleet: only host_priority and host_tags; slack: only its rules, never a token) top-level keys
 
-/** What an agent is for, from its profile's first line: "# Name (中文名) — what it does". */
-/** Chinese titles and one-liners for the built-in roles (a profile's own Chinese "(标题)" and text still win where present). */
-const ROLE_ZH: Record<string, { title: string; about: string }> = {
-  apprentice: { title: "学徒", about: "从你自己的 AI 会话里学习你怎么做事、怎么判断、偏好什么" },
-  architect: { title: "团队架构师", about: "持续调整这个团队的规则、提示词、记忆和角色，贴合你真实的工作" },
-  "chief-of-staff": { title: "幕僚长", about: "团队空闲时给你列出可以直接开干的下一步选项" },
-  planner: { title: "规划", about: "按团队 OKR 主动找事、派探索任务，带着验证过的方案来找你" },
-  dispatcher: { title: "分诊调度", about: "扫描所有进来的信号，拆成任务交给对应成员" },
-  lead: { title: "负责人", about: "任务的默认负责人，决定一件事需要走多少流程" },
-  "ops-watcher": { title: "线上值守", about: "盯线上告警和 CI 健康" },
-  "oss-triage": { title: "开源社区", about: "处理你的开源项目里的 issue" },
-  "release-manager": { title: "发布", about: "版本号、CHANGELOG、Homebrew 和软件包发布" },
-  reporter: { title: "日报 / 周报", about: "根据日志、提交和 GitHub 动态写日报、周报和 OKR 进展" },
-  reviewer: { title: "PR 审查", about: "仔细审查并实际验证你项目上的 PR，尤其是别人提的" },
-  "rust-maintainer": { title: "Rust / GPUI 维护", about: "维护 nsh、gpui-kit、gpui-fast 等 Rust 项目" },
-};
-const hasHan = (s?: string) => !!s && /\p{Script=Han}/u.test(s);
-
-export function agentRole(agent: string): { title?: string; about?: string } {
-  const p = P("agents", agent, "profile.md");
-  const head = existsSync(p) ? (readFileSync(p, "utf8").split("\n").find((l) => l.startsWith("# ")) ?? "") : "";
-  const m = head.match(/^#\s+(.+?)\s*(?:\(([^)]+)\))?\s*(?:[—–-]+\s*(.+))?$/);
-  const zh = ROLE_ZH[agent];
-  const title = m ? (m[2] ?? m[1]).trim() : undefined;
-  const about = m?.[3]?.trim();
-  if (isEnglish()) return { title: m?.[1]?.trim(), about };
-  return {
-    title: hasHan(title) ? title : (zh?.title ?? title),
-    about: hasHan(about) ? about : (zh?.about ?? about),
-  };
-}
-
-/** What each built-in routine does, for the settings page (a routine's own `desc` in config.toml wins). */
-const ROUTINE_DESC: Record<string, string> = {
-  "triage-inbound": "扫描 GitHub 通知、待你审的 PR、指派给你的 issue 和 CI 失败，拆成任务交给对应成员",
-  "uptime-watch": "查看线上可用性告警，按升级规则处理",
-  "pr-review": "审查 Core 仓库里还没审过的 PR，每次最多 3 个",
-  "own-prs-ci": "让你自己的 PR 保持可合并：解冲突、修 CI、改掉明显的评审意见",
-  "nightly-health": "在最新 main 上跑 cargo check / test，发现回归就建任务",
-  "macos-check": "在 macOS 上构建并测试 Core 仓库，报告平台相关的失败",
-  "daily-report": "根据日志、提交和 GitHub 动态写当天的日报",
-  "weekly-report": "按 OKR 起草本周周报，正式提交前先问你",
-  "focus-check": "核对你的关注点：哪些继续、哪些已完成、哪些该新增",
-  "learn-ceo": "每台机器从本机的 Claude / Codex 会话里学习你的做事方式和判断",
-  evolve: "回顾最近 7 天，调整团队的规则、提示词和记忆",
-  "evolve-deep": "回顾最近 30 天，重写各成员的设定，提议新角色",
-  "release-monday": "周一发布：按 runbook 发 gpui-fast / gpui-kit，每个关口找你确认",
-  "release-wednesday": "周三发布 NSH：准备好一切，发布前问你一次",
-};
 const routineDesc = (r: any) =>
-  String((isEnglish() ? (r.builtin ? undefined : r.desc) : r.desc ?? ROUTINE_DESC[r.name]) ?? String(r.prompt ?? "").split(/(?<=[.。])\s/)[0].slice(0, 120)).trim() || undefined;
+  String((isEnglish() ? (r.builtin ? undefined : r.desc) : r.desc) ?? String(r.prompt ?? "").split(/(?<=[.。])\s/)[0].slice(0, 120)).trim() || undefined;
 
 /** The Slack rules the app may set: tokens are shared keys (Settings → Slack), never settings that sync. `full` fills
  *  in the defaults for the view. */
@@ -347,7 +307,7 @@ function slackRules(v: any, full = false) {
   else if (full) o.channels = [];
   if (Number.isFinite(Number(v?.daily_limit)) && v?.daily_limit !== undefined) o.daily_limit = Math.max(0, Math.min(50, Math.round(Number(v.daily_limit))));
   else if (full) o.daily_limit = 10;
-  // empty = Noop's own signature (src/slack.ts `signature`); the old default mark reads as empty
+  // empty = Noob's own signature (src/slack.ts `signature`); the old default mark reads as empty
   if (typeof v?.signature === "string") o.signature = v.signature === OLD_MARK ? "" : v.signature.slice(0, 120);
   else if (full) o.signature = "";
   if (v?.cli !== undefined) o.cli = watchCli(v.cli);
@@ -356,13 +316,27 @@ function slackRules(v: any, full = false) {
 
 export function settingsView() {
   const cfg = loadConfig();
-  const agents = readdirSync(P("agents"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+  let last: Record<string, string> = {};
+  try { last = JSON.parse(readFileSync(P("logs", "routine-state.json"), "utf8")); } catch {}
+  const saved = existsSync(P("settings.json")) ? JSON.parse(readFileSync(P("settings.json"), "utf8")) : {};
+  const own = (table: any, area: string) => table?.areas?.[area] ?? null;
   return {
-    current: existsSync(P("settings.json")) ? JSON.parse(readFileSync(P("settings.json"), "utf8")) : {},
+    current: saved,
     effective: {
-      agents: agents.map((a) => ({ id: a, ...agentRole(a), clis: allowedClis({ agent: a }, cfg), autonomy: cfg.autonomy?.agents?.[a] ?? cfg.autonomy?.level ?? "onboarding" })),
+      agents: [], // apps from before skills list the fleet's roles from here
       autonomy: cfg.autonomy?.level ?? "onboarding",
-      routines: (cfg.routine ?? []).map((r: any) => ({ name: r.name, desc: routineDesc(r), every: r.every, agent: r.agent, enabled: r.enabled !== false })),
+      /** The CLIs of work nobody set a list for, in order. */
+      clis: allowedClis({}, cfg),
+      // `clis` and `autonomy` are what applies; `*_own` is what the owner set for this automation, null when it follows the default
+      routines: (cfg.routine ?? []).map((r: any) => {
+        const meta = { source: `routine:${r.name}`, channels: r.project ? String(r.project) : "" };
+        return {
+          name: r.name, desc: routineDesc(r), every: r.every, enabled: r.enabled !== false, builtin: !!r.builtin, custom: !!r.custom, readonly: !!r.readonly,
+          prompt: r.prompt, project: r.project, requires: r.requires, only_if: r.only_if, on_change: !!r.signal, each: (r.scheduler ?? (r.kind === "learn" ? "each" : "")) === "each", task: !r.kind || r.kind === "learn",
+          last: last[r.name], next: r.enabled === false ? undefined : nextRun(r.every, last[r.name]),
+          clis: r.cli ? [r.cli] : allowedClis(meta, cfg), clis_own: own(cfg.clis, r.name), autonomy: level(cfg, meta), autonomy_own: own(cfg.autonomy, r.name),
+        };
+      }),
       max_parallel: cfg.host?.max_parallel ?? null,
       media_days: mediaDays(cfg),
       slack: { ...slackStatus(), rules: slackRules(cfg.slack ?? {}, true), manifest: SLACK_MANIFEST },
@@ -402,6 +376,7 @@ export function accountPrefsPatch(v: unknown): Record<string, unknown> {
 }
 
 export async function saveSettings(patch: Record<string, unknown>) {
+  guardRules(); // the owner's change must not carry an agent's along
   const cur = existsSync(P("settings.json")) ? JSON.parse(readFileSync(P("settings.json"), "utf8")) : {};
   const deep = (a: any, b: any): any => {
     const o = { ...a };
@@ -434,6 +409,7 @@ export async function saveSettings(patch: Record<string, unknown>) {
   }
   const next = deep(cur, clean);
   writeFileSync(P("settings.json"), JSON.stringify(next, null, 2) + "\n");
+  acceptRule("settings.json");
   await settingsHook?.(JSON.stringify(clean));
   return settingsView();
 }
@@ -453,6 +429,15 @@ export const setApplyOp = (fn: (op: any) => Promise<unknown>) => { opHook = fn; 
 export const applyOp = async (op: any) => (opHook ? opHook(op) : null);
 let updateHook: (() => Promise<number>) | null = null;
 export const setUpdateFleet = (fn: () => Promise<number>) => { updateHook = fn; };
+let routineHook: ((name: string) => Promise<string>) | null = null;
+export const setRunRoutine = (fn: (name: string) => Promise<string>) => { routineHook = fn; };
+/** The owner runs an automation now (Automations → Run now): the new task's id, or why there is none, told in the chat. */
+export async function runRoutineNow(name: string): Promise<{ id?: string; error?: string }> {
+  const r = routineHook ? await routineHook(name) : "not available";
+  if (/^T-/.test(r)) return { id: r };
+  appendEvent({ from: "hub", kind: "system", text: L(`Automation ${name} was not started: ${r}`, `自动化 ${name} 没有启动：${r}`) });
+  return { error: r };
+}
 /** The owner asks every machine to update to the latest code (the designated cloud host also redeploys the Worker and the web app). */
 export async function updateFleet(): Promise<string> {
   if (!updateHook) return "not available";
@@ -594,7 +579,7 @@ export function listDataFiles(prefix: string, root = DATA) {
       if (n.startsWith(".")) continue;
       const r = rel + n, st = statSync(join(root, r));
       if (st.isDirectory()) walk(r + "/");
-      else if (out.length < 2000) out.push({ path: r, size: st.size, updated: st.mtime.toISOString(), version: 0 });
+      else if (out.length < 2000) out.push({ path: r, size: st.size, updated: st.mtime.toISOString(), version: Math.floor(st.mtimeMs) });
     }
   };
   walk(prefix);
@@ -605,7 +590,7 @@ export function readDataFile(path: string, root = DATA) {
   try {
     const st = statSync(join(root, path));
     if (!st.isFile()) return undefined;
-    return { path, content: readFileSync(join(root, path), "utf8"), size: st.size, updated: st.mtime.toISOString(), version: 0 };
+    return { path, content: readFileSync(join(root, path), "utf8"), size: st.size, updated: st.mtime.toISOString(), version: Math.floor(st.mtimeMs) }; // stands in for the Worker's version
   } catch { return undefined; }
 }
 
@@ -648,7 +633,7 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
         return mediaResponse(req, file, file.type, basename(f));
       }
       if (url.pathname === "/api/feed") return json({ events: feed(url.searchParams.get("since") ?? undefined) });
-      if (url.pathname === "/api/status") return json(status());
+      if (url.pathname === "/api/status") return json({ ...status(), skills: await localSkills() });
       if (url.pathname === "/api/files/list" && req.method === "GET") {
         const files = listDataFiles(url.searchParams.get("prefix") ?? "");
         return files ? json({ files }) : json({ error: "prefix not readable" }, 403);
@@ -656,6 +641,25 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
       if (url.pathname === "/api/files/read" && req.method === "GET") {
         const f = readDataFile(url.searchParams.get("path") ?? "");
         return f ? json(f) : f === null ? json({ error: "path not readable" }, 403) : json({ error: "not found" }, 404);
+      }
+      if (url.pathname === "/api/files/search" && req.method === "GET") {
+        const files = SEARCHED.flatMap((pre) => listDataFiles(pre)!).map((f) => ({ ...f, text: readDataFile(f.path)?.content ?? "" }));
+        return json({ files: searchFiles(files, url.searchParams.get("q") ?? "") });
+      }
+      if (url.pathname === "/api/files/write" && req.method === "POST") {
+        const b = (await req.json().catch(() => null)) as { path: string; content: string; version?: number } | null, bad = editProblem(b);
+        if (bad || !b) return json({ error: bad }, 400);
+        const r = await locked(async () => {
+          const cur = readDataFile(b.path)?.version ?? 0;
+          if (cur !== (Number(b.version) || 0)) return { error: "the file changed meanwhile", version: cur };
+          mkdirSync(dirname(P(b.path)), { recursive: true });
+          writeFileSync(P(b.path), b.content);
+          if (b.path.startsWith("policies/")) acceptRule(b.path);
+          await _commitPush(`owner edited ${b.path}`);
+          const now = readDataFile(b.path)!;
+          return { path: b.path, version: now.version, updated: now.updated };
+        });
+        return json(r, "error" in r ? 409 : 200);
       }
       if (url.pathname === "/api/secrets" && req.method === "GET") return json({ secrets: localSecretList() });
       if (url.pathname === "/api/secrets" && req.method === "PUT") {
@@ -670,7 +674,7 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
       if (url.pathname === "/api/settings" && req.method === "GET") return json(settingsView());
       if (url.pathname === "/api/settings" && req.method === "PUT") return json(await saveSettings((await req.json()) as Record<string, unknown>));
       if (url.pathname === "/api/tasks" && req.method === "GET") {
-        return json(taskHistory(taskStore(), { query: url.searchParams.get("q") ?? "", offset: Number(url.searchParams.get("offset")), limit: Number(url.searchParams.get("limit")), state: url.searchParams.get("state") ?? "", sort: url.searchParams.get("sort") ?? "" }));
+        return json(taskHistory(taskStore(), historyQuery(url.searchParams)));
       }
       if (url.pathname === "/api/tasks/get" && req.method === "GET") {
         const t = taskInfo(taskStore(), url.searchParams.get("id") ?? "");
@@ -689,15 +693,24 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
         return c ? json({ events: channelDigest(feed("", 5000), c.refs ?? [], c.slug) }) : json({ error: "not found" }, 404);
       }
       if (url.pathname === "/api/channels" && req.method === "POST") {
-        const { slug, ...patch } = (await req.json().catch(() => ({}))) as { slug?: string; name?: unknown; goal?: unknown; archived?: unknown };
-        const r = await locked(async () => { const r = updateChannel(String(slug ?? ""), patch); if (typeof r !== "string") await _commitPush(`channel ${slug}`); return r; });
-        return typeof r === "string" ? json({ error: r }, 404) : json({ ok: true, channel: r });
+        const e = channelEdit(await req.json().catch(() => null));
+        if (typeof e === "string") return json({ error: e }, 400);
+        const r = await locked(async () => { const r = updateChannel(e.slug, e); if (typeof r !== "string") await _commitPush(`channel ${e.slug}`); return r; });
+        return typeof r === "string" ? json({ error: r }, 404) : json({ ok: true, slug: e.slug, channel: r });
+      }
+      if (url.pathname === "/api/routines/run" && req.method === "POST") {
+        const r = await runRoutineNow(String(((await req.json().catch(() => ({}))) as { name?: unknown }).name ?? ""));
+        return r.error ? json(r, 409) : json({ ok: true, id: r.id });
       }
       if (url.pathname === "/api/briefing/feedback" && req.method === "POST") {
         const { agent, useful } = (await req.json().catch(() => ({}))) as { agent?: unknown; useful?: unknown };
-        if (typeof agent !== "string" || typeof useful !== "boolean") return json({ error: "agent and useful required" }, 400);
-        await locked(async () => { briefFeedback(agent, useful); await _commitPush(`briefing feedback ${agent}`); });
+        if (!AREA.test(String(agent ?? "")) || typeof useful !== "boolean") return json({ error: "agent and useful required" }, 400);
+        await locked(async () => { briefFeedback(String(agent), useful); await _commitPush(`briefing feedback ${agent}`); });
         return json({ ok: true });
+      }
+      if (url.pathname === "/api/skills" || url.pathname.startsWith("/api/skills/")) {
+        const r = await skillStore(url.pathname + url.search, { method: req.method, ...(req.method === "POST" ? { body: await req.json().catch(() => null) } : {}) }, true);
+        return r ? json(r.json, r.status) : json({ error: "the skill store cannot be reached" }, 503);
       }
       if (url.pathname === "/api/fleet/update" && req.method === "POST") return json({ ok: true, result: await updateFleet() });
       if (url.pathname === "/api/slack/check" && req.method === "POST") return json({ ok: true, check: await checkSlack(loadConfig()) });
@@ -752,10 +765,10 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
       open(ws) {
         sockets.add(ws);
         if (!ws.data?.status) return;
-        pushStatus(true); // the dashboard as of now (even unchanged), then on every change while this client watches
+        void pushStatus(true); // the dashboard as of now (even unchanged), then on every change while this client watches
         statusTimer ??= setInterval(pushStatus, STATUS_PUSH_MS);
       },
-      close(ws) { sockets.delete(ws); pushStatus(); }, // the last watcher leaving also stops the timer
+      close(ws) { sockets.delete(ws); void pushStatus(); }, // the last watcher leaving also stops the timer
       message(ws, m) { if (m === "ping") ws.send("pong"); }, // the app's heartbeat (the cloud hub auto-answers it)
     },
   });

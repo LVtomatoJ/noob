@@ -1,14 +1,15 @@
 #!/usr/bin/env bun
-// hub — CLI + daemon for the agent fleet.
+// noob — CLI + daemon for the agent fleet.
+import "./env";
 import { plannerPins, relaxablePins } from "./pins";
-import { usageHeartbeat } from "./telemetry";
 import { guestCmd } from "./guest";
 import { $ } from "bun";
-import { existsSync, readFileSync, unlinkSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, symlinkSync, unlinkSync, writeFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 import {
   type Cfg, type HostBeat, P, ROOT, _commitPush, _pull, agentName, asText, chooseCli, claim, commitPush, guardMemory, heartbeat, hostCaps, hostName, journal,
-  list, loadConfig, locked, lastSeen, matches, newTask, now, onlineHosts, onlineWorkers, optText, pickTask, exclusiveRunning, benchRunning, isBench, pull, readDoc, remember, workerDisabled, writeDoc,
+  list, loadConfig, locked, lastSeen, matches, newTask, now, onlineHosts, onlineWorkers, optText, pickTask, exclusiveRunning, benchRunning, isBench, pull, readDoc, workerDisabled, writeDoc,
 } from "./core";
 import { amendDecision, closeDecision, IGNORE, ignoreDecision, judge, openDecision, overrideJudge, ownerPickedMenu, recentJudgeIds, routeDecision } from "./decisions";
 import { notify, openDecisionIds, pollReplies } from "./notify";
@@ -31,16 +32,23 @@ import { githubStarved } from "./github";
 import { prMergeCmd, pushCmd } from "./merge";
 import { sharedSecrets } from "./secrets";
 import { doctor, visual } from "./visual";
-import { ackInbound, answerFromChat, appendEvent, cancelTask, feed, forwardEvent, handleOwnerMessage, mediaDays, wordsToAnsweredCard, pendingInbound, pruneMedia, recentChat, setApplyOp, setCancelTask, setUpdateFleet, onSettingsSaved, startServer, status as hubStatus } from "./server";
+import { ackInbound, answerFromChat, appendEvent, cancelTask, feed, forwardEvent, handleOwnerMessage, mediaDays, wordsToAnsweredCard, pendingInbound, pruneMedia, recentChat, setApplyOp, setCancelTask, setUpdateFleet, setRunRoutine, onSettingsSaved, startServer, status as hubStatus, uploadMedia } from "./server";
 import { addFollowUp, isAck, reopenTask, routeWithoutModel, type BrainOut, createChatModel, systemPrompt, dataActs, localStore, githubItem, logBrain, think } from "./brain";
 import { isWrite, runTool } from "../cloud/src/tools";
 import { cloudDeploy, startCloudBridge } from "./cloud";
 import { adoptCloudUrl, clockSkewMs, readHubToml } from "./sync";
 import { judgeAccuracy, level, needsApproval, newerParkedCopy, newestParkedCopies, noteStuckRoutine, proposeBatch, resolveProposals, retireParkedCopy, retireUnrunnableCopy, retireUnrunnableProposed, routineParkedOnDecision, routineQueued, routinesAwaitingApproval, supersedeProposed } from "./autonomy";
-import { AGENT_CLIS, CODE, L, UPDATE_REQUEST, type UpdateState, setUpdateState, updateState, allowedClis, failoverAllowed, cliHintPatch, fleetClis, idTagFor, isAgentCli, isPrimary, isCloudDeployHost, knownHostCaps, unrunnableReason, runningRev, setApprovalGate, setIdTag, normalizeRequires, TAG_GLOSSARY } from "./core";
+import { AGENT_CLIS, CODE, L, UPDATE_REQUEST, type UpdateState, setUpdateState, updateState, allowedClis, failoverAllowed, cliHintPatch, fleetClis, idTagFor, isAgentCli, isPrimary, isCloudDeployHost, knownHostCaps, unrunnableReason, runningRev, setApprovalGate, setBeforeSync, setIdTag, normalizeRequires, TAG_GLOSSARY } from "./core";
 import { AGY_DEFAULT_MODEL, agyEligibilityEOF } from "./agy-output";
 import { accountEnv, accountsStatus, classify, failoverAccount, networkBlocked, pendingLoginIds, pickAccount, reportFailure, reportNetworkBlock, retryLogins, submitLoginCode, taskAccount } from "./accounts";
 import { channelPrompt, channels, resolveChannels, taskChannels, updateChannel } from "./channels";
+import { migrate } from "./migrate";
+import { recall, remember, trimExperience } from "./recall";
+import { due, validEvery } from "./schedule";
+import { AGENT, areaOf, clisFor } from "./work";
+import { editRule, guardRules } from "./guard";
+import { learningDigest } from "./learning";
+import { offerShipped, skillCmd, skillSet, skillsUsed } from "./skills";
 import { shellBash } from "./shell";
 import { replyCmd, sendCmd, superviseSlack, threadCmd } from "./slack";
 import * as discord from "./discord";
@@ -52,51 +60,6 @@ const STATE = P("logs", "routine-state.json");
 const CLOCK_WARN_MS = 5 * 60_000;
 const skewText = (ms: number) => { const m = Math.round(Math.abs(ms) / 60_000); return `${ms > 0 ? "behind" : "ahead"} by ${m >= 90 ? `${(m / 60).toFixed(1)}h` : `${m}min`}`; };
 let skewWarned = 0;
-
-/** Interval schedules in minutes: "15m", "2h", "1d", "hourly"; undefined for clock schedules. */
-function intervalMinutes(every: string): number | undefined {
-  const s = every.trim();
-  if (s === "hourly") return 60;
-  const m = s.match(/^(\d+)(m|h|d)$/);
-  return m ? parseInt(m[1]) * { m: 1, h: 60, d: 1440 }[m[2] as "m" | "h" | "d"] : undefined;
-}
-
-/** True when `due` understands the schedule. An unknown one (say "1hr") is never due, so the routine would stop
- *  silently; the scheduler reports it instead. "1h" and "1d" were set from settings on 2026-11-10 and were read
- *  as clock times, which stopped issue-triage, triage-inbound and focus-check for over two weeks. */
-export function validEvery(every: string | undefined): boolean {
-  if (!every) return false;
-  if (intervalMinutes(every) !== undefined) return true;
-  const parts = every.trim().split(/\s+/);
-  const clock = /^([01]?\d|2[0-3]):[0-5]\d$/.test(parts.at(-1)!);
-  if (parts.length === 2) return clock && (parts[0] === "daily" || parts[0] === "weekdays");
-  if (parts.length === 3) return clock && parts[0] === "weekly" && /^(SUN|MON|TUE|WED|THU|FRI|SAT)/i.test(parts[1]);
-  return false;
-}
-
-/** every: "15m" | "2h" | "1d" | "hourly" | "daily HH:MM" | "weekdays HH:MM" | "weekly MON HH:MM" */
-export function due(every: string, last: string | undefined, t = new Date()): boolean {
-  const parts = every.trim().split(/\s+/);
-  const lastT = last ? new Date(last) : null;
-  const mins = intervalMinutes(every);
-  if (mins !== undefined) return !lastT || +t - +lastT >= mins * 60_000;
-  if (!validEvery(every)) return false;
-  const [h, m] = parts.at(-1)!.split(":").map(Number);
-  // Most recent slot at or before t, stepping back over days the schedule excludes.
-  // A machine asleep at 19:00 used to skip that day's routine entirely: `target` was
-  // allowed to move forward with the clock, so the next tick (say 03:00) saw today's
-  // 19:00 still in the future and returned false for the whole day. Catch up instead.
-  let target = new Date(t); target.setHours(h, m, 0, 0);
-  if (t < target) target = new Date(+target - 24 * 60 * 60_000);
-  const onSchedule = (d: Date) => {
-    if (parts[0] === "weekdays") return d.getDay() !== 0 && d.getDay() !== 6;
-    if (parts[0] === "weekly") return ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"][d.getDay()] === parts[1].toUpperCase().slice(0, 3);
-    return true;
-  };
-  for (let i = 0; i < 7 && !onSchedule(target); i++) target = new Date(+target - 24 * 60 * 60_000);
-  if (!lastT) return +t - +target < 60 * 60_000; // first run ever: only fire near the scheduled time
-  return lastT < target;
-}
 
 /** Cheap pre-check: run the routine's `signal` shell command; only an output change wakes an agent.
  * A failing command counts as changed (the agent then looks). */
@@ -112,6 +75,29 @@ export function signalChanged(r: { name: string; signal?: string }, state: Recor
 }
 
 export { unrunnableReason } from "./core";
+
+/** The task of one run of an automation. `source` says who wanted it: the schedule, or the owner ("approved:"). */
+function routineTask(r: any, source = `routine:${r.name}`, pin?: string): string {
+  const prompt = r.readonly ? `${r.prompt}\n\nRead-only routine: observe and report only. Do not change code, PRs, issues or settings; propose any change as a follow-up.` : r.prompt;
+  return newTask(`${r.name}${pin ? ` · ${pin}` : ""} · ${new Date().toLocaleString("sv-SE").slice(0, 16)}`, prompt, {
+    cli: r.cli, requires: r.requires, prefer: r.prefer, weight: r.weight, repo: r.repo, priority: r.priority, source,
+    ...(pin ? { host: pin } : {}), extra: { ...(r.project ? { channels: String(r.project) } : {}), ...(r.difficulty === "hard" ? { difficulty: "hard" } : {}) },
+  });
+}
+
+/** The owner presses "Run now": one run at once, off the schedule and without its pre-check. Its id, or why not. */
+async function routineNow(name: string, host: string): Promise<string> {
+  await _pull().catch(() => {});
+  const r = (loadConfig().routine ?? []).find((x: any) => x.name === name);
+  if (!r) return L("there is no such automation", "没有这个自动化");
+  if (r.kind || !r.prompt || r.scheduler === "each") return L("it only runs on its schedule", "它只能按计划运行");
+  const queued = routineQueued(name);
+  if (queued) return L(`${queued} is still queued or running`, `${queued} 还在排队或运行`);
+  const id = routineTask(r, `approved:routine:${name}`);
+  journal(host, `⏰ routine \`${name}\` → ${id} (owner: run now)`);
+  await _commitPush(`[${host}] run ${name} now: ${id}`);
+  return id;
+}
 
 function runRoutines(cfg: Cfg, host: string, primary: boolean) {
   const state: Record<string, string> = existsSync(STATE) ? JSON.parse(readFileSync(STATE, "utf8")) : {};
@@ -137,8 +123,8 @@ function runRoutines(cfg: Cfg, host: string, primary: boolean) {
       state[r.name] = new Date().toISOString();
       const d = collect(cfg);
       if (!d.file) { journal(host, `📚 learn: no new sessions`); continue; }
-      const id = newTask(`learn the CEO · ${host} · ${d.sessions} sessions`, LEARN_PROMPT(d.file),
-        { agent: "apprentice", host, source: `routine:learn`, priority: "normal" });
+      const id = newTask(`learn the owner · ${host} · ${d.sessions} sessions`, LEARN_PROMPT(d.file),
+        { host, source: `routine:${r.name}`, priority: "normal" });
       journal(host, `📚 learn: ${d.turns} owner turns from ${d.sessions} sessions → ${id}`);
       continue;
     }
@@ -192,15 +178,11 @@ function runRoutines(cfg: Cfg, host: string, primary: boolean) {
     }
     if (r.only_if === "discord" && cfg.discord?.enabled !== true) { state[r.name] = new Date().toISOString(); continue; } // Settings → Discord off
     if (r.signal && !signalChanged(r, state)) { state[r.name] = new Date().toISOString(); continue; } // nothing new → no AI run
-    const prompt = r.readonly ? `${r.prompt}\n\nRead-only routine: observe and report only. Do not change code, PRs, issues or settings; propose any change as a follow-up.` : r.prompt;
-    const id = newTask(`${r.name}${pin ? ` · ${pin}` : ""} · ${new Date().toLocaleString("sv-SE").slice(0, 16)}`, prompt, {
-      agent: r.agent, cli: r.cli, requires: r.requires, prefer: r.prefer, weight: r.weight, repo: r.repo, priority: r.priority, source: `routine:${r.name}`,
-      ...(pin ? { host: pin } : {}),
-    });
+    const id = routineTask(r, undefined, pin);
     const old = supersedeProposed(r.name, id, pin); // a newer run replaces older unapproved copies
     if (old.length) journal(host, `⏰ routine \`${r.name}\`: ${id} supersedes ${old.join(", ")}`);
     state[r.name] = new Date().toISOString();
-    journal(host, `⏰ routine \`${r.name}\` → ${id} (${r.agent})`);
+    journal(host, `⏰ routine \`${r.name}\` → ${id}`);
   }
   mkdirSync(P("logs"), { recursive: true });
   writeFileSync(STATE, JSON.stringify(state, null, 2));
@@ -217,7 +199,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   const crossOk = failoverAllowed(meta, cfg);
   await sharedSecrets(cfg); // shared Claude keys decide which accounts exist
   const first = taskAccount(cfg, meta, installed); // the rule the picker checked before claiming
-  const agent = meta.agent || "lead";
+  const from = `${agentName(AGENT)}@${host}`;
   if (!first) { // an account parked between the pick and now → put it back, don't fail it
     await locked(async () => {
       writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, claimed_by: undefined }, body);
@@ -229,20 +211,21 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   // the recovery note (meta.requeue_note) reaches the agent, but never becomes part of the owner's request text
   let acct: NonNullable<typeof first> = first;
   let cli = acct.cli, out = "", res!: ReturnType<typeof parseResult>;
-  // a repo task works in its own worktree under ~/.noop/work, never in the owner's checkout
+  // a repo task works in its own worktree under ~/.noob/work, never in the owner's checkout
   const cwd = await taskWorkspace(meta, cfg, P(), (line) => journal(host, `⚠️ ${meta.id} ${line}`));
   const promptMeta = { ...meta, workspace: cwd };
   const recoveryNote = meta.requeue_note ? `\n\n> ${meta.requeue_note}\n` : "";
-  const metrics = agent === "architect" ? await locked(async () => evolutionMetrics(meta.source)) : undefined;
-  const metricsNote = metrics ? `\n\nFleet metrics for this run, computed at task start. Use this snapshot for the current analysis:\n\`\`\`json\n${JSON.stringify(metrics, null, 2)}\n\`\`\`` : "";
+  const metrics = await locked(async () => evolutionMetrics(meta.source));
+  const metricsNote = metrics ? `\n\nFleet metrics for this run, computed at task start. Use this snapshot for the current analysis:\n\`\`\`json\n${JSON.stringify(metrics, null, 2)}\n\`\`\`\n\n${await learningDigest(metrics.window_days).catch((e) => `(the records could not be read: ${e})`)}` : "";
   const promptBody = `${body}${recoveryNote}${metricsNote}`;
+  const skills = await skillSet(meta);
   for (let hop = 0; ; hop++) { // quota / login trouble: switch account or CLI on this host instead of waiting it out
     cli = acct.cli;
     const model = cfg.clis?.[cli]?.model ?? (cli === "claude" ? "claude-opus-5-6" : cli === "agy" ? AGY_DEFAULT_MODEL : "default");
     meta.cli_used = cli; meta.model = model; meta.account = acct.name;
     await locked(async () => {
       if (existsSync(path)) writeDoc(path, meta, body); // the app shows which model runs it
-      journal(host, `▶ ${meta.id} ${agentName(agent)}/${cli}: ${meta.title}`);
+      journal(host, `▶ ${meta.id} ${cli}: ${meta.title}`);
       await _commitPush(`[${host}] start ${meta.id}`);
     });
 
@@ -251,15 +234,17 @@ async function processTask(path: string, cfg: Cfg, host: string) {
     const b = budget(sample(cfg), running, meta.weight === "heavy");
     b.note += gh.note ? `\n${gh.note}` : "";
     if (isBench(meta)) b.note += "\nBenchmark task: other tasks may run on this host while you read code and build. Run every timed measurement "
-      + "(benchmarks, frame/CPU/memory sampling, before/after runs) as `noop bench -- <command>`: it pauses the other agents on this host "
+      + "(benchmarks, frame/CPU/memory sampling, before/after runs) as `noob bench -- <command>`: it pauses the other agents on this host "
       + "for that command and resumes them after (at most 20 min per call, `--max <min>` to change). Build first (e.g. "
       + "`cargo bench --no-run`, `cargo build --release`), then measure: never build or edit inside it.";
     const limits = runLimits(cfg);
     const workCfg = limits.checkpointMinutes
       ? { ...cfg, clis: { ...cfg.clis, timeout_minutes: limits.workMinutes } }
       : cfg;
-    out = await runAgent(cli, buildPrompt(promptMeta, promptBody, cfg, b.note, limits), cwd, workCfg, log, !!meta.gate_override,
-      { ...b.env, ...accountEnv(acct), NOOP_AGENT: agent });
+    const env = { ...b.env, ...accountEnv(acct), NOOB_TASK: meta.id };
+    out = await runAgent(cli, buildPrompt(promptMeta, promptBody, cfg, b.note, limits, undefined, skills, cli), cwd, workCfg, log, !!meta.gate_override, env, true, skills);
+    meta.skills_used = skillsUsed(meta.skills_used, skills)!;
+    await locked(guardRules); // while this task still counts as running
     if (cancelled.has(meta.id)) { cancelled.delete(meta.id); return; } // the owner cancelled it while it ran
     if (out.includes(RUN_LIMIT)) {
       const partial = parseResult(out.slice(0, out.indexOf(RUN_LIMIT)));
@@ -291,8 +276,9 @@ async function processTask(path: string, cfg: Cfg, host: string) {
           checkpointAt: limits.hardAt,
           hardAt: limits.hardAt,
         };
-        const checkpointOut = await runAgent(cli, buildPrompt(promptMeta, checkpointBody, checkpointCfg, b.note, checkpointLimits),
-          cwd, checkpointCfg, checkpointLog, !!meta.gate_override, { ...b.env, ...accountEnv(acct), NOOP_AGENT: agent });
+        const checkpointOut = await runAgent(cli, buildPrompt(promptMeta, checkpointBody, checkpointCfg, b.note, checkpointLimits, undefined, skills, cli),
+          cwd, checkpointCfg, checkpointLog, !!meta.gate_override, env, true, skills);
+        await locked(guardRules);
         if (cancelled.has(meta.id)) { cancelled.delete(meta.id); return; }
         const checkpoint = parseResult(checkpointOut);
         if (checkpoint.status !== "failed" && (checkpoint.status !== "waiting" || checkpoint.wait_check)) {
@@ -351,7 +337,6 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   await _pull();
 
   if (!holdsClaim(meta, host)) return void await _commitPush(`[${host}] ${meta.id}: result dropped`);
-  remember(agent, res.lessons, meta.id);
   const depth = Number(meta.depth ?? 0) + 1;
   const capped = atFollowupLimit(meta, cfg);
   const ownerWork = meta.origin === "owner" || /^owner/.test(meta.source ?? "") || ownerPickedMenu(meta);
@@ -365,22 +350,25 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   const followChans = chans ?? (resolveChannels(res.channels).join(",") || undefined);
   // a rerun of the same task (woken from waiting, requeued) re-emits the followup it already spawned: reuse the open one
   const openKids = openFollowups(meta.id);
+  remember({ ...meta, channels: chans }, res.lessons);
   const asked = followupsOf(res, Infinity);
   const spawn = asked.slice(0, capped ? 0 : 8);
   for (const f of spawn) {
-    const twin = sameFollowup(openKids, { ...f, agent: f.agent ?? agent });
+    const twin = sameFollowup(openKids, f);
     if (twin) {
+      openKids.splice(openKids.indexOf(twin), 1); // the next one asked for is another check, not this one again
       writeFileSync(twin.path, readFileSync(twin.path, "utf8") + `\n\n## Re-requested by ${meta.id} (${now()})\n${f.title}\n${f.body ?? ""}\n`);
       children.push(twin.id);
       journal(host, `  ↳ ${twin.id} (already open, not duplicated): ${f.title}`);
       continue;
     }
-    const id = newTask(f.title, f.body ?? "", { agent: f.agent ?? agent, priority: f.priority ?? meta.priority, repo: f.repo, requires: f.requires, host: f.host,
-      source: `followup:${meta.id}`, extra: { depth: String(depth), ...((f as any).difficulty === "hard" ? { difficulty: "hard" } : {}), ...(ownerWork ? { origin: "owner" } : {}), ...(delegated ? { parent: meta.id } : {}), ...(meta.origin_channel ? { origin_channel: meta.origin_channel } : {}), ...(followChans ? { channels: resolveChannels(followChans.split(",")).join(",") } : {}) } });
+    const id = newTask(f.title, f.body ?? "", { priority: f.priority ?? meta.priority, repo: f.repo, requires: f.requires, host: f.host,
+      source: `followup:${meta.id}`, gate: meta.gate_channels ?? meta.channels, extra: { depth: String(depth), ...((f as any).difficulty === "hard" ? { difficulty: "hard" } : {}), ...(ownerWork ? { origin: "owner" } : {}), ...(delegated ? { parent: meta.id } : {}), ...(followChans ? { channels: resolveChannels(followChans.split(",")).join(",") } : {}) } });
     children.push(id);
-    journal(host, `  ↳ ${id} → ${f.agent ?? agent}: ${f.title}`);
+    journal(host, `  ↳ ${id}: ${f.title}`);
   }
-  const done = { ...meta, channels: chans, cli_used: cli, finished: now(), status: res.status, gate_override: undefined, requeue_note: undefined, stalls: undefined };
+  // gate_channels: the projects the task had before a run named its own (work.ts gated); "" is none, and has to stay
+  const done = { ...meta, channels: chans, gate_channels: meta.gate_channels ?? meta.channels ?? "", cli_used: cli, finished: now(), status: res.status, gate_override: undefined, requeue_note: undefined, stalls: undefined };
   // followups asked for but not created are recorded, never dropped silently; a rerun re-emitting them is not news
   const left = asked.slice(spawn.length);
   const dropped = droppedFollowups(left, capped);
@@ -388,7 +376,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   const titles = (sep: string) => left.slice(0, 5).map((f) => f.title).join(sep) + (left.length > 5 ? `${sep}…` : "");
   if (!reported) journal(host, L(`⚠ ${meta.id}: ${left.length} followups not created (${capped ? "follow-up depth limit reached" : "over 8 per result"}): ${titles("; ")}`,
     `⚠ ${meta.id} 的 ${left.length} 条 followups 未建（${capped ? "已到跟进深度上限" : "超过每次 8 条"}）：${titles("；")}`));
-  const runNote = `\n\n## Run ${now()} · ${host} · ${cli}\n**${res.status}** — ${res.summary}\n${reported ? "" : dropped}`;
+  const runNote = `\n\n## Run ${now()} · ${host} · ${cli}\n**${res.status}** — ${res.summary}\n${skills.used.size ? `Skills: ${[...skills.used].join(", ")}\n` : ""}${reported ? "" : dropped}`;
   if (existsSync(path)) unlinkSync(path);
   if (added.includes(FOLLOW_UP) && !delegated) {
     writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, claimed_by: undefined }, body + runNote + added +
@@ -413,28 +401,30 @@ async function processTask(path: string, cfg: Cfg, host: string) {
     if (waitProgressIsNew(meta, res)) {
       const text = `${res.summary!.trim()}\n${L("Waiting on", "等待")}: ${res.waiting_on ?? "?"}`;
       void notify(ownerWork && !meta.parent && meta.source === "owner@chat" ? text : `${meta.title}\n${text}`, cfg,
-        ownerWork && !meta.parent ? { kind: "notice", ref: meta.id, attachments: res.attachments, from: `${agentName(agent)}@${host}` }
-          : { kind: "system", ref: meta.id, attachments: res.attachments, from: `${agentName(agent)}@${host}`, quiet: true });
+        ownerWork && !meta.parent ? { kind: "notice", ref: meta.id, attachments: res.attachments, from }
+          : { kind: "system", ref: meta.id, attachments: res.attachments, from, quiet: true });
     }
     if (!sameWaitAgain(meta, res.waiting_on)) journal(host, w.kind === "human" ? L(`⏳ ${meta.id} waiting on you: ${res.waiting_on ?? ""} (no timer, continues on the event)`, `⏳ ${meta.id} 等你处理：${res.waiting_on ?? ""}（不定时唤醒，事件到达再继续）`) : w.kind === "event" ? L(`⏳ ${meta.id} waiting on ${res.waiting_on ?? ""} (wakes when its check changes, at the latest ${w.wake_at})`, `⏳ ${meta.id} 等待 ${res.waiting_on ?? ""}（检查命令变化即唤醒，最迟 ${w.wake_at}）`) : L(`⏳ ${meta.id} waiting on ${res.waiting_on ?? ""}, checking again in ${w.minutes} minutes`, `⏳ ${meta.id} 等待 ${res.waiting_on ?? ""}，${w.minutes} 分钟后再看`));
   } else if (res.status === "needs_decision") {
+    // the primary sends the card: pictures on another machine have to be with it first
+    if (!isPrimary(cfg)) res.attachments = await Promise.all((res.attachments ?? []).map(async (f) => (existsSync(f) && await uploadMedia(f, cfg)) || f));
     const did = openDecision(meta, res, host);
     writeDoc(P("tasks", "blocked", `${meta.id}.md`), { ...done, decision: did }, body + runNote);
     journal(host, `⏸ ${meta.id} → ${did}: ${res.question}`);
     pendingRoute.push(did);
   } else {
     const folder = res.status === "done" ? "done" : "failed";
-    const { brief, note } = briefFor(meta, res, agent);
+    const { brief, note } = briefFor(meta, res);
     if (note) journal(host, note);
     writeDoc(P("tasks", folder, `${meta.id}.md`), done, body + runNote);
     journal(host, `${res.status === "done" ? "✅" : "❌"} ${meta.id} ${res.summary}`);
     // the owner asked for this (and it is not an internal sub-step) → bring back the result
     if (res.status === "done" && !res.attachments?.length && !res.followups?.length && isNoChangeRoutine(meta.source, res.summary)) {} // journal only
     else if (res.status === "done" && ((ownerWork && !meta.parent) || brief))
-      void notify(meta.source === "owner@chat" ? res.summary : `${meta.title}\n${res.summary}`, cfg, { kind: "notice", ref: meta.id, attachments: res.attachments, from: `${agentName(agent)}@${host}`, brief });
+      void notify(meta.source === "owner@chat" ? res.summary : `${meta.title}\n${res.summary}`, cfg, { kind: "notice", ref: meta.id, attachments: res.attachments, from, brief });
     // every other finished task (routines, follow-ups, sub-steps) → a quiet result line in the team channel, no push
     else if (res.status === "done")
-      void notify(`${meta.title}\n${res.summary}`, cfg, { kind: "system", ref: meta.id, attachments: res.attachments, from: `${agentName(agent)}@${host}`, quiet: true });
+      void notify(`${meta.title}\n${res.summary}`, cfg, { kind: "system", ref: meta.id, attachments: res.attachments, from, quiet: true });
     if (res.status !== "done") void track(handleFailure(meta, body, res.summary, out, cfg, host, brief));
   }
   await _commitPush(`[${host}] ${res.status} ${meta.id}: ${meta.title}`);
@@ -475,15 +465,15 @@ export function openFollowups(parent: string) {
     const { meta: m, body } = readDoc(path);
     if (m.source !== `followup:${parent}`) return [];
     return [{
-      id: m.id ?? basename(path, ".md"), path, agent: m.agent ?? "", requires: m.requires ?? "",
+      id: m.id ?? basename(path, ".md"), path, requires: m.requires ?? "",
       host: m.host ?? "", title: m.title ?? "", repo: m.repo ?? "", body,
     }];
   });
 }
 
-type FollowupScope = { agent: string; title: string; requires?: string; host?: string; repo?: string; body?: string };
+type FollowupScope = { title: string; requires?: string; host?: string; repo?: string; body?: string };
 
-/** Reuse an open device check when a rerun asks the same agent to verify on the same device. */
+/** Reuse an open device check when a rerun asks for a check on the same device again, the one with its title first. */
 export const sameFollowup = <T extends FollowupScope>(open: T[], requested: FollowupScope): T | undefined => {
   // Compare aliases as stored by newTask, ignoring the cli:* tags it appends for a repo.
   const norm = (requires?: string) => normalizeRequires(optText(requires)).split(",")
@@ -499,14 +489,15 @@ export const sameFollowup = <T extends FollowupScope>(open: T[], requested: Foll
   const title = field(requested.title);
   const repo = field(requested.repo);
   const body = (asText(requested.body) || requested.title).trimEnd();
-  return open.find((child) => {
-    if (child.agent !== requested.agent || norm(child.requires) !== requirement || (field(child.host) || "any") !== host)
+  const same = open.filter((child) => {
+    if (norm(child.requires) !== requirement || (field(child.host) || "any") !== host)
       return false;
     if (!matchScope) return true;
     // An open task can already have run notes or re-requests appended to its original body.
     const originalBody = (child.body ?? "").split(/\n\n## (?:Run \d{4}-\d{2}-\d{2}T|Decision D-|Re-requested by T-|Owner follow-up)/, 1)[0]!.trimEnd();
     return child.title === title && child.repo === repo && originalBody === body;
   });
+  return same.find((child) => child.title === title) ?? same[0];
 };
 
 /** The followups this run may spawn: the array the result spec asks for, minus entries with no usable title.
@@ -525,7 +516,7 @@ export const followupsOf = (res: ReturnType<typeof parseResult>, limit: number):
  *  It sits in the run section after the summary, one line per item and indented body lines, never a blank line. */
 export const droppedFollowups = (dropped: NonNullable<Result["followups"]>, capped: boolean): string =>
   dropped.length ? `\n### Followups not created (${capped ? "follow-up depth limit reached" : "over 8 per result"})\n` +
-    dropped.map((f) => `- **${f.title.replace(/\n/g, " ")}** → ${f.agent ?? "(same agent)"}${f.body ? `\n  ${String(f.body).trim().replace(/\n/g, "\n  ")}` : ""}`).join("\n") + "\n" : "";
+    dropped.map((f) => `- **${f.title.replace(/\n/g, " ")}**${f.body ? `\n  ${String(f.body).trim().replace(/\n/g, "\n  ")}` : ""}`).join("\n") + "\n" : "";
 
 /** A run section without that record, so a long one cannot push the summary out of what consolidation reads;
  *  notes after it (waiting on, closed by the supervisor) stay. */
@@ -693,7 +684,7 @@ const RESTART_FLAG = () => P("..", "restart-requested");
 const inflight = new Set<Promise<unknown>>();
 const track = <T,>(p: Promise<T>) => { inflight.add(p); void p.finally(() => inflight.delete(p)).catch(() => {}); return p; };
 const LAST_RESTART = () => P("logs", "last-restart");
-/** At most one voluntary restart (self-update, `hub restart`) per hour unless forced; signals are never throttled. */
+/** At most one voluntary restart (self-update, `noob restart`) per hour unless forced; signals are never throttled. */
 export function restartAllowed(force = false, file = LAST_RESTART(), t = Date.now(), minGapMs = 60 * 60_000): boolean {
   if (force) return true;
   try { return t - Date.parse(readFileSync(file, "utf8").trim()) >= minGapMs; } catch { return true; }
@@ -797,12 +788,13 @@ async function handleFailure(meta: Record<string, string>, body: string, summary
     return;
   }
   const ownerCares = meta.origin === "owner" || /^owner/.test(meta.source ?? "") || meta.priority === "urgent";
-  if ((!ownerCares && !brief) || cfg.notify?.on_failure === false) return; // routine/internal work: journal only; architect reviews failures
+  if ((!ownerCares && !brief) || cfg.notify?.on_failure === false) return; // routine/internal work: journal only; the evolve run reviews failures
   const reason = summary.split("\n")[0].replace(/\s+/g, " ").slice(0, 140);
   await notify(L(`Could not finish "${meta.title}": ${reason}. Tell me if you want a different approach.`, `没能完成「${meta.title}」：${reason}。我会在日报里跟进；需要换个做法可以直接告诉我。`), cfg,
-    { kind: "notice", ref: meta.id, from: `${agentName(meta.agent || "lead")}@${host}`, brief });
+    { kind: "notice", ref: meta.id, from: `${agentName(AGENT)}@${host}`, brief });
 }
-const GH_HEAVY = new Set(["dispatcher", "reviewer", "ops-watcher", "oss-triage", "release-manager"]);
+/** Work that is mostly GitHub calls, by what the task says; it waits when the shared quota runs low. */
+export const usesGitHub = (meta: Record<string, string>, body: string) => /\bgh (?:pr|issue|search|api|run|release|repo)\b|github\.com\/|\bGitHub\b/.test(`${meta.title}\n${body}`);
 
 /** Parent tasks waiting on delegated children: when every child is finished, requeue the parent to consolidate. */
 export function wakeParents(host: string, ready = new Set<string>()) {
@@ -856,7 +848,7 @@ export function wakeParents(host: string, ready = new Set<string>()) {
       if (!f) return `### ${id} — ${L("not run yet: report this check as still open", "仍未运行：按尚未验证报告")}`;
       const k = readDoc(P("tasks", f, `${id}.md`));
       const last = withoutDropped(k.body.split("## Run ").pop() ?? "");
-      return `### ${id} [${k.meta.agent}] ${k.meta.title} — ${f}\n${last.slice(-1500)}`;
+      return `### ${id} ${k.meta.title} — ${f}\n${last.slice(-1500)}`;
     }).join("\n\n");
     writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, children: undefined, held: undefined, status: undefined, claimed_by: undefined, consolidating: "yes", priority: "high" },
       `${body}\n\n## Results from delegated subtasks\n${results}\n\nConsolidate these into the final outcome for the owner: return "done" with a crisp result summary (+attachments), or "needs_decision" with options if the owner must choose. Do not delegate again unless something essential is missing.\n`);
@@ -998,29 +990,28 @@ export function maybeProposeNext(cfg: Cfg, host: string, state: Record<string, s
   const day = 24 * 60 * 60_000;
   if (empty && sinceLast < Math.min(cooldown * 2 ** streak, Math.max(cooldown, day))) return;
   if (cfg.idle?.mode === "explore") {
-    // Owner 2026-11-25 (T-11170): an idle fleet finds its own work. The planner picks the next items from the team OKR
+    // Owner 2026-11-25 (T-11170): an idle fleet finds its own work: a run picks the next items from the team OKR
     // (memory/okr.md) and dispatches them as followups instead of asking the owner to choose from a menu.
-    const agent = (cfg.idle?.agent as string | undefined) ?? "planner";
     const id = newTask("Plan and dispatch self-driven work (fleet idle)", `The fleet has been idle for ${Math.round(idleMin)} minutes.
-Follow your profile: read memory/okr.md, memory/focus.md and the open work of each channel, pick the 1-4 highest-value items
+Read memory/okr.md, memory/focus.md and the open work of each project, and pick the 1-4 highest-value items
 that need no owner decision, and return them as followups (each with goal, acceptance criteria and evidence to bring back).
 Do not send a menu. If nothing qualifies, return done with one line saying why.`,
-      { agent, priority: "normal", source: "idle", extra: { kind: "explore" } });
+      { priority: "normal", source: "idle", extra: { kind: "explore" } });
     state.last_menu = new Date().toISOString();
     state.last_idle_task = id;
     // An explore run hands out followups rather than raising a card, so "no card" is not "nothing found": keep its old
     // fixed cooldown instead of growing the back-off.
     state.idle_empty = "0";
-    journal(host, `💤 fleet idle ${Math.round(idleMin)}m → ${id} ${agent} planning self-driven work`);
+    journal(host, `💤 fleet idle ${Math.round(idleMin)}m → ${id} planning self-driven work`);
     return;
   }
   const id = newTask("Propose next actions (fleet idle)", `The fleet has been idle for ${Math.round(idleMin)} minutes.
-Build the owner's next-action menu per your profile. Return needs_decision only for candidates with new evidence or a prepared result that changes the owner's decision. If none qualify, return done with a brief no-change summary and no question, options, or followups; leave pending decisions unanswered.${pendingMenu ? `\nAn earlier menu ${pendingMenu.id} is still unanswered — assess what changed before offering a refresh.` : ""}`,
-    { agent: "chief-of-staff", priority: "high", source: "idle", extra: { kind: "menu" } });
+Offer the owner up to 7 numbered next actions, each ready to start and worth their time now (the next-actions skill says how). Return needs_decision only for candidates with new evidence or a prepared result that changes the owner's decision. If none qualify, return done with a brief no-change summary and no question, options, or followups; leave pending decisions unanswered.${pendingMenu ? `\nAn earlier menu ${pendingMenu.id} is still unanswered — assess what changed before offering a refresh.` : ""}`,
+    { priority: "high", source: "idle", extra: { kind: "menu" } });
   state.last_menu = new Date().toISOString();
   state.last_idle_task = id;
   state.idle_empty = String(empty ? streak + 1 : 0);
-  journal(host, `💤 fleet idle ${Math.round(idleMin)}m → ${id} chief-of-staff drafting a next-steps menu`);
+  journal(host, `💤 fleet idle ${Math.round(idleMin)}m → ${id} drafting a next-steps menu`);
 }
 
 /** This machine's copies of images (served media, downloaded attachments) go after `media_days`, checked hourly. */
@@ -1044,6 +1035,7 @@ function maybeSupervise(cfg: Cfg, host: string) {
   try { supervise(cfg, host); } catch (e) { journal(host, `💥 supervisor: ${e}`); }
 }
 
+let offerSkillsAt = 0;
 export async function tick(cfg: Cfg, background = false) {
   const host = hostName(cfg);
   // first thing: a measurement whose process died (or overran) must not leave the other agents paused (src/bench.ts)
@@ -1058,7 +1050,7 @@ export async function tick(cfg: Cfg, background = false) {
     heartbeat(cfg, running, sample(cfg));
     warnClockSkew(host);
     const back = takeBack(host);
-    // Every host runs its own per-host routines (scheduler = "each", e.g. learn-ceo and security-check);
+    // Every host runs its own per-host routines (scheduler = "each", e.g. learn and security-check);
     // primary-only routines and idle menus stay gated inside runRoutines.
     runRoutines(cfg, host, primary);
     if (primary) {
@@ -1066,6 +1058,7 @@ export async function tick(cfg: Cfg, background = false) {
       reapStale(cfg, host, !synced); // without a sync every other host looks silent: judge only our own
       wakeParents(host, ready);
       maybeSupervise(cfg, host);
+      try { for (const m of trimExperience()) journal(host, `🗜 archived old lessons: ${m}`); } catch (e) { journal(host, `💥 lessons archive: ${e}`); }
       await proposeBatch(cfg, host);
       noteUnservable(cfg, host);
     } else {
@@ -1075,6 +1068,11 @@ export async function tick(cfg: Cfg, background = false) {
     await _commitPush(`[${host}] tick`, { force: back }); // with the heartbeat, or the primary requeues them again
   });
   pruneMediaHourly(cfg);
+  if (primary && Date.now() >= offerSkillsAt) { // at start, then hourly: a hub that is offline or not updated yet gets asked again
+    offerSkillsAt = Date.now() + 3600_000;
+    const said = await offerShipped().catch((e) => `skills: ${e}`);
+    if (said) await locked(() => journal(host, said));
+  }
   await retryLogins(cfg);
   if (primary || pendingLoginIds().size) await handleReplies(cfg, host);
   if (primary) {
@@ -1104,7 +1102,7 @@ export async function tick(cfg: Cfg, background = false) {
     const max = allowedParallel(s, cfg, running);
     if (running >= max) { stall = `${L("resources", "资源")}: ${running} running, ${max} allowed (mem free ${s.memFreePct}%, disk ${s.diskFreeGB}GB, load ${s.load1}/${s.cores})`; break; }
     if (!pickAccount(cfg, [...AGENT_CLIS].filter((c) => Bun.which(c)))) { stall = L("no usable AI account", "没有可用的 AI 账户"); break; }
-    if ((await githubStarved(cfg)).starved && list(P("tasks", "inbox"), /^T-.*\.md$/).every((p) => GH_HEAVY.has(readDoc(p).meta.agent))) { stall = L("GitHub quota too low for these agents", "GitHub 配额过低，跑不了这些 agent"); break; }
+    if ((await githubStarved(cfg)).starved && list(P("tasks", "inbox"), /^T-.*\.md$/).every((p) => { const d = readDoc(p); return usesGitHub(d.meta, d.body); })) { stall = L("GitHub quota too low for the queued tasks", "GitHub 配额过低，排队的任务都要用到"); break; }
     const excl = running > 0 ? exclusiveRunning(host, runningIds) : null;
     if (excl) { stall = L(`exclusive task ${excl} running`, `独占任务 ${excl} 运行中`); break; }
     const lease = leaseHeld();
@@ -1113,7 +1111,7 @@ export async function tick(cfg: Cfg, background = false) {
     // (on macOS a parked subscription's check starts a `security` process)
     const startable = new Map<string, boolean>();
     const canStart = (m: Record<string, string>) => {
-      const k = JSON.stringify([allowedClis(m, cfg), cfg.clis?.agents?.[m.agent || "lead"] ?? null]);
+      const k = JSON.stringify([allowedClis(m, cfg), clisFor(m, cfg) ?? null]);
       if (!startable.has(k)) startable.set(k, !!taskAccount(cfg, m));
       return startable.get(k)!;
     };
@@ -1219,12 +1217,8 @@ async function planNow(cfg: Cfg, host: string): Promise<boolean> {
   const workers = onlineWorkers(cfg);
   const hosts = workers.map((h) => `- ${h.host}: ${h.caps.join(",")}`).join("\n");
   const clis = fleetClis([...workers.map((h) => h.caps), ...(!workerDisabled(cfg) ? [hostCaps(cfg)] : [])]);
-  // the owner's per-member CLI policy (Settings → Members → clis.agents): the planner suggests, it may not override it
-  const fixed = new Map<string, string[]>();
-  for (const t of todo) {
-    const a = t.meta.agent || "lead", per = cfg.clis?.agents?.[a];
-    if (Array.isArray(per) && per.length) fixed.set(a, per);
-  }
+  // the owner's CLI list for an automation or project (work.ts clisFor): the planner suggests, it may not override it
+  const fixed = new Map(todo.flatMap((t) => { const set = clisFor(t.meta, cfg); return set ? [[t.meta.id, set] as const] : []; }));
   const r = await quickAsk(`You place tasks for an AI agent fleet running on several machines.
 For each task decide:
 - channels: zero to three slugs from the channel goals below, or {"name":"...","goal":"..."} for a new work topic.
@@ -1233,9 +1227,9 @@ For each task decide:
   "" when any host will do). Only require what the work cannot be done without, and only words some host below has.
   Tags: ${Object.entries(TAG_GLOSSARY).map(([k, d]) => `${k} = ${d}`).join("; ")}.
 - cli: "claude" or "agy" for engineering, debugging, design, UI or judgement; "codex" for routine triage, monitoring, reports, first-pass reviews.
-  A suggestion only — never pick against an agent's fixed CLI below. Installed in this fleet: ${clis.join(", ") || "(unknown)"}; never suggest another.
+  A suggestion only — never pick against a task's fixed CLI below. Installed in this fleet: ${clis.join(", ") || "(unknown)"}; never suggest another.
 - difficulty: "hard" or "normal".
-${fixed.size ? `\nAgent CLI (the owner's setting — not yours to change):\n${[...fixed].map(([a, c]) => `- ${a}: fixed to ${c.join(" → ")} (leave cli out)`).join("\n")}\n` : ""}
+${fixed.size ? `\nFixed CLI (the owner's setting — not yours to change):\n${[...fixed].map(([a, c]) => `- ${a}: fixed to ${c.join(" → ")} (leave cli out)`).join("\n")}\n` : ""}
 
 ${channelPrompt()}
 
@@ -1243,7 +1237,7 @@ Online hosts that can run tasks:
 ${hosts || "(none reported)"}
 
 Tasks:
-${todo.map((t) => `- ${t.meta.id} [agent ${t.meta.agent}${t.meta.requires ? `, already requires ${t.meta.requires}` : ""}]: ${t.meta.title} — ${t.body.slice(0, 500).replace(/\s+/g, " ")}`).join("\n")}
+${todo.map((t) => `- ${t.meta.id}${t.meta.requires ? ` [already requires ${t.meta.requires}]` : ""}: ${t.meta.title} — ${t.body.slice(0, 500).replace(/\s+/g, " ")}`).join("\n")}
 
 Reply with exactly one fenced json block: {"<task id>": {"requires": "", "cli": "claude" or omitted, "difficulty": "normal", "channels": []}, ...}`,
     cfg, P("logs", "runs", `plan-${Date.now()}.log`));
@@ -1264,7 +1258,7 @@ Reply with exactly one fenced json block: {"<task id>": {"requires": "", "cli": 
         req = req.split(",").filter((r) => !soft.includes(r)).join(",");
         soft = [];
       }
-      const per = fixed.get(meta.agent || "lead");
+      const per = clisFor(meta, cfg);
       const hint = isAgentCli(v.cli) ? v.cli : "";
       const channelSlugs = taskChannels(meta, v.channels);
       writeDoc(t.p, { ...meta, channels: channelSlugs, requires: req, ...(soft.length ? { soft_pins: soft.join(",") } : {}),
@@ -1280,16 +1274,22 @@ Reply with exactly one fenced json block: {"<task id>": {"requires": "", "cli": 
   return planned > 0; // an answer that placed nothing must not wake the daemon into asking again at once
 }
 
-/** `noop start --foreground`, and what the service manager runs. A person starting a second copy by hand next to the
+/** `noob start --foreground`, and what the service manager runs. A person starting a second copy by hand next to the
  *  running service would make two daemons claim the same host's work, so that is refused (the service itself has no TTY). */
+/** Machines installed before the rename have only `noop` on their PATH: put `noob` next to it. */
+function linkCommand(bin = join(homedir(), ".local/bin")) {
+  try { if (existsSync(join(bin, "noop")) && !existsSync(join(bin, "noob"))) symlinkSync(join(CODE, "bin", "noob"), join(bin, "noob")); } catch {}
+}
+
 async function foreground(cfg: Cfg) {
+  linkCommand();
   if (process.stdin.isTTY) {
     const svc = await serviceState();
     // Only a known pid tells another copy apart from this one: a Windows Scheduled Task has a console (so a TTY) and
     // schtasks reports no pid, so the task would otherwise see itself as "already running" and exit 1 at every start.
     if (svc.running && svc.pid && svc.pid !== process.pid && svc.pid !== process.ppid) {
       process.exitCode = 1;
-      return void console.log(`✗ noop is already running as a service${svc.pid ? ` (pid ${svc.pid})` : ""}. Stop it first (noop stop), or watch it with noop status.`);
+      return void console.log(`✗ noob is already running as a service${svc.pid ? ` (pid ${svc.pid})` : ""}. Stop it first (noob stop), or watch it with noob status.`);
     }
   }
   return daemon(cfg);
@@ -1334,7 +1334,7 @@ async function daemon(cfg: Cfg) {
   const host = hostName(cfg);
   const every = (cfg.host?.tick_seconds ?? 60) * 1000;
   try { resetAgents(); } catch {} // the previous daemon's agents are gone; their pids may be anything now
-  console.log(`hub daemon on ${host} caps=${hostCaps(cfg).join(",")} tick=${every / 1000}s parallel≤${cfg.host?.max_parallel ?? "cores/3"}`);
+  console.log(`noob daemon on ${host} caps=${hostCaps(cfg).join(",")} tick=${every / 1000}s parallel≤${cfg.host?.max_parallel ?? "cores/3"}`);
   onSettingsSaved((summary) => locked(async () => {
     await _pull();
     journal(host, `⚙️ owner changed settings: ${summary}`);
@@ -1370,6 +1370,7 @@ async function daemon(cfg: Cfg) {
     }
     return "";
   });
+  setRunRoutine((name) => locked(() => routineNow(name, host)));
   setUpdateFleet(() => locked(async () => {
     await _pull();
     mkdirSync(P("fleet"), { recursive: true });
@@ -1387,16 +1388,16 @@ async function daemon(cfg: Cfg) {
     const m = chatNow;
     const prev = op.follows ?? (m?.reply && !["inbox", "active", "waiting"].some((d) => existsSync(P("tasks", d, `${m.reply}.md`))) ? m.reply : undefined);
     const prevFile = prev ? ["done", "failed", "rejected", "blocked", "inbox", "active", "waiting"].map((d) => P("tasks", d, `${prev}.md`)).find(existsSync) : undefined;
-    const asked = m ? `The owner (CEO) said in chat:\n\n> ${m.text.replace(/\n/g, "\n> ")}\n` : "The owner asked for this through Noop's MCP connector.\n";
+    const asked = m ? `The owner said in chat:\n\n> ${m.text.replace(/\n/g, "\n> ")}\n` : "The owner asked for this through Noob's MCP connector.\n";
     const context = m && (m.chat.length || m.reply)
       ? (m.reply ? `\nThe owner wrote this as a reply to the team's message about ${m.reply}.\n` : "") +
         `\n## The channel just before this message\nThe owner writes tersely: words like ${L(`"this", "no", "that detail", "always do this"`, `"this", "不行", "这个细节", "以后都这样"`)} refer to what was just said here.\n\n${m.chat.map((l) => `- ${l}`).join("\n")}\n`
       : "";
-    const cont = prevFile && prev ? `\nThis continues ${prev} (${prevFile.split("/").slice(-2, -1)[0]}): read tasks/${prevFile.split("/").slice(-2).join("/")} for what was done and how. If the owner is correcting that result, fix it; if they say to remember something (${L(`"note this", "always do this"`, `"记录下来", "以后都这样"`)}), write it as a durable rule/memory for the agent and kind of work it concerns, not just in this task.\n` : "";
+    const cont = prevFile && prev ? `\nThis continues ${prev} (${prevFile.split("/").slice(-2, -1)[0]}): read tasks/${prevFile.split("/").slice(-2).join("/")} for what was done and how. If the owner is correcting that result, fix it; if they say to remember something (${L(`"note this", "always do this"`, `"记录下来", "以后都这样"`)}), record it where later work will find it (memory/ for a preference or a fact, a skill proposal for a way of working), not just in this task.\n` : "";
     // said inside a channel: the task belongs to it and its results go back there
     const assignedChannels = [...new Set([...(m?.channel ? [m.channel] : []), ...resolveChannels(op.channels)])].join(",");
-    const id = newTask(op.title.slice(0, 80), `${asked}${op.details ? `\n## What the chat understood\n${op.details}\n` : ""}${op.repo ? `\nRepo: ${op.repo}\n` : ""}${context}${cont}\nHandle it like a capable chief of staff (see your profile: "Owner requests").`,
-      { agent: op.agent ?? "lead", source: m ? "owner@chat" : "owner@mcp", priority: "high", extra: { origin: "owner", ...(m?.channel ? { origin_channel: m.channel } : {}), ...(assignedChannels ? { channels: assignedChannels } : {}), ...(op.repo ? { repo: op.repo } : {}), ...(prevFile && prev ? { follows: prev } : {}) } });
+    const id = newTask(op.title.slice(0, 80), `${asked}${op.details ? `\n## What the chat understood\n${op.details}\n` : ""}${op.repo ? `\nRepo: ${op.repo}\n` : ""}${context}${cont}\nFind the intent behind the words, then come back with the result (what was done, links, screenshots) or, when it is theirs to decide, a choice with your recommendation. No status chatter and no "should I start?".`,
+      { source: m ? "owner@chat" : "owner@mcp", priority: "high", extra: { origin: "owner", ...(assignedChannels ? { channels: assignedChannels } : {}), ...(op.repo ? { repo: op.repo } : {}), ...(prevFile && prev ? { follows: prev } : {}) } });
     journal(host, `💬 ${id} from owner ${m ? "chat" : "MCP"}${prevFile ? ` (follows ${prev})` : ""}: ${op.title.slice(0, 80)}`);
     await _commitPush(`[${host}] chat ${id}`);
     // plan it now and wake the loop, so an idle machine starts it within seconds instead of after the next tick or two
@@ -1481,6 +1482,7 @@ async function daemon(cfg: Cfg) {
   let lastUpdate = 0, failures = 0;
   for (;;) {
     const started = Date.now();
+    await locked(guardRules); // before this tick reads them
     const c = loadConfig();
     // restore the sleep block if its helper was killed; report only a change, never every tick
     const was = awake;
@@ -1488,16 +1490,15 @@ async function daemon(cfg: Cfg) {
     if ("error" in awake && !("error" in was)) journal(host, L(`⚠️ lost the sleep block: ${awake.error}`, `⚠️ 阻止睡眠失效：${awake.error}`));
     if ("how" in awake && "error" in was) journal(host, `☕ awake again: ${awake.how}`);
     if (adoptCloudUrl(c.cloud?.url)) journal(host, `☁️ hub moved: now syncing with ${c.cloud.url}`);
-    if (existsSync(RESTART_FLAG())) { // `hub restart` (throttled) / `hub restart --force`
+    if (existsSync(RESTART_FLAG())) { // `noob restart` (throttled) / `noob restart --force`
       const force = readFileSync(RESTART_FLAG(), "utf8").includes("force");
       if (restartAllowed(force)) { unlinkSync(RESTART_FLAG()); void drainAndExit("restart", host); }
     }
     if (!draining) await ownerUpdate(c, host);
     await locked(() => guardMemory(host)); // damage sync reported since the last tick; the daily memory snapshot
-    if (!draining) void usageHeartbeat(c).catch(() => null);
     try { await tick(c, true); failures = 0; } catch (e) {
       console.error("tick failed", e);
-      if (++failures >= 3) void medic(`noop daemon: ${failures} consecutive tick failures on ${host}.\n${(e as Error)?.stack ?? e}`, c, { auto: true, kind: "daemon" });
+      if (++failures >= 3) void medic(`noob daemon: ${failures} consecutive tick failures on ${host}.\n${(e as Error)?.stack ?? e}`, c, { auto: true, kind: "daemon" });
     }
     // self-update only when idle and not restarted within the hour; otherwise check again next tick
     if (!draining && running === 0 && restartAllowed() && Date.now() - lastUpdate > (c.update?.check_minutes ?? 30) * 60_000) {
@@ -1511,7 +1512,7 @@ async function daemon(cfg: Cfg) {
   }
 }
 
-/** Terminal colors for `noop status`/`noop tasks`: off when piped or with NO_COLOR (https://no-color.org). */
+/** Terminal colors for `noob status`/`noob tasks`: off when piped or with NO_COLOR (https://no-color.org). */
 const colorOn = () => !!process.stdout.isTTY && !process.env.NO_COLOR;
 const paint = (code: string) => (s: string | number) => (colorOn() ? `\x1b[${code}m${s}\x1b[0m` : String(s));
 export const C = { bold: paint("1"), dim: paint("2"), red: paint("31"), green: paint("32"), yellow: paint("33"), cyan: paint("36") };
@@ -1524,11 +1525,11 @@ export function ago(iso: string | undefined, nowMs = Date.now()): string {
   return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)}m ago` : s < 86400 ? `${Math.round(s / 3600)}h ago` : `${Math.round(s / 86400)}d ago`;
 }
 
-/** `noop status`: is Noop itself healthy on this machine (service, sync, server, resources). Work lives in `noop tasks`. */
+/** `noob status`: is Noob itself healthy on this machine (service, sync, server, resources). Work lives in `noob tasks`. */
 async function status(cfg: Cfg, brief = false) {
   if (brief) { // what a person wants to see right after installing
     const url = readHubToml().cloud?.url ?? cfg.cloud?.url;
-    if (!url) return void console.log(`  ✗ ${hostName(cfg)} is not connected to your Noop yet. Run: noop init <noop-url>`);
+    if (!url) return void console.log(`  ✗ ${hostName(cfg)} is not connected to your Noob yet. Run: noob init <noob-url>`);
     const hosts = onlineHosts(cfg).map((h) => h.host);
     console.log(`  ✓ ${hostName(cfg)} is part of your team${hosts.length > 1 ? ` (${hosts.length} machines online)` : ""}`);
     if (url) console.log(`\n  Open ${url}\n  and sign in with the code sent to your email.`);
@@ -1537,15 +1538,15 @@ async function status(cfg: Cfg, brief = false) {
   const host = hostName(cfg);
   const row = (label: string, value: string) => console.log(`  ${C.dim(label.padEnd(11))}${value}`);
   const ok = (s: string) => `${C.green("●")} ${C.green(s)}`, bad = (s: string) => `${C.red("●")} ${C.red(s)}`, warn = (s: string) => `${C.yellow("●")} ${C.yellow(s)}`;
-  console.log(`${C.bold("noop")} · ${C.bold(host)} ${C.dim(isPrimary(cfg, host) ? "(primary)" : "(worker)")}\n`);
+  console.log(`${C.bold("noob")} · ${C.bold(host)} ${C.dim(isPrimary(cfg, host) ? "(primary)" : "(worker)")}\n`);
 
   // the service: is the daemon up under the OS service manager?
   const svc = await serviceState();
   const how = [svc.manager, svc.pid && `pid ${svc.pid}`, svc.since && `since ${svc.since}`].filter(Boolean).join(" · ");
-  if (!svc.manager) row("service", warn("no service manager") + C.dim("  run in a terminal: noop start --foreground"));
-  else if (!svc.installed) row("service", bad("not installed") + C.dim("  run: noop start"));
+  if (!svc.manager) row("service", warn("no service manager") + C.dim("  run in a terminal: noob start --foreground"));
+  else if (!svc.installed) row("service", bad("not installed") + C.dim("  run: noob start"));
   else if (svc.running) row("service", `${ok("running")}  ${C.dim(how)}`);
-  else row("service", `${bad("stopped")}  ${C.dim([svc.manager, svc.lastExit && svc.lastExit !== "0" && `last exit ${svc.lastExit}`].filter(Boolean).join(" · "))}${C.dim("  run: noop start")}`);
+  else row("service", `${bad("stopped")}  ${C.dim([svc.manager, svc.lastExit && svc.lastExit !== "0" && `last exit ${svc.lastExit}`].filter(Boolean).join(" · "))}${C.dim("  run: noob start")}`);
   if (svc.logs) row("logs", C.dim(svc.logs));
   if (svc.installed && !svc.running) process.exitCode = 1;
 
@@ -1561,9 +1562,9 @@ async function status(cfg: Cfg, brief = false) {
 
   // the server this machine actually syncs with is noop.toml's; the shared config only proposes one (adopted next tick)
   const hub = String(readHubToml().cloud?.url ?? "").replace(/\/$/, ""), shared = String(cfg.cloud?.url ?? "").replace(/\/$/, "");
-  if (!hub) row("server", warn("local only") + C.dim("  not connected to a hub: noop init <url>"));
+  if (!hub) row("server", warn("local only") + C.dim("  not connected to a hub: noob init <url>"));
   else {
-    // one request per `noop status`, run by a person: today's Cloudflare usage against the free plan (cloud/src/budget.ts)
+    // one request per `noob status`, run by a person: today's Cloudflare usage against the deployment's plan (cloud/src/budget.ts)
     const r = await fetch(`${hub}/api/usage`, { headers: { Authorization: `Bearer ${cfg.server?.token}` }, signal: AbortSignal.timeout(5000) }).catch((e) => e as Error);
     const u = r instanceof Error || !r.ok ? null : await r.json().catch(() => null) as any;
     row("server", `${r instanceof Error ? bad("unreachable") : r.ok ? ok("connected") : warn(`HTTP ${r.status}`)}  ${hub}`);
@@ -1572,11 +1573,12 @@ async function status(cfg: Cfg, brief = false) {
       if (Math.abs(skew) >= CLOCK_WARN_MS) row("clock", warn(`${skewText(skew)} off the server`) + C.dim("  sync this machine's time, or other machines see it offline"));
     }
     if (shared && shared !== hub) row("", C.yellow(`shared config says ${shared}: switching on the next tick`));
-    if (u?.free) {
-      const pct = (k: string) => { const n = Math.round((100 * u[k]) / u.free[k]); return (n >= 80 ? C.red : n >= 50 ? C.yellow : C.green)(`${n}%`); };
+    const limits = u?.limits ?? u?.free; // a Worker from before plans only knows the free one
+    if (limits) {
+      const pct = (k: string) => { const n = Math.round((100 * u[k]) / limits[k]); return (n >= 80 ? C.red : n >= 50 ? C.yellow : C.green)(`${n}%`); };
       row("cloudflare", `${u.requests} requests ${pct("requests")} · ${u.rowsRead} rows read ${pct("rowsRead")} · ${u.rowsWritten} rows written ${pct("rowsWritten")} · db ${(u.dbBytes / 1e6).toFixed(0)} MB · ${u.level === "ok" ? C.green(u.level) : C.yellow(u.level)}`);
-      const customBudget = u.dailyWriteBudget && u.dailyWriteBudget !== u.free.rowsWritten;
-      row("", C.dim("of the free plan, today (UTC)" + (customBudget ? ` · deployment write budget: ${u.dailyWriteBudget} rows/day` : "")));
+      const customBudget = u.dailyWriteBudget && u.dailyWriteBudget !== limits.rowsWritten;
+      row("", C.dim(`of the ${u.plan ?? "free"} plan, today (UTC)` + (customBudget ? ` · deployment write budget: ${u.dailyWriteBudget} rows/day` : "")));
     }
   }
 
@@ -1592,10 +1594,10 @@ async function status(cfg: Cfg, brief = false) {
   const accts = accountsStatus(cfg);
   row("accounts", accts.length ? "" : C.dim("none"));
   for (const a of accts) console.log(`    ${/✗|fail|exhaust|limit|expired/i.test(a) ? C.yellow(a) : a}`);
-  console.log(C.dim("\n  Tasks and decisions: noop tasks"));
+  console.log(C.dim("\n  Tasks and decisions: noob tasks"));
 }
 
-/** `noop tasks`: the work queue, routines waiting for approval and the decisions waiting on the owner. */
+/** `noob tasks`: the work queue, routines waiting for approval and the decisions waiting on the owner. */
 function tasks(cfg: Cfg) {
   const tint: Record<string, (s: string | number) => string> = { active: C.cyan, failed: C.red, blocked: C.yellow, done: C.green };
   for (const f of ["proposed", "inbox", "active", "blocked", "failed", "done"]) {
@@ -1603,7 +1605,7 @@ function tasks(cfg: Cfg) {
     console.log(`${f === "proposed" ? "" : "\n"}${C.bold(f.padEnd(8))} ${(tint[f] ?? ((x) => String(x)))(items.length)}`);
     if (f !== "done") for (const p of items.slice(-12)) {
       const m = readDoc(p).meta;
-      console.log(`  ${C.dim(m.id)} ${C.dim(`[${m.agent}]`)} ${m.title}${m.claimed_by ? C.cyan(` @${m.claimed_by}`) : ""}${m.requires ? C.dim(` (needs ${m.requires})`) : ""}`);
+      console.log(`  ${C.dim(m.id)} ${C.dim(`[${areaOf(m)}]`)} ${m.title}${m.claimed_by ? C.cyan(` @${m.claimed_by}`) : ""}${m.requires ? C.dim(` (needs ${m.requires})`) : ""}`);
     }
   }
   const starved = routinesAwaitingApproval(cfg);
@@ -1619,14 +1621,14 @@ function tasks(cfg: Cfg) {
     // nothing and hid the one word that clears it. Name the item count and the command instead.
     if (m.kind === "proposals") {
       const n = (m.items ?? "").split(",").filter(Boolean).length;
-      console.log(`  ${C.yellow(m.id)} proposals: ${n} item${n === 1 ? "" : "s"}${age}  ${m.question}  → noop decide ${m.id} "<1,3|all|none>"`);
+      console.log(`  ${C.yellow(m.id)} proposals: ${n} item${n === 1 ? "" : "s"}${age}  ${m.question}  → noob decide ${m.id} "<1,3|all|none>"`);
       continue;
     }
-    console.log(`  ${C.yellow(m.id)} ${C.dim(`(${m.task}, ${m.agent})`)} ${m.question}  rec=${m.recommendation}${m.held ? C.yellow(`  [waiting on you${age}]`) : age}`);
+    console.log(`  ${C.yellow(m.id)} ${C.dim(`(${m.task})`)} ${m.question}  rec=${m.recommendation}${m.held ? C.yellow(`  [waiting on you${age}]`) : age}`);
   }
 }
 
-/** How long a card has waited, as `noop tasks` shows it: "" under a day, " · 12d" after. Unparseable dates count as fresh. */
+/** How long a card has waited, as `noob tasks` shows it: "" under a day, " · 12d" after. Unparseable dates count as fresh. */
 export function cardAge(meta: Record<string, string>, nowMs = Date.now()): string {
   const d = Date.parse(meta.created ?? meta.notified ?? "");
   if (Number.isNaN(d)) return "";
@@ -1634,52 +1636,61 @@ export function cardAge(meta: Record<string, string>, nowMs = Date.now()): strin
   return days >= 1 ? ` · ${days}d` : "";
 }
 
-const HELP = `Noop — your own AI team
+const HELP = `Noob — an AI agent that works on your own machines and asks you for the decisions
 
-  noop init [<hub-url>] [--token <machine-token>]   join your hub (owner email login, or a machine token); asks for the URL if not given
-  noop init --primary         the first machine, once: deploy your own Cloudflare Worker (holds the fleet data), seed ~/.noop/data
-  noop install                (re)write the service definition (systemd / launchd / Task Scheduler) and start it
-  noop start                  start noop in the background (installs the service the first time)
-  noop start --foreground     run in this terminal instead (Ctrl-C stops once running tasks finish)
-  noop stop                   stop the background service (running tasks finish first)
-  noop restart [--force]      restart once running tasks finish (picks up new code)
-  noop status                 is noop healthy here: service, heartbeat, server, Cloudflare usage, machines, accounts
-  noop update                 self-update framework now (also automatic while running)
-  noop fix ["what is wrong"]  AI medic: diagnose & repair this install (auto-runs on install/update/runtime failures)
-  noop doctor                 check dependencies (agents, gh, headless GUI tools)
-  noop visual …               headless display for GUI testing: start/run/shot/record/input/stop
+  noob init [<hub-url>] [--token <machine-token>]   join your hub (owner email login, or a machine token); asks for the URL if not given
+  noob init --primary         the first machine, once: deploy your own Cloudflare Worker (holds the fleet data), seed ~/.noob/data
+  noob install                (re)write the service definition (systemd / launchd / Task Scheduler) and start it
+  noob start                  start noob in the background (installs the service the first time)
+  noob start --foreground     run in this terminal instead (Ctrl-C stops once running tasks finish)
+  noob stop                   stop the background service (running tasks finish first)
+  noob restart [--force]      restart once running tasks finish (picks up new code)
+  noob status                 is noob healthy here: service, heartbeat, server, Cloudflare usage, machines, accounts
+  noob update                 self-update framework now (also automatic while running)
+  noob fix ["what is wrong"]  AI medic: diagnose & repair this install (auto-runs on install/update/runtime failures)
+  noob doctor                 check dependencies (agents, gh, headless GUI tools)
+  noob visual …               headless display for GUI testing: start/run/shot/record/input/stop
 
-  noop tasks                  the work queue, routines waiting for approval and open decisions
-  noop tick                   one cycle: pull → routines → replies → judge → run tasks → push
-  noop add "title" [-b body] [-a agent] [-r os:linux (hard)] [--prefer os:macos (soft)] [-w heavy|exclusive] [--host name] [--repo ~/work/x] [-p high] [--cli claude|codex|agy]
+  noob tasks                  the work queue, routines waiting for approval and open decisions
+  noob tick                   one cycle: pull → routines → replies → judge → run tasks → push
+  noob add "title" [-b body] [-r os:linux (hard)] [--prefer os:macos (soft)] [-w heavy|exclusive] [--host name] [--repo ~/work/x] [-p high] [--cli claude|codex|agy]
   (-w exclusive: starts only on an idle host and nothing else starts there while it runs; -r bench: one per host, beside other tasks)
-  noop bench [--max 20] -- <cmd>  run one measurement with the other agents on this host paused (resumed after)
-  noop decide D-0001 "A"      answer a decision from the terminal
-  noop learn [--full] [--dry]  learn the CEO from local Claude/Codex sessions (digest stays local; principles go to memory)
-  noop metrics [days]         per-agent success, judge vs owner decisions (feeds self-evolution)
-  noop usage                  weekly usage report (also posted every Monday by the built-in routine)
-  noop agents                 list fleet members
-  noop workspaces             where task worktrees live (~/.noop/work) and any left outside it, e.g. next to your repos (lists only)
-  noop pr merge <PR url> [--dry-run]  merge a green PR in a repo listed in [gates] agent_merge (gh pr merge stays denied to agents)
-  noop push [--dry-run]               push this checkout's HEAD to the default branch of a repo listed in [gates] direct_push
-  noop notify "text"          test Slack/Discord
-  noop security [--json]      check this Noop deployment (2FA, sessions, OAuth clients, allow-lists) and this machine's Noop setup
-  noop 2fa setup              bind (or re-bind) the authenticator app every sign-in requires; noop 2fa confirm <code> · noop 2fa status
-  noop guest join <url> <code> · run · install · uninstall   low-trust guest worker for shared machines (no memory, no machine key)
-  noop guest invite <label> · list · assign <G-id> <T-id> · results [--ack] · revoke <G-id>   (primary side)
-  noop revoke-sessions        security valve: sign out every phone, browser and MCP connector at once (machines keep working)
+  noob bench [--max 20] -- <cmd>  run one measurement with the other agents on this host paused (resumed after)
+  noob decide D-0001 "A"      answer a decision from the terminal
+  noob learn [--full] [--dry]  learn the owner from local Claude/Codex sessions (digest stays local; principles go to memory)
+  noob skill …                the fleet's shared skills: list · show · propose · rollback (noob skill --help)
+  noob recall "words"         what memory, past lessons and your answers say about something
+  noob edit [config.toml|config.local.toml|settings.json|policies/<name>.md]   change a rule in your editor; also safe while tasks run
+  noob migrate [<folder>] [--apply]   move a hub set up around roles to skills; shows the change first, keeps what it replaces
+  noob metrics [days]         success per area of work, judge vs owner decisions (feeds the weekly review)
+  noob usage                  weekly usage report (also posted every Monday by the built-in routine)
+  noob workspaces             where task worktrees live (~/.noob/work) and any left outside it, e.g. next to your repos (lists only)
+  noob pr merge <PR url> [--dry-run]  merge a green PR in a repo listed in [gates] agent_merge (gh pr merge stays denied to agents)
+  noob push [--dry-run]               push this checkout's HEAD to the default branch of a repo listed in [gates] direct_push
+  noob notify "text"          test Slack/Discord
+  noob security [--json]      check this Noob deployment (2FA, sessions, OAuth clients, allow-lists) and this machine's Noob setup
+  noob 2fa setup              bind (or re-bind) the authenticator app every sign-in requires; noob 2fa confirm <code> · noob 2fa status
+  noob guest join <url> <code> · run · install · uninstall   low-trust guest worker for shared machines (no memory, no machine key)
+  noob guest invite <label> · list · assign <G-id> <T-id> · results [--ack] · revoke <G-id>   (primary side)
+  noob revoke-sessions        security valve: sign out every phone, browser and MCP connector at once (machines keep working)
 `;
 
 async function main() {
   const [cmd, ...rest] = Bun.argv.slice(2);
   if (cmd === "guest") return guestCmd(rest, loadConfig); // a guest machine has no hub config at all
+  // an agent's shell reaches this command too; what stands for the owner's word is not its to say
+  if (process.env.NOOB_TASK && ["add", "learn", "decide", "edit", "migrate", "2fa", "revoke-sessions"].includes(cmd ?? "")) { console.error(`noob ${cmd} is for the owner, not for a run (${process.env.NOOB_TASK}): return a followup or needs_decision instead`); process.exit(1); }
+  // before the settings are read: a run may have widened the gates for this very command (pr merge, push), or left a file
+  // that cannot be read. After the exit above, which would cut off the message to the owner
+  guardRules();
   const cfg = loadConfig();
-  setApprovalGate((src) => needsApproval(loadConfig(), src));
+  setApprovalGate((src, channels) => needsApproval(loadConfig(), src, channels));
+  setBeforeSync(guardRules);
   setIdTag(idTagFor(cfg, hostName(cfg))); // every id minted on a non-primary host carries its tag (T-M0001)
   const host = hostName(cfg);
   switch (cmd) {
     case "init": {
-      // a bare `--worker` (older install lines) means the default: join an existing noop
+      // a bare `--worker` (older install lines) means the default: join an existing noob
       const args = rest.flatMap((a, i) => (a === "--worker" && (!rest[i + 1] || rest[i + 1].startsWith("-")) ? [] : [a]));
       const { values, positionals } = parseArgs({ args, allowPositionals: true,
         options: { worker: { type: "string" }, token: { type: "string" }, primary: { type: "boolean" } } });
@@ -1689,7 +1700,7 @@ async function main() {
     case "visual": return visual(rest);
     case "doctor": return doctor();
     case "fix": {
-      const what = rest.join(" ") || "Run a health check (hub doctor, hub status, service logs, bun test) and fix whatever is broken.";
+      const what = rest.join(" ") || "Run a health check (noob doctor, noob status, service logs, bun test) and fix whatever is broken.";
       const r = await medic(what, cfg, { kind: "manual" });
       if (!r?.fixed) process.exitCode = 1;
       return;
@@ -1697,19 +1708,32 @@ async function main() {
     case "restart": { // restart once running tasks finish (the service manager starts the new code)
       const force = rest.includes("--force");
       writeFileSync(P("..", "restart-requested"), `${new Date().toISOString()}${force ? " force" : ""}`);
-      return void console.log(force ? "noop restarts as soon as its running tasks finish"
-        : "noop restarts once its running tasks finish (at most once per hour; --force to skip the limit)");
+      return void console.log(force ? "noob restarts as soon as its running tasks finish"
+        : "noob restarts once its running tasks finish (at most once per hour; --force to skip the limit)");
     }
     case "update": return void console.log((await selfUpdate({ force: true })) ? "updated" : "up to date"); // asked by a person: retry even a release this host rejected
     case "start": {
       if (!rest.includes("--foreground") && !rest.includes("-f")) { if (!(await startService())) process.exitCode = 1; return; }
       return foreground(cfg);
     }
-    case "daemon": return foreground(cfg); // older service definitions still run `noop daemon`
+    case "daemon": return foreground(cfg); // older service definitions still run `noob daemon`
     case "stop": if (!(await stopService())) process.exitCode = 1; return;
     case "tasks": return tasks(cfg);
     case "tick": return tick(cfg);
-    case "bench": { process.exitCode = await benchCmd(rest); return; } // noop bench [--max <min>] -- <cmd…>: one isolated measurement
+    case "recall": {
+      const n = rest.indexOf("--n"), max = n >= 0 ? Number(rest.splice(n, 2)[1]) || 20 : 20;
+      for (const h of recall(rest.join(" "), { max, chars: 20_000 })) console.log(`${h.text}\n    [${h.src}]`);
+      return;
+    }
+    case "migrate": { process.exitCode = await migrate(rest); return; }
+    case "edit": {
+      if (!process.stdin.isTTY) { console.error("noob edit opens an editor: run it in a terminal"); process.exitCode = 1; return; }
+      const editor = process.env.VISUAL || process.env.EDITOR || (process.platform === "win32" ? "notepad" : "vi");
+      const r = await editRule(rest[0] ?? "config.toml", (copy) => Bun.spawn([...editor.split(" "), copy], { stdio: ["inherit", "inherit", "inherit"] }).exited);
+      (r.ok ? console.log : console.error)(r.said); process.exitCode = r.ok ? 0 : 1; return;
+    }
+    case "skill": case "skills": { process.exitCode = await skillCmd(rest); return; }
+    case "bench": { process.exitCode = await benchCmd(rest); return; } // noob bench [--max <min>] -- <cmd…>: one isolated measurement
     case "add": {
       const { values, positionals } = parseArgs({
         args: rest, allowPositionals: true, options: {
@@ -1718,7 +1742,8 @@ async function main() {
         },
       });
       await pull();
-      const id = newTask(positionals.join(" "), values.body ?? "", { ...values, source: `owner@${host}` });
+      const { agent: _, body, ...opts } = values; // -a named a role; notes and scripts from before skills still pass it
+      const id = newTask(positionals.join(" "), body ?? "", { ...opts, source: `owner@${host}` });
       journal(host, `＋ ${id} by owner: ${positionals.join(" ")}`);
       await commitPush(`[${host}] add ${id}`);
       return console.log(id);
@@ -1745,23 +1770,17 @@ async function main() {
       console.log(`${d.turns} owner turns from ${d.sessions} sessions → ${d.file}`);
       if (rest.includes("--dry")) return;
       await pull();
-      const id = newTask(`learn the CEO · ${host} · ${d.sessions} sessions`, LEARN_PROMPT(d.file), { agent: "apprentice", host, source: `owner@${host}`, priority: "high" });
+      const id = newTask(`learn the owner · ${host} · ${d.sessions} sessions`, LEARN_PROMPT(d.file), { host, source: `owner@${host}`, priority: "high" });
       journal(host, `📚 ${id} learn from ${d.sessions} local sessions (owner-triggered)`);
       await commitPush(`[${host}] learn ${id}`);
       return console.log(id);
     }
     case "usage": return void console.log(writeUsageReport().markdown);
-    case "metrics": return void console.log(JSON.stringify(computeMetrics(Number(rest[0] ?? 7)), null, 2));
-    case "agents":
-      for (const p of list(P("agents"), /.*/)) {
-        const prof = P("agents", p.split("/").pop()!, "profile.md");
-        if (existsSync(prof)) console.log(`${p.split("/").pop()!.padEnd(16)} ${readFileSync(prof, "utf8").split("\n")[0].replace(/^# /, "")}`);
-      }
-      return;
+    case "metrics": return void console.log(JSON.stringify(computeMetrics(Number(rest[0] ?? 7), { persist: Number(rest[0] ?? 7) === 7 }), null, 2));
     case "login": { // show the pending sign-in code (used when email isn't configured)
       const url = String(cfg.cloud?.url ?? "").replace(/\/$/, "");
       const r = url ? await fetch(`${url}/api/host/login-code`, { headers: { Authorization: `Bearer ${cfg.server?.token}` } }).catch(() => null) : null;
-      if (!r?.ok) return void console.log(L("No pending code: enter your email in the app, press Send code, then run noop login", "没有待使用的验证码：先在 app 里输入邮箱，点「发送验证码」，再运行 noop login"));
+      if (!r?.ok) return void console.log(L("No pending code: enter your email in the app, press Send code, then run noob login", "没有待使用的验证码：先在 app 里输入邮箱，点「发送验证码」，再运行 noob login"));
       const c = (await r.json()) as { email: string; code: string; expires: number };
       return void console.log(L(`\n  Code for ${c.email}: ${c.code}  (valid for ${Math.max(1, Math.round((c.expires - Date.now()) / 60000))} minutes)\n`, `\n  ${c.email} 的验证码：${c.code}  （${Math.max(1, Math.round((c.expires - Date.now()) / 60000))} 分钟内有效）\n`));
     }
@@ -1781,7 +1800,7 @@ async function main() {
         const r = await call("/api/host/2fa");
         if (!r.ok) { process.exitCode = 1; const body = await r.text(); return void console.log(L(`Query failed: HTTP ${r.status} ${body}`, `查询失败：HTTP ${r.status} ${body}`)); }
         const d = (await r.json()) as { bound: boolean; since: number | null };
-        return void console.log(d.bound ? L(`✓ 2FA is bound (${new Date(d.since ?? 0).toLocaleString()})`, `✓ 两步验证已绑定（${new Date(d.since ?? 0).toLocaleString()}）`) : L("✗ 2FA is not bound: nobody can log in. Run noop 2fa setup", "✗ 还没有绑定两步验证：任何人都无法登录。运行 noop 2fa setup"));
+        return void console.log(d.bound ? L(`✓ 2FA is bound (${new Date(d.since ?? 0).toLocaleString()})`, `✓ 两步验证已绑定（${new Date(d.since ?? 0).toLocaleString()}）`) : L("✗ 2FA is not bound: nobody can log in. Run noob 2fa setup", "✗ 还没有绑定两步验证：任何人都无法登录。运行 noob 2fa setup"));
       }
       if (rest[0] === "confirm") { // the second half of setup when it can't prompt (no terminal)
         const c = await call("/api/host/2fa/confirm", { totp: String(rest[1] ?? "").trim() });
@@ -1789,7 +1808,7 @@ async function main() {
         if (!c.ok) { process.exitCode = 1; return void console.log(`✗ ${d.error ?? `HTTP ${c.status}`}`); }
         return void console.log(d.replaced ? L("✓ Re-bound, the old authenticator no longer works.", "✓ 已换绑，旧的验证器已失效。") : L("✓ 2FA is on: logging in now needs the email code and the authenticator number.", "✓ 两步验证已开启：以后登录需要邮箱验证码 + 验证器上的数字。"));
       }
-      if (rest[0] !== "setup") return void console.log(L("usage: noop 2fa setup | noop 2fa confirm <6 digits> | noop 2fa status", "usage: noop 2fa setup | noop 2fa confirm <6 位数字> | noop 2fa status"));
+      if (rest[0] !== "setup") return void console.log(L("usage: noob 2fa setup | noob 2fa confirm <6 digits> | noob 2fa status", "usage: noob 2fa setup | noob 2fa confirm <6 位数字> | noob 2fa status"));
       const st = (await (await call("/api/host/2fa")).json().catch(() => ({}))) as { bound?: boolean };
       if (st.bound) console.log(L("⚠ Already bound: confirming makes the old authenticator stop working at once.", "⚠ 已经绑定过：确认后旧的验证器立即失效。"));
       const r = await call("/api/host/2fa/setup", {});
@@ -1800,7 +1819,7 @@ async function main() {
       if (qr?.exitCode === 0) console.log(qr.stdout.toString());
       else console.log(L("(install qrencode to show the QR code here)", "（装了 qrencode 就能在这里显示二维码）"));
       console.log(L(`Or enter the key by hand: ${secret.match(/.{1,4}/g)!.join(" ")}\n`, `扫不了就手动输入密钥：${secret.match(/.{1,4}/g)!.join(" ")}\n`));
-      if (!process.stdin.isTTY) return void console.log(L("Within 10 minutes of scanning, run: noop 2fa confirm <6 digits from the authenticator>", "扫码后 10 分钟内运行：noop 2fa confirm <验证器上的 6 位数字>"));
+      if (!process.stdin.isTTY) return void console.log(L("Within 10 minutes of scanning, run: noob 2fa confirm <6 digits from the authenticator>", "扫码后 10 分钟内运行：noob 2fa confirm <验证器上的 6 位数字>"));
       for (let i = 0; i < 3; i++) {
         const code = (prompt(L("Enter the 6 digits from the authenticator app to confirm:", "输入验证器 App 上的 6 位数字确认：")) ?? "").trim();
         if (!code) break;
@@ -1821,15 +1840,15 @@ async function main() {
       return void console.log(L(`✓ Revoked ${revoked} login(s) (phones, browsers, MCP connectors). Log in again with an email code.\n  If you suspect the mailbox is compromised, change its password first, then consider rotating the machine key.`, `✓ 已撤销 ${revoked} 个登录（手机、浏览器、MCP 连接器）。需要重新用邮箱验证码登录。\n  如果怀疑邮箱被盗，先改邮箱密码，再考虑轮换机器密钥。`));
     }
     case "cloud": {
-      if (rest[0] !== "deploy") return void console.log("usage: hub cloud deploy");
+      if (rest[0] !== "deploy") return void console.log("usage: noob cloud deploy");
       return void (await cloudDeploy(cfg));
     }
-    case "slack": { // noop slack thread --channel C --thread T | noop slack reply --channel C --thread T --text … (--kind fact|precedent --evidence … | --decision D-…)
+    case "slack": { // noob slack thread --channel C --thread T | noob slack reply --channel C --thread T --text … (--kind fact|precedent --evidence … | --decision D-…)
       const { values: v, positionals: words } = parseArgs({ args: rest.slice(1), allowPositionals: true, options: { channel: { type: "string" }, thread: { type: "string" }, text: { type: "string" }, kind: { type: "string" }, evidence: { type: "string" }, decision: { type: "string" }, to: { type: "string" } } });
       const text = rest[0] === "send" && !v.text ? words.join(" ") : v.text;
       // words outside --text only make up a send's message; anywhere else they are a quoting mistake, not text to drop
       if (words.length && (rest[0] !== "send" || v.text)) { console.error(`unexpected words: ${words.join(" ")} (quote the message as one --text)`); process.exitCode = 2; return; }
-      if (rest[0] === "send" && v.to && text) { // noop slack send --to <contact> --text …: only to [slack] contacts
+      if (rest[0] === "send" && v.to && text) { // noob slack send --to <contact> --text …: only to [slack] contacts
         try { console.log(await sendCmd(cfg, { to: v.to, text }, hostName(cfg))); } catch (e) { console.error(String((e as Error).message ?? e)); process.exitCode = 1; }
         return;
       }
@@ -1837,13 +1856,13 @@ async function main() {
         try { console.log(await threadCmd(cfg, v.channel, v.thread)); } catch (e) { console.error(String((e as Error).message ?? e)); process.exitCode = 1; }
         return;
       }
-      if (rest[0] !== "reply" || !v.channel || !v.thread || !v.text) { console.error("usage: noop slack thread --channel <c> --thread <ts>\n       noop slack reply --channel <c> --thread <ts> --text <reply> (--kind fact|precedent --evidence <link> | --decision <D-id>)\n       noop slack send --to <contact name or user ID> --text <message>"); process.exitCode = 2; return; }
+      if (rest[0] !== "reply" || !v.channel || !v.thread || !v.text) { console.error("usage: noob slack thread --channel <c> --thread <ts>\n       noob slack reply --channel <c> --thread <ts> --text <reply> (--kind fact|precedent --evidence <link> | --decision <D-id>)\n       noob slack send --to <contact name or user ID> --text <message>"); process.exitCode = 2; return; }
       try { console.log(await replyCmd(cfg, v as any, hostName(cfg))); } catch (e) { console.error(String((e as Error).message ?? e)); process.exitCode = 1; }
       return;
     }
-    case "discord": { // noop discord digest [--mark] | size | thread <channel> | reply <channel> <message-id> --evidence <src> --text …
+    case "discord": { // noob discord digest [--mark] | size | thread <channel> | reply <channel> <message-id> --evidence <src> --text …
       const { values: v, positionals: words } = parseArgs({ args: rest.slice(1), allowPositionals: true, options: { text: { type: "string" }, evidence: { type: "string" }, mark: { type: "boolean" } } });
-      const usage = "usage: noop discord digest [--mark]\n       noop discord thread <channel>\n       noop discord reply <channel> <message-id> --evidence <link> --text <reply>";
+      const usage = "usage: noob discord digest [--mark]\n       noob discord thread <channel>\n       noob discord reply <channel> <message-id> --evidence <link> --text <reply>";
       try {
         if (rest[0] === "size") return void console.log(cfg.discord?.enabled === true ? String(discord.spoolLines().length) : "off");
         if (rest[0] === "digest") return void console.log(discord.digest(!!v.mark));
@@ -1852,13 +1871,13 @@ async function main() {
       } catch (e) { console.error(String((e as Error).message ?? e)); process.exitCode = 1; return; }
       console.error(usage); process.exitCode = 2; return;
     }
-    case "pr": { // noop pr merge <url | owner/repo#N | N -R owner/repo> [--method squash|merge|rebase] [--dry-run]
+    case "pr": { // noob pr merge <url | owner/repo#N | N -R owner/repo> [--method squash|merge|rebase] [--dry-run]
       const { values: v, positionals } = parseArgs({ args: rest.slice(1), allowPositionals: true, options: { repo: { type: "string", short: "R" }, method: { type: "string" }, "dry-run": { type: "boolean" } } });
-      if (rest[0] !== "merge" || !positionals[0]) { console.error("usage: noop pr merge <PR url | owner/repo#N | N -R owner/repo> [--method squash|merge|rebase] [--dry-run]"); process.exitCode = 2; return; }
+      if (rest[0] !== "merge" || !positionals[0]) { console.error("usage: noob pr merge <PR url | owner/repo#N | N -R owner/repo> [--method squash|merge|rebase] [--dry-run]"); process.exitCode = 2; return; }
       try { console.log(await prMergeCmd(cfg, positionals[0], { repo: v.repo, method: v.method, dryRun: v["dry-run"] })); } catch (e) { console.error(String((e as Error).message ?? e)); process.exitCode = 1; }
       return;
     }
-    case "push": { // noop push [--dry-run]: HEAD → default branch, [gates] direct_push repos only
+    case "push": { // noob push [--dry-run]: HEAD → default branch, [gates] direct_push repos only
       const { values: v } = parseArgs({ args: rest, options: { "dry-run": { type: "boolean" } } });
       try { console.log(await pushCmd(cfg, process.cwd(), { dryRun: v["dry-run"] })); } catch (e) { console.error(String((e as Error).message ?? e)); process.exitCode = 1; }
       return;
@@ -1866,7 +1885,7 @@ async function main() {
     case "notify": return void console.log(await notify(rest.join(" "), cfg));
     case "workspaces": {
       const stray = await strayWorkspaces(cfg);
-      console.log(`Noop workspaces: ${workspaceRoot(cfg)}`);
+      console.log(`Noob workspaces: ${workspaceRoot(cfg)}`);
       if (!stray.length) return void console.log("Nothing left outside it.");
       console.log(`Left outside it (${stray.length}; nothing was removed):`);
       for (const s of stray) console.log(`  ${s.kind.padEnd(15)} ${s.path}${s.repo ? `  (of ${s.repo})` : ""}`);

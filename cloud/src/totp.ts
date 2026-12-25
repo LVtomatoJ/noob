@@ -53,5 +53,5 @@ export async function totpMatch(secretB32: string, code: unknown, after = -1, ms
 }
 
 /** otpauth:// URI for the QR code / manual entry. */
-export const otpauthUri = (secret: string, account: string, issuer = "Noop") =>
+export const otpauthUri = (secret: string, account: string, issuer = "Noob") =>
   `otpauth://totp/${encodeURIComponent(`${issuer}:${account}`)}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=${DIGITS}&period=${STEP_S}`;

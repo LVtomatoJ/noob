@@ -12,7 +12,7 @@ const TITLES: Record<string, [string, string]> = {
   menu: ["Pick the next step", "可以选下一步"],
   proposals: ["New proposals", "新的提议"],
   login: ["Login reminder", "登录提醒"],
-  notice: ["Noop", "Noop"],
+  notice: ["Noob", "Noob"],
 };
 
 /** Is `now` inside the quiet hours (`{start, end}` from the app, "23:00-08:00" written by hand) in `tz`? */
@@ -40,5 +40,5 @@ export function notificationFor(ev: NotifyEvent, prefs: NotifyRules, now = new D
   const urgent = kind === "decision" && ev.priority === "urgent";
   if (inQuiet(prefs.quiet_hours, prefs.tz, now) && kind !== "login" && !urgent) return null;
   const body = plain(String(ev.text ?? ""));
-  return { title: TITLES[kind]?.[prefs.lang === "zh" ? 1 : 0] ?? "Noop", body: body.length > 140 ? `${body.slice(0, 139)}…` : body };
+  return { title: TITLES[kind]?.[prefs.lang === "zh" ? 1 : 0] ?? "Noob", body: body.length > 140 ? `${body.slice(0, 139)}…` : body };
 }

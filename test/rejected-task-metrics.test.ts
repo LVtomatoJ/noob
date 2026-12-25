@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeDoc } from "../src/core";
 
 test("metrics attribute retained rejected tasks to their recorded disposition", () => {
-  const root = mkdtempSync(join(tmpdir(), "noop-rejected-metrics-"));
+  const root = mkdtempSync(join(tmpdir(), "noob-rejected-metrics-"));
   const data = join(root, "data");
   const rejected = (id: string, meta: Record<string, string>) =>
     writeDoc(join(data, "tasks", "rejected", id + ".md"), { id, created: "2000-01-01T00:00:00Z", ...meta }, "");
@@ -38,10 +38,11 @@ test("metrics attribute retained rejected tasks to their recorded disposition", 
     rejected("T-16", { approval: "superseded:resolved" }); // what rules.ts writes when it retires an open card
 
     const run = Bun.spawnSync([process.execPath, "src/cli.ts", "metrics", "1"], {
-      env: { ...process.env, NOOP_HOME: root, HUB_DATA: data, HUB_SYNC: "local" },
+      env: { ...process.env, NOOB_HOME: root, HUB_DATA: data, HUB_SYNC: "local" },
     });
     expect(run.exitCode).toBe(0);
-    const metrics = JSON.parse(readFileSync(join(data, "fleet", "metrics.json"), "utf8"));
+    const metrics = JSON.parse(run.stdout.toString()); // one day only: the shared weekly numbers stay as they are
+    expect(existsSync(join(data, "fleet", "metrics.json"))).toBe(false);
     expect(metrics.proposals_rejected_total).toBe(16);
     expect(metrics.rejected_task_reasons).toEqual({
       scope: "all_retained_records", system_superseded: 3, system_unrunnable: 1, cancelled: 1,

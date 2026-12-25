@@ -255,3 +255,6 @@ runs:
         bin="$HOME/.nsh-dist/bin"
         [ "$RUNNER_OS" != Windows ] || bin="$(cygpath -w "$bin")"
         echo "$bin" >> "$GITHUB_PATH"
+
+    - shell: bash
+      run: bash "$GITHUB_WORKSPACE/scripts/pin-nsh-core.sh"

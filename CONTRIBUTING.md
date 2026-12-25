@@ -1,56 +1,74 @@
-# Contributing to Noop
+# Contributing to Noob
 
-Technical reference for people and AI agents working on this codebase.
+For people and AI agents who change this repository. How Noob works is in [docs/architecture.md](docs/architecture.md).
 
 ## Third-party pull requests
 
-Noop accepts third-party pull requests only for:
+Accepted:
 
 - Bug fixes.
 - Security fixes.
 - Performance optimizations.
 
-Noop was not intended to accept third-party pull requests that shape the product. Changes to product design, scheduling behavior, workflows, or product details are not accepted. New features and other changes outside the three categories above will be declined.
-
-Keep fixes focused on the existing behavior. A bug fix, security fix, or performance optimization must not bundle unrelated product or workflow changes.
+Everything else is declined: new features, and changes to the product's design, scheduling, workflows or details. Keep a fix to the existing behavior and do not bundle anything else with it.
 
 ## Principles
 
-- Single owner. Noop serves one person (the CEO); there is no multi-tenant or shared service. Each user deploys their own Cloudflare Worker.
-- No personal data or secrets in this repository. Templates are generic.
-- Everything is Bun + TypeScript. The client is written with NSH.
-- The owner only sees results and decisions. Never surface raw errors, internal routine failures or test data.
-
-## Docs
-
-- [docs/architecture.md](docs/architecture.md) — how Noop works: sync, Worker API, code layout, agents and safety.
+- One owner. Noob serves one person, on their own machines and their own Cloudflare Worker. There is no multi-tenant or shared service.
+- One general agent. What it can do well is a skill (`skills/` for the shipped ones), what it knows is memory, and what it may do is policy. Keep the three apart: gates, approvals and the judge never read a skill.
+- The owner sees results and decisions, not raw errors, failures of internal automations or test data.
+- Noob has to run on Cloudflare's free plan. `test/budget.test.ts` simulates a day and fails above the target; read the budget rules in [AGENTS.md](AGENTS.md) before you add anything that talks to the Worker.
+- This repository is public. No personal data, real host or project names, or secrets, in code, templates, tests or screenshots.
+- Everything is Bun and TypeScript. The client is written with [NSH](https://nsh.dev).
 
 ## Development
 
 ```bash
 bun install
-bun test                 # unit + sync tests
-bash test/e2e.sh         # offline end to end (fake CLI, HUB_SYNC_FAKE store)
+bun test                 # unit and sync tests
 bunx tsc --noEmit
+bash test/e2e.sh         # end to end and offline: a fake CLI and a local fake of the Worker
+bash test/skills-e2e.sh  # two machines and a whole Worker on a local port
 ```
 
-Worker:
+Never run a test against a production Worker or a live data folder.
+
+The Worker, locally:
 
 ```bash
 cd cloud && bunx wrangler dev --port 8799 --var HUB_TOKEN:test
-bun cloud/test/run.ts http://127.0.0.1:8799      # file sync harness (see cloud/test)
 ```
 
-The app uses the current NSH nightly, matching release CI. Install it with `curl -fsSL https://nsh.dev/install.sh | sh -s -- --nightly`, or run `nsh update nightly` with an existing installation. The client's `nsh.json` is at the repository root, beside `package.json`, and names its entry (`"entry": "app/App.tsx"`; this needs an NSH nightly with `nsh.json` `entry`): run `nsh run` and `nsh test` from the root. Run `app/build-web.sh` (from any directory). `app/dist` is not in git: `wrangler dev` needs that build first, and a machine leaves a local build alone instead of downloading the release's.
+The file sync harness is a Worker of its own, without sign-in:
 
-Website: see [website/README.md](website/README.md). `website/` is the public project site on GitHub Pages and serves the installers; `web/` is the page each owner's Worker serves.
+```bash
+cd cloud/test && bunx wrangler dev --port 8799
+bun cloud/test/run.ts http://127.0.0.1:8799      # from the repository root
+```
+
+The client: CI tests and packages it with the NSH release in the repository variable `NSH_VERSION`, or `v0.10.0` when that is not set. Use the same one. `nsh.json` is at the repository root and names the entry `app/App.tsx`, so run `nsh run` and `nsh test` from the root. `app/build-web.sh` builds the web client into `app/dist`, which is not in git; `wrangler dev` needs that build. A machine keeps a local build instead of downloading the release's. Look and layout: [DESIGN.md](DESIGN.md) and [app/ui/README.md](app/ui/README.md).
+
+`bun run demo` serves the app's demo over HTTP for work on the network path; sign in with any email, code `DEMO2026` and 2FA `000000`.
+
+The website is separate: [website/README.md](website/README.md). `website/` is the project's site; `web/` is the page an owner's Worker serves.
 
 ## Releasing the client apps
 
-Push a tag `vX.Y.Z`. [release.yml](.github/workflows/release.yml) packages Linux, Windows, macOS, iOS, Android and the web client and publishes them as a GitHub release, and machines pick up the web client from it; pull requests that change the workflow or the installers build them without publishing. The tag sets the app version and the run number sets the build number.
+Machines and their Worker follow `main`, without a release. A release is for the desktop apps and the web client.
 
-The release also carries `latest.json` and versioned archives (`Noop-<version>-<os>-<arch>`): installed desktop apps update from them through `nsh/updater`, and the Android app gets a link to the APK. Keep the unversioned assets too, the installers use them.
+Push a tag on a commit of `main`: `vX.Y.Z`, higher than the last one. [AGENTS.md](AGENTS.md) ("Client releases") says how the number is made. The update window in the app shows GitHub's generated notes. To write your own, create a draft release for the tag first (`gh release create vX.Y.Z --draft --notes-file <file>`). The workflow adds the files to that draft but leaves it a draft: publish it when the run is done (`gh release edit vX.Y.Z --draft=false`).
 
-The workflow resolves `NSH_REF: nightly` to a commit and caches the CLI and runtimes by that commit. It uses prebuilt nightly assets where supported. Android signing uses the secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEY_ALIAS` and `ANDROID_KEYSTORE_PASSWORD`. Keep that key: Android refuses an update signed with another one. The iOS package is unsigned.
+[release.yml](.github/workflows/release.yml) then does the rest:
 
-Do not run tests against a production Worker or a live `DATA` directory.
+- `package` builds Linux (x86_64), Windows (x86_64), macOS (Apple silicon, and Intel from the same runner) and the web client. There is no Android build. The macOS apps are signed ad hoc, not notarized.
+- `publish` signs the update and puts everything on a GitHub release:
+  - `noop-linux-x86_64.tar.gz`, `noop-windows-x86_64.zip`, `noop-macos-arm64.zip`, `noop-macos-x86_64.zip` and `noop-web.tar.gz`, whose names never change: the installers, the machines and the Worker template download these;
+  - `noop-<version>-…` archives and `noop-<version>.nshpkg`, which installed apps update from;
+  - `direct-latest.json` with its signature, the update manifest, and `sha256sums`.
+- `ios` and `testflight` build the iPhone app and upload it to the TestFlight account of this repository's owner. It is not part of the public release, and a failure there does not hold the release back.
+
+The tag sets the version. The build number is `BUILD_BASE` plus the run number; installed apps refuse a build older than one they ran, so `BUILD_BASE` never goes down. A release that changes only the app's TypeScript reaches installed apps as the small signed package; one that needs a newer NSH runtime replaces the whole app.
+
+The update is signed with the secrets `NSH_PACKAGE_KEY` and `NSH_PACKAGE_CERT`. The matching public keys and the update address are in `nsh.json` and are built into every installed app: change either and every client has to be reinstalled by hand.
+
+A pull request that touches the workflow, `nsh.json`, the client installers or the packaging scripts builds all packages without publishing them.

@@ -25,7 +25,7 @@ function chat(calls: string[], over: Partial<MenuChat> = {}): MenuChat {
   const c = (name: string) => () => calls.push(name);
   return {
     sidebar: true, pending: 2,
-    settings: c("settings"), toggleSidebar: c("sidebar"), channel: c("channel"), tasks: c("tasks"), memory: c("memory"),
+    settings: c("settings"), toggleSidebar: c("sidebar"), go: (place) => calls.push(`go:${place}`), tasks: c("tasks"),
     next: c("next"), previous: c("previous"), reply: c("reply"), bottom: c("bottom"), compose: c("compose"), shortcuts: c("shortcuts"),
     ...over,
   };
@@ -35,9 +35,9 @@ describe("application menu", () => {
   test("the standard macOS menus, in order", () => {
     lang.set("en");
     const m = appMenu(chat([]), app([]));
-    expect(titles(m)).toEqual(["Noop", "Edit", "View", "Go", "Window", "Help"]);
+    expect(titles(m)).toEqual(["Noob", "Edit", "View", "Go", "Window", "Help"]);
     const roles = (label: string) => sub(m, label).map((i) => (i as Item).role ?? ("type" in i ? "---" : (i as Item).label));
-    expect(roles("Noop")).toEqual(["about", "---", "Settings…", "Check for Updates…", "---", "hide", "hideOthers", "showAll", "---", "quit"]);
+    expect(roles("Noob")).toEqual(["about", "---", "Settings…", "Check for Updates…", "---", "hide", "hideOthers", "showAll", "---", "quit"]);
     expect(roles("Edit")).toEqual(["undo", "redo", "---", "cut", "copy", "paste", "selectAll"]);
     expect(roles("Window")).toEqual(["minimize", "zoom", "---", "close"]);
     expect(sub(m, "View").some((i) => (i as Item).role === "toggleFullScreen")).toBe(true);
@@ -47,10 +47,10 @@ describe("application menu", () => {
     lang.set("en");
     const calls: string[] = [];
     const m = appMenu(null, app(calls));
-    expect(item(sub(m, "Noop"), "Settings…").disabled).toBe(true);
+    expect(item(sub(m, "Noob"), "Settings…").disabled).toBe(true);
     expect(sub(m, "Go").filter((i) => !("type" in i)).every((i) => (i as Item).disabled)).toBe(true);
-    item(sub(m, "Noop"), "Check for Updates…").onSelect!();
-    item(sub(m, "Help"), "Noop Website").onSelect!();
+    item(sub(m, "Noob"), "Check for Updates…").onSelect!();
+    item(sub(m, "Help"), "Noob Website").onSelect!();
     expect(calls).toEqual(["updates", `open:${HOMEPAGE}`]);
   });
 
@@ -61,18 +61,20 @@ describe("application menu", () => {
     const go = sub(m, "Go");
     expect(item(go, "Next Decision").shortcut).toBe("alt+j");
     expect(item(sub(m, "Help"), "Keyboard Shortcuts").when).toBe("notEditing");
-    item(sub(m, "Noop"), "Settings…").onSelect!();
+    item(sub(m, "Noob"), "Settings…").onSelect!();
     item(sub(m, "View"), "Hide Sidebar").onSelect!();
     item(go, "Next Decision").onSelect!();
-    item(go, "Tasks").onSelect!();
-    expect(calls).toEqual(["settings", "sidebar", "next", "tasks"]);
+    item(go, "Workbench").onSelect!();
+    item(go, "Skills").onSelect!();
+    item(go, "All Tasks").onSelect!();
+    expect(calls).toEqual(["settings", "sidebar", "next", "go:workbench", "go:skills", "tasks"]);
   });
 
   test("no decisions waiting disables the decision items; a folded sidebar offers to show it", () => {
     lang.set("en");
     const m = appMenu(chat([], { pending: 0, sidebar: false }), app([]));
     expect(item(sub(m, "Go"), "Next Decision").disabled).toBe(true);
-    expect(item(sub(m, "Go"), "Tasks").disabled).toBe(false);
+    expect(item(sub(m, "Go"), "All Tasks").disabled).toBe(false);
     expect(item(sub(m, "View"), "Show Sidebar")).toBeDefined();
   });
 
@@ -80,9 +82,9 @@ describe("application menu", () => {
     lang.set("zh");
     const calls: string[] = [];
     const m = appMenu(null, app(calls, { appearance: "dark", lang: "zh" }));
-    expect(titles(m)).toEqual(["Noop", "编辑", "显示", "前往", "窗口", "帮助"]);
+    expect(titles(m)).toEqual(["Noob", "编辑", "显示", "前往", "窗口", "帮助"]);
     // the system's items speak the app's language too, not NSH's default English
-    expect(sub(m, "Noop").map((i) => (i as Item).label).filter(Boolean)).toEqual(["关于 Noop", "设置…", "检查更新…", "隐藏 Noop", "隐藏其他", "全部显示", "退出 Noop"]);
+    expect(sub(m, "Noob").map((i) => (i as Item).label).filter(Boolean)).toEqual(["关于 Noob", "设置…", "检查更新…", "隐藏 Noob", "隐藏其他", "全部显示", "退出 Noob"]);
     expect(sub(m, "编辑").every((i) => "type" in i || !!(i as Item).label)).toBe(true);
     const look = sub(sub(m, "显示"), "外观");
     expect(look.filter((i) => (i as Item).checked).map((i) => (i as Item).label)).toEqual(["深色"]);

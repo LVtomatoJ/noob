@@ -1,17 +1,14 @@
-Noop is the app for your own AI team.
+Noob is an AI agent that does the work on your own machines and asks you for the decisions.
 
-Noop runs a small team of Claude Code and Codex agents on your own computers. They do your daily work, decide what they can based on how you've decided before, and only ask you when something really needs you, with a short list of options you answer in one tap.
+It runs the AI command-line tools you already have, such as Claude Code and Codex, on computers you own. This app is how you talk to it from anywhere:
 
-This app is how you talk to your team from anywhere:
+• Say what you need in one sentence. Noob plans the work, does it, checks it and comes back with a result.
+• Answer decisions in one tap. A card shows the options and a recommendation.
+• Follow every task: what was asked, what happened on which machine, and the report. Add instructions in place.
+• Keep long-running goals as projects, and recurring work as automations.
+• See the skills it works by. When it finds a better way, it proposes a new version and you decide.
+• Read and edit your rules and what it remembers.
 
-• Tell the team what to do in one sentence. It breaks the work down, runs it in parallel across your machines and comes back with results.
-• Answer decisions in one tap. When the team needs you, you get a card with clear options and a recommendation.
-• Approve proposals. The team suggests routines and follow-ups; you choose which ones start.
-• Follow every task. Open a task to see what was said about it, its report and its history, and add instructions in place.
-• Channels for long-running goals, such as keeping a website healthy.
-• Memory and rules: read and edit what the team has learned about how you work.
-• Machines at a glance: see which computers are online and what they are running.
+Noob has no shared service. It runs on your own machines and your own Cloudflare account (the free plan is enough), and this app connects to the Noob server you set up. The install guide is at github.com/LVtomatoJ/noop.
 
-Yours, not ours. Noop has no shared service. Your team runs on your own machines and your own free Cloudflare account, and this app connects only to the Noop server you set up. To set one up, follow the install guide at huacnlee.github.io/noop.
-
-No server yet? Tap "Try the demo" on the sign-in screen to explore the app with a simulated team. The demo runs entirely on your device.
+No server yet? Tap "Try the demo" on the sign-in screen. The demo runs entirely on your device.

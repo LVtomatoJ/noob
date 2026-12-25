@@ -8,12 +8,10 @@ import { claudeDisallowed } from "../src/gates";
 import { runTool, taskInfo, toolsFor, TOOLS, type WriteOp, listRoutines } from "../cloud/src/tools";
 
 const put = (p: string, s: string) => { mkdirSync(dirname(join(DATA, p)), { recursive: true }); writeFileSync(join(DATA, p), s); };
-put("tasks/active/T-0184.md", "---\nid: T-0184\ntitle: noop: MCP server\nagent: lead\nclaimed_by: h1\nrepo: huacnlee/noop\n---\nBuild it.\n");
+put("tasks/active/T-0184.md", "---\nid: T-0184\ntitle: noob: MCP server\nagent: lead\nclaimed_by: h1\nrepo: huacnlee/noop\n---\nBuild it.\n");
 put("tasks/inbox/T-0190.md", "---\nid: T-0190\ntitle: Review nsh#812\nagent: reviewer\npriority: normal\n---\nReview.\n");
 put("tasks/done/T-0100.md", "---\nid: T-0100\ntitle: Fix typo\nagent: lead\n---\ndone\n");
 put("decisions/open/D-0099.md", "---\nid: D-0099\nquestion: 合并吗？\nrecommendation: A\noptions: A: 合并 | B: 等\n---\n## Context\nctx\n");
-put("agents/lead/profile.md", "# Kai (lead) — plans and delegates\n");
-put("agents/reviewer/profile.md", "# Rex (reviewer) — reviews PRs\n");
 put("agents/reviewer/memory.md", "- screenshots go in the PR body\n");
 put("memory/taste.md", "# Taste\n- Restrained radii; no big pills.\n- Dark mode must be balanced.\n");
 put("journal/2026-11-03.md", "- 10:00 [pc] ▶️ T-0184 started\n- 10:05 [pc] ✅ T-0100 done: fixed typo\n");
@@ -48,10 +46,8 @@ test("read tools over the local data repo", async () => {
   expect(ids).toEqual(expect.arrayContaining(["T-0184", "T-0190"]));
   expect(ids).not.toContain("T-0100");
   expect((await r("get_task", { id: "T-0184" })).events.map((e: any) => e.text)).toEqual(["T-0184 tests pass"]);
-  expect((await r("list_agents")).agents).toEqual([{ name: "lead", about: "Kai (lead) — plans and delegates", memory_lines: 0 },
-    { name: "reviewer", about: "Rex (reviewer) — reviews PRs", memory_lines: 1 }]);
-  expect((await r("list_routines")).routines).toEqual([{ name: "pr-review", every: "30m", at: undefined, agent: "reviewer", enabled: true, about: "Review open PRs." },
-    { name: "off", every: "1d", at: undefined, agent: "lead", enabled: false, about: "x" }]);
+  expect((await r("list_routines")).routines).toEqual([{ name: "pr-review", every: "30m", at: undefined, enabled: true, about: "Review open PRs." },
+    { name: "off", every: "1d", at: undefined, enabled: false, about: "x" }]);
   expect((await r("read_memory")).files.map((f: any) => f.file)).toEqual(expect.arrayContaining(["agents/reviewer/memory.md", "memory/taste.md"]));
   expect((await r("read_memory", { query: "dark" })).files).toEqual([expect.objectContaining({ file: "memory/taste.md", matches: ["- Dark mode must be balanced."] })]);
   expect((await r("read_memory", { file: "memory/taste.md" })).text).toContain("Restrained radii");
@@ -67,22 +63,17 @@ test("writes are validated once, then performed by the store's acts", async () =
   expect(await bad("amend_task", { id: "T-0999", text: "more" })).toContain("cannot be continued");
   expect((await runTool(st, "amend_task", { id: "T-0100", text: "more" })).ok).toBe(true); // finished: it reopens
   did.length = 0;
-  expect(await bad("reassign_task", { id: "T-0184", agent: "reviewer" })).toContain("amend"); // running keeps its agent
-  expect(await bad("reassign_task", { id: "T-0190", agent: "nobody" })).toContain("unknown agent");
   expect(await bad("remember", { text: "x", file: "policies/autonomy.md" })).toContain("memory/");
   expect(await bad("set_priority", { id: "T-0190", priority: "asap" })).toContain("priority");
-  expect(await bad("create_task", { title: "x", agent: "ghost" })).toContain("unknown agent");
   expect(await bad("answer_decision", { id: "D-0777", answer: "A" })).toContain("not found");
-  await runTool(st, "create_task", { title: "Add dark mode", details: "balanced", follows: "T-0100" });
+  await runTool(st, "create_task", { title: "Add dark mode", details: "balanced", agent: "reviewer", follows: "T-0100" });
   await runTool(st, "amend_task", { id: "T-0184", text: "also add tests" });
   await runTool(st, "cancel_task", { id: "T-0190" });
-  expect(did).toEqual([{ tool: "create_task", title: "Add dark mode", details: "balanced", repo: undefined, agent: undefined, follows: "T-0100" },
+  expect(did).toEqual([{ tool: "create_task", title: "Add dark mode", details: "balanced", repo: undefined, follows: "T-0100" },
     { tool: "amend_task", id: "T-0184", text: "also add tests" }, { tool: "cancel_task", id: "T-0190" }]);
   // metadata and memory writes happen right here
   expect((await runTool(st, "set_priority", { id: "T-0190", priority: "urgent" })).ok).toBe(true);
   expect(readFileSync(join(DATA, "tasks/inbox/T-0190.md"), "utf8")).toContain("priority: urgent");
-  expect((await runTool(st, "reassign_task", { id: "T-0190", agent: "lead" })).ok).toBe(true);
-  expect(readFileSync(join(DATA, "tasks/inbox/T-0190.md"), "utf8")).toMatch(/agent: lead[\s\S]*Reassigned/);
   expect((await runTool(st, "remember", { text: "Scrollbars keep the system size.", file: "memory/taste.md" })).ok).toBe(true);
   expect(((await runTool(st, "remember", { text: "Scrollbars keep the system size.", file: "memory/taste.md" })) as any).data.note).toBe("already there");
   expect(readFileSync(join(DATA, "memory/taste.md"), "utf8")).toMatch(/- Scrollbars keep the system size\. _\(owner, \d{4}-\d\d-\d\d, via chat\)_\n$/);
@@ -93,7 +84,7 @@ test("edit_memory corrects or deletes exactly one entry", async () => {
   const f = join(DATA, "memory/principles.md");
   writeFileSync(f, "# Principles\n- Keep it short.\n- Hide the offline notice\n  until retries fail.\n- Keep tests fast.\n");
   const bad = async (a: any) => { const x = await runTool(st, "edit_memory", a); expect(x.ok).toBe(false); return (x as any).error as string; };
-  expect(await bad({ file: "policies/autonomy.md", match: "x" })).toContain("memory/");
+  expect(await bad({ file: "policies/autonomy.md", match: "x" })).toContain("read_memory");
   expect(await bad({ file: "memory/nope.md", match: "x" })).toContain("not found");
   expect(await bad({ file: "memory/principles.md", match: "offline banner" })).toContain("no line");
   expect(await bad({ file: "memory/principles.md", match: "Keep" })).toContain("2 lines");
@@ -218,7 +209,7 @@ test("brain: a lookup that never ends still answers on the last round", async ()
 test("context: open work, decisions, relevant memory, channel and reply target", () => {
   const { st } = store();
   const c = context(st, { text: "dark mode 不平衡", replyTo: "T-0184", answered: "D-0099", chat: ["owner: hi"] });
-  for (const s of ["T-0184 [active, lead on h1] noop: MCP server", "D-0099: 合并吗？", "memory/taste.md: - Dark mode must be balanced.", "owner: hi",
+  for (const s of ["T-0184 [active on h1] noob: MCP server", "D-0099: 合并吗？", "memory/taste.md: - Dark mode must be balanced.", "owner: hi",
     "reply to the team's message about T-0184", "answered D-0099"]) expect(c).toContain(s);
   expect(parseTurn('noise {"reply":"hi"} noise')).toEqual({ calls: [], reply: "hi" });
   expect(parseTurn("no json")).toBeNull();
@@ -285,10 +276,11 @@ test("a task's detail names the cards it asked", () => {
 test("list_routines: a change made in settings wins over config.toml, as it does for the scheduler", () => {
   const files: Record<string, string> = {
     "config.toml": `[[routine]]\nname = "macos-check"\nevery = "1d"\nagent = "lead"\nprompt = "x"\n\n[[routine]]\nname = "nightly"\nevery = "1d"\nagent = "lead"\nenabled = false\nprompt = "y"\n`,
-    "settings.json": JSON.stringify({ routines: { "macos-check": { enabled: false }, nightly: { enabled: true, every: "2h" } } }),
+    "settings.json": JSON.stringify({ routines: { "macos-check": { enabled: false }, nightly: { enabled: true, every: "2h" }, mine: { every: "1w", prompt: "Made in the app\nmore" }, gone: { every: "1d", prompt: "z", removed: true }, reset: null } }),
   };
   const rows = listRoutines({ read: (p: string) => (files[p] === undefined ? undefined : { text: files[p] }) } as any);
-  expect(rows.map((r) => [r.name, r.enabled, r.every])).toEqual([["macos-check", false, "1d"], ["nightly", true, "2h"]]);
+  expect(rows.map((r) => [r.name, r.enabled, r.every])).toEqual([["macos-check", false, "1d"], ["nightly", true, "2h"], ["mine", true, "1w"]]);
+  expect(rows[2].about).toBe("Made in the app");
 });
 
 test("a reply on an answered card tells the brain it is new work, not a second answer (T-12417)", () => {
@@ -352,5 +344,5 @@ test("a running task's heartbeat activity reaches get_task and the chat context"
   expect(t.ok && t.data.activity).toEqual({ at, step: "Bash · cargo test", steps: 26 });
   const q = await runTool(st, "get_task", { id: "T-0190" }); // queued: no activity
   expect(q.ok && q.data.activity).toBeUndefined();
-  expect(context(st, { text: "T-0184 进度？" } as any)).toContain("T-0184 [active, lead on h1] noop: MCP server — last activity 3 min ago (26 steps): Bash · cargo test");
+  expect(context(st, { text: "T-0184 进度？" } as any)).toContain("T-0184 [active on h1] noob: MCP server — last activity 3 min ago (26 steps): Bash · cargo test");
 });

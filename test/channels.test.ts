@@ -34,6 +34,10 @@ test("owner edits: goal and archive; unknown slugs are refused", () => {
   expect(typeof r !== "string" && r.goal).toBe("new goal");
   expect(typeof r !== "string" && r.status).toBe("archived");
   expect(updateChannel("nope", { goal: "x" })).toContain("not found");
+  // a new project whose name shortens to the same slug does not take over that one's file; "general" is all other work
+  expect(updateChannel("omasend", { create: true, name: "Omasend 新", goal: "other" })).toContain("another name");
+  expect(channels().find((c) => c.slug === "omasend")!.goal).toBe("new goal");
+  expect(slugify("General")).toBe("general-project");
   expect(updateChannel("../x", { goal: "x" })).toContain("not found");
 });
 

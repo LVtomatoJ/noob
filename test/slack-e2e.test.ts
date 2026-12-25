@@ -3,7 +3,7 @@
 // Covers what the owner checks in a real workspace: the status turns connected, DMs and @mentions go to one standing task,
 // a fact reply goes out once per thread, and nothing is posted where the owner already answered.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { P } from "../src/core";
 import { readState, replyCmd, sendCmd, slackStatus, superviseSlack } from "../src/slack";
 
@@ -61,8 +61,8 @@ beforeAll(async () => {
     }
     return Response.json({ ok: false, error: "unknown_method" });
   }) as typeof fetch;
-  process.env.NOOP_SLACK_APP_TOKEN = "xapp-test";
-  process.env.NOOP_SLACK_USER_TOKEN = "xoxp-test";
+  process.env.NOOB_SLACK_APP_TOKEN = "xapp-test";
+  process.env.NOOB_SLACK_USER_TOKEN = "xoxp-test";
   mkdirSync(P("journal"), { recursive: true });
   writeFileSync(P("settings.json"), JSON.stringify({ slack: { enabled: true, channels: ["C1"], daily_limit: 5 } }));
   // a minute tick, as in the daemon: messages must still reach the task within seconds (T-12884)
@@ -73,8 +73,8 @@ afterAll(() => {
   stop?.();
   server?.stop(true);
   globalThis.fetch = realFetch;
-  delete process.env.NOOP_SLACK_APP_TOKEN;
-  delete process.env.NOOP_SLACK_USER_TOKEN;
+  delete process.env.NOOB_SLACK_APP_TOKEN;
+  delete process.env.NOOB_SLACK_USER_TOKEN;
 });
 
 test("Slack end to end: connected, DM and @ become one task, one fact reply per thread, silent where the owner answered", async () => {
@@ -99,15 +99,15 @@ test("Slack end to end: connected, DM and @ become one task, one fact reply per 
   await replyCmd({ slack: { channels: ["C1"], daily_limit: 5 } }, { channel: "D9", thread: dm, kind: "fact", evidence: "https://github.com/o/r/pull/12", text: "PR #12 was merged this morning." }, "test-host");
   expect(posted).toHaveLength(1);
   expect(posted[0]!.text).toContain("PR #12 was merged this morning.");
-  expect(posted[0]!.text).toContain("huacnlee.github.io/noop|Noop>");
+  expect(posted[0]!.text).toContain("github.com/LVtomatoJ/noop|Noob>");
   expect(posted[0]!.text).toContain("acting for <@U1>");
   await expect(replyCmd({ slack: { channels: ["C1"], daily_limit: 5 } }, { channel: "D9", thread: dm, kind: "fact", evidence: "#12", text: "Also: CI is green." }, "test-host")).rejects.toThrow("one reply per thread");
-  // Noop's own post, echoed back as the owner's message, is not taken for the owner speaking, nor spooled again
+  // Noob's own post, echoed back as the owner's message, is not taken for the owner speaking, nor spooled again
   await Bun.sleep(300);
   expect(readState().threads[`D9:${dm}`]?.owner).toBeFalsy();
   expect(slackStatus().received).toBe(2);
 
-  // 4) the owner answers the @mention thread themselves → Noop does not post there
+  // 4) the owner answers the @mention thread themselves → Noob does not post there
   push({ channel: "C1", channel_type: "channel", thread_ts: at, user: OWNER, text: "It's in docs/release.md" });
   await until(() => readState().threads[`C1:${at}`]?.owner === true);
   await expect(replyCmd({ slack: { channels: ["C1"], daily_limit: 5 } }, { channel: "C1", thread: at, kind: "fact", evidence: "https://github.com/o/r/blob/main/docs/release.md", text: "See docs/release.md." }, "test-host")).rejects.toThrow("owner already replied");
@@ -133,7 +133,8 @@ test("later messages go to the same Slack task instead of a new one each time", 
   // finished: the same task is reopened with only the new message
   const done = P("tasks", "done", `${id}.md`);
   mkdirSync(P("tasks", "done"), { recursive: true });
-  renameSync(batchTask(), done);
+  writeFileSync(done, readFileSync(batchTask(), "utf8").replace("---\n", "---\nskills_used: reporting@1\n"));
+  rmSync(batchTask());
   push({ channel: "D9", channel_type: "im", user: PEER, text: "And #15?" });
   await until(() => !!batchTask() && readFileSync(batchTask(), "utf8").includes("And #15?"));
   expect(readState().task).toBe(id);
@@ -141,9 +142,10 @@ test("later messages go to the same Slack task instead of a new one each time", 
   const body = readFileSync(batchTask(), "utf8");
   expect(body).not.toContain("look at #14");
   expect(body).toContain("title: Slack：1 条消息待看");
+  expect(body).not.toContain("skills_used"); // a new batch is new work, not that run sent back
 });
 
-test("noop slack send opens a DM with a listed contact and posts once, signed; anyone else is refused", async () => {
+test("noob slack send opens a DM with a listed contact and posts once, signed; anyone else is refused", async () => {
   const cfg = { slack: { enabled: true, channels: ["C1"], daily_limit: 50, contacts: { U0PIGGY1: "猪猪bond" } } };
   const before = posted.length;
   const ts = await sendCmd(cfg, { to: "猪猪bond", text: "NSH 0.9.0 is being packaged: crates.io is out, macOS builds are running." }, "test-host");

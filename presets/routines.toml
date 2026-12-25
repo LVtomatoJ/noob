@@ -1,60 +1,53 @@
-# Optional routines for software teams. Copy the ones you need into config.toml.
-# Agents referenced here live in presets/agents/; copy them into your data folder's agents/ too.
+# Optional automations for software work. Copy the ones you need into config.toml, or add them in the app (Automations).
+# Change first: owner/app in pr-review; the Core repos and the uptime alert source in memory/projects.md.
+# The first four have a skill for how it is done well: triage-inbound, incident-triage, review-pr, keep-prs-mergeable.
 
 [[routine]]
 name = "triage-inbound"
 every = "60m"
-agent = "dispatcher"
-prompt = """Scan inbound signals since the last journal entry by dispatcher: GitHub notifications (gh api notifications),
-PRs requesting my review, issues assigned to me, CI failures on my open PRs, new uptime alerts.
-Dedupe against tasks/ and journal/, then emit follow-ups routed to the right agent. Mark handled notifications read."""
+prompt = """Look at what came in since the last run: GitHub notifications, PRs asking for the owner's review, issues assigned to
+them, CI failures on their open PRs, new uptime alerts. Settle what is small now; what needs its own run becomes a followup,
+unless tasks/ or the journal already covers it. Mark handled notifications read."""
 
 [[routine]]
 name = "uptime-watch"
 readonly = true                       # only observes: runs without approval; changes come back as gated followups
 skip_while_decision_open = true       # a copy already parked on an unanswered decision (e.g. "give me an alert source") is not duplicated every 10 minutes
 every = "10m"
-agent = "ops-watcher"
 priority = "high"
-prompt = "Check the uptime alert source listed in memory/projects.md. Apply your escalation rules."
+prompt = "Check the uptime alert source listed in memory/projects.md. A first, short, recovered blip is only a journal line. Down for more than 10 minutes, or the third time within 24 hours: tell the owner now, with needs_decision (follow up / ignore / escalate). Never contact third parties."
 
 [[routine]]
 name = "pr-review"
 signal = """gh api graphql -f query='query($q:String!){search(query:$q,type:ISSUE,first:100){nodes{... on PullRequest{url headRefOid reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}}' -f q='is:pr is:open repo:owner/app' --jq '[.data.search.nodes[]|.url+" "+.headRefOid+" "+(.commits.nodes[0].commit.statusCheckRollup.state//"-")+" "+(.reviewDecision//"-")]|sort'"""   # head SHA + check conclusion + review state; updatedAt would fire on every CI tick
 every = "30m"
-agent = "reviewer"
 requires = "os:linux"
 prompt = """Find open PRs on the Core repos in memory/projects.md
-whose current head SHA is not in reviews/ (ledger), oldest first, PRs by others before my own. Review & verify up to 3 of them in parallel
-(one subagent + worktree + visual session each) per your profile."""
+whose current head SHA is not in reviews/ (the ledger), oldest first, others' PRs before the owner's own. Review and really verify up to 3."""
 
 [[routine]]
 name = "own-prs-ci"
 signal = """gh api graphql -f query='query($q:String!){search(query:$q,type:ISSUE,first:100){nodes{... on PullRequest{url headRefOid reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}}' -f q='is:pr is:open author:@me' --jq '[.data.search.nodes[]|.url+" "+.headRefOid+" "+(.commits.nodes[0].commit.statusCheckRollup.state//"-")+" "+(.reviewDecision//"-")]|sort'"""   # head SHA + check conclusion + review state; updatedAt would fire on every CI tick
-readonly = true                       # only observes: runs without approval; changes come back as gated followups
 every = "30m"
-agent = "rust-maintainer"
 difficulty = "hard"
-prompt = """Keep the owner's own open PRs mergeable without asking him. List them with `gh search prs --author=@me --state=open --json repository,number,url` and, per PR, `gh pr view <n> -R <repo> --json mergeable,mergeStateStatus,statusCheckRollup,reviewDecision,headRefName`.
-1. mergeable == CONFLICTING (GitHub shows "This branch has conflicts", checks stuck "awaiting conflict resolution"): in a fresh worktree of the PR branch, `git merge origin/<base>` (never rebase: force-push is forbidden), resolve every conflict preserving the PR's intent and main's newer changes (read both sides' commits), run the repo's real build + tests (cargo test / bun test etc.), then push normally to the PR branch. Comment a short signed note listing the resolved files.
-2. CI red because of main drift, or a trivial failure (fmt, clippy, snapshot, lockfile): fix on the branch the same way.
-3. Unaddressed review comments with an obvious fix: fix them.
-Only if a conflict needs a product/design choice the code can't settle → needs_decision with both versions summarized and a recommendation. Skip PRs marked draft-WIP by the owner within the last hour (he is likely still pushing)."""
+prompt = """Keep the owner's own open PRs mergeable without asking them: resolve conflicts with the base, repair CI that is red because
+the base moved or for a trivial reason (format, lint, snapshot, lockfile), and fix review comments that have one obvious answer.
+Merge the base in, never rebase or force-push. Run the repository's real build and tests before you push, and list the files you
+resolved in a short signed comment. A product or design choice the code cannot settle → needs_decision with both versions summarized
+and a recommendation. Leave a PR alone within an hour of the owner's last push: they are probably still working on it."""
 
 [[routine]]
 name = "nightly-health"
 readonly = true                       # only observes: runs without approval; changes come back as gated followups
 every = "daily 02:30"
-agent = "rust-maintainer"
 requires = "os:linux"
 weight = "heavy"
-prompt = "In each Core repo of memory/projects.md: git fetch, run cargo check/test on latest main. File follow-ups for regressions."
+prompt = "In each Core repo of memory/projects.md: fetch, then run its checks and tests on the latest main. File follow-ups for regressions."
 
 [[routine]]
 name = "macos-check"
 readonly = true                       # only observes: runs without approval; changes come back as gated followups
 every = "daily 10:00"
-agent = "rust-maintainer"
 prefer = "os:macos"
 prompt = "Build and run tests of the Core repos on this host's OS (prefer macOS). Report platform-specific failures as follow-ups."
 

@@ -1,8 +1,8 @@
-// noop's service worker: Web Push notifications for the owner's phone and desktop.
+// noob's service worker: Web Push notifications for the owner's phone and desktop.
 // Shipped next to the web package's index.html (build-web.sh copies it), so its scope is the whole app.
 // The page's host (host.js) registers it and keeps the login session in IndexedDB for it.
 
-const DB = "noop";
+const DB = "noop"; // the old name: a browser with notifications on keeps its login session in it
 const STORE = "kv";
 
 function db() {
@@ -32,7 +32,7 @@ self.addEventListener("push", (e) => {
   try {
     p = e.data ? e.data.json() : {};
   } catch {
-    p = { title: "Noop", body: e.data ? e.data.text() : "" };
+    p = { title: "Noob", body: e.data ? e.data.text() : "" };
   }
   e.waitUntil(show(p));
 });
@@ -49,12 +49,12 @@ async function show(p) {
       p.badge > 0 ? await self.navigator.setAppBadge(p.badge) : await self.navigator.clearAppBadge();
     } catch {}
   }
-  await self.registration.showNotification(p.title || "Noop", {
+  await self.registration.showNotification(p.title || "Noob", {
     body: p.body || "",
     tag: p.tag || p.ref || undefined,
     renotify: ask && !!(p.tag || p.ref),
     requireInteraction: ask,
-    silent: true, // Noop is quiet: no sound or vibration, the notification alone
+    silent: true, // Noob is quiet: no sound or vibration, the notification alone
     icon: `${scope}icons/192.png`,
     badge: `${scope}icons/192.png`,
     data: { ref: p.ref || null, url: p.url || (p.ref ? `${scope}?ref=${encodeURIComponent(p.ref)}` : scope), kind: p.kind || "" },
@@ -100,7 +100,7 @@ async function answer(ref, value) {
     ok = r.ok;
   } catch {}
   await self.registration.showNotification(ok ? (ZH ? `已回复 ${ref}` : `Replied to ${ref}`) : (ZH ? `回复 ${ref} 失败` : `Reply to ${ref} failed`), {
-    body: ok ? (ZH ? `你选了 ${value}` : `You chose ${value}`) : (ZH ? "点这里打开 Noop 再试一次" : "Tap to open Noop and try again"),
+    body: ok ? (ZH ? `你选了 ${value}` : `You chose ${value}`) : (ZH ? "点这里打开 Noob 再试一次" : "Tap to open Noob and try again"),
     tag: `answered:${ref}`,
     silent: true,
     icon: `${self.registration.scope}icons/192.png`,

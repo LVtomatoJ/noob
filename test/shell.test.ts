@@ -28,10 +28,10 @@ test("pickBash: the WindowsApps alias is skipped too", () => {
   expect(win("C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps;D:\\tools\\git\\usr\\bin", [apps, GIT])).toBe(GIT);
 });
 
-test("pickBash: NOOP_BASH wins when the file exists, and is ignored when it does not", () => {
+test("pickBash: NOOB_BASH wins when the file exists, and is ignored when it does not", () => {
   const mine = "E:\\msys64\\usr\\bin\\bash.exe";
-  expect(win("D:\\tools\\git\\usr\\bin", [GIT, mine], { NOOP_BASH: mine })).toBe(mine);
-  expect(win("D:\\tools\\git\\usr\\bin", [GIT], { NOOP_BASH: mine })).toBe(GIT);
+  expect(win("D:\\tools\\git\\usr\\bin", [GIT, mine], { NOOB_BASH: mine })).toBe(mine);
+  expect(win("D:\\tools\\git\\usr\\bin", [GIT], { NOOB_BASH: mine })).toBe(GIT);
 });
 
 test("pickBash: with only the WSL launcher on PATH it falls back to plain bash (unchanged behaviour)", () => {

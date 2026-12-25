@@ -33,14 +33,14 @@ test("the app manifest asks only for the owner's own message scopes, over Socket
   expect(JSON.stringify(SLACK_MANIFEST)).not.toContain("bot");
 });
 
-test("Noop's own posts are recognised by their ts, so an empty signature still works", () => {
+test("Noob's own posts are recognised by their ts, so an empty signature still works", () => {
   const s: SlackState = { acked: 0, threads: {}, sent: {}, ours: ["5.5"] };
   expect(isOurs(s, { ts: "5.5", text: "PR merged." })).toBe(true);
   expect(isOurs(s, { ts: "6.6", text: "PR merged." })).toBe(false);
   expect(isOurs(s, { ts: "6.6", text: `ok\n\n${MARK}` })).toBe(true);
 });
 
-test("only DMs, mentions and the owner's threads reach the spool; never the owner's or Noop's own lines", () => {
+test("only DMs, mentions and the owner's threads reach the spool; never the owner's or Noob's own lines", () => {
   const e = ev();
   expect(concernsOwner(e, new Set())).toBe(false);
   expect(concernsOwner(e, new Set(["C1:1.1"]))).toBe(true);
@@ -82,11 +82,11 @@ test("a reply the owner chose on a card goes out only after the answer, from tha
   expect(checkReply(r, s, cfg, today, { answer: "A", task: "T-1" })).toContain("not the owner");
 });
 
-test("the batch task tells the agent to post only through noop slack reply", () => {
+test("the batch task tells the agent to post only through noob slack reply", () => {
   const b = batchBody([{ ...ev({ channel_type: "im", text: "when is the release?" }), channel: "D9", thread: "1.1" }], {});
-  expect(b).toContain("noop slack reply");
+  expect(b).toContain("noob slack reply");
   expect(b).toContain("D9 thread=1.1");
-  expect(b).toContain("noop slack thread --channel <channel>");
+  expect(b).toContain("noob slack thread --channel <channel>");
   expect(b).toContain("Never post to Slack any other way");
   expect(b).toContain("no Slack connector or MCP");
 });
@@ -129,11 +129,11 @@ test("Socket Mode: each envelope is acknowledged after the event was handed over
   } finally { server.stop(true); }
 });
 
-test("replies are signed like Noop's GitHub comments, in muted text under the reply", () => {
+test("replies are signed like Noob's GitHub comments, in muted text under the reply", () => {
   const cfg = {} as Cfg;
-  const sig = signature(cfg, "U1", "lead", "claude-opus-5-6");
-  expect(sig).toBe("🤖 <https://huacnlee.github.io/noop|Noop> (lead) · Opus 5.6 acting for <@U1>");
-  expect(signature({ slack: { signature: "— sent by Noop for the owner" } } as Cfg, "U1", "lead", "claude-sonnet-5-6")).toContain("Sonnet 5.6");
+  const sig = signature(cfg, "U1", "claude-opus-5-6");
+  expect(sig).toBe("🤖 <https://github.com/LVtomatoJ/noop|Noob> · Opus 5.6 acting for <@U1>");
+  expect(signature({ slack: { signature: "— sent by Noop for the owner" } } as Cfg, "U1", "claude-sonnet-5-6")).toContain("Sonnet 5.6");
   expect(signature({ slack: { signature: "Sent by my assistant" } } as Cfg, "U1")).toBe("Sent by my assistant");
   expect(signature({ slack: { signature: "none" } } as Cfg, "U1")).toBe("");
   expect(modelLabel("gpt-6-luna")).toBe("gpt-6-luna");
@@ -144,7 +144,7 @@ test("replies are signed like Noop's GitHub comments, in muted text under the re
     { type: "section", text: { type: "mrkdwn", text: "PR merged." } },
     { type: "context", elements: [{ type: "mrkdwn", text: sig }] },
   ]);
-  // the fallback text carries the mark, so the reply coming back over the socket is known as Noop's
+  // the fallback text carries the mark, so the reply coming back over the socket is known as Noob's
   expect(isOurs({ acked: 0, threads: {}, sent: {} }, { ts: "7.7", text: m.text })).toBe(true);
   expect(replyBlocks("x".repeat(3001), "").blocks.length).toBe(2);
 });
@@ -172,7 +172,7 @@ test("the manifest asks to read channel names", () => {
 
 test("checkSlack: both tokens, every manifest scope from x-oauth-scopes, and each allowed channel", async () => {
   const real = globalThis.fetch;
-  process.env.NOOP_SLACK_APP_TOKEN = "xapp-1"; process.env.NOOP_SLACK_USER_TOKEN = "xoxp-1";
+  process.env.NOOB_SLACK_APP_TOKEN = "xapp-1"; process.env.NOOB_SLACK_USER_TOKEN = "xoxp-1";
   const granted = SLACK_MANIFEST.oauth_config.scopes.user.filter((x) => x !== "groups:read");
   globalThis.fetch = (async (u: string, init: RequestInit) => {
     const m = String(u).split("/").pop();
@@ -192,7 +192,7 @@ test("checkSlack: both tokens, every manifest scope from x-oauth-scopes, and eac
     expect(by["channel:CIN1"]).toEqual({ id: "channel:CIN1", status: "ok", detail: "eng" });
     expect(by["channel:COUT1"]).toEqual({ id: "channel:COUT1", status: "warn", detail: "random", code: "not_in_channel" });
     expect(by["channel:CGONE1"]).toEqual({ id: "channel:CGONE1", status: "fail", code: "channel_not_found" });
-  } finally { globalThis.fetch = real; delete process.env.NOOP_SLACK_APP_TOKEN; delete process.env.NOOP_SLACK_USER_TOKEN; }
+  } finally { globalThis.fetch = real; delete process.env.NOOB_SLACK_APP_TOKEN; delete process.env.NOOB_SLACK_USER_TOKEN; }
 });
 
 test("messages the owner answered after they arrived are not handed to the agent", () => {
@@ -226,7 +226,7 @@ test("Slack watch cards are never answered by the judge", async () => {
   expect(isSlackCard({ source: "owner@chat" })).toBe(false);
 });
 
-test("noop slack send messages only the owner's listed contacts, by user ID or name", () => {
+test("noob slack send messages only the owner's listed contacts, by user ID or name", () => {
   const c = { slack: { enabled: true, daily_limit: 2, contacts: { U0PIGGY1: "猪猪bond", "not-an-id": "x" } } };
   expect(contacts(c)).toEqual({ U0PIGGY1: "猪猪bond" });
   expect(contactId(c, "U0PIGGY1")).toBe("U0PIGGY1");

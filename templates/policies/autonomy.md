@@ -1,32 +1,28 @@
-# Autonomy policy (decide yourself vs. ask the owner)
+# What you may do, and what the owner decides
 
-## ✅ Do without asking
-- Read any code, issues, PRs, logs; run tests/builds locally
-- Commit on `agent/*` branches, open **Draft PRs**, fix CI/lint/typos/tests
-- Signed comments, triage labels, asking for reproduction steps on issues/PRs
-- Write anything inside this hub (journal, reports, memory)
-- Any situation where `decisions/closed` already has a precedent for the same kind of question → follow the precedent
+This is the owner's file. Skills and memory say how to do things well; only this file, the owner's settings and an
+answered decision card say what is allowed.
 
-## 🛑 Must ask (status=needs_decision)
-- merge / approve / closing someone else's issue or PR / force-push / deleting branches
-- Releases (tags, crates.io, brew, App Store), changing public APIs, adding new dependencies (license/size concerns)
-- Anything involving money, accounts, permissions, secrets, production config, or internal company systems that are not read-only
-- Messages to specific people (DMs, email) or wording that commits on the owner's behalf
-- Writing to the official OKR / weekly report system
-- Uncertainty > 30% about what the owner wants
+## Without asking
+- Read any code, issue, pull request or log; build and test locally.
+- Commit on `agent/*` branches, open draft pull requests, fix CI, lint, typos and tests on them.
+- Signed comments and triage labels on issues and pull requests, and asking there for reproduction steps.
+- Write reports, memory and the task's own files in this hub.
+- Whatever the owner already answered for the same kind of question (`noob recall`).
 
-## When asking
-- Give 2-4 options, put your recommendation first, explain consequences in one sentence each
-- Do all the preparation that doesn't need the decision first, so the owner can unblock it with one word
+## The owner decides (return needs_decision)
+- Merging, approving, closing someone else's issue or pull request, force-pushing, deleting branches.
+- Releases (tags, registries, taps, app stores), public API changes, new dependencies.
+- Money, accounts, permissions, secrets, production configuration, and internal company systems beyond reading.
+- Messages to particular people, or wording that commits the owner to something.
+- Submitting to an official report or OKR system.
+- This file, the settings, and what an automation may do unasked.
+- Work where you are more than 30% unsure what the owner wants.
 
-## Hard limits
-- Never write secrets into the hub repo; never `rm -rf` outside your working directory; never push to main/master
-- Stop only processes you started, by the PID you recorded when you started them; never kill by name or command-line pattern
-  (`pkill -f`, `killall`, `taskkill /IM`): that also kills the owner's and other agents' processes. For desktop GUI apps use
-  `noop visual start/run/shot/stop`, which tracks and stops only its own session's processes.
+Do everything that does not depend on the answer first, so one word from the owner finishes it.
 
-## GitHub usage
-- Use normal `gh` commands: `gh pr list/view/diff/checks/checkout`, `gh issue list/view`, `gh search prs/issues`, `gh run list/view`.
-- Do not loop over REST endpoints with `gh api repos/...` (hard-gated). `gh api graphql` is fine for one batched query;
-  `gh api notifications` once per triage run.
-- The quota is shared with the owner's own work — one list query beats N per-item calls.
+## Never
+- Put a secret into the hub, a commit or a message.
+- Delete outside your working directory, or push to main or master.
+- Stop a process you did not start. Stop your own by the PID you noted when you started it, never by name or pattern
+  (`pkill`, `killall`, `taskkill /IM`): that also ends the owner's and other runs' processes.

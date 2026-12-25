@@ -2,10 +2,12 @@
 // served straight from it (the phone on tailscale, an app pointed at :8787) would only see a card open or close when it
 // reconnects — and the badge counts that dashboard.
 import { expect, test } from "bun:test";
-import { unlinkSync } from "node:fs";
+import { rmSync, unlinkSync } from "node:fs";
 import { P, writeDoc } from "../src/core";
 import type { Cfg } from "../src/core";
-import { appendEvent, startServer } from "../src/server";
+import { appendEvent, startServer, status } from "../src/server";
+import { skillStore } from "../src/skills";
+import { setTransport } from "../src/sync";
 
 type Frame = Record<string, any>;
 
@@ -85,3 +87,31 @@ test("a card opening reaches a watching client without a reconnect", async () =>
     server.stop(true);
   }
 }, 15_000); // one 5 s push interval has to pass
+
+test("without a Worker the primary says how many skill changes wait, as the Worker does", async () => {
+  setTransport(null);
+  const server = start(), name = `status-${Date.now()}`;
+  const watching = await connect(`ws://127.0.0.1:${server.port}/api/stream?v=2&token=test`);
+  try {
+    const { skills } = (await watching.wait((f) => !!f.$status)).$status;
+    await skillStore("/api/skills/propose", { method: "POST", body: { name, files: [{ path: "SKILL.md", text: `---\nname: ${name}\ndescription: d\n---\nx\n` }], note: "n", evidence: ["T-1"] } });
+    const now = { mode: skills.mode, pending: skills.pending + 1, rev: skills.rev + 1 };
+    expect(((await (await fetch(`http://127.0.0.1:${server.port}/api/status?token=test`)).json()) as Frame).skills).toEqual(now);
+    expect((await watching.wait((f) => f.$status?.skills.rev === now.rev)).$status.skills).toEqual(now);
+  } finally {
+    watching.ws.close();
+    server.stop(true);
+  }
+}, 15_000);
+
+test("a failure stays in the dashboard for three days, however much finished since", () => {
+  const ago = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+  const task = (dir: string, id: string, h: number) => writeDoc(P("tasks", dir, `${id}.md`), { id, title: id, finished: ago(h), claimed_by: "h1" }, "x\n\n## Run 2026-12-01 · h1 · claude\n**done** — did it\n");
+  try {
+    task("failed", "T-6100", 5); task("failed", "T-6101", 80);
+    for (let i = 0; i < 25; i++) task("done", `T-62${10 + i}`, 1 + i / 100);
+    const ids = status().recent.map((t) => t.id);
+    expect(ids.filter((id) => /^T-61/.test(id))).toEqual(["T-6100"]);
+    expect(ids.filter((id) => /^T-62/.test(id)).length).toBeLessThanOrEqual(20);
+  } finally { for (const d of ["done", "failed"]) rmSync(P("tasks", d), { recursive: true, force: true }); }
+});

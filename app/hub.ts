@@ -1,4 +1,4 @@
-// noop: the server's shapes and the pure logic of the timeline (no UI, no I/O), shared by App.tsx and the tests.
+// noob: the server's shapes and the pure logic of the timeline (no UI, no I/O), shared by App.tsx and the tests.
 import { L } from "./i18n";
 import { isWaiting } from "./badge";
 
@@ -70,6 +70,11 @@ export type TaskInfo = {
   summary?: string;
   /** state "active": its agent's latest sign of life. */
   activity?: Activity;
+  /** Where it came from ("owner", "routine:deps", "followup:T-0001"), the projects it belongs to, and the skill versions
+   *  its runs opened ("deliver-change@3,website/launch@1"). */
+  source?: string; channels?: string[]; skills?: string;
+  /** An automation's run that found nothing to do: kept in the history, left out of the results. */
+  quiet?: boolean;
   runs?: { ts: string; host: string; cli: string; status: string; summary: string }[];
   steps?: { day?: string; time?: string; host?: string; kind?: string; text: string }[];
 };
@@ -121,7 +126,17 @@ export type Status = {
   hosts: HostInfo[];
   /** The owner's latest "update every machine" request. */
   update?: { at: string };
+  /** The skill store: `rev` moves with every change, `pending` changes wait for the owner. Absent on an older Worker. */
+  skills?: { rev: number; mode: "review" | "auto"; pending: number };
+  /** The server's view of the primary; it is what pushes everything above. */
+  hub?: { online: boolean; seen?: string };
 };
+
+/** The skill versions a task's runs opened. */
+export const skillsOf = (t: { skills?: string }): { id: string; version: number }[] =>
+  (t.skills ?? "").split(",").flatMap((x) => { const m = x.trim().match(/^(.+)@(\d+)$/); return m ? [{ id: m[1], version: Number(m[2]) }] : []; });
+/** The automation a task is a run of, if it is one. */
+export const automationOf = (t: { source?: string }): string | undefined => t.source?.match(/^(?:approved:)?routine:(.+)$/)?.[1];
 
 /** An item id the owner answers: decisions, proposals (lists to approve) and logins. */
 export const ITEM_ID = /^[DLP]-[A-Z]?\d{4}$/;
@@ -348,12 +363,28 @@ export function filePath(uri: string): string {
 // ---------------------------------------------------------------- team settings (GET / PUT /api/settings)
 
 export type Autonomy = "onboarding" | "assisted" | "autonomous" | (string & {});
+/** An automation: a prompt that runs on a schedule or when something changes. `clis` and `autonomy` are what applies to
+ *  it; `*_own` is what the owner set for it alone, null while it follows the default. Only name, every and enabled come
+ *  from a primary older than skills. */
+export type Automation = {
+  name: string; desc?: string; every: string; enabled: boolean;
+  /** Shipped with Noob / made in the app / looks but changes nothing. */
+  builtin?: boolean; custom?: boolean; readonly?: boolean;
+  prompt?: string; project?: string; requires?: string;
+  /** "discord": runs only while the Discord watch is on. `on_change`: skipped while its signal is unchanged. `each`: every
+   *  machine runs its own copy. `task` false: Noob's own housekeeping, no agent runs. */
+  only_if?: string; on_change?: boolean; each?: boolean; task?: boolean;
+  last?: string; next?: string;
+  clis?: string[]; clis_own?: string[] | null; autonomy?: Autonomy; autonomy_own?: Autonomy | null;
+};
+
 export type SettingsView = {
   current: Record<string, unknown>;
   effective: {
-    agents: { id: string; title?: string; about?: string; clis: string[]; autonomy: Autonomy }[];
+    /** The team's level, and the CLIs of all work without a list of its own, in order. */
     autonomy: Autonomy;
-    routines: { name: string; desc?: string; every: string; agent: string; enabled: boolean }[];
+    clis?: string[];
+    routines: Automation[];
     max_parallel: number | null;
     media_days?: number;
     /** Machines and their task priority (higher takes tasks first; 0 by default). */
@@ -377,6 +408,7 @@ const CLI_LABELS = (): Record<string, string> => ({
   agy: L("Antigravity only", "仅 Antigravity"),
 });
 export const cliKey = (clis: string[]) => clis.join(",");
+export const cliName = (cli: string) => CLI_NAME[cli] ?? cli;
 export const cliLabel = (clis: string[]) => CLI_LABELS()[cliKey(clis)] ?? clis.map((c) => CLI_NAME[c] ?? c).join(" → ");
 const AUTONOMY_LABELS = (): Record<string, string> => ({ onboarding: L("Onboarding", "学习期"), assisted: L("Assisted", "协助"), autonomous: L("Autonomous", "自主") });
 export const autonomyLabel = (a: string) => AUTONOMY_LABELS()[a] ?? a;
@@ -403,16 +435,16 @@ export const intervalsWith = (every: string) => (INTERVALS.includes(every) ? INT
  *  that reads `effective` must find its saved value here, or it snaps back after "Saved". */
 export function settingsShown(v: SettingsView): SettingsView {
   const current = (v.current ?? {}) as {
-    clis?: { agents?: Record<string, string[]> };
-    autonomy?: { agents?: Record<string, Autonomy> };
-    routines?: Record<string, { enabled?: boolean; every?: string }>;
+    clis?: { areas?: Record<string, string[] | null> };
+    autonomy?: { level?: Autonomy; areas?: Record<string, Autonomy | null> };
+    routines?: Record<string, (Partial<Automation> & { removed?: boolean }) | null>;
     host?: { max_parallel?: number };
     media_days?: number;
     fleet?: { host_priority?: Record<string, number>; host_tags?: Record<string, string[]> };
     slack?: Partial<SlackRules>;
     discord?: Partial<DiscordRules>;
   };
-  const e = v.effective;
+  const e = { ...v.effective, autonomy: v.effective?.autonomy ?? "onboarding", routines: v.effective?.routines ?? [] }; // a Worker no primary has reported to yet answers {}
   const dsaved = current.discord ?? {};
   const drules = e.discord && Object.fromEntries(Object.entries(dsaved).filter(([k, x]) => k in e.discord!.rules && x !== undefined && x !== null));
   const dstate = e.discord && typeof dsaved.enabled === "boolean" && dsaved.enabled !== e.discord.rules.enabled ? (dsaved.enabled ? "connecting" : "off") : e.discord?.state;
@@ -421,9 +453,22 @@ export function settingsShown(v: SettingsView): SettingsView {
   // turned on or off but the primary hasn't answered yet: say so instead of the old state
   const state = e.slack && typeof saved.enabled === "boolean" && saved.enabled !== e.slack.rules.enabled
     ? (saved.enabled ? "connecting" : "off") : e.slack?.state;
-  return { ...v, effective: { ...e,
-    agents: e.agents.map((a) => ({ ...a, clis: current.clis?.agents?.[a.id] ?? a.clis, autonomy: current.autonomy?.agents?.[a.id] ?? a.autonomy })),
-    routines: e.routines.map((r) => ({ ...r, ...current.routines?.[r.name] })),
+  const level = current.autonomy?.level ?? e.autonomy, general = current.clis?.areas?.general ?? e.clis;
+  /** What the owner set for one area; null: they set it back to the default. */
+  const own = <T,>(table: Record<string, T | null> | undefined, area: string, reported: T | null | undefined): T | null => (table && area in table ? table[area] : reported) ?? null;
+  // an automation made a moment ago: the primary has not reported it yet
+  const made: Automation[] = Object.entries(current.routines ?? {}).filter(([name, r]) => r?.prompt && r.every && !e.routines.some((x) => x.name === name))
+    .map(([name, r]) => ({ enabled: true, custom: true, task: true, clis: general, autonomy: level, ...r, name, every: r!.every! }));
+  return { ...v, options: { ...v.options, clis: v.options?.clis ?? [], autonomy: v.options?.autonomy ?? [] }, effective: { ...e,
+    autonomy: level,
+    clis: general,
+    routines: [...e.routines, ...made].filter((r) => !current.routines?.[r.name]?.removed).map((r) => {
+      const clis_own = own(current.clis?.areas, r.name, r.clis_own), autonomy_own = own(current.autonomy?.areas, r.name, r.autonomy_own);
+      const saved = current.routines?.[r.name]; // null: set back to how it was shipped
+      // the next run of a schedule the primary has not taken over yet would be the old one's
+      return { ...r, ...saved, next: saved?.every && saved.every !== r.every ? undefined : r.next, clis_own, autonomy_own,
+        clis: clis_own ?? (r.clis_own || cliKey(r.clis ?? []) === cliKey(e.clis ?? []) ? general : r.clis), autonomy: autonomy_own ?? (r.autonomy_own || r.autonomy === e.autonomy ? level : r.autonomy) };
+    }),
     max_parallel: current.host?.max_parallel ?? e.max_parallel,
     media_days: current.media_days ?? e.media_days,
     // the cloud answers a save with the saved `current` but the previous `effective` until the primary pushes again
@@ -456,12 +501,12 @@ export type SlackView = {
   rules: SlackRules;
   manifest: unknown;
 };
-/** The page on api.slack.com that creates the Noop app from its manifest, filled in. */
+/** The page on api.slack.com that creates the Noob app from its manifest, filled in. */
 export const slackCreateUrl = (manifest: unknown) => `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify(manifest))}`;
 /** Channel IDs typed by the owner ("C0123ABCD, C0456" or links to them) → the IDs. */
 export const slackChannels = (text: string): string[] => [...new Set((text.toUpperCase().match(/\b[CGD](?=[A-Z0-9]*\d)[A-Z0-9]{6,14}\b/g) ?? []))];
-/** How Noop's default signature reads in Slack (src/slack.ts `signature`), for the settings preview. */
-export const slackSignature = (user?: string) => `🤖 Noop (lead) · Opus 5.6 acting for @${user || "you"}`;
+/** How Noob's default signature reads in Slack (src/slack.ts `signature`), for the settings preview. */
+export const slackSignature = (user?: string) => `🤖 Noob (lead) · Opus 5.6 acting for @${user || "you"}`;
 
 export type DiscordGuildRule = { id: string; name?: string; channels: string[] };
 export type DiscordRules = { enabled: boolean; guilds: DiscordGuildRule[]; daily_limit: number; signature: string; keywords?: string[] };
@@ -485,14 +530,21 @@ export function toggleDiscordChannel(guilds: DiscordGuildRule[], guild: { id: st
   g.channels = on ? [...new Set([...g.channels, channel])] : g.channels.filter((c) => c !== channel);
   return list.filter((x) => x.channels.length);
 }
-export const discordSignature = () => "🤖 Noop · Opus 5.6 acting for the maintainers";
+export const discordSignature = () => "🤖 Noob · Opus 5.6 acting for the maintainers";
+
+/** What the owner set for one area of work (an automation's name, a project's slug, "general"), or null while it follows
+ *  the default. Areas that only config.toml names are reported with their automation (`clis_own`, `autonomy_own`). */
+export const areaClis = (v: SettingsView | null, area: string): string[] | null => (v?.current as { clis?: { areas?: Record<string, string[] | null> } } | undefined)?.clis?.areas?.[area] ?? null;
+export const areaAutonomy = (v: SettingsView | null, area: string): Autonomy | null => (v?.current as { autonomy?: { areas?: Record<string, Autonomy | null> } } | undefined)?.autonomy?.areas?.[area] ?? null;
 
 export const patches = {
   discord: (rules: Partial<DiscordRules>) => ({ discord: rules }),
   slack: (rules: Partial<SlackRules>) => ({ slack: rules }),
-  clis: (agent: string, clis: string[]) => ({ clis: { agents: { [agent]: clis } } }),
-  autonomy: (agent: string, level: string) => ({ autonomy: { agents: { [agent]: level } } }),
-  routine: (name: string, change: { enabled?: boolean; every?: string }) => ({ routines: { [name]: change } }),
+  /** An area is an automation's name or a project's slug; "general" is the CLI list of all other work. null: the default. */
+  clis: (area: string, clis: string[] | null) => ({ clis: { areas: { [area]: clis } } }),
+  autonomy: (area: string, level: string | null) => ({ autonomy: { areas: { [area]: level } } }),
+  level: (level: string) => ({ autonomy: { level } }),
+  routine: (name: string, change: Partial<Automation> & { removed?: boolean }) => ({ routines: { [name]: change } }),
   maxParallel: (n: number) => ({ host: { max_parallel: n } }),
   mediaDays: (days: number) => ({ media_days: days }),
   hostPriority: (host: string, priority: number) => ({ fleet: { host_priority: { [host]: priority } } }),
@@ -536,7 +588,7 @@ const NOTIFY_KIND_IDS = ["decision", "menu", "proposals", "login", "result"] as 
 export type NotifyKind = (typeof NOTIFY_KIND_IDS)[number];
 export const NOTIFY_KINDS = (): [NotifyKind, string][] => [
   ["decision", L("Decisions", "决策")],
-  ["menu", L("Menus", "菜单")],
+  ["menu", L("Suggested next steps", "下一步建议")],
   ["proposals", L("Proposals", "待批任务")],
   ["login", L("Login", "登录")],
   ["result", L("Results", "结果通知")],
@@ -571,7 +623,7 @@ export function firstUnread(events: HubEvent[], seenTs: string | null): string |
 
 export type DataFile = { path: string; size: number; updated?: string; version?: number };
 export type RuleItem = { path: string; title: string; detail: string };
-/** `older` is history (archived memory, older precedents): folded under one row so the files in force stay on screen. */
+/** `older` is history (archived memory, older precedents, former roles): folded under one row so the files in force stay on screen. */
 export type RuleGroup = { key: string; title: string; hint: string; items: RuleItem[]; older: RuleItem[] };
 
 /** Precedents shown before the fold; the rest (hundreds of closed cards) open on demand. */
@@ -580,28 +632,28 @@ export const RECENT_PRECEDENTS = 20;
 const isArchived = (path: string) => /archive/i.test(path);
 
 /** The prefixes listed, in the order shown. */
-export const RULE_PREFIXES = ["policies/", "memory/", "agents/", "decisions/closed/"] as const;
+export const RULE_PREFIXES = ["memory/", "knowledge/", "policies/", "decisions/closed/", "agents/"] as const;
 
-const stem = (p: string) => p.slice(p.lastIndexOf("/") + 1).replace(/\.md$/i, "");
+/** Memory files about the owner; the other ones hold experience. */
+const ABOUT_OWNER = /^(?:owner|principles|preferences|taste|focus)\b/i;
 
-/** The four groups of the 团队规则与记忆 list, from what /api/files/list returned for each prefix. */
+/** The knowledge page's groups, from what /api/files/list returned for each prefix. */
 export function groupRules(lists: Record<string, DataFile[]>): RuleGroup[] {
   const md = (pre: string) => (lists[pre] ?? []).filter((f) => /\.md$/i.test(f.path));
   const day = (f: DataFile) => (f.updated ? dayKey(f.updated) : ""); // the file's own day, local like the chat
-  const plain = (f: DataFile, title = stem(f.path)) => ({ path: f.path, title, detail: day(f) });
-  const agents = md("agents/")
-    .map((f) => f.path.match(/^agents\/([^/]+)\/(profile|memory)\.md$/i))
-    .filter((m): m is RegExpMatchArray => !!m)
-    .map((m) => ({ path: m[0], title: `${m[1]} · ${m[2].toLowerCase() === "profile" ? L("Profile", "档案") : L("Memory", "记忆")}`, detail: day(lists["agents/"]!.find((f) => f.path === m[0])!) }));
-  const memory = md("memory/").map((f) => plain(f, f.path.slice("memory/".length).replace(/\.md$/i, "")));
+  const item = (pre: string) => (f: DataFile): RuleItem => ({ path: f.path, title: f.path.slice(pre.length).replace(/\.md$/i, ""), detail: day(f) });
+  const memory = md("memory/").map(item("memory/"));
+  const live = memory.filter((it) => !isArchived(it.path)), about = live.filter((it) => ABOUT_OWNER.test(it.title));
   const newest = (a: DataFile, b: DataFile) => ((b.updated ?? "") < (a.updated ?? "") ? -1 : (b.updated ?? "") > (a.updated ?? "") ? 1 : a.path < b.path ? 1 : -1);
-  const decisions = [...md("decisions/closed/")].sort(newest).map((f) => plain(f));
+  const decisions = md("decisions/closed/").sort(newest).map(item("decisions/closed/"));
   return [
-    { key: "policies", title: L("Rules", "规则"), hint: L("Rules the whole team follows, including the ones you set for each project.", "全队遵守的规则，包括你为各项目定的规则。"), items: md("policies/").map((f) => plain(f, f.path.slice("policies/".length).replace(/\.md$/i, ""))), older: [] },
-    { key: "memory", title: L("My preferences", "我的偏好"), hint: L("Your preferences, principles and lessons the team has noted. Archives hold superseded entries.", "团队记下的你的偏好、原则和教训。归档里是被替换的旧条目。"), items: memory.filter((it) => !isArchived(it.path)), older: memory.filter((it) => isArchived(it.path)) },
-    { key: "agents", title: "Agents", hint: L("Each member's profile and memory.", "每个成员的档案和记忆。"), items: agents, older: [] },
+    { key: "owner", title: L("About you", "关于你"), hint: L("Your preferences, principles and current focus. Every task gets the start of owner and focus, and looks up the rest when it fits.", "你的偏好、原则和当前重点。每个任务都会看到 owner 和 focus 的开头，其余的用得上时会查。"), items: about, older: [] },
+    { key: "knowledge", title: L("Projects", "项目知识"), hint: L("Facts about one project. Work on it finds them first.", "某个项目的事实，做这个项目时优先查到。"), items: md("knowledge/").map(item("knowledge/")), older: [] },
+    { key: "experience", title: L("Experience", "经验"), hint: L("Lessons from finished work. Newer ones have replaced the older ones.", "做过的工作留下的教训。更早的已经被后来的取代。"), items: live.filter((it) => !about.includes(it)), older: memory.filter((it) => isArchived(it.path)) },
+    { key: "policies", title: L("Rules", "规则"), hint: L("What is allowed and what waits for you. Only you change these.", "哪些可以做、哪些要等你。只有你能改。"), items: md("policies/").map(item("policies/")), older: [] },
     { key: "decisions", title: L("Precedents", "决策先例"), hint: L("Settled decisions, newest first; similar questions follow them.", "已经拍板的决策，最新的在前，之后同类问题照此处理。"), items: decisions.slice(0, RECENT_PRECEDENTS), older: decisions.slice(RECENT_PRECEDENTS) },
-  ];
+    { key: "roles", title: L("Old notes", "以前的笔记"), hint: L("Kept from an earlier version. Looked up when a task needs them.", "旧版本留下的，任务需要时才会查。"), items: [], older: md("agents/").map(item("agents/")) },
+  ].filter((g) => g.key !== "roles" || g.older.length);
 }
 
 /** The markdown body without its YAML front matter. */

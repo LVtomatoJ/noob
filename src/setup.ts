@@ -1,4 +1,4 @@
-// hub init / install / update — out-of-the-box setup and self-update.
+// noob init / install / update — out-of-the-box setup and self-update.
 import { $ } from "bun";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -9,10 +9,10 @@ import { sample } from "./resources";
 
 const STATE_DIRS = [
   "tasks/proposed", "tasks/rejected", "tasks/waiting", "tasks/inbox", "tasks/active", "tasks/blocked", "tasks/failed", "tasks/done",
-  "decisions/open", "decisions/closed", "journal", "fleet/hosts", "reports/daily", "evolution", "reviews",
+  "decisions/open", "decisions/closed", "memory/experience", "journal", "fleet/hosts", "reports/daily", "evolution", "reviews",
 ];
 
-/** Copy template files that don't exist yet (never overwrite user-evolved agents/memory/policies). */
+/** Copy template files that don't exist yet (never overwrite what the owner and the fleet made of them). */
 function seedTemplates() {
   const walk = (rel: string) => {
     for (const e of readdirSync(join(CODE, "templates", rel), { withFileTypes: true })) {
@@ -42,12 +42,12 @@ async function joinViaLogin(url: string, host: string): Promise<string | null> {
   if (!v.ok || !v.json?.session) { console.error(`verification failed (${v.status}): ${v.json?.error ?? ""}`); return null; }
   const j = await post("/api/host/join", { host }, v.json.session);
   await post("/api/auth/logout", {}, v.json.session); // the session was only needed to mint the machine token
-  if (!j.ok || !j.json?.token) { console.error(`join failed (${j.status}): ${j.json?.error ?? ""}; or use: noop init ${url} --token <machine-token>`); return null; }
+  if (!j.ok || !j.json?.token) { console.error(`join failed (${j.status}): ${j.json?.error ?? ""}; or use: noob init ${url} --token <machine-token>`); return null; }
   return String(j.json.token);
 }
 
-/** `hub init [<hub-url>] [--token <machine-token>]` (the default): join an existing hub as a worker and mirror its data.
- *  `hub init --primary`: the fleet's one primary: deploy your own Worker, seed templates, push them.
+/** `noob init [<hub-url>] [--token <machine-token>]` (the default): join an existing hub as a worker and mirror its data.
+ *  `noob init --primary`: the fleet's one primary: deploy your own Worker, seed templates, push them.
  *  A host already set up as the primary (or already joined) keeps its role when init runs again. */
 export async function init(opts: { worker?: string; token?: string; primary?: boolean } = {}) {
   const { commitPush, pull, loadConfig, hostName } = await import("./core");
@@ -57,8 +57,8 @@ export async function init(opts: { worker?: string; token?: string; primary?: bo
   const joined = readHubToml().cloud?.url;
   const primaryHere = existsSync(P("config.toml")) && new RegExp(`^\\s*primary\\s*=\\s*"${me}"`, "m").test(readFileSync(P("config.toml"), "utf8"));
   if (!opts.primary && !primaryHere) {
-    const url = (opts.worker || joined || (prompt("your noop URL (e.g. https://noop.example.com; set up the first machine with --primary):") ?? "")).trim().replace(/\/$/, "");
-    if (!url) { console.error("no noop URL: run init <noop-url>, or init --primary on the machine that hosts it"); process.exitCode = 1; return; }
+    const url = (opts.worker || joined || (prompt("your noob URL (e.g. https://noob.example.com; set up the first machine with --primary):") ?? "")).trim().replace(/\/$/, "");
+    if (!url) { console.error("no noob URL: run init <noob-url>, or init --primary on the machine that hosts it"); process.exitCode = 1; return; }
     const token = opts.token ?? (url === joined ? readHubToml().server?.token : undefined) ?? await joinViaLogin(url, me);
     if (!token) { process.exitCode = 1; return; }
     writeHubToml({ cloud: { url }, server: { token } });
@@ -72,7 +72,7 @@ export async function init(opts: { worker?: string; token?: string; primary?: bo
     if (shown) process.stdout.write("\n");
     if (!synced) { console.error(`could not sync from ${url} (check the URL / token)`); process.exitCode = 1; return; }
     writeLocalConfig(me);
-    console.log(`✔ joined ${url}; data mirrored to ${DATA}\n  next: hub install   (runs the daemon as a service)`);
+    console.log(`✔ joined ${url}; data mirrored to ${DATA}\n  next: noob install   (runs the daemon as a service)`);
     return;
   }
   // `init --primary <url> --token <HUB_TOKEN>`: adopt a Worker deployed with the Deploy to Cloudflare button
@@ -88,7 +88,7 @@ export async function init(opts: { worker?: string; token?: string; primary?: bo
   seedTemplates();
   const cfgPath = P("config.toml");
   let cfg = readFileSync(cfgPath, "utf8");
-  if (adopt) { // record it in the shared config too, as `noop cloud deploy` does
+  if (adopt) { // record it in the shared config too, as `noob cloud deploy` does
     const block = `[cloud]\nurl = "${adopt.cloud.url}"\nname = "${adopt.cloud.name}"\n`;
     cfg = /^\[cloud\]/m.test(cfg) ? cfg.replace(/^\[cloud\][^\[]*/m, `${block}\n`) : `${cfg.trimEnd()}\n\n${block}`;
     writeFileSync(cfgPath, cfg);
@@ -106,10 +106,10 @@ export async function init(opts: { worker?: string; token?: string; primary?: bo
   if ((c.fleet?.primary ?? "") === hostName(c) && !c.cloud?.url && !process.env.HUB_SYNC && !process.env.HUB_SYNC_FAKE) {
     const { cloudDeploy } = await import("./cloud"); // the owner's own fixed endpoint on Cloudflare (free)
     await cloudDeploy(c);
-    if (!readHubToml().cloud?.url) console.log("Worker not deployed yet; data stays local until you run: hub cloud deploy");
+    if (!readHubToml().cloud?.url) console.log("Worker not deployed yet; data stays local until you run: noob cloud deploy");
   }
   if (await syncMode() === "remote" && !(await commitPush(`[${me}] init`))) console.error("could not push the initial data; it will sync on the next daemon tick");
-  console.log(`✔ data: ${DATA}\n  next: hub install   (runs the daemon as a service)`);
+  console.log(`✔ data: ${DATA}\n  next: noob install   (runs the daemon as a service)`);
 }
 
 /** The [cloud] settings for a Worker someone already deployed (the Deploy to Cloudflare button), or null with the
@@ -132,7 +132,7 @@ const REJECTED = () => join(HOME_DIR, "update-rejected"); // machine-local: a re
 const BLOCKED = () => join(HOME_DIR, "update-blocked"); // machine-local: the last reason an update could not be applied
 
 /** A release whose tests failed here is not tried again until origin moves on — otherwise every check
- *  re-installs the same bad code and wakes the medic again. An explicit `hub update` still retries.
+ *  re-installs the same bad code and wakes the medic again. An explicit `noob update` still retries.
  *  Timeouts are the exception: they measure the host's load, not the code (2026-11-27: a release was refused
  *  on two timeouts under load 176, and this host then sat 8 commits behind for 29 hours because nothing
  *  retries while origin stands still). Those are retried after TIMEOUT_RETRY_MS. */
@@ -197,7 +197,7 @@ function hostLoad(cfg: Cfg): string {
 }
 
 /** Move the checkout at `dir` to `target`, whatever is in the way. Uncommitted edits (staged or not) are saved as a
- *  patch under `backupDir`; commits that `target` lacks stay reachable on a `noop/local-<sha>` branch; then
+ *  patch under `backupDir`; commits that `target` lacks stay reachable on a `noob/local-<sha>` branch; then
  *  `switchTo` (when set) is checked out and reset hard to `target`. `note` says what was set aside, empty when nothing. */
 export async function forceToUpstream(dir: string, switchTo: string | null, target: string, backupDir: string): Promise<{ ok: boolean; note: string; from: string; error?: string }> {
   const g = (...a: string[]) => $`git ${a}`.cwd(dir).quiet().nothrow();
@@ -216,7 +216,7 @@ export async function forceToUpstream(dir: string, switchTo: string | null, targ
   if (switchTo && branch !== switchTo) {
     if (branch === "HEAD") {
       if ((await g("merge-base", "--is-ancestor", "HEAD", target)).exitCode !== 0) {
-        const keep = `noop/local-${(await g("rev-parse", "--short=7", "HEAD")).stdout.toString().trim()}`;
+        const keep = `noob/local-${(await g("rev-parse", "--short=7", "HEAD")).stdout.toString().trim()}`;
         const existing = (await g("rev-parse", "--verify", "-q", `refs/heads/${keep}`)).stdout.toString().trim();
         if (existing !== head && (await g("branch", keep, "HEAD")).exitCode !== 0)
           return { ok: false, note: notes.join("; "), from: head, error: `could not save detached HEAD on ${keep}` };
@@ -230,7 +230,7 @@ export async function forceToUpstream(dir: string, switchTo: string | null, targ
   }
   if ((await g("cherry", target, "HEAD")).stdout.toString().split("\n").some((l) => l.startsWith("+"))) {
     // local commits upstream lacks (a history rewrite already contains them as new shas, `cherry` sees through it)
-    const keep = `noop/local-${(await g("rev-parse", "--short=7", "HEAD")).stdout.toString().trim()}`;
+    const keep = `noob/local-${(await g("rev-parse", "--short=7", "HEAD")).stdout.toString().trim()}`;
     await g("branch", "-f", keep, "HEAD");
     notes.push(`kept local commits on branch ${keep}`);
   }
@@ -297,22 +297,27 @@ export async function selfUpdate(opts: { busy?: number; force?: boolean; deploy?
       // (2026-12-02: a Mac with 600 MB of swap left took 20 min over the budget simulation's 2; each attempt woke
       // the medic, which only confirmed the load). Tell the owner, who can free the machine, and retry later.
       const what = test.timedOut ? `the test suite did not finish within ${SUITE_DEADLINE_MS / 60_000} min and was stopped` : `${timedOut} test${timedOut === 1 ? "" : "s"} timed out`;
-      try { journal(hostName(cfg), `⏳ self-update to ${up.slice(0, 7)} deferred — ${what} ${hostLoad(cfg)}, which measures this machine, not the release. Retrying in ${TIMEOUT_RETRY_MS / 3600_000} h, or run \`noop update\` once the machine is free.`); } catch {}
+      try { journal(hostName(cfg), `⏳ self-update to ${up.slice(0, 7)} deferred — ${what} ${hostLoad(cfg)}, which measures this machine, not the release. Retrying in ${TIMEOUT_RETRY_MS / 3600_000} h, or run \`noob update\` once the machine is free.`); } catch {}
       return false;
     }
+    try { journal(hostName(cfg), `❌ self-update to ${up.slice(0, 7)} failed its tests: this machine stays on ${head.slice(0, 7)} until main moves on or you run \`noob update\``); } catch {}
     const { medic } = await import("./medic");
     void medic(`self-update ${head.slice(0, 7)} → ${up.slice(0, 7)} failed (deps exit ${deps.exitCode}, tests exit ${test.exitCode}); rolled back.\n${test.stdout.toString().slice(-3000)}${test.stderr.toString().slice(-3000)}`,
       cfg, { auto: true, kind: "update" });
     return false;
   }
-  seedTemplates(); // new template agents/policies appear; existing ones untouched
+  seedTemplates(); // new template files appear; existing ones untouched
   { // designated deployment host keeps its own Cloudflare hub in step with the code (Worker or app changed)
     const { loadConfig } = await import("./core");
     const c = loadConfig();
     const changed = (await g("diff", "--name-only", head, up)).stdout.toString();
     if (c.cloud?.url && isCloudDeployHost(c) && (opts.deploy || /^(cloud|app)\//m.test(changed))) {
-      const { cloudDeploy } = await import("./cloud");
-      await cloudDeploy(c);
+      const cloud = await import("./cloud"), err = await cloud.cloudDeploy(c).then((u) => (u ? "" : cloud.lastDeployError || "unknown"), (e) => String(e));
+      if (err) { // the machines are new and the Worker is not: said where the owner looks, not only in this machine's service log
+        const { L, hostName, journal } = await import("./core"), { notify } = await import("./notify"), last = err.trim().split("\n").at(-1)!.slice(0, 300);
+        journal(hostName(c), `❌ the Worker was not updated: ${last}`);
+        await notify(L(`The machines are up to date, but the Cloudflare Worker is not: ${last}. Run noob cloud deploy on ${hostName(c)}.`, `机器已经更新，Cloudflare Worker 没有更新成功：${last}。在 ${hostName(c)} 上运行 noob cloud deploy。`), c).catch(() => {});
+      }
     }
   }
   try { unlinkSync(BLOCKED()); } catch {} // the next block is a new event, not a repeat of this one
@@ -321,9 +326,14 @@ export async function selfUpdate(opts: { busy?: number; force?: boolean; deploy?
 }
 
 // ------------------------------------------------------------------ service install
-/** Machines installed before the rename keep their service name. */
-export const SERVICE = existsSync(join(homedir(), ".config/systemd/user/agent-hub.service")) || existsSync(join(homedir(), "Library/LaunchAgents/com.agent-hub.daemon.plist")) ? "agent-hub" : "noop";
-const LABEL = SERVICE === "agent-hub" ? "com.agent-hub.daemon" : "dev.noop.daemon";
+/** Machines installed under an earlier name keep their service: a second one would run every automation twice. */
+const LABELS = { "agent-hub": "com.agent-hub.daemon", noop: "dev.noop.daemon", noob: "dev.noob.daemon" };
+export function serviceName(home = homedir(), hubHome = HOME_DIR): keyof typeof LABELS {
+  return (["agent-hub", "noop"] as const).find((n) => existsSync(join(home, `.config/systemd/user/${n}.service`))
+    || existsSync(join(home, `Library/LaunchAgents/${LABELS[n]}.plist`)) || existsSync(join(hubHome, `${n}-task.xml`))) ?? "noob";
+}
+export const SERVICE = serviceName();
+const LABEL = LABELS[SERVICE];
 const xml = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
 
 /** The Windows Scheduled Task, as Task Scheduler XML.
@@ -331,11 +341,11 @@ const xml = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;"
  *    sharing it). Closing it ended the daemon and every running agent at once (exit 0xC000013A, 2026-11-27).
  *    A headless conhost gives the same console without a window; the task stays in the logon session, so GUI work
  *    still has a desktop. Output goes to logs/daemon.log, as on macOS.
- *  - Kept alive: nothing restarted the daemon after `noop restart`, a self-update or a crash (launchd has KeepAlive,
+ *  - Kept alive: nothing restarted the daemon after `noob restart`, a self-update or a crash (launchd has KeepAlive,
  *    systemd Restart=always). A time trigger from the install on repeats every minute and IgnoreNew drops the repeat
  *    while it runs. A repeat on the logon trigger only begins at the next logon: installed in a running session, the
- *    daemon exited by `noop restart` stayed down (2026-11-27). The logon trigger starts it at logon.
- *    `noop stop` disables the task so the repeat does not bring it back.
+ *    daemon exited by `noob restart` stayed down (2026-11-27). The logon trigger starts it at logon.
+ *    `noob stop` disables the task so the repeat does not bring it back.
  *  - No battery or 72-hour limits (schtasks' defaults). */
 export function winTaskXml(user: string, bun: string, cli: string, log: string, windir = "C:\\Windows", now = new Date()): string {
   const run = `--headless cmd.exe /d /c ""${bun}" "${cli}" start --foreground >> "${log}" 2>&1"`;
@@ -343,7 +353,7 @@ export function winTaskXml(user: string, bun: string, cli: string, log: string, 
   const start = `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}T${p(now.getHours())}:${p(now.getMinutes())}:00`; // local time
   return `<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>Noop fleet daemon</Description></RegistrationInfo>
+  <RegistrationInfo><Description>Noob fleet daemon</Description></RegistrationInfo>
   <Triggers>
     <LogonTrigger>
       <Enabled>true</Enabled>
@@ -406,7 +416,7 @@ export async function install() {
     const unit = join(homedir(), `.config/systemd/user/${SERVICE}.service`);
     mkdirSync(join(unit, ".."), { recursive: true });
     writeFileSync(unit, `[Unit]
-Description=Noop fleet daemon
+Description=Noob fleet daemon
 After=network-online.target
 Wants=network-online.target
 
@@ -443,7 +453,7 @@ WantedBy=default.target
     const log = join(DATA, "logs", "daemon.log");
     mkdirSync(join(DATA, "logs"), { recursive: true });
     const user = process.env.USERDOMAIN ? `${process.env.USERDOMAIN}\\${process.env.USERNAME}` : process.env.USERNAME ?? "";
-    const file = join(HOME_DIR, "noop-task.xml");
+    const file = join(HOME_DIR, `${SERVICE}-task.xml`);
     mkdirSync(HOME_DIR, { recursive: true });
     writeFileSync(file, Buffer.from(`﻿${winTaskXml(user, bun, cli, log, process.env.SystemRoot ?? process.env.windir)}`, "utf16le")); // schtasks reads UTF-16
     const r = await $`schtasks /Create /F /TN ${SERVICE} /XML ${file}`.nothrow();
@@ -453,9 +463,9 @@ WantedBy=default.target
   }
 }
 
-// ------------------------------------------------------------------ service control (noop start / stop / status)
+// ------------------------------------------------------------------ service control (noob start / stop / status)
 export type ServiceManager = "launchd" | "systemd" | "schtasks";
-/** What the OS service manager says about Noop on this machine. */
+/** What the OS service manager says about Noob on this machine. */
 export type ServiceState = { manager: ServiceManager | null; installed: boolean; running: boolean; pid?: number; since?: string; lastExit?: string; logs?: string };
 
 /** `launchctl print gui/<uid>/<label>`: only the job's own (one-tab) lines; nested endpoints print their own `state`. */
@@ -499,12 +509,12 @@ export async function serviceState(): Promise<ServiceState> {
   return { manager: null, installed: false, running: false };
 }
 
-/** `noop start`: install the service the first time, otherwise (re)start it. Returns false when it could not. */
+/** `noob start`: install the service the first time, otherwise (re)start it. Returns false when it could not. */
 export async function startService(): Promise<boolean> {
   const st = await serviceState();
-  if (!st.manager) { console.log("No service manager here (systemd / launchd / Task Scheduler). Run it in this terminal instead: noop start --foreground"); return false; }
+  if (!st.manager) { console.log("No service manager here (systemd / launchd / Task Scheduler). Run it in this terminal instead: noob start --foreground"); return false; }
   if (!st.installed) { await install(); return (await serviceState()).running || process.platform === "win32"; }
-  if (st.running) { console.log(`✓ noop is already running${st.pid ? ` (pid ${st.pid})` : ""}. To pick up new code: noop restart`); return true; }
+  if (st.running) { console.log(`✓ noob is already running${st.pid ? ` (pid ${st.pid})` : ""}. To pick up new code: noob restart`); return true; }
   if (st.manager === "launchd") {
     const loaded = (await $`launchctl print ${macTarget()}`.quiet().nothrow()).exitCode === 0;
     const r = loaded ? await $`launchctl kickstart ${macTarget()}`.quiet().nothrow() : await $`launchctl bootstrap gui/${process.getuid!()} ${macPlist()}`.quiet().nothrow();
@@ -513,28 +523,28 @@ export async function startService(): Promise<boolean> {
     const r = await $`systemctl --user start ${SERVICE}.service`.quiet().nothrow();
     if (r.exitCode !== 0) { console.log(`✗ systemctl failed: ${r.stderr.toString().trim()}`); return false; }
   } else {
-    await $`schtasks /Change /TN ${SERVICE} /ENABLE`.quiet().nothrow(); // `noop stop` disabled it
+    await $`schtasks /Change /TN ${SERVICE} /ENABLE`.quiet().nothrow(); // `noob stop` disabled it
     const r = await $`schtasks /Run /TN ${SERVICE}`.quiet().nothrow();
     if (r.exitCode !== 0) { console.log(`✗ schtasks failed: ${r.stderr.toString().trim()}`); return false; }
   }
   const now = await serviceState();
-  console.log(now.running || st.manager === "schtasks" ? `✓ noop started${now.pid ? ` (pid ${now.pid})` : ""}` : `✗ noop did not stay up; see ${st.logs ?? "the service logs"}`);
+  console.log(now.running || st.manager === "schtasks" ? `✓ noob started${now.pid ? ` (pid ${now.pid})` : ""}` : `✗ noob did not stay up; see ${st.logs ?? "the service logs"}`);
   return now.running || st.manager === "schtasks";
 }
 
-/** `noop stop`: stop the service until the next `noop start` (or login/boot). Running tasks finish first. */
+/** `noob stop`: stop the service until the next `noob start` (or login/boot). Running tasks finish first. */
 export async function stopService(): Promise<boolean> {
   const st = await serviceState();
-  if (!st.installed) { console.log("noop is not installed as a service; nothing to stop"); return true; }
-  // the task's one-minute repeat would start the daemon again; disabled, it stays stopped until `noop start` or `noop install`
+  if (!st.installed) { console.log("noob is not installed as a service; nothing to stop"); return true; }
+  // the task's one-minute repeat would start the daemon again; disabled, it stays stopped until `noob start` or `noob install`
   if (st.manager === "schtasks") await $`schtasks /Change /TN ${SERVICE} /DISABLE`.quiet().nothrow();
-  if (!st.running) { console.log("✓ noop is not running"); return true; }
-  console.log("stopping noop: running tasks finish first, this can take a while…");
+  if (!st.running) { console.log("✓ noob is not running"); return true; }
+  console.log("stopping noob: running tasks finish first, this can take a while…");
   // launchd and systemd send SIGTERM, which the daemon answers by draining (ExitTimeOut / TimeoutStopSec allow 90 min)
   const r = st.manager === "launchd" ? await $`launchctl bootout ${macTarget()}`.quiet().nothrow()
     : st.manager === "systemd" ? await $`systemctl --user stop ${SERVICE}.service`.quiet().nothrow()
     : await $`schtasks /End /TN ${SERVICE}`.quiet().nothrow();
-  if (r.exitCode !== 0) { console.log(`✗ could not stop noop: ${r.stderr.toString().trim()}`); return false; }
-  console.log("✓ noop stopped. Start it again with: noop start");
+  if (r.exitCode !== 0) { console.log(`✗ could not stop noob: ${r.stderr.toString().trim()}`); return false; }
+  console.log("✓ noob stopped. Start it again with: noob start");
   return true;
 }

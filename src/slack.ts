@@ -1,8 +1,8 @@
-// Optional Slack watch, modelled on openvigil (github.com/genkin-he/openvigil), built into Noop: nothing to install.
+// Optional Slack watch, modelled on openvigil (github.com/genkin-he/openvigil), built into Noob: nothing to install.
 //
 // No AI runs while Slack is quiet. The primary holds one Socket Mode websocket to Slack (official, push, no public URL)
 // and writes the messages that concern the owner to a local spool; only then does it hand them to the one standing
-// Slack task. The agent never talks to Slack itself: it reads threads with `noop slack thread` and asks `noop slack reply`,
+// Slack task. The agent never talks to Slack itself: it reads threads with `noob slack thread` and asks `noob slack reply`,
 // and the rules in `checkReply` decide in code whether that reply may go out.
 //
 // Everything is set up from the app (Settings → Slack): the owner creates a Slack app from the manifest the app opens
@@ -11,9 +11,9 @@
 // owner). The rules live in settings.json (`slack`): enabled, channels, daily_limit, signature, contacts. The primary picks up
 // changes by itself within a minute, and reports its connection in the settings view (`effective.slack`).
 // Posts never go through a Slack connector of Claude/Codex (the official Slack MCP appends its own footer to every
-// message); `noop slack reply` sends the text as given, with the signature under it as muted text.
+// message); `noob slack reply` sends the text as given, with the signature under it as muted text.
 //
-// noop.toml / config.toml [slack] and NOOP_SLACK_APP_TOKEN / NOOP_SLACK_USER_TOKEN still work for headless setups.
+// noop.toml / config.toml [slack] and NOOB_SLACK_APP_TOKEN / NOOB_SLACK_USER_TOKEN still work for headless setups.
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -22,19 +22,19 @@ import { cachedSecrets, sharedSecrets } from "./secrets";
 
 export type SlackEvent = { channel: string; ts: string; thread: string; user: string; dm: boolean; mention: boolean; self: boolean; text: string };
 
-/** The link in every default signature, which tells Noop's replies apart from the owner's own messages. */
-export const MARK = "<https://huacnlee.github.io/noop|Noop>";
+/** The link in every default signature, which tells Noob's replies apart from the owner's own messages. */
+export const MARK = "<https://github.com/LVtomatoJ/noop|Noob>";
 /** The default signature of earlier versions: still recognised in old threads, and read as "use the default". */
 export const OLD_MARK = "— sent by Noop for the owner";
-const marked = (text: string) => text.includes(MARK) || text.includes(OLD_MARK);
+const marked = (text: string) => [MARK, OLD_MARK, "<https://huacnlee.github.io/noop|Noop>"].some((m) => text.includes(m));
 
-/** The signature under Noop's replies, the line Noop signs its GitHub comments with: "🤖 Noop (lead) · Opus 5.6 acting
+/** The signature under Noob's replies, the line Noob signs its GitHub comments with: "🤖 Noob (lead) · Opus 5.6 acting
  *  for @owner", the owner as a Slack mention. A signature set in Settings → Slack replaces it. */
-export function signature(cfg: Cfg, self: string, agent = "lead", model?: string): string {
+export function signature(cfg: Cfg, self: string, model?: string): string {
   const own = cfg.slack?.signature?.trim();
   if (own === "none") return ""; // Settings → Slack "none": the reply is the text alone
   if (own && own !== OLD_MARK) return own;
-  return `🤖 ${MARK} (${agent}) · ${modelLabel(model)} acting for ${self ? `<@${self}>` : "the owner"}`;
+  return `🤖 ${MARK} · ${modelLabel(model)} acting for ${self ? `<@${self}>` : "the owner"}`;
 }
 
 /** "claude-opus-5-6" → "Opus 5.6"; other models by their id; none known → "AI agent". */
@@ -53,13 +53,13 @@ export function replyBlocks(text: string, sig: string): { text: string; blocks: 
   return { text: sig ? `${body}\n\n${sig}` : body, blocks };
 }
 
-/** Whether a message is one Noop posted: it posts as the owner, so its own ts list (and the default mark) tell. */
+/** Whether a message is one Noob posted: it posts as the owner, so its own ts list (and the default mark) tell. */
 export const isOurs = (s: SlackState, m: { ts: string; text: string }) => (s.ours ?? []).includes(m.ts) || marked(m.text);
 
 /** What reaches the owner: DMs, @mentions, and new messages in threads the owner already spoke in. Never the owner's
- *  own messages, never Noop's. */
+ *  own messages, never Noob's. */
 export function concernsOwner(e: SlackEvent, ownerThreads: Set<string>): boolean {
-  if (e.self || marked(e.text)) return false; // Noop's replies are the owner's messages too (self)
+  if (e.self || marked(e.text)) return false; // Noob's replies are the owner's messages too (self)
   return e.dm || e.mention || ownerThreads.has(key(e));
 }
 
@@ -73,15 +73,15 @@ const STATE = () => join(slackDir(), "state.json");
 export type SlackState = {
   /** lines of the spool already handed to a task */
   acked: number;
-  /** threads seen per key: the task that took them, and whether Noop already replied */
+  /** threads seen per key: the task that took them, and whether Noob already replied */
   threads: Record<string, { task?: string; replied?: string; owner?: boolean; asked?: string }>;
   /** automatic replies per day, "YYYY-MM-DD" → count */
   sent: Record<string, number>;
   task?: string;
-  /** messages that reached the spool, and replies Noop sent (automatic or chosen on a card), per day */
+  /** messages that reached the spool, and replies Noob sent (automatic or chosen on a card), per day */
   received?: Record<string, number>;
   replies?: Record<string, number>;
-  /** ts of the messages Noop posted (as the owner), so they are never taken for the owner's own replies */
+  /** ts of the messages Noob posted (as the owner), so they are never taken for the owner's own replies */
   ours?: string[];
   /** latest ts the owner spoke, per thread key and per DM channel: messages before it are already handled */
   said?: Record<string, string>;
@@ -156,7 +156,7 @@ export function flush(cfg: Cfg, host: string): string | null {
   let id: string;
   const cli = watchCli(cfg.slack?.cli);
   if (!dir) {
-    id = newTask(title(events.length), batchBody(events, cfg), { agent: "lead", cli, source: "routine:slack-watch", priority: "normal", extra: { origin: "owner" } });
+    id = newTask(title(events.length), batchBody(events, cfg), { cli, source: "routine:slack-watch", priority: "normal", host, extra: { origin: "owner" } });
   } else {
     id = s.task!;
     const f = P("tasks", dir, `${id}.md`);
@@ -166,8 +166,9 @@ export function flush(cfg: Cfg, host: string): string | null {
       const n = Number(meta.title?.match(/(\d+) 条/)?.[1] ?? 0) + events.length;
       writeDoc(f, { ...meta, title: title(n), cli }, `${body}\n\n## More Slack messages ${now()}\n${rows(events).join("\n")}\n`);
     } else {
-      // done, failed or waiting: back to the queue under the same id, with only the new messages as its request
-      writeDoc(P("tasks", "inbox", `${id}.md`), { ...meta, title: title(events.length), cli, claimed_by: undefined, status: undefined, finished: undefined, wake_at: undefined, decision: undefined, attempt: undefined, resumed: "yes" },
+      // done, failed or waiting: back to the queue under the same id, with only the new messages as its request. It is new
+      // work, so the skills of earlier runs go too: kept, the store would count those runs as sent back by the owner
+      writeDoc(P("tasks", "inbox", `${id}.md`), { ...meta, title: title(events.length), cli, claimed_by: undefined, status: undefined, finished: undefined, wake_at: undefined, decision: undefined, attempt: undefined, skills_used: undefined, resumed: "yes" },
         `${batchBody(events, cfg)}\n\nThis is the standing Slack task: its earlier runs handled earlier messages. Handle only the messages above.\n`);
       unlinkSync(f);
     }
@@ -211,20 +212,20 @@ export async function learnNames(user: string, e: Pick<SlackEvent, "channel" | "
 }
 
 export function batchBody(events: SlackEvent[], cfg: Cfg): string {
-  return `New Slack messages that concern the owner (the listener already filtered out the owner's and Noop's own messages):
+  return `New Slack messages that concern the owner (the listener already filtered out the owner's and Noob's own messages):
 
 ${rows(events).join("\n")}
 
 In your summary name people and channels as listed above (the name, or the channel's #name), never by bare Slack IDs; keep the IDs only in commands.
 
-Read each thread with \`noop slack thread --channel <channel> --thread <thread>\` (read-only). Never post to Slack any other way (no Slack connector or MCP — it appends its own footer —, no slackctl, no API calls): every reply goes through \`noop slack reply\`, which checks it in code and refuses what is not allowed.
+Read each thread with \`noob slack thread --channel <channel> --thread <thread>\` (read-only). Never post to Slack any other way (no Slack connector or MCP — it appends its own footer —, no slackctl, no API calls): every reply goes through \`noob slack reply\`, which checks it in code and refuses what is not allowed.
 
 For each thread decide:
 - Nothing to do (FYI, chatter, already answered by the owner) → skip it.
-- Answerable from facts you checked (state of a PR, issue, release, task, CI run; where a document is) or covered by an owner precedent in decisions/closed or memory, with no commitment on the owner's behalf → \`noop slack reply --channel <c> --thread <t> --kind fact|precedent --evidence "<link or D-/T- id you checked>" --text "<reply in the thread's language>"\`.
-- Anything else (approval, opinion, date, money, access, people, anything you are unsure about) → return needs_decision for the most important one: who asked, link, what they need, the facts you checked, your analysis. Options "A: <drafted reply>" (recommended), "B: <alternative>" if real, "C: 不回复，我自己处理". When resumed with the answer, send it with \`noop slack reply --channel <c> --thread <t> --decision <D-id> --text "<chosen reply or the owner's wording>"\`; for C send nothing.
+- Answerable from facts you checked (state of a PR, issue, release, task, CI run; where a document is) or covered by an owner precedent in decisions/closed or memory, with no commitment on the owner's behalf → \`noob slack reply --channel <c> --thread <t> --kind fact|precedent --evidence "<link or D-/T- id you checked>" --text "<reply in the thread's language>"\`.
+- Anything else (approval, opinion, date, money, access, people, anything you are unsure about) → return needs_decision for the most important one: who asked, link, what they need, the facts you checked, your analysis. Options "A: <drafted reply>" (recommended), "B: <alternative>" if real, "C: 不回复，我自己处理". When resumed with the answer, send it with \`noob slack reply --channel <c> --thread <t> --decision <D-id> --text "<chosen reply or the owner's wording>"\`; for C send nothing.
 
-If \`noop slack reply\` refuses, do not work around it: put the thread on a card instead. Return done with one line, e.g. "Slack: 4 messages, 1 answered, 3 skipped".`;
+If \`noob slack reply\` refuses, do not work around it: put the thread on a card instead. Return done with one line, e.g. "Slack: 4 messages, 1 answered, 3 skipped".`;
 }
 
 // ------------------------------------------------------------------ the code gate for replies
@@ -252,8 +253,8 @@ export function ownerAnswered(k: string, s: SlackState): boolean {
 /** Returns why the reply may not be sent, or null when it may. Pure, so the rules are tested directly. */
 export function checkReply(r: ReplyReq, s: SlackState, cfg: Cfg, today: string, decision?: { answer?: string; task?: string; by?: string }): string | null {
   const t = s.threads[`${r.channel}:${r.thread}`];
-  if (!t) return "this thread did not come in through the Slack listener; Noop only replies where it was asked";
-  if (t.replied) return `Noop already replied in this thread (${t.replied}); one reply per thread`;
+  if (!t) return "this thread did not come in through the Slack listener; Noob only replies where it was asked";
+  if (t.replied) return `Noob already replied in this thread (${t.replied}); one reply per thread`;
   if (ownerAnswered(`${r.channel}:${r.thread}`, s)) return "the owner already replied in this thread after the latest message";
   if (!r.text.trim()) return "empty reply";
   if (r.decision) {
@@ -278,7 +279,7 @@ export function checkReply(r: ReplyReq, s: SlackState, cfg: Cfg, today: string, 
 
 export type SendReq = { to: string; text: string };
 
-/** The people Noop may message first, from `[slack] contacts` (settings.json or config.toml): Slack user ID → a name
+/** The people Noob may message first, from `[slack] contacts` (settings.json or config.toml): Slack user ID → a name
  *  the owner knows them by. The owner adds someone here; an agent cannot widen it from a task. */
 export function contacts(cfg: Cfg): Record<string, string> {
   const c = cfg.slack?.contacts;
@@ -299,7 +300,7 @@ export function contactId(cfg: Cfg, to: string): string | null {
  *  directly. The same rules as an automatic reply: no commitment for the owner, and the daily limit. */
 export function checkSend(r: SendReq, s: SlackState, cfg: Cfg, today: string): string | null {
   if (!slackOn(cfg.slack)) return "Slack is turned off in Settings → Slack";
-  if (!contactId(cfg, r.to)) return `${r.to} is not in [slack] contacts; Noop only messages the people the owner listed there`;
+  if (!contactId(cfg, r.to)) return `${r.to} is not in [slack] contacts; Noob only messages the people the owner listed there`;
   if (!r.text.trim()) return "empty message";
   const m = r.text.match(COMMIT_RE);
   if (m) return `the message commits the owner ("${m[0]}"); put it on a card`;
@@ -317,7 +318,7 @@ const API = "https://slack.com/api";
 export const APP_KEY = "SLACK_APP_TOKEN", USER_KEY = "SLACK_USER_TOKEN";
 
 export function slackTokens(cfg: Cfg, keys: Record<string, string> = cachedSecrets()): { app?: string; user?: string } {
-  return { app: process.env.NOOP_SLACK_APP_TOKEN || keys[APP_KEY] || cfg.slack?.app_token, user: process.env.NOOP_SLACK_USER_TOKEN || keys[USER_KEY] || cfg.slack?.user_token };
+  return { app: process.env.NOOB_SLACK_APP_TOKEN || keys[APP_KEY] || cfg.slack?.app_token, user: process.env.NOOB_SLACK_USER_TOKEN || keys[USER_KEY] || cfg.slack?.user_token };
 }
 
 /** One Web API call, form-encoded (every method accepts that; read methods do not take JSON). */
@@ -343,7 +344,7 @@ function client(cfg: Cfg) {
   };
 }
 
-/** `noop slack thread`: read-only, for the agent deciding what to do. */
+/** `noob slack thread`: read-only, for the agent deciding what to do. */
 export async function threadCmd(cfg: Cfg, channel: string, thread: string): Promise<string> {
   await sharedSecrets(cfg);
   const msgs = await client(cfg).thread(channel, thread);
@@ -353,7 +354,7 @@ export async function threadCmd(cfg: Cfg, channel: string, thread: string): Prom
   return msgs.map((m) => `${m.ts} ${who(m.user, s)}: ${named(m.text, s)}`).join("\n");
 }
 
-/** `noop slack reply`: the only way an agent posts to Slack. */
+/** `noob slack reply`: the only way an agent posts to Slack. */
 export async function replyCmd(cfg: Cfg, r: ReplyReq, host: string): Promise<string> {
   await sharedSecrets(cfg);
   const s = readState();
@@ -364,7 +365,7 @@ export async function replyCmd(cfg: Cfg, r: ReplyReq, host: string): Promise<str
     decision = existsSync(f) ? (({ meta }) => ({ answer: meta.answer, task: meta.task, by: meta.answered_by }))(readDoc(f)) : {};
   }
   const t = s.threads[`${r.channel}:${r.thread}`];
-  // re-read the thread right before sending: if the owner answered meanwhile, Noop stays quiet
+  // re-read the thread right before sending: if the owner answered meanwhile, Noob stays quiet
   const c = client(cfg);
   const self = await c.self();
   if (t) {
@@ -377,7 +378,7 @@ export async function replyCmd(cfg: Cfg, r: ReplyReq, host: string): Promise<str
   const why = checkReply(r, s, cfg, today, decision);
   if (why) { journal(host, `🚫 Slack reply refused in ${r.channel}:${r.thread}: ${why}`); throw new Error(`refused: ${why}`); }
   // the run that calls this is told its agent and model (runAgent), so the signature names them as on GitHub
-  const ts = await c.send(r.channel, replyBlocks(r.text, signature(cfg, self, process.env.NOOP_AGENT || "lead", process.env.NOOP_MODEL)), r.thread);
+  const ts = await c.send(r.channel, replyBlocks(r.text, signature(cfg, self, process.env.NOOB_MODEL)), r.thread);
   s.ours = [...(s.ours ?? []), ts].slice(-500);
   s.threads[`${r.channel}:${r.thread}`] = { ...s.threads[`${r.channel}:${r.thread}`], replied: ts };
   if (!r.decision) s.sent[today] = (s.sent[today] ?? 0) + 1;
@@ -387,7 +388,7 @@ export async function replyCmd(cfg: Cfg, r: ReplyReq, host: string): Promise<str
   return ts;
 }
 
-/** `noop slack send`: a new DM to one of the owner's contacts (release news to the person who posts it, …), the only
+/** `noob slack send`: a new DM to one of the owner's contacts (release news to the person who posts it, …), the only
  *  way an agent starts a Slack conversation. Signed like a reply. */
 export async function sendCmd(cfg: Cfg, r: SendReq, host: string): Promise<string> {
   await sharedSecrets(cfg);
@@ -400,7 +401,7 @@ export async function sendCmd(cfg: Cfg, r: SendReq, host: string): Promise<strin
   const self = await c.self();
   // a user ID as the channel posts in the owner's DM with that person, opening it if needed (chat:write is enough;
   // conversations.open would need im:write, which tokens made from older manifests lack)
-  const ts = await c.send(id, replyBlocks(r.text, signature(cfg, self, process.env.NOOP_AGENT || "lead", process.env.NOOP_MODEL)));
+  const ts = await c.send(id, replyBlocks(r.text, signature(cfg, self, process.env.NOOB_MODEL)));
   s.ours = [...(s.ours ?? []), ts].slice(-500);
   s.sent[today] = (s.sent[today] ?? 0) + 1;
   s.replies = { [today]: (s.replies?.[today] ?? 0) + 1 };
@@ -450,7 +451,7 @@ export type SlackStatus = {
   names?: Record<string, string>;
   /** the last Check from Settings (`checkSlack`), kept until the next one */
   check?: SlackCheck;
-  /** today's messages that reached Noop, replies sent, and messages waiting for the next batch */
+  /** today's messages that reached Noob, replies sent, and messages waiting for the next batch */
   received: number; replied: number; waiting: number;
 };
 let live: Omit<SlackStatus, "received" | "replied" | "waiting" | "names" | "check"> = { state: "off" };
@@ -609,7 +610,7 @@ export function superviseSlack(host: string, hub: (fn: () => void) => Promise<un
 /** Opens the "create app" page on api.slack.com with this manifest filled in: socket mode, the owner's own scopes and
  *  message events, and no bot user. */
 export const SLACK_MANIFEST = {
-  display_information: { name: "Noop", description: "Brings Slack messages that need you to your Noop team" },
+  display_information: { name: "Noob", description: "Brings Slack messages that need you to Noob" },
   oauth_config: { scopes: { user: ["channels:history", "groups:history", "im:history", "mpim:history", "chat:write", "channels:read", "groups:read", "users:read"] } },
   settings: {
     event_subscriptions: { user_events: ["message.channels", "message.groups", "message.im", "message.mpim"] },

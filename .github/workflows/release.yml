@@ -17,6 +17,7 @@ on:
       - scripts/check-linux-runtime.sh
       - scripts/fixtures/linux-runtime/**
       - scripts/setup-linux-deps.sh
+      - scripts/pin-nsh-core.sh
       - install-client.sh
       - install-client.ps1
       - nsh.json
@@ -32,7 +33,7 @@ concurrency:
 
 env:
   # The NSH release Noop is packaged with: the repository variable NSH_VERSION (`v0.10.0`, `nightly`, or a commit to
-  # build from source), so switching needs no commit: `gh variable set NSH_VERSION -R huacnlee/noop -b v0.10.0`.
+  # build from source), so switching needs no commit: `gh variable set NSH_VERSION -R LVtomatoJ/noop -b v0.10.0`.
   # A release tag reuses that release's prebuilt CLI and runtimes, so a release does not compile NSH.
   # Every job resolves it the same way, so all client runtimes and the OTA package share one commit.
   NSH_REF: ${{ vars.NSH_VERSION || 'v0.10.0' }}
@@ -223,6 +224,7 @@ jobs:
             ~/.nsh/target
           key: nsh-ios-${{ env.NSH_REF }}-${{ hashFiles('nsh.lock') }}
           restore-keys: nsh-ios-${{ env.NSH_REF }}-
+      - run: bash scripts/pin-nsh-core.sh
       - name: Package
         env:
           IOS_SDK_MIN: 26
@@ -256,6 +258,7 @@ jobs:
       - uses: native-shell/setup-nsh@v1
         with:
           version: ${{ env.NSH_REF }}
+      - run: bash scripts/pin-nsh-core.sh
       - uses: actions/download-artifact@v4
         with:
           name: ios-unsigned
@@ -285,6 +288,7 @@ jobs:
       - uses: native-shell/setup-nsh@v1
         with:
           version: ${{ env.NSH_REF }}
+      - run: bash scripts/pin-nsh-core.sh
       - uses: actions/download-artifact@v4
         with:
           pattern: noop-*
@@ -355,5 +359,5 @@ jobs:
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" * --clobber
           else
-            gh release create "$GITHUB_REF_NAME" * --verify-tag --generate-notes --title "Noop $GITHUB_REF_NAME"
+            gh release create "$GITHUB_REF_NAME" * --verify-tag --generate-notes --title "Noob $GITHUB_REF_NAME"
           fi

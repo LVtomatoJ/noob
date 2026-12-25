@@ -29,24 +29,24 @@ async function post(url: string, body: unknown, headers: Record<string, string> 
   try { return JSON.parse(t || "{}"); } catch { return {}; }
 }
 
-const discordHeaders = (n: Cfg) => ({ Authorization: `Bot ${n.discord_bot_token}`, "User-Agent": "noop (1.0)" });
+const discordHeaders = (n: Cfg) => ({ Authorization: `Bot ${n.discord_bot_token}`, "User-Agent": "noob (1.0)" });
 
 export async function notify(text: string, cfg: Cfg, o: NotifyOpts = {}): Promise<string[]> {
   const n = cfg.notify ?? {};
   const ids: string[] = [];
-  const files = (o.attachments ?? []).filter((f) => existsSync(f));
+  const files = (o.attachments ?? []).filter((f) => existsSync(f)), hosted = (o.attachments ?? []).filter((f) => f.startsWith("/media/") && !existsSync(f));
   // 1) the hub's own chat timeline (primary-local; workers forward to the primary server)
   const ev = { from: o.from ?? `hub@${hostName(cfg)}`, kind: o.kind ?? "notice", text, ref: o.ref, options: o.options, ...(o.brief ? { brief: o.brief } : {}) } as Omit<Event, "id" | "ts">;
-  if (isPrimary(cfg)) { appendEvent({ ...ev, attachments: files.map(storeMedia) }); ids.push("hub"); }
+  if (isPrimary(cfg)) { appendEvent({ ...ev, attachments: [...hosted, ...files.map(storeMedia)] }); ids.push("hub"); }
   else {
     const urls = (await Promise.all(files.map((f) => uploadMedia(f, cfg)))).filter(Boolean) as string[];
-    if (await forwardEvent({ ...ev, attachments: urls }, cfg)) ids.push("hub");
+    if (await forwardEvent({ ...ev, attachments: [...hosted, ...urls] }, cfg)) ids.push("hub");
   }
   if (o.quiet) return ids;
   // 2) phone push via ntfy (self-hostable; tap opens the chat page)
   try {
     if (n.ntfy_url) await fetch(n.ntfy_url, { method: "POST", body: text.replace(/\*/g, "").slice(0, 3000),
-      headers: { Title: "Noop", ...(cfg.server?.public_url ? { Click: cfg.server.public_url } : {}), ...(n.ntfy_token ? { Authorization: `Bearer ${n.ntfy_token}` } : {}) } });
+      headers: { Title: "Noob", ...(cfg.server?.public_url ? { Click: cfg.server.public_url } : {}), ...(n.ntfy_token ? { Authorization: `Bearer ${n.ntfy_token}` } : {}) } });
   } catch (e) { console.error("ntfy failed", e); }
   try {
     if (n.slack_bot_token && n.slack_channel) {

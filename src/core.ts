@@ -1,29 +1,32 @@
 import "./test-isolation";
-// noop core — shared files as the world (stigmergy; synced via the owner's Worker, src/sync.ts), task queue, agent runner, journal, memory.
+// noob core — shared files as the world (stigmergy; synced via the owner's Worker, src/sync.ts), task queue, agent runner, journal, memory.
 import { OFFLINE_AFTER_MINUTES } from "../cloud/src/budget";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync, appendFileSync } from "node:fs";
 import { homedir, networkInterfaces } from "node:os";
 import { machineName } from "./machine";
 import { basename, dirname, join, relative, resolve } from "node:path";
+import { AGENT, clisFor } from "./work";
 import * as sync from "./sync";
 import { recoverMemory, snapshotMemory } from "./integrity";
 import { BUILTIN_ROUTINES } from "./builtin-routines";
 
 /** Framework code (this repo, self-updating). */
 export const CODE = resolve(import.meta.dir, "..");
-/** Machine-local home: $NOOP_HOME, else ~/.noop if it exists, else ~/.noop (older installs) if it exists, else ~/.noop. */
+/** Machine-local home: $NOOB_HOME, else the folder of an older install (~/.noop, ~/.agent-hub), else ~/.noob. */
 export function homeDir(): string {
-  if (process.env.NOOP_HOME) return resolve(process.env.NOOP_HOME.replace(/^~/, homedir()));
+  if (process.env.NOOB_HOME) return resolve(process.env.NOOB_HOME.replace(/^~/, homedir()));
   for (const d of [".noop", ".agent-hub"]) if (existsSync(join(homedir(), d))) return join(homedir(), d);
-  return join(homedir(), ".noop");
+  return join(homedir(), ".noob");
 }
 export const HOME_DIR = homeDir();
+/** Where agents work: task worktrees and scratch. */
+export const WORK_DIR = join(HOME_DIR, "work");
 /** Fleet state: local mirror of the files shared by all machines through the owner's Worker (tasks, journal, decisions, agents, memory, config). */
 export const DATA = resolve((process.env.HUB_DATA || join(HOME_DIR, "data")).replace(/^~/, homedir()));
 export const ROOT = DATA;
 export const P = (...p: string[]) => join(DATA, ...p);
 // sync state (noop.toml, sync.json) lives in HOME_DIR; a custom HUB_DATA (tests, extra mirrors) keeps its own next to it
-sync.setSyncData(DATA, process.env.HUB_DATA && !process.env.NOOP_HOME ? dirname(DATA) : HOME_DIR);
+sync.setSyncData(DATA, process.env.HUB_DATA && !process.env.NOOB_HOME ? dirname(DATA) : HOME_DIR);
 
 // ------------------------------------------------------------------ config
 export type Cfg = Record<string, any>;
@@ -43,20 +46,24 @@ export function loadConfig(): Cfg {
   const read = (f: string) => (existsSync(P(f)) ? Bun.TOML.parse(readFileSync(P(f), "utf8")) : {});
   // noop.toml = machine-local bootstrap (Worker url + machine token), outside DATA because DATA itself comes from the Worker
   // settings.json = changes made from the UI (shared via the data repo), applied over config.toml; config.local.toml wins last
+  const { autonomy: _a, gates: _g, judge: _j, clis: _c, routine: _r, discord: _d, slack, ...boot } = sync.readHubToml(); // the owner's rules are never read from there (src/guard.ts)
+  if (slack) boot.slack = { app_token: slack.app_token, user_token: slack.user_token }; // of these only the tokens (docs/slack.md)
   const ui = existsSync(P("settings.json")) ? JSON.parse(readFileSync(P("settings.json"), "utf8")) : {};
   const local = read("config.local.toml") as Cfg;
-  const cfg: Cfg = merge(merge(merge(sync.readHubToml(), read("config.toml")), ui), local);
+  const cfg: Cfg = merge(merge(merge(boot, read("config.toml")), ui), local);
   // built-in routines (src/builtin-routines.ts) unless config.toml defines one of the same name
   cfg.routine = Array.isArray(cfg.routine) ? cfg.routine : [];
   for (const b of BUILTIN_ROUTINES) if (!cfg.routine.some((r: any) => r.name === b.name)) {
     const r: Record<string, unknown> = { ...b, builtin: true };
-    if (r.agent && !existsSync(P("agents", String(r.agent)))) r.agent = "lead"; // a fleet without that member
+    if (r.agent && !existsSync(P("agents", String(r.agent)))) r.agent = "lead"; // a fleet that never had that role
     cfg.routine.push(r);
   }
-  // routine tweaks from the UI: { routines: { <name>: { enabled, every } } }
-  for (const r of cfg.routine ?? []) Object.assign(r, ui.routines?.[r.name] ?? {});
+  // from the UI: { routines: { <name>: { enabled, every, prompt, … } } } changes a routine of that name, or is one
+  for (const r of cfg.routine) Object.assign(r, ui.routines?.[r.name] ?? {}, r.kind === "learn" ? { agent: "apprentice" } : {}); // learning always ran as that role
+  for (const [name, r] of Object.entries<any>(ui.routines ?? {}))
+    if (r?.every && r?.prompt && !r.removed && !cfg.routine.some((x: any) => x.name === name)) cfg.routine.push({ ...r, name, custom: true });
   cfg.notify ??= {};
-  // the owner's own Cloudflare hub (hub cloud deploy) is the fixed address for clients and workers,
+  // the owner's own Cloudflare hub (noob cloud deploy) is the fixed address for clients and workers,
   // overriding any legacy LAN [server].url left in config.toml from initial setup unless pinned in config.local.toml
   if (cfg.cloud?.url) {
     cfg.server ??= {};
@@ -102,11 +109,14 @@ export const hasRemote = async () => (await sync.syncMode()) === "remote";
 
 export const pull = (opts?: Parameters<typeof sync.pull>[0]) => locked(() => _pull(opts));
 /** Apply remote changes to DATA (remote wins on paths edited on both sides, except mergeable appends). */
-export const _pull = (opts?: Parameters<typeof sync.pull>[0]): Promise<boolean> => sync.pull(opts);
+export const _pull = (opts?: Parameters<typeof sync.pull>[0]): Promise<boolean> => { beforeSync(); return sync.pull(opts); };
 
 /** Commit every local change via the Worker's compare-and-swap; false if we lost a race (or are offline). */
 export const commitPush = (msg: string, opts?: { force?: boolean }) => locked(() => _commitPush(msg, opts));
-export const _commitPush = (msg: string, opts?: { force?: boolean }): Promise<boolean> => sync.commitPush(msg, opts);
+export const _commitPush = (msg: string, opts?: { force?: boolean }): Promise<boolean> => { beforeSync(); return sync.commitPush(msg, opts); };
+/** Runs before every sync (src/guard.ts undoes what an agent changed in the owner's rules). */
+let beforeSync = () => {};
+export const setBeforeSync = (fn: () => void) => { beforeSync = fn; };
 
 /** Discard local edits and re-pull. */
 export const resetToUpstream = () => sync.resetToUpstream();
@@ -192,10 +202,12 @@ export function idTagFor(cfg: Cfg, host: string): string {
 // ------------------------------------------------------------------ tasks
 export type TaskOpts = {
   agent?: string; cli?: string; host?: string; requires?: string; soft_pins?: string; prefer?: string; weight?: string; repo?: string; priority?: string; source?: string;
+  /** The projects whose autonomy level counts (kept as `gate_channels`), where that is not simply the task's: a run may file its follow-up under any project, not start it under that one's level. */
+  gate?: string;
   extra?: Record<string, string>;
 };
 
-/** Agent CLIs Noop can run tasks on. */
+/** Agent CLIs Noob can run tasks on. */
 export const AGENT_CLIS = ["claude", "codex", "agy"] as const;
 export type AgentCli = (typeof AGENT_CLIS)[number];
 export const isAgentCli = (c: unknown): c is AgentCli => typeof c === "string" && (AGENT_CLIS as readonly string[]).includes(c);
@@ -289,8 +301,8 @@ export function matches(meta: Record<string, string>, caps: string[]): boolean {
 }
 
 /** Hook set by the CLI so core stays free of policy imports. */
-export let approvalGate: (source: string) => boolean = () => false;
-export const setApprovalGate = (fn: (source: string) => boolean) => { approvalGate = fn; };
+export let approvalGate: (source: string, channels?: string) => boolean = () => false;
+export const setApprovalGate = (fn: typeof approvalGate) => { approvalGate = fn; };
 
 /** Like asText, for the option fields of a task made from model output: absent stays absent, and a list (an agent
  *  told "leave requires empty" sent `[]`) joins into the comma-separated form the card stores. */
@@ -304,12 +316,12 @@ export function newTask(title: string, body = "", o: TaskOpts = {}): string {
   const requires = normalizeRequires(optText(o.requires)), repo = optText(o.repo);
   const id = nextId("T", P("tasks"));
   // work the owner asked for (directly or via a delegated parent) never needs re-approval
-  const folder = o.extra?.origin !== "owner" && approvalGate(o.source ?? "owner") ? "proposed" : "inbox";
+  const folder = o.extra?.origin !== "owner" && approvalGate(o.source ?? "owner", "gate" in o ? o.gate : optText(o.extra?.channels)) ? "proposed" : "inbox";
   writeDoc(P("tasks", folder, `${id}.md`), {
-    id, title, agent: optText(o.agent) ?? "lead", cli: o.cli ?? "auto", host: optText(o.host) ?? "any",
+    id, title, agent: optText(o.agent) || AGENT, cli: o.cli ?? "auto", host: optText(o.host) ?? "any",
     // stored at creation so hosts without the repo checked out still know what it needs
     requires: [...new Set([...(requires ?? "").split(","), ...repoRequires(repo)].map((x) => x.trim()).filter(Boolean))].join(","), prefer: o.prefer ?? "", weight: o.weight ?? "normal", repo: repo ?? "", priority: optText(o.priority) ?? "normal", source: o.source ?? "owner",
-    created: now(), ...(o.extra ?? {}),
+    created: now(), ...("gate" in o ? { gate_channels: o.gate ?? "" } : {}), ...(o.extra ?? {}),
   }, body || title);
   return id;
 }
@@ -333,30 +345,30 @@ export function unshim(cmd: string[], platform: string = process.platform, find:
 }
 
 /** Which CLI runs a task, strongest first:
- *  1. a CLI pinned on the task itself (`noop add --cli …`, a routine's `cli`): the owner naming one for this task;
- *  2. the owner's per-member config (Settings → Members → `clis.agents`): policy for that agent, not a suggestion;
+ *  1. a CLI pinned on the task itself (`noob add --cli …`, a routine's `cli`): the owner naming one for this task;
+ *  2. the owner's list for this automation or project (work.ts clisFor): policy for that work, not a suggestion;
  *  3. `cli_hint`, what the planner (an AI call, see planInbox) suggested for this task — a hint, so it may not
  *     override policy. It used to be written into `cli`, which made every planned task look owner-pinned;
  *  4. otherwise either CLI, Claude first.
- *  The per-member config is checked before the hint on purpose: an owner who sets a member to codex-only in the app
- *  must not have that silently undone by the planner picking Claude for a task it calls "hard". */
+ *  The owner's list is checked before the hint on purpose: work set to codex-only in the app must not have that
+ *  silently undone by the planner picking Claude for a task it calls "hard". */
 export function allowedClis(meta: Record<string, string>, cfg: Cfg): string[] {
   if (meta.cli && meta.cli !== "auto") return [meta.cli];
-  const per = cfg.clis?.agents?.[meta.agent || "lead"];
-  if (Array.isArray(per) && per.length) return per;
+  const set = clisFor(meta, cfg);
+  if (set) return set;
   if (isAgentCli(meta.cli_hint)) return [meta.cli_hint];
   const pref = Array.isArray(cfg.clis?.preference) ? cfg.clis.preference.filter(isAgentCli) : [];
   return pref.length ? pref : [...AGENT_CLIS];
 }
 
-/** What the planner may write back about the CLI: only a `cli_hint`, and only when the task is not pinned and its
- *  agent has no per-member policy — either of those would overrule the suggestion anyway.
+/** What the planner may write back about the CLI: only a `cli_hint`, and only when the task is not pinned and the owner
+ *  set no list for its work (`set`) — either of those would overrule the suggestion anyway.
  *  `available` is the set of CLIs installed on some online host (see fleetClis): a hint naming a CLI no machine has
  *  would narrow allowedClis to a CLI nobody can run, and the task would sit in the inbox forever. */
-export function cliHintPatch(meta: Record<string, string>, per: unknown, suggestion: unknown, available: string[]): Record<string, string> {
+export function cliHintPatch(meta: Record<string, string>, set: unknown, suggestion: unknown, available: string[]): Record<string, string> {
   const pinned = meta.cli && meta.cli !== "auto";
   const hint = isAgentCli(suggestion) ? suggestion : "";
-  if (pinned || (Array.isArray(per) && per.length) || !hint || !available.includes(hint)) return {};
+  if (pinned || (Array.isArray(set) && set.length) || !hint || !available.includes(hint)) return {};
   return { cli_hint: hint };
 }
 
@@ -372,12 +384,11 @@ export function fleetClis(caps: string[][]): string[] {
   return [...AGENT_CLIS].filter((c) => caps.some((cs) => cs.includes(`cli:${c}`)));
 }
 
-/** May quota/login failover switch this task to `cli`? Not when the owner's per-member config (`clis.agents`) leaves
- *  that CLI out: a member set to ["claude"] waits for Claude instead of silently running on Codex. Without a member
- *  config any CLI may take over, as before. */
+/** May quota/login failover switch this task to `cli`? Not when the owner's list for this work leaves that CLI out: work
+ *  set to ["claude"] waits for Claude instead of silently running on Codex. Without a list any CLI may take over. */
 export function failoverAllowed(meta: Record<string, string>, cfg: Cfg): (cli: string) => boolean {
-  const per = cfg.clis?.agents?.[meta.agent || "lead"];
-  return (cli) => !Array.isArray(per) || !per.length || per.includes(cli);
+  const set = clisFor(meta, cfg);
+  return (cli) => !set || set.includes(cli);
 }
 
 export function chooseCli(meta: Record<string, string>, cfg: Cfg): string | null {
@@ -391,7 +402,7 @@ export const workerDisabled = (cfg: Cfg): boolean =>
 
 export type HostBeat = { host: string; caps: string[]; seen: string; busy: number; version: string; stats?: any;
   /** True when this host has disabled task execution; older heartbeats omit it. */ worker_disabled?: boolean;
-  /** The noop code this host runs: its commit and that commit's page. */ rev?: string; rev_url?: string;
+  /** The noob code this host runs: its commit and that commit's page. */ rev?: string; rev_url?: string;
   /** Its private IPv4 address on the local network; absent when none can be found. */ lan?: string;
   /** How this host is doing with the owner's latest "update every machine". */ update?: UpdateState;
   /** Per running task: when its agent last showed a sign of life and what it was doing. */ activity?: Record<string, Activity>;
@@ -560,7 +571,7 @@ function yieldHeavy(meta: Record<string, string>, cfg: Cfg, myLoad: number, heav
  *  A task that requires `bench` is NOT exclusive any more (T-15718): it held the host for its whole run while it mostly
  *  read code and built, and every Linux/Windows-VM task queued behind it. Bench tasks run one at a time per host
  *  (`benchRunning`, so measurements never overlap, T-13698) beside ordinary tasks, and isolate each measurement with
- *  `noop bench -- <cmd>` (src/bench.ts), which pauses the other agents for that command only. */
+ *  `noob bench -- <cmd>` (src/bench.ts), which pauses the other agents for that command only. */
 export const isExclusive = (meta: Record<string, string>): boolean => meta.weight === "exclusive";
 
 /** A measurement task: needs the quiet `bench` host and runs one at a time there. */
@@ -653,60 +664,6 @@ export function guardMemory(host: string, opts: { full?: boolean } = {}) {
     const snap = snapshotMemory(DATA, sync.snapshotDir(), today());
     if (snap.skipped.length) journal(host, L(`⚠️ memory snapshot skipped damaged files: ${snap.skipped.join(", ")}`, `⚠️ 记忆快照跳过了损坏的文件：${snap.skipped.join("、")}`));
   } catch (e) { console.error("memory guard failed", e); }
-}
-
-export function remember(agent: string, lessons: string[] | undefined, source: string) {
-  // a single lesson the model sent as a bare string (not the array the spec asks for) is still a lesson
-  const list = (Array.isArray(lessons) ? lessons : typeof lessons === "string" ? [lessons] : [])
-    .map(asText).map((l) => l.trim()).filter(Boolean);
-  if (!list.length) return;
-  const f = P("agents", agent, "memory.md");
-  if (!existsSync(f)) { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, `# ${agent} memory\n\n`); }
-  appendFileSync(f, list.map((l) => `- ${l} _(${source}, ${today()})_\n`).join(""));
-  archiveAgentMemory(f, source);
-}
-
-/** An agent's memory.md reaches its prompt through readTail(…, 8000) in runner.ts, so a longer file loses its oldest
- *  lessons without a trace. It used to be trimmed by hand on every evolve run: lead and rust-maintainer grew by 30–70 KB
- *  a day (T-10957, T-11568, T-11791). Over AGENT_MEMORY_BUDGET characters — the unit the 8000-character prompt tail
- *  counts in; bytes would archive a CJK file at a third of the room the prompt has (a 7500-byte Chinese memory is only
- *  ~2500 characters, so the agent would see 2500 of its 8000) — the oldest "- " entries move verbatim to
- *  memory-archive-<date>[-n].md next to it until the file is back under AGENT_MEMORY_KEEP; headings and any other lines
- *  stay. A lesson is a "- " line ending in the " _(source, date)_" tag remember() adds: a hand-curated "- " rule (an
- *  architect's consolidated standing rules, usually at the top and so the oldest) is not one, so it is not the first
- *  thing to go. Archive files hold < 150 lines each, like the hand-made ones. */
-export const AGENT_MEMORY_BUDGET = 7500;
-export const AGENT_MEMORY_KEEP = 6000;
-const ARCHIVE_LINES = 140;
-const isLesson = (line: string) => line.startsWith("- ") && /_\([^()]*\)_\s*$/.test(line);
-
-export function archiveAgentMemory(f: string, source: string): string[] {
-  const text = readFileSync(f, "utf8");
-  if (text.length <= AGENT_MEMORY_BUDGET) return [];
-  const lines = text.split("\n");
-  const moved = new Set<number>();
-  let size = text.length;
-  for (let i = 0; i < lines.length && size > AGENT_MEMORY_KEEP; i++) {
-    if (!isLesson(lines[i])) continue;
-    moved.add(i);
-    size -= lines[i].length + 1;
-  }
-  if (!moved.size) return [];
-  const old = lines.filter((_, i) => moved.has(i));
-  const written: string[] = [];
-  const day = today();
-  let n = 0;
-  for (let k = 0; k < old.length; k += ARCHIVE_LINES) {
-    let out: string;
-    do out = join(dirname(f), `memory-archive-${day}${n++ ? `-${n}` : ""}.md`);
-    while (existsSync(out) && readFileSync(out, "utf8").split("\n").length + Math.min(ARCHIVE_LINES, old.length - k) > ARCHIVE_LINES + 10);
-    const chunk = old.slice(k, k + ARCHIVE_LINES).join("\n") + "\n";
-    if (existsSync(out)) appendFileSync(out, chunk);
-    else writeFileSync(out, `# archived memory (oldest entries, moved verbatim; ${source}, ${day})\n\n${chunk}`);
-    written.push(out);
-  }
-  writeFileSync(f, lines.filter((_, i) => !moved.has(i)).join("\n"));
-  return written;
 }
 
 export const readIf = (p: string, tail = 12000) => (existsSync(p) ? readFileSync(p, "utf8").slice(-tail) : "");
@@ -802,13 +759,15 @@ export function precedents(n = 30): string {
  *  on every comment an instance posts before its owner edits [owner] github. */
 const TEMPLATE_GITHUB = "your-github";
 
-export function signature(agent: string, host: string, cfg: Cfg) {
+export function signature(cfg: Cfg) {
   const gh = (cfg.owner?.github ?? "").trim().replace(/^@/, "");
   const who = gh && gh !== TEMPLATE_GITHUB ? `@${gh}` : "its owner"; // no login → no mention at all
-  return `🤖 [Noop](https://huacnlee.github.io/noop) (${agent}) · AI agent acting for ${who}`;
+  return `🤖 [Noob](https://github.com/LVtomatoJ/noop) · AI agent acting for ${who}`;
 }
 
-export function agentName(agent: string): string {
+/** How a record's `agent` is shown: "Noob", or the name of the role that wrote it before skills. */
+export function agentName(agent: string | undefined): string {
+  if (!agent || agent === AGENT) return "Noob";
   const p = P("agents", agent, "profile.md");
   const m = existsSync(p) ? readFileSync(p, "utf8").match(/^Name:\s*(.+)$/m) : null;
   return m ? m[1].trim() : agent;

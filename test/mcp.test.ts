@@ -47,13 +47,13 @@ function hub() {
     dropSession: async () => {},
   };
   mcp = new Mcp(host);
-  file("tasks/active/T-0184.md", "---\nid: T-0184\ntitle: noop: MCP server\nagent: lead\nrepo: huacnlee/noop\nclaimed_by: h1\n---\nBuild the MCP server.\n");
+  file("tasks/active/T-0184.md", "---\nid: T-0184\ntitle: noob: MCP server\nagent: lead\nrepo: huacnlee/noop\nclaimed_by: h1\n---\nBuild the MCP server.\n");
   file("tasks/done/T-0100.md", "---\nid: T-0100\ntitle: Fix typo\nagent: lead\n---\ndone\n");
   file("decisions/open/D-0099.md", "---\nid: D-0099\ntask: T-0184\nquestion: 合并吗？\nrecommendation: A\noptions: A: 合并 — 好 | B: 不合并 — 等\n---\n## Context\n需要你决定。\n\n## Options\n- A\n");
   return { sql, mcp, said, queued, append, file };
 }
 
-const B = "https://noop.example.com";
+const B = "https://noob.example.com";
 const post = (path: string, body: unknown, h: Record<string, string> = {}) =>
   new Request(B + path, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...h }, body: JSON.stringify(body) });
 const sessions = new WeakMap<Mcp, string>();
@@ -62,7 +62,7 @@ const rpc = async (mcp: Mcp, method: string, params: unknown = {}, sid = "", id:
     if (!sessions.has(mcp)) sessions.set(mcp, (await rpc(mcp, "initialize", { protocolVersion: "2025-06-18" })).sid);
     sid = sessions.get(mcp)!;
   }
-  const r = await mcp.fetch(post("/mcp", id === null ? { jsonrpc: "2.0", method, params } : { jsonrpc: "2.0", id, method, params }, sid ? { "mcp-session-id": sid } : {}), "machine");
+  const r = await mcp.fetch(post("/mcp", id === null ? { jsonrpc: "2.0", method, params } : { jsonrpc: "2.0", id, method, params }, sid ? { "mcp-session-id": sid } : {}), { session: "s", scope: "mcp" });
   const sse = r.headers.get("content-type") === "text/event-stream"; // streamed tools/call: the response is the last message
   const body = r.status === 202 ? null : sse ? (await r.text()).split("\n").filter((l) => l.startsWith("data: {")).map((l) => JSON.parse(l.slice(6))).find((m) => "id" in m) : await r.json();
   return { status: r.status, sid: r.headers.get("mcp-session-id") ?? "", body };
@@ -125,6 +125,16 @@ test("OAuth: register → sign in with email code → PKCE token → refresh rot
   expect(new URL(deny.headers.get("location")!).searchParams.get("error")).toBe("access_denied");
 });
 
+test("the machine key reads over MCP but does not speak for the owner", async () => {
+  const { mcp, said, queued } = hub();
+  const { sid } = await rpc(mcp, "initialize", { protocolVersion: "2025-06-18" });
+  const machine = async (name: string, args: object) => ((await (await mcp.fetch(post("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, { "mcp-session-id": sid }), "machine")).json()) as any).result;
+  for (const [name, args] of [["send_message", { text: "D-0099 A" }], ["create_task", { title: "x", details: "y" }], ["answer_decision", { id: "D-0099", answer: "A" }]] as const)
+    expect([name, (await machine(name, args)).isError]).toEqual([name, true]);
+  expect([said, queued]).toEqual([[], []]);
+  expect((await machine("get_status", {})).isError).toBeUndefined();
+});
+
 test("initialize, tools/list, resources", async () => {
   const { mcp } = hub();
   const init = await rpc(mcp, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } });
@@ -133,14 +143,14 @@ test("initialize, tools/list, resources", async () => {
   expect(init.body.result.capabilities.resources.subscribe).toBe(true);
   expect((await rpc(mcp, "notifications/initialized", {}, init.sid, null)).status).toBe(202);
   const names = (await rpc(mcp, "tools/list", {}, init.sid)).body.result.tools.map((t: any) => t.name);
-  expect(names).toEqual(["get_status", "list_tasks", "get_task", "list_decisions", "get_feed", "wait_for_events", "list_agents", "list_routines", "read_memory",
-    "search_journal", "search", "fetch", "send_message", "create_task", "amend_task", "cancel_task", "set_priority", "reassign_task", "remember", "edit_memory", "answer_decision"]);
+  expect(names).toEqual(["get_status", "list_tasks", "get_task", "list_decisions", "get_feed", "wait_for_events", "list_skills", "read_skill", "list_routines", "read_memory",
+    "search_journal", "search", "fetch", "send_message", "create_task", "amend_task", "cancel_task", "set_priority", "remember", "edit_memory", "answer_decision"]);
   expect(names.some((n: string) => /merge|release|setting/.test(n))).toBe(false);
   const res = (await rpc(mcp, "resources/list")).body.result.resources.map((r: any) => r.uri);
-  expect(res).toContain("noop://tasks/T-0184");
-  expect(res).not.toContain("noop://tasks/T-0100"); // done tasks aren't listed
-  const read = (await rpc(mcp, "resources/read", { uri: "noop://tasks/T-0184" })).body.result.contents[0];
-  expect(JSON.parse(read.text).title).toBe("noop: MCP server");
+  expect(res).toContain("noob://tasks/T-0184");
+  expect(res).not.toContain("noob://tasks/T-0100"); // done tasks aren't listed
+  const read = (await rpc(mcp, "resources/read", { uri: "noob://tasks/T-0184" })).body.result.contents[0];
+  expect(JSON.parse(read.text).title).toBe("noob: MCP server");
   expect((await rpc(mcp, "nope/x")).body.error.code).toBe(-32601);
 });
 
@@ -163,7 +173,7 @@ test("tools: read and owner-level writes", async () => {
   expect((await tool(mcp, "create_task", { title: "Add dark mode", details: "Make it balanced.", repo: "huacnlee/noop" })).data.queued).toBe(true);
   expect((await tool(mcp, "cancel_task", { id: "T-0100" })).isError).toBe(true); // finished: not open
   expect(said).toEqual([{ text: "hi team", ref: "T-0184" }, { text: "D-0099 A", ref: "D-0099" }]);
-  expect(queued).toEqual([{ tool: "create_task", title: "Add dark mode", details: "Make it balanced.", repo: "huacnlee/noop", agent: undefined, follows: undefined }]);
+  expect(queued).toEqual([{ tool: "create_task", title: "Add dark mode", details: "Make it balanced.", repo: "huacnlee/noop", follows: undefined }]);
 
   const feed = (await tool(mcp, "get_feed")).data;
   expect(feed.events.map((e: any) => e.text)).toContain("D-0099 A");
@@ -189,7 +199,7 @@ test("wait_for_events returns as soon as an event lands", async () => {
 test("SSE stream delivers events as notifications/message and resources/updated for subscriptions", async () => {
   const { mcp, append } = hub();
   const { sid } = await rpc(mcp, "initialize", { protocolVersion: "2025-11-25" });
-  await rpc(mcp, "resources/subscribe", { uri: "noop://tasks/T-0184" }, sid);
+  await rpc(mcp, "resources/subscribe", { uri: "noob://tasks/T-0184" }, sid);
   await rpc(mcp, "logging/setLevel", { level: "info" }, sid);
   const r = await mcp.fetch(new Request(`${B}/mcp`, { headers: { accept: "text/event-stream", "mcp-session-id": sid } }), "machine");
   expect(r.headers.get("content-type")).toBe("text/event-stream");
@@ -199,14 +209,14 @@ test("SSE stream delivers events as notifications/message and resources/updated 
   let buf = "";
   while (!(buf.match(/^data: \{/gm)?.length! >= 2)) buf += dec.decode((await reader.read()).value);
   const msgs = buf.split("\n").filter((l) => l.startsWith("data: {")).map((l) => JSON.parse(l.slice(6)));
-  expect(msgs[0]).toMatchObject({ method: "notifications/message", params: { level: "info", logger: "noop", data: { text: "T-0184 PR opened" } } });
-  expect(msgs[1]).toMatchObject({ method: "notifications/resources/updated", params: { uri: "noop://tasks/T-0184" } });
+  expect(msgs[0]).toMatchObject({ method: "notifications/message", params: { level: "info", logger: "noob", data: { text: "T-0184 PR opened" } } });
+  expect(msgs[1]).toMatchObject({ method: "notifications/resources/updated", params: { uri: "noob://tasks/T-0184" } });
   expect(msgs.some((m) => m.params?.data?.text === "debug noise")).toBe(false);
-  mcp.onChanged(["noop://status", "noop://tasks/T-0184"]);
+  mcp.onChanged(["noob://status", "noob://tasks/T-0184"]);
   buf = "";
   while (!buf.includes("resources/updated")) buf += dec.decode((await reader.read()).value);
-  expect(buf).toContain("noop://tasks/T-0184");
-  expect(buf).not.toContain("noop://status"); // not subscribed
+  expect(buf).toContain("noob://tasks/T-0184");
+  expect(buf).not.toContain("noob://status"); // not subscribed
   for (const s of mcp.streams) s.close();
 });
 
@@ -333,14 +343,14 @@ test("resources/list_changed when the set of open tasks or decisions changes", a
   const { mcp, file, append } = hub();
   const { sid } = await rpc(mcp, "initialize", { protocolVersion: "2025-06-18" });
   const r = await get(mcp, sid);
-  mcp.onChanged(["noop://tasks/T-0184"]); // content change only → no list_changed
+  mcp.onChanged(["noob://tasks/T-0184"]); // content change only → no list_changed
   file("tasks/active/T-0201.md", "---\nid: T-0201\ntitle: new\n---\n");
-  mcp.onChanged(["noop://tasks/T-0201", "noop://status"]);
+  mcp.onChanged(["noob://tasks/T-0201", "noob://status"]);
   const f = await frames(r, (x) => x.some((y) => y.data?.method === "notifications/resources/list_changed"));
   expect(f.all.filter((x) => x.data?.method === "notifications/resources/list_changed").length).toBe(1);
-  expect((await rpc(mcp, "resources/list", {}, sid)).body.result.resources.map((x: any) => x.uri)).toContain("noop://tasks/T-0201");
-  expect((await rpc(mcp, "resources/list", {}, sid)).body.result.resources.map((x: any) => x.uri)).toContain("noop://decisions/D-0099");
-  expect(JSON.parse((await rpc(mcp, "resources/read", { uri: "noop://decisions/D-0099" }, sid)).body.result.contents[0].text).question).toBe("合并吗？");
+  expect((await rpc(mcp, "resources/list", {}, sid)).body.result.resources.map((x: any) => x.uri)).toContain("noob://tasks/T-0201");
+  expect((await rpc(mcp, "resources/list", {}, sid)).body.result.resources.map((x: any) => x.uri)).toContain("noob://decisions/D-0099");
+  expect(JSON.parse((await rpc(mcp, "resources/read", { uri: "noob://decisions/D-0099" }, sid)).body.result.contents[0].text).question).toBe("合并吗？");
   void append;
   for (const s of mcp.streams) s.close();
 });

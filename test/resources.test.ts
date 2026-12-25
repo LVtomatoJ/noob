@@ -89,7 +89,7 @@ test("diskAlertDue alerts once, then only after 6h or another 5GB drop", () => {
 });
 
 test("the disk alert debounce survives a daemon restart", () => {
-  const dir = mkdtempSync(join(tmpdir(), "noop-disk-alert-"));
+  const dir = mkdtempSync(join(tmpdir(), "noob-disk-alert-"));
   const p = join(dir, "disk-alert.json");
   try {
     expect(readAlertState(p).at).toBe(0); // no file yet: never alerted
@@ -104,21 +104,21 @@ test("the disk alert debounce survives a daemon restart", () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-// The bug a reviewer caught on the first version of this fix: the state path was hardcoded to ~/.noop, which may
-// not exist on a $NOOP_HOME or legacy ~/.agent-hub install (and two NOOP_HOMEs would share one file), so the write
+// The bug a reviewer caught on the first version of this fix: the state path was hardcoded to ~/.noob, which may
+// not exist on a $NOOB_HOME or legacy ~/.agent-hub install (and two NOOB_HOMEs would share one file), so the write
 // failed silently and every restart alerted again — the very bug the fix targets.
-test("the disk alert state follows the machine-local home, not a hardcoded ~/.noop", () => {
-  const prev = process.env.NOOP_HOME;
-  const home = mkdtempSync(join(tmpdir(), "noop-home-"));
+test("the disk alert state follows the machine-local home, not a hardcoded ~/.noob", () => {
+  const prev = process.env.NOOB_HOME;
+  const home = mkdtempSync(join(tmpdir(), "noob-home-"));
   try {
-    process.env.NOOP_HOME = home;
+    process.env.NOOB_HOME = home;
     expect(alertStatePath()).toBe(join(home, "disk-alert.json"));
     const alerted = { at: 1_800_000_000_000, freeGB: 20 };
     writeAlertState(alerted); // no explicit path: must land under the machine-local home
     expect(existsSync(join(home, "disk-alert.json"))).toBe(true);
     expect(readAlertState()).toEqual(alerted);
   } finally {
-    if (prev === undefined) delete process.env.NOOP_HOME; else process.env.NOOP_HOME = prev;
+    if (prev === undefined) delete process.env.NOOB_HOME; else process.env.NOOB_HOME = prev;
     rmSync(home, { recursive: true, force: true });
   }
 });
@@ -137,14 +137,14 @@ test("taskIdsInName finds the task a scratch dir was made for", () => {
   expect(taskIdsInName("gf-10648")).toEqual(["T-10648"]);
   expect(taskIdsInName("nsh-T-H0057")).toEqual(["T-H0057"]);
   expect(taskIdsInName("allsum-nsh-T10105")).toEqual(["T-10105"]);
-  expect(taskIdsInName("noop")).toEqual([]);
+  expect(taskIdsInName("noob")).toEqual([]);
   expect(taskIdsInName("gf178")).toEqual([]); // a PR number, not a task id
 });
 
 test("judgeScratch keeps open-task, busy, recent and unpushed dirs and removes the rest", async () => {
   const { judgeScratch } = require("../src/resources");
   const base = { open: new Set(["T-10866"]), busy: new Set<string>(), minIdleDays: 7, closedIdleDays: 1, hasWork: async () => false };
-  expect(await judgeScratch("/w/noop-T-10866", { ...base, idleDays: 30 })).toBe("keep-open-task");
+  expect(await judgeScratch("/w/noob-T-10866", { ...base, idleDays: 30 })).toBe("keep-open-task");
   expect(await judgeScratch("/w/nsh", { ...base, busy: new Set(["/w/nsh/sub"]), idleDays: 30 })).toBe("keep-busy");
   expect(await judgeScratch("/w/t10500-x", { ...base, idleDays: 0.5 })).toBe("keep-recent");
   expect(await judgeScratch("/w/t10500-x", { ...base, idleDays: 2 })).toBe("remove");
@@ -165,7 +165,7 @@ test("judgeScratch keeps open-task, busy, recent and unpushed dirs and removes t
 test("reapScratch keeps fresh plain dirs and loose files, drops stale ones, and never drops unpushed commits", async () => {
   const { reapScratch } = require("../src/resources");
   const { execSync } = require("node:child_process");
-  const root = mkdtempSync(join(tmpdir(), "noop-scratch-"));
+  const root = mkdtempSync(join(tmpdir(), "noob-scratch-"));
   const git = (cwd: string, cmd: string) => execSync(`git -c user.email=t@t -c user.name=t ${cmd}`, { cwd, stdio: "ignore" });
   const old = new Date(Date.now() - 30 * 86400e3);
   const age = (...ps: string[]) => ps.forEach((p) => utimesSync(p, old, old));
@@ -213,7 +213,7 @@ test("reapScratch keeps fresh plain dirs and loose files, drops stale ones, and 
 
 test("reapScratch spreads a pass over ticks by its time budget and reports the totals once", async () => {
   const { reapScratch } = require("../src/resources");
-  const root = mkdtempSync(join(tmpdir(), "noop-reap-budget-"));
+  const root = mkdtempSync(join(tmpdir(), "noob-reap-budget-"));
   const old = new Date(Date.now() - 30 * 86400e3);
   try {
     for (const n of ["a.log", "b.log", "c.log"]) { writeFileSync(join(root, n), "x"); utimesSync(join(root, n), old, old); }
@@ -232,7 +232,7 @@ test("reapScratch spreads a pass over ticks by its time budget and reports the t
 test("gitWork reaps checkouts that only ever moved HEAD, such as reviews of a pull or merge request head", async () => {
   const { gitWork } = require("../src/resources");
   const { $ } = require("bun");
-  const root = mkdtempSync(join(tmpdir(), "noop-review-"));
+  const root = mkdtempSync(join(tmpdir(), "noob-review-"));
   try {
     const remote = join(root, "remote.git"), author = join(root, "author");
     const g = (dir: string, ...a: string[]) => $`git -C ${dir} -c user.name=t -c user.email=t@t -c commit.gpgSign=false ${a}`.quiet();
@@ -345,7 +345,7 @@ test("gitWork only trusts heads FETCH_HEAD lists as fetched from a configured re
   expect(fetchUrl("ssh://git@host:22/a/b.git")).toBe("ssh://host:22/a/b");
   expect(fetchUrl("/srv/repos/a.git")).toBe("/srv/repos/a");
   const { $ } = require("bun");
-  const root = mkdtempSync(join(tmpdir(), "noop-fetched-"));
+  const root = mkdtempSync(join(tmpdir(), "noob-fetched-"));
   try {
     const remote = join(root, "remote.git"), author = join(root, "author"), other = join(root, "other.git");
     const g = (dir: string, ...a: string[]) => $`git -C ${dir} -c user.name=t -c user.email=t@t -c commit.gpgSign=false ${a}`.quiet();
@@ -371,7 +371,7 @@ test("gitWork only trusts heads FETCH_HEAD lists as fetched from a configured re
 test("gitWork treats broken worktrees as files and merged or closed PR branches as pushed", async () => {
   const { gitWork, brokenWorktree } = require("../src/resources");
   const { $ } = require("bun");
-  const root = mkdtempSync(join(tmpdir(), "noop-gitwork-"));
+  const root = mkdtempSync(join(tmpdir(), "noob-gitwork-"));
   try {
     const remote = join(root, "remote.git"), clone = join(root, "clone");
     await $`git init -q --bare --initial-branch=main ${remote}`.quiet(); // runners differ on the default branch; clones must check main out

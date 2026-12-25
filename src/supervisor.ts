@@ -4,6 +4,7 @@
 // Gates are never touched: a supervisor card never sets gate_override, so merge/release/external messages stay gated.
 import { existsSync, unlinkSync } from "node:fs";
 import { type Cfg, type HostBeat, L, P, journal, list, nextId, now, onlineHosts, readDoc, writeDoc } from "./core";
+import { AGENT } from "./work";
 
 export type Meta = Record<string, string>;
 export type Task = { meta: Meta; folder: "waiting" | "blocked"; body?: string };
@@ -56,7 +57,7 @@ export function classify(t: Task, ctx: Ctx): Verdict | null {
   //    on top of that newer one: on 2026-11-19 two idle menu tasks ping-ponged this way for 14 hours (D-0009…D-0024,
   //    17 cards, 0 answered). Park it instead.
   if (t.folder === "blocked" && m.kind === "menu" && m.decision && ctx.decision(m.decision) === "closed")
-    return v(`menu:${m.decision}`, "park", [L(`its menu card ${m.decision} was replaced by a newer one`, `它的菜单卡 ${m.decision} 已被新菜单顶替`)]);
+    return v(`menu:${m.decision}`, "park", [L(`its card of next steps ${m.decision} was replaced by a newer one`, `它的「下一步建议」卡 ${m.decision} 已被更新的一张顶替`)]);
   if (t.folder === "blocked" && m.decision && m.resumes !== m.decision && ctx.decision(m.decision) === "closed") return v(`answered:${m.decision}`, "resume", [L(`${m.decision} was answered but the task did not continue`, `${m.decision} 已回答但任务没有继续`)]);
   if (t.folder === "blocked" && m.decision && ctx.decision(m.decision) === "open") return null; // the owner has the card
   // 2b. parked on the owner: a human wait is a state, not a stall. waits.ts gives it no deadline and no timer, so a
@@ -176,7 +177,7 @@ const taskNum = (id: string) => Number(id.match(/^T-(\d+)/)?.[1] ?? 0);
 export function refreshCardFace(card: Meta, tasks: { id: string; title?: string }[], body: string): { question?: string; body: string } {
   const n = tasks.length;
   // The 60-char cap belongs to the regenerated face, not to text the supervisor never wrote: slicing on every heal
-  // truncated a hand-written question on the first pass even when no task count was rewritten (noop#505 review nit).
+  // truncated a hand-written question on the first pass even when no task count was rewritten (noob#505 review nit).
   const rewritten = card.question === undefined ? undefined : card.question
     .replace(/\b\d+ task\(s\)\?/, `${n} task(s)?`)
     .replace(/\d+ 个任务怎么办/, `${n} 个任务怎么办`);
@@ -322,7 +323,7 @@ export function supervise(cfg: Cfg, host: string, t = Date.now(), readPrState = 
       writeDoc(P("tasks", "rejected", `${meta.id}.md`), { ...meta, approval: `superseded:${meta.decision}` },
         `${body ?? ""}\n\n> Supervisor (${now()}): ${v.reasons.join("; ")}; a resumed run would only re-ask. Parked here so the idle loop cannot reopen it.\n`);
       unlinkSync(task.path);
-      journal(host, L(`🧭 supervisor: ${meta.id} parked (menu ${meta.decision} was replaced)`, `🧭 supervisor: ${meta.id} 归档（菜单 ${meta.decision} 已被顶替）`)); counts.parked++;
+      journal(host, L(`🧭 supervisor: ${meta.id} parked (next steps ${meta.decision} were replaced)`, `🧭 supervisor: ${meta.id} 归档（下一步建议 ${meta.decision} 已被顶替）`)); counts.parked++;
     } else if (v.action === "resume") {
       back({ resumed: "yes", resumes: meta.decision }, `${v.reasons.join("; ")}. Read ${meta.decision}'s answer in decisions/closed and continue accordingly.`);
       journal(host, L(`🧭 supervisor: ${meta.id} resumed (${v.reasons.join("; ")})`, `🧭 supervisor: ${meta.id} 继续（${v.reasons.join("；")}）`)); counts.resume++;
@@ -405,7 +406,7 @@ export function supervise(cfg: Cfg, host: string, t = Date.now(), readPrState = 
     const c = cardFor(cause, items);
     const did = nextId("D", P("decisions"));
     writeDoc(P("decisions", "open", `${did}.md`), {
-      id: did, task: fresh[0], tasks: fresh.join(","), agent: "lead", host, created: now(), supervisor_cause: cause,
+      id: did, task: fresh[0], tasks: fresh.join(","), agent: AGENT, host, created: now(), supervisor_cause: cause,
       question: c.question, recommendation: c.recommendation, options: c.options.join(" | "),
     }, `## Context\n${c.summary}\n\n## Options\n${c.options.map((o) => `- ${o}`).join("\n")}\n`);
     for (const id of fresh) { // parked under the card: the answer resumes every task (closeDecision reads `tasks`)

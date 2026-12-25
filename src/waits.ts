@@ -66,6 +66,19 @@ export function waitMeta(res: { wait_kind?: string; waiting_on?: string; wait_mi
   return { kind, wake_at: new Date(now + minutes * 60_000).toISOString(), minutes };
 }
 
+/** Leading option letter/number of an answer ("B: merge…" → "B"; "1,3" → "1,3"); free text → whole text, lower-cased. */
+export function choice(s: string | undefined): string {
+  const t = (s ?? "").trim();
+  const m = t.match(/^([A-Za-z]|\d+(?:\s*[,，]\s*\d+)*)(?=$|[\s:：.)、,，])/);
+  return m ? m[1].replace(/\s/g, "").replace(/，/g, ",").toUpperCase() : t.toLowerCase();
+}
+
+/** An answer in words: a bare option letter as the option it stands for. */
+export function answerText(meta: Record<string, string | undefined>, answer = ""): string {
+  const letter = /^[A-Z]$/i.test(answer.trim()) && answer.trim().toUpperCase();
+  return (letter && (meta.options ?? "").split(" | ").map((o) => o.trim()).find((o) => o.toUpperCase().startsWith(`${letter}:`))) || answer;
+}
+
 /** Merge cards are never answered by the judge: its answer cannot open the merge gate, so the owner clicks anyway. */
 export function isMergeCard(meta: { question?: string; options?: string; kind?: string }): boolean {
   if (meta.kind === "menu") return false;
@@ -78,10 +91,7 @@ export function mergeHeadline(text: string): string {
   return url ? L(`${url} needs you to merge`, `${url} 需要你点合并`) : L("needs you to merge", "需要你点合并");
 }
 
-/** A routine run that changed nothing: journal it, do not send it to the owner's channel. */
-export const NO_CHANGE = /(本轮)?(没有|未|无)(做)?(任何)?(修改|改动|变化|推送|新)|无变化|nothing (new|changed|to do)|no changes?\b/i;
-export const isNoChangeRoutine = (source: string | undefined, summary: string) =>
-  /^routine:/.test(source ?? "") && NO_CHANGE.test(summary);
+export { isNoChangeRoutine } from "../cloud/src/tools";
 
 /** Re-parked on the same thing after a wake: nothing changed, so it is not news for the owner's channel. */
 export const sameWaitAgain = (meta: { resumed?: string; waiting_on?: string; wakes?: string }, waitingOn: string | undefined) =>
