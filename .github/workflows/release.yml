@@ -17,6 +17,7 @@ on:
       - scripts/check-linux-runtime.sh
       - scripts/fixtures/linux-runtime/**
       - scripts/setup-linux-deps.sh
+      - scripts/pin-nsh-core.sh
       - install-client.sh
       - install-client.ps1
       - nsh.json
@@ -223,6 +224,7 @@ jobs:
             ~/.nsh/target
           key: nsh-ios-${{ env.NSH_REF }}-${{ hashFiles('nsh.lock') }}
           restore-keys: nsh-ios-${{ env.NSH_REF }}-
+      - run: bash scripts/pin-nsh-core.sh
       - name: Package
         env:
           IOS_SDK_MIN: 26
@@ -256,6 +258,7 @@ jobs:
       - uses: native-shell/setup-nsh@v1
         with:
           version: ${{ env.NSH_REF }}
+      - run: bash scripts/pin-nsh-core.sh
       - uses: actions/download-artifact@v4
         with:
           name: ios-unsigned
@@ -285,6 +288,7 @@ jobs:
       - uses: native-shell/setup-nsh@v1
         with:
           version: ${{ env.NSH_REF }}
+      - run: bash scripts/pin-nsh-core.sh
       - uses: actions/download-artifact@v4
         with:
           pattern: noop-*

@@ -14,6 +14,7 @@ nsh test [--filter text]  # the client's tests, headless; also takes a file: nsh
 ```
 
 - Use the NSH release CI uses: the repository variable `NSH_VERSION`, else the version written in `.github/workflows/ci.yml`. Another NSH can pass here and fail there.
+- `nsh` fails with "mismatched types" in `nsh-app-…-describe` on a machine new to this repository: run `bash scripts/pin-nsh-core.sh` once. CI does it in every job that uses `nsh`.
 - Try things by hand in a scratch `NOOB_HOME` and `HUB_DATA`, never in a live data folder or against a deployed Worker.
 
 ## Main is live
