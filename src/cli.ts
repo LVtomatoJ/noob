@@ -81,7 +81,7 @@ function routineTask(r: any, source = `routine:${r.name}`, pin?: string): string
   const prompt = r.readonly ? `${r.prompt}\n\nRead-only routine: observe and report only. Do not change code, PRs, issues or settings; propose any change as a follow-up.` : r.prompt;
   return newTask(`${r.name}${pin ? ` · ${pin}` : ""} · ${new Date().toLocaleString("sv-SE").slice(0, 16)}`, prompt, {
     cli: r.cli, requires: r.requires, prefer: r.prefer, weight: r.weight, repo: r.repo, priority: r.priority, source,
-    ...(pin ? { host: pin } : {}), ...(r.project ? { extra: { channels: String(r.project) } } : {}),
+    ...(pin ? { host: pin } : {}), extra: { ...(r.project ? { channels: String(r.project) } : {}), ...(r.difficulty === "hard" ? { difficulty: "hard" } : {}) },
   });
 }
 
@@ -123,7 +123,7 @@ function runRoutines(cfg: Cfg, host: string, primary: boolean) {
       state[r.name] = new Date().toISOString();
       const d = collect(cfg);
       if (!d.file) { journal(host, `📚 learn: no new sessions`); continue; }
-      const id = newTask(`learn the CEO · ${host} · ${d.sessions} sessions`, LEARN_PROMPT(d.file),
+      const id = newTask(`learn the owner · ${host} · ${d.sessions} sessions`, LEARN_PROMPT(d.file),
         { host, source: `routine:learn`, priority: "normal" });
       journal(host, `📚 learn: ${d.turns} owner turns from ${d.sessions} sessions → ${id}`);
       continue;
@@ -363,7 +363,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
       continue;
     }
     const id = newTask(f.title, f.body ?? "", { priority: f.priority ?? meta.priority, repo: f.repo, requires: f.requires, host: f.host,
-      source: `followup:${meta.id}`, extra: { depth: String(depth), ...((f as any).difficulty === "hard" ? { difficulty: "hard" } : {}), ...(ownerWork ? { origin: "owner" } : {}), ...(delegated ? { parent: meta.id } : {}), ...(meta.origin_channel ? { origin_channel: meta.origin_channel } : {}), ...(followChans ? { channels: resolveChannels(followChans.split(",")).join(",") } : {}) } });
+      source: `followup:${meta.id}`, gate: meta.channels, extra: { depth: String(depth), ...((f as any).difficulty === "hard" ? { difficulty: "hard" } : {}), ...(ownerWork ? { origin: "owner" } : {}), ...(delegated ? { parent: meta.id } : {}), ...(followChans ? { channels: resolveChannels(followChans.split(",")).join(",") } : {}) } });
     children.push(id);
     journal(host, `  ↳ ${id}: ${f.title}`);
   }
@@ -1396,7 +1396,7 @@ async function daemon(cfg: Cfg) {
     const m = chatNow;
     const prev = op.follows ?? (m?.reply && !["inbox", "active", "waiting"].some((d) => existsSync(P("tasks", d, `${m.reply}.md`))) ? m.reply : undefined);
     const prevFile = prev ? ["done", "failed", "rejected", "blocked", "inbox", "active", "waiting"].map((d) => P("tasks", d, `${prev}.md`)).find(existsSync) : undefined;
-    const asked = m ? `The owner (CEO) said in chat:\n\n> ${m.text.replace(/\n/g, "\n> ")}\n` : "The owner asked for this through Noob's MCP connector.\n";
+    const asked = m ? `The owner said in chat:\n\n> ${m.text.replace(/\n/g, "\n> ")}\n` : "The owner asked for this through Noob's MCP connector.\n";
     const context = m && (m.chat.length || m.reply)
       ? (m.reply ? `\nThe owner wrote this as a reply to the team's message about ${m.reply}.\n` : "") +
         `\n## The channel just before this message\nThe owner writes tersely: words like ${L(`"this", "no", "that detail", "always do this"`, `"this", "不行", "这个细节", "以后都这样"`)} refer to what was just said here.\n\n${m.chat.map((l) => `- ${l}`).join("\n")}\n`
@@ -1405,7 +1405,7 @@ async function daemon(cfg: Cfg) {
     // said inside a channel: the task belongs to it and its results go back there
     const assignedChannels = [...new Set([...(m?.channel ? [m.channel] : []), ...resolveChannels(op.channels)])].join(",");
     const id = newTask(op.title.slice(0, 80), `${asked}${op.details ? `\n## What the chat understood\n${op.details}\n` : ""}${op.repo ? `\nRepo: ${op.repo}\n` : ""}${context}${cont}\nFind the intent behind the words, then come back with the result (what was done, links, screenshots) or, when it is theirs to decide, a choice with your recommendation. No status chatter and no "should I start?".`,
-      { source: m ? "owner@chat" : "owner@mcp", priority: "high", extra: { origin: "owner", ...(m?.channel ? { origin_channel: m.channel } : {}), ...(assignedChannels ? { channels: assignedChannels } : {}), ...(op.repo ? { repo: op.repo } : {}), ...(prevFile && prev ? { follows: prev } : {}) } });
+      { source: m ? "owner@chat" : "owner@mcp", priority: "high", extra: { origin: "owner", ...(assignedChannels ? { channels: assignedChannels } : {}), ...(op.repo ? { repo: op.repo } : {}), ...(prevFile && prev ? { follows: prev } : {}) } });
     journal(host, `💬 ${id} from owner ${m ? "chat" : "MCP"}${prevFile ? ` (follows ${prev})` : ""}: ${op.title.slice(0, 80)}`);
     await _commitPush(`[${host}] chat ${id}`);
     // plan it now and wake the loop, so an idle machine starts it within seconds instead of after the next tick or two
@@ -1664,7 +1664,7 @@ const HELP = `Noob — your own AI team
   (-w exclusive: starts only on an idle host and nothing else starts there while it runs; -r bench: one per host, beside other tasks)
   noob bench [--max 20] -- <cmd>  run one measurement with the other agents on this host paused (resumed after)
   noob decide D-0001 "A"      answer a decision from the terminal
-  noob learn [--full] [--dry]  learn the CEO from local Claude/Codex sessions (digest stays local; principles go to memory)
+  noob learn [--full] [--dry]  learn the owner from local Claude/Codex sessions (digest stays local; principles go to memory)
   noob skill …                the fleet's shared skills: list · show · propose · rollback (noob skill --help)
   noob recall "words"         what memory, past lessons and your answers say about something
   noob migrate [<folder>] [--apply]   move a hub set up around roles to skills; shows the change first, keeps what it replaces
@@ -1767,7 +1767,7 @@ async function main() {
       console.log(`${d.turns} owner turns from ${d.sessions} sessions → ${d.file}`);
       if (rest.includes("--dry")) return;
       await pull();
-      const id = newTask(`learn the CEO · ${host} · ${d.sessions} sessions`, LEARN_PROMPT(d.file), { host, source: `owner@${host}`, priority: "high" });
+      const id = newTask(`learn the owner · ${host} · ${d.sessions} sessions`, LEARN_PROMPT(d.file), { host, source: `owner@${host}`, priority: "high" });
       journal(host, `📚 ${id} learn from ${d.sessions} local sessions (owner-triggered)`);
       await commitPush(`[${host}] learn ${id}`);
       return console.log(id);

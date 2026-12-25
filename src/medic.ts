@@ -86,7 +86,7 @@ export async function medic(problem: string, cfg: Cfg, opts: { auto?: boolean; k
   const line = res ? `${res.fixed ? "✅ fixed" : "❌ not fixed"}: ${res.summary}${res.owner_action ? L(`\n👉 You need to run: ${res.owner_action}`, `\n👉 你需要执行: ${res.owner_action}`) : ""}${res.pr ? `\nPR: ${res.pr}` : ""}`
     : `medic finished without a result; log: ${log}`;
   console.error(`🩺 ${line}`);
-  // CEO only hears about it when he must act (run a command / merge a PR). Silent fixes go to the journal only.
+  // The owner only hears about it when they must act (run a command / merge a PR). Silent fixes go to the journal only.
   if (res?.owner_action || res?.pr) try {
     const { notify } = await import("./notify");
     const ask = res.owner_action ? L(`You need to run this on ${hostName(cfg)}: ${res.owner_action}`, `需要你在 ${hostName(cfg)} 上执行：${res.owner_action}`) : L(`Fixed automatically, the fix PR is waiting for your merge: ${res.pr}`, `已自动修好，修复 PR 待你合并：${res.pr}`);

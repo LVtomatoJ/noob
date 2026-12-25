@@ -175,7 +175,7 @@ export class Mcp {
       const min = LEVELS.indexOf((row.level as string) || "info");
       if (log && LEVELS.indexOf(log.level) >= min) this.send(sid, "g", { jsonrpc: "2.0", method: "notifications/message", params: { level: log.level, logger: "noob", data: log.data } });
       const subs: string[] = JSON.parse(row.subs as string || "[]");
-      for (const uri of uris) if (subs.includes(uri)) this.send(sid, "g", { jsonrpc: "2.0", method: "notifications/resources/updated", params: { uri, title: uri } });
+      for (const uri of subs.filter((u) => uris.includes(u.replace(/^noop:/, "noob:")))) this.send(sid, "g", { jsonrpc: "2.0", method: "notifications/resources/updated", params: { uri, title: uri } });
       if (listChanged) this.send(sid, "g", { jsonrpc: "2.0", method: "notifications/resources/list_changed" });
     }
   }

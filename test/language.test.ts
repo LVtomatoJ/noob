@@ -30,7 +30,7 @@ test("language = en gives English prompts and cards", () => {
   expect(prompt).not.toContain("Simplified Chinese");
   expect(prompt.slice(prompt.indexOf("Finish the work"))).not.toMatch(HAN); // the journal above it is data other tests wrote
   const sys = systemPrompt();
-  expect(sys).toContain("(Sabin, CEO)");
+  expect(sys).toContain("(Sabin)");
   expect(sys).not.toContain("Jason");
   expect(sys).not.toMatch(HAN);
 });

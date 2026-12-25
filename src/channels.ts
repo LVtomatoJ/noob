@@ -24,6 +24,7 @@ export function updateChannel(slug: string, patch: Partial<Record<keyof ChannelE
   if (patch.create === true && typeof patch.name === "string" && !existsSync(file(slug))) createChannel(patch.name, String(patch.goal ?? ""));
   if (!existsSync(file(slug))) return `channel ${slug} not found`;
   let { meta, body } = readDoc(file(slug));
+  if (patch.create === true && typeof patch.name === "string" && meta.name && meta.name !== patch.name.trim()) return `"${patch.name.trim()}" would use the file of the project "${meta.name}" (${slug}): choose another name`;
   if (typeof patch.goal === "string") meta.goal = patch.goal.trim().slice(0, 500);
   if (typeof patch.name === "string" && patch.name.trim()) meta.name = patch.name.trim().slice(0, 60);
   if (typeof patch.archived === "boolean") { meta.status = patch.archived ? "archived" : "active"; if (patch.archived) meta.archived = now(); else delete meta.archived; }

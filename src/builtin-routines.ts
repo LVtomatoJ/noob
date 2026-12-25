@@ -46,12 +46,12 @@ const DIGEST_ROUTINE = {
   signal: "noob discord size",
   desc: "每天 10:00 汇总 Discord 社区新消息：话题、反馈、未回答的问题、可能的 Bug 与需求，发到主会话",
   prompt: `Daily Discord community digest. Run \`noob discord digest --mark\` once and work only from its output (messages since the last digest).
-Write for the owner, in Chinese, short:
+Write for the owner, in the language they use, short:
 1. Topics people discussed (1 line each).
-2. Feedback and feature requests, each with a matching GitHub issue link if one exists (gh search issues in longbridge/nsh, longbridge/gpui-kit), else "no issue".
+2. Feedback and feature requests, each with a matching GitHub issue link if one exists (gh search issues in the repositories this community is about), else "no issue".
 3. Likely bugs, same format.
 4. Questions still unanswered (not marked "Noob answered"), with the channel and message id, and anything about roadmap, dates, business or people that only the owner should answer.
-Never repeat items from earlier digests (check the previous discord-digest task result). Do not reply on Discord from this task. If the output says there are no new messages, return done with "Discord: 今天没有新消息".`,
+Never repeat items from earlier digests (check the previous discord-digest task result). Do not reply on Discord from this task. If the output says there are no new messages, return done and say only that.`,
 };
 
 export const BUILTIN_ROUTINES: Record<string, unknown>[] = [SECURITY_ROUTINE, USAGE_ROUTINE, DIGEST_ROUTINE];

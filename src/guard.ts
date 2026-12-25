@@ -12,12 +12,22 @@ import { syncBaseDir } from "./sync";
 const SEEN = () => join(HOME_DIR, "rules-seen"), HELD = () => join(HOME_DIR, "held");
 const read = (p: string) => { try { return readFileSync(p, "utf8"); } catch { return null; } };
 const policies = (dir: string) => (existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".md")).map((f) => `policies/${f}`) : []);
-const files = () => [...new Set(["config.toml", "settings.json", ...policies(P("policies")), ...policies(join(SEEN(), "policies"))])];
+const files = () => [...new Set(["config.toml", "config.local.toml", "settings.json", ...policies(P("policies")), ...policies(join(SEEN(), "policies"))])];
 
 function put(path: string, text: string | null) {
   if (text === null) return rmSync(path, { force: true });
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, text);
+  writeFileSync(path, text, { mode: 0o600 }); // config.local.toml may hold tokens
+}
+
+/** config.local.toml is this machine's own and mostly paths and limits, which a run (or the medic) may repair. The rules
+ *  in it win over the shared ones, so those are held like the others. */
+function same(rel: string, a: string | null, b: string | null): boolean {
+  if (a === b || rel !== "config.local.toml") return a === b;
+  try {
+    const rules = (t: string | null) => { const c = Bun.TOML.parse(t ?? "") as Record<string, unknown>; return JSON.stringify([c.autonomy, c.gates, c.judge]); };
+    return rules(a) === rules(b);
+  } catch { return false; }
 }
 
 type Meta = Record<string, string | undefined>;
@@ -44,7 +54,7 @@ export function holdUnapproved(host: string, task = process.env.NOOB_TASK): Held
     const seen = read(join(SEEN(), rel)), local = read(P(rel));
     if (local === seen) continue;
     const accept = () => put(join(SEEN(), rel), local);
-    if (first || (existsSync(syncBaseDir()) && local === read(join(syncBaseDir(), rel)))) { accept(); continue; } // it came from the Hub
+    if (first || same(rel, seen, local) || (existsSync(syncBaseDir()) && local === read(join(syncBaseDir(), rel)))) { accept(); continue; } // it came from the Hub
     runs ??= list(P("tasks", "active"), /^T-.*\.md$/).map((p) => readDoc(p).meta).filter((m) => m.claimed_by === host || m.id === task);
     if ((!runs.length && !task) || runs.some((m) => approved(m, rel, seen, local))) { accept(); continue; }
     const kept = join(HELD(), `${now().replace(/[:T]/g, "-").replace("Z", "")}-${basename(rel)}`);

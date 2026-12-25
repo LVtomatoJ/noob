@@ -485,3 +485,14 @@ test("a retired parked copy moves to tasks/rejected as superseded and metrics co
   const M = await import("../src/metrics");
   expect(M.computeMetrics(7).rejected_task_reasons.system_superseded).toBe(1);
 });
+
+test("a run may file its follow-up under a freer project, not start it under that project's level", async () => {
+  const { newTask, setApprovalGate, P } = await import("../src/core");
+  const cfg = { autonomy: { level: "onboarding", areas: { site: "autonomous" } } };
+  setApprovalGate((source, channels) => A.needsApproval(cfg, source, channels));
+  const state = (id: string) => ["proposed", "inbox"].find((s) => existsSync(P("tasks", s, `${id}.md`)));
+  const next = (gate: string | undefined) => newTask("next", "", { source: "followup:T-0001", gate, extra: { channels: "site" } });
+  expect(state(next(undefined))).toBe("proposed");
+  expect(state(next("site"))).toBe("inbox");
+  setApprovalGate(() => false);
+});

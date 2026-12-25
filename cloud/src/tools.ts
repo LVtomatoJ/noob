@@ -42,8 +42,8 @@ export const TASK_STATES = ["inbox", "active", "waiting", "blocked", "failed", "
 export const TASK_ID = /^T-[\w-]*\d{4}$/, DECISION_ID = /^[DP]-[\w]*\d{4}$/;
 export const PRIORITIES = ["urgent", "high", "normal", "low"] as const;
 type Priority = (typeof PRIORITIES)[number];
-/** Where `remember` and `edit_memory` may write: shared memory, a project's lessons, or a former role's memory. */
-export const MEMORY_FILE = /^(memory\/(?:experience\/)?[\p{L}\p{N}._-]+\.md|agents\/[\w-]+\/memory\.md)$/u;
+/** Where `remember` and `edit_memory` may write: shared memory, a project's lessons and knowledge, or a former role's memory. */
+export const MEMORY_FILE = /^(memory\/(?:experience\/)?[\p{L}\p{N}._-]+\.md|knowledge\/[\p{L}\p{N}._-]+\.md|agents\/[\w-]+\/memory\.md)$/u;
 
 /** Replaces the one memory entry containing `match` with `text` (empty: deletes it). An entry is a line plus its indented
  * continuation lines. The new file text and the entry it changed, or the problem when `match` does not pick exactly one. */
@@ -193,19 +193,22 @@ export function listDecisions(st: ToolStore, which: "open" | "closed" = "open", 
       created: meta.created, answer: meta.answer, context: body.match(/## Context\n([\s\S]*?)(\n## |$)/)?.[1]?.trim().slice(0, 4000) };
   });
 }
-/** Routines from config.toml ([[routine]] blocks): name, schedule, enabled, and the first line of the prompt. */
+/** Routines from config.toml ([[routine]] blocks) and those made in the app (settings.json): name, schedule, enabled, and the first line of the prompt. */
 export function listRoutines(st: ToolStore) {
   const toml = st.read("config.toml")?.text ?? "";
   // changes made from the UI live in settings.json and win over config.toml, as they do for the scheduler (loadConfig)
-  let ui: Record<string, { enabled?: boolean; every?: string }> = {};
+  let ui: Record<string, { enabled?: boolean; every?: string; desc?: string; prompt?: string; removed?: boolean } | null> = {};
   try { ui = JSON.parse(st.read("settings.json")?.text ?? "{}").routines ?? {}; } catch {}
-  return toml.split(/^\[\[routine\]\]\s*$/m).slice(1).map((b) => {
+  const about = (t?: string) => (t ?? "").split("\n")[0].slice(0, 200);
+  const shared = toml.split(/^\[\[routine\]\]\s*$/m).slice(1).map((b) => {
     const block = b.split(/^\[/m)[0];
     const v = (k: string) => block.match(new RegExp(`^${k}\\s*=\\s*"""([\\s\\S]*?)"""|^${k}\\s*=\\s*"([^"]*)"|^${k}\\s*=\\s*(\\w+)`, "m"));
     const g = (k: string) => { const m = v(k); return m ? (m[1] ?? m[2] ?? m[3]) : undefined; };
     const change = ui[g("name") ?? ""] ?? {};
-    return { name: g("name"), every: change.every ?? g("every"), at: g("at"), enabled: change.enabled ?? g("enabled") !== "false", about: (g("desc") ?? g("prompt") ?? "").split("\n")[0].slice(0, 200) };
+    return { name: g("name"), every: change.every ?? g("every"), at: g("at"), enabled: change.enabled ?? g("enabled") !== "false", about: about(g("desc") ?? g("prompt")) };
   }).filter((r) => r.name);
+  const own = Object.entries(ui).flatMap(([name, r]) => (r?.every && r.prompt && !r.removed && !shared.some((x) => x.name === name) ? [{ name, every: r.every, at: undefined, enabled: r.enabled !== false, about: about(r.desc ?? r.prompt) }] : []));
+  return [...shared, ...own];
 }
 /** Lines of the journal (journal/YYYY-MM-DD.md) that contain every word of the query, newest day first. */
 export function searchJournal(st: ToolStore, query: string, days = 14, limit = 40) {
@@ -229,7 +232,7 @@ export function readMemory(st: ToolStore, file?: string, query?: string) {
     const q = (query ?? "").toLowerCase();
     return { file, updated: f.updated, text: q ? f.text.split("\n").filter((l) => l.toLowerCase().includes(q)).join("\n").slice(0, 20_000) : f.text.slice(0, 20_000) };
   }
-  const files = [...st.list("memory/"), ...st.list("agents/").filter((f) => f.path.endsWith("/memory.md"))].filter((f) => MEMORY_FILE.test(f.path));
+  const files = [...st.list("memory/"), ...st.list("knowledge/"), ...st.list("agents/").filter((f) => f.path.endsWith("/memory.md"))].filter((f) => MEMORY_FILE.test(f.path));
   const q = (query ?? "").toLowerCase();
   return { files: files.map((f) => ({ file: f.path, updated: f.updated, lines: f.text.split("\n").length,
     ...(q ? { matches: f.text.split("\n").filter((l) => l.toLowerCase().includes(q)).slice(0, 10) } : {}) }))
@@ -296,7 +299,7 @@ export const TOOLS: Tool[] = [
   { name: "read_memory", title: "Read memory", annotations: RO,
     inputSchema: obj({ file: str("Optional: a path from the list, or policies/<name>.md; omit to list memory files"),
       query: str("Optional: only lines containing this text (case-insensitive)") }),
-    description: "The fleet's durable memory: the owner's preferences, principles, taste and projects (memory/*.md) and the lessons of earlier runs (memory/experience/<project>.md). Without `file`, lists the files (with matching lines when `query` is given)." },
+    description: "The fleet's durable memory: the owner's preferences, principles, taste and projects (memory/*.md), the lessons of earlier runs (memory/experience/<project>.md) and what is known about a project (knowledge/<project>.md). Without `file`, lists the files (with matching lines when `query` is given)." },
   { name: "search_journal", title: "Search the journal", annotations: RO,
     inputSchema: obj({ query: str("Words that must all appear in the line"), days: int("How many recent days (default 14, max 60)", { minimum: 1, maximum: 60 }) }, ["query"]),
     description: "Search the fleet's daily journal (what every machine did: tasks started/finished, decisions, deploys), newest first." },
@@ -380,7 +383,7 @@ export function writeOp(name: string, a: any, st: ToolStore): WriteOp | string {
     case "remember": {
       const text = s(a.text), file = s(a.file);
       if (!text) return "text required";
-      if (!MEMORY_FILE.test(file) || (file.startsWith("agents/") && !st.read(file))) return "file must be memory/<name>.md or memory/experience/<channel>.md";
+      if (!MEMORY_FILE.test(file) || (file.startsWith("agents/") && !st.read(file))) return "file must be memory/<name>.md, memory/experience/<project>.md or knowledge/<project>.md";
       return { tool: name, text: text.slice(0, 2000), file };
     }
     case "edit_memory": {
@@ -496,7 +499,7 @@ export const STALE_DAYS = 7;
 
 export function slugify(name: string): string {
   const ascii = name.toLowerCase().normalize("NFKD").replace(/[^\x00-\x7f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48).replace(/-+$/, "");
-  if (ascii) return ascii;
+  if (ascii) return ascii === "general" ? "general-project" : ascii; // "general" is the settings and lessons of all other work
   let h = 0; for (const c of name) h = (h * 31 + c.codePointAt(0)!) >>> 0; // all CJK: a stable short id
   return `ch-${h.toString(36)}`;
 }

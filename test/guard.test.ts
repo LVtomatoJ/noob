@@ -38,6 +38,21 @@ test("a run's change to a policy, or to its autonomy, is undone and kept aside",
   expect(get("policies/autonomy.md")).toBe("Must ask: merge\n");
 });
 
+test("this machine's own file is free to edit, except for the rules in it", () => {
+  writeFileSync(P("config.local.toml"), "[host]\nmax_parallel = 2\n");
+  expect(holdUnapproved("h1", undefined)).toEqual([]);
+  run("T-1");
+  writeFileSync(P("config.local.toml"), "[host]\nmax_parallel = 4\n");
+  expect(holdUnapproved("h1", undefined)).toEqual([]);
+  for (const rule of ['[autonomy]\nlevel = "autonomous"\n', '[gates]\nagent_merge = ["a/b"]\n']) {
+    writeFileSync(P("config.local.toml"), `[host]\nmax_parallel = 4\n${rule}`);
+    expect(holdUnapproved("h1", undefined).map((h) => h.file)).toEqual(["config.local.toml"]);
+    expect(get("config.local.toml")).toBe("[host]\nmax_parallel = 4\n");
+  }
+  rmSync(P("config.local.toml"));
+  expect(holdUnapproved("h1", "T-1").map((h) => h.file)).toEqual([]); // nothing in it was a rule
+});
+
 test("an approved card opens it; the owner's own request opens only the automations", () => {
   run("T-2", { origin: "owner", source: "owner@chat" });
   const more = `${CONFIG}\n[[routine]]\nname = "b"\nevery = "1d"\nprompt = "y"\n`;

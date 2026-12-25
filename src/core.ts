@@ -46,9 +46,10 @@ export function loadConfig(): Cfg {
   const read = (f: string) => (existsSync(P(f)) ? Bun.TOML.parse(readFileSync(P(f), "utf8")) : {});
   // noop.toml = machine-local bootstrap (Worker url + machine token), outside DATA because DATA itself comes from the Worker
   // settings.json = changes made from the UI (shared via the data repo), applied over config.toml; config.local.toml wins last
+  const { autonomy: _a, gates: _g, judge: _j, ...boot } = sync.readHubToml(); // the owner's rules are never read from there (src/guard.ts)
   const ui = existsSync(P("settings.json")) ? JSON.parse(readFileSync(P("settings.json"), "utf8")) : {};
   const local = read("config.local.toml") as Cfg;
-  const cfg: Cfg = merge(merge(merge(sync.readHubToml(), read("config.toml")), ui), local);
+  const cfg: Cfg = merge(merge(merge(boot, read("config.toml")), ui), local);
   // built-in routines (src/builtin-routines.ts) unless config.toml defines one of the same name
   cfg.routine = Array.isArray(cfg.routine) ? cfg.routine : [];
   for (const b of BUILTIN_ROUTINES) if (!cfg.routine.some((r: any) => r.name === b.name)) {
@@ -198,6 +199,8 @@ export function idTagFor(cfg: Cfg, host: string): string {
 // ------------------------------------------------------------------ tasks
 export type TaskOpts = {
   agent?: string; cli?: string; host?: string; requires?: string; soft_pins?: string; prefer?: string; weight?: string; repo?: string; priority?: string; source?: string;
+  /** The projects whose autonomy level counts, where that is not simply the task's: a run may file its follow-up under any project, not start it under that one's level. */
+  gate?: string;
   extra?: Record<string, string>;
 };
 
@@ -310,7 +313,7 @@ export function newTask(title: string, body = "", o: TaskOpts = {}): string {
   const requires = normalizeRequires(optText(o.requires)), repo = optText(o.repo);
   const id = nextId("T", P("tasks"));
   // work the owner asked for (directly or via a delegated parent) never needs re-approval
-  const folder = o.extra?.origin !== "owner" && approvalGate(o.source ?? "owner", optText(o.extra?.channels)) ? "proposed" : "inbox";
+  const folder = o.extra?.origin !== "owner" && approvalGate(o.source ?? "owner", "gate" in o ? o.gate : optText(o.extra?.channels)) ? "proposed" : "inbox";
   writeDoc(P("tasks", folder, `${id}.md`), {
     id, title, agent: optText(o.agent) || AGENT, cli: o.cli ?? "auto", host: optText(o.host) ?? "any",
     // stored at creation so hosts without the repo checked out still know what it needs
