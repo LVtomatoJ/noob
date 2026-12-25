@@ -136,6 +136,8 @@ noob migrate --apply
 2. 在 `origin/main` 的提交上打一个比现有版本都高的 `v*` 标签。桌面 App 会自己更新，iPhone 通过 TestFlight 更新。如果事先写了草稿发布，CI 只会往里面加文件，要自己发布它：`gh release edit <标签> --draft=false`。
 3. 发布完成后，在负责部署的机器上再运行一次 `noob cloud deploy`，或者在 App 里点「更新所有机器」。Worker 上的网页是部署时从最新发布里取的，不重新部署就还是旧界面。
 
+新图标：App 里面的标志随自动更新换掉。桌面和程序坞上的图标属于安装包本身，自动更新通常只换代码，想马上换就把 App 重新安装一次，数据和登录都在。iPhone 的图标随新的 TestFlight 版本换。
+
 ## 5. 告诉 Worker 你用的是付费套餐
 
 Worker 默认按免费套餐的上限决定什么时候丢掉不重要的通知、什么时候缩短文件历史。账号是付费套餐的话，等所有机器都更新完，在主控机上运行 `noob edit`，在 `[cloud]` 表里加一行，再运行一次 `noob cloud deploy`：

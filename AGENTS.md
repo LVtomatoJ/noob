@@ -72,6 +72,7 @@ The product started as a fork of huacnlee/noop and may still take fixes from it.
 
 - One agent, no roles: `git ls-files templates/agents presets/agents` prints nothing, and `bun test skills guard migrate` passes.
 - The name: `git grep -n Noop -- app src cloud/src ':!*.test.*'` finds only what keeps old installs working.
+- The logo, a cap with a propeller: `app/logo/`, `app/tray.svg` and the icon files `scripts/make-icons.sh` makes from them. Upstream's is an infinity ribbon.
 - No usage statistics, which upstream sends to its author: `git grep -i nsmetry -- ':!AGENTS.md'` finds nothing.
 - Antigravity (`agy`): upstream removed it in #672 (`a5f267a`). Keep the CLI, its accounts, hard gates and output parser, `ask()`/`quickAsk()` support, the CLI choices the server offers (`src/server.ts`), and in the client its rows and labels in Settings › AI accounts and the runner order (`RunnerPick` in `app/parts.tsx`, for Automations, Projects and Machines). `bun test agy` and the accounts page test in the app must pass.
 - Approvals held for the owner (`owner_approval_required`, #6), which upstream reverted in #669.

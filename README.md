@@ -1,3 +1,5 @@
+<img width="88" height="88" alt="" src="app/icon-desktop.png" />
+
 # Noob
 
 An AI agent that does the work on your own machines and asks you for the decisions.

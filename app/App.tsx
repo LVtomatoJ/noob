@@ -2967,8 +2967,8 @@ function Sidebar(props: {
         // the floating panel starts below the window's top: its row stays centered on the title bar, level with the window controls
         style={{ height: props.chrome ? size.bar - sidebarInset : size.bar, paddingBottom: props.chrome ? sidebarInset : 0, flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: (props.chrome && hasWindow ? Math.max(0, titleBar().left - sidebarInset) : 0) + 18, paddingRight: 10 }}
       >
-        {/* The app icon's shaded ribbon 8 without its dark tile: cream over a dark appearance, ink over a light one. It sits
-            in the rows' icon column, and the name starts where their labels do. */}
+        {/* The app icon's cap without its tile: white on a dark appearance, ink on a light one. It sits in the rows' icon
+            column, and the name starts where their labels do. */}
         <Image src={isDark() ? logoDark : logoLight} accessibilityLabel="" style={{ width: 18, height: 18, marginLeft: 2, marginRight: -2 }} />
         <Text style={{ flex: 1, fontSize: props.chrome && desktopChrome ? 14 : 16, fontWeight: "600", color: colors.text }}>Noob</Text>
         <If when={props.onClose}>

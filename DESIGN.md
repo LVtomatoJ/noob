@@ -97,10 +97,11 @@ legible. When a change here and the code disagree, fix one of them in the same c
 
 ## Sidebar header
 
-- The mark is the app icon's shaded ribbon (the infinity loop) without its dark tile: `app/logo-dark.png` and
-  `app/logo-light.png` (with `@2x` / `@3x`), cut from `app/icon-desktop.png`. Never redraw it as a flat outline.
-- Dark appearance: the icon's own cream and teal. Light appearance: the cream band turns to ink with its shading kept,
-  the teal stays, so it holds up on a light background.
+- The mark is a cap with a propeller, the beginner's hat: the app icon without its tile. It is drawn on an 18 unit grid,
+  one unit per pixel at its smallest size, so its straight edges stay sharp there.
+- The drawings are `app/logo/*.svg` and `app/tray.svg` (one colour, for the menu bar). `scripts/make-icons.sh` makes
+  every icon file from them: change a drawing and run it, never edit a PNG.
+- The propeller is the only colour. The cap is ink on a light appearance and white on a dark one.
 - 18 pt next to the 14 pt name. It is centred on the rows' icon column, and the name starts where the rows' labels do.
   Check alignment on a screenshot: measure the edges rather than judging by eye.
 
