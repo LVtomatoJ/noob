@@ -13,7 +13,7 @@ import {
 import { agyDenied, claudeDisallowed } from "./gates";
 import { mergePrompt } from "./merge";
 import { projectPrompt } from "./channels";
-import { ALWAYS, recall } from "./recall";
+import { recall } from "./recall";
 import { AGENT } from "./work";
 import { claudeMcpConfig, codexMcpLaunch, mcpServers, usableMcp, withOAuth } from "../app/mcp-servers";
 import { accountEnv, claudeAuthArgs, claudeAuthSettings, onAccounts } from "./accounts";
@@ -98,8 +98,12 @@ attention puts this result in the owner's Briefing though nobody asked: somethin
 /** The start of a file, whole lines, for text that must stay short in every prompt. */
 const opening = (p: string, max: number) => {
   const s = existsSync(p) ? readFileSync(p, "utf8").trim() : "";
-  return s.length <= max ? s : `${s.slice(0, s.lastIndexOf("\n", max))}\n[… ${s.length - max} more characters in ${p}]`;
+  if (s.length <= max) return s;
+  const line = s.lastIndexOf("\n", max), end = line > 0 ? line : max;
+  return `${s.slice(0, end)}\n[… cut: ${s.length - end} more characters in ${p}]`;
 };
+/** Their opening stands in every prompt and names the file when it is cut, so the index below leaves them out. */
+const ALWAYS = ["owner.md", "focus.md"];
 /** What memory holds, by file, so a run can open the one it needs instead of carrying all of them. */
 const memoryIndex = () => [...list(P("memory")).filter((p) => !ALWAYS.includes(basename(p)) && !isMemoryArchive(basename(p))), ...list(P("knowledge"))]
   .map((p) => { const t = readFileSync(p, "utf8"); return `- ${p} (${(t.length / 1000).toFixed(1)}k)${t.match(/^# (.+)$/m) ? `: ${t.match(/^# (.+)$/m)![1].slice(0, 90)}` : ""}`; }).join("\n");
@@ -113,7 +117,8 @@ const alsoRunning = (id: string) => list(P("tasks", "active"), /^T-.*\.md$/).map
 export function buildPrompt(meta: Record<string, string>, body: string, cfg: Cfg, resourceNote = "", limits = runLimits(cfg),
   names = codexSkillNames(meta.workspace || ROOT), set?: SkillSet, cli = "codex"): string {
   const owner = cfg.owner?.name ?? "the owner";
-  const known = recall(`${meta.title ?? ""}\n${body.slice(0, 6000)}`, { projects: (meta.channels ?? "").split(",") });
+  const about = `${opening(P("memory", "owner.md"), 3000) || "(nothing recorded yet)"}\n${opening(P("memory", "focus.md"), 2500)}`;
+  const known = recall(`${meta.title ?? ""}\n${body.slice(0, 6000)}`, { projects: (meta.channels ?? "").split(","), shown: about });
   const others = alsoRunning(meta.id);
   const shared = `You are Noob, ${owner}'s autonomous AI agent, running headless on host \`${meta.claimed_by || "?"}\`. Nobody watches this run: what you return is all the owner and the next run see.
 
@@ -128,8 +133,7 @@ Take the task from its goal to a verified result. The way there is yours: what t
 ${readPolicies()}
 
 # The owner
-${opening(P("memory", "owner.md"), 3000) || "(nothing recorded yet)"}
-${opening(P("memory", "focus.md"), 2500)}
+${about}
 
 ${skillNote(set, cli, cfg)}# What is known
 ${known.length ? `Lines from memory and the owner's past answers that share words with this task; some will be beside the point. A question they already answer is not asked again, but an approval covers only what it named.\n${known.map((h) => `- ${h.text.replace(/^[-*]\s+/, "")} [${h.src}]`).join("\n")}` : "Nothing recorded matches this task."}

@@ -26,9 +26,9 @@ import { channelDigest, channelEdit, channelsView, historyQuery, parseTaskBody, 
 import { channels, updateChannel } from "./channels";
 import { localStore } from "./brain";
 import { AREA, type Brief, briefFeedback } from "./briefing";
-import { acceptRule, holdUnapproved } from "./guard";
+import { acceptRule, guardRules } from "./guard";
 import { nextRun } from "./schedule";
-import { skillStore } from "./skills";
+import { localSkills, skillStore } from "./skills";
 import { level } from "./work";
 import { ensureWebClient } from "./webclient";
 import { localSecretList, localSecretPut, localSecretReveal } from "./secrets";
@@ -58,20 +58,21 @@ const sockets = new Set<Sock>();
 const STATUS_PUSH_MS = 5_000;
 let statusPushed = "";
 let statusTimer: ReturnType<typeof setInterval> | null = null;
-function pushStatus(force = false) {
-  const watching = [...sockets].filter((ws) => ws.data?.status);
-  if (!watching.length) {
+async function pushStatus(force = false) {
+  const watched = () => [...sockets].filter((ws) => ws.data?.status);
+  if (!watched().length) {
     if (statusTimer) { clearInterval(statusTimer); statusTimer = null; }
     statusPushed = "";
     return;
   }
-  const s = JSON.stringify({ $status: status() });
+  const skills = await localSkills();
+  const s = JSON.stringify({ $status: { ...status(), skills } });
   // A client that just connected has never seen statusPushed (the last change any client saw), so its first frame
   // must be unconditional: otherwise a second phone or a test that opens right after another watcher waits forever
   // for a change that is not coming.
   if (!force && s === statusPushed) return;
   statusPushed = s;
-  for (const ws of watching) try { ws.send(s); } catch { /* the socket is going away */ }
+  for (const ws of watched()) try { ws.send(s); } catch { /* the socket is going away */ }
 }
 type Inbound = { id: string; answer: string; source: string };
 /** Answers waiting for the daemon's next tick live on disk (primary-local, next to the feed): kept in memory, an answer
@@ -272,11 +273,15 @@ export function status() {
   return {
     tasks: Object.fromEntries(["proposed", "inbox", "active", "waiting", "blocked", "failed", "done"].map((f) => [f, count(f)])),
     active,
-    // every open task (queued, waiting on sub-tasks or something slow, blocked) and the newest finished ones that did something; a task copied in two folders mid-sync shows once, as running
+    // every open task (queued, waiting on sub-tasks or something slow, blocked), the newest finished ones that did something and
+    // what failed in the last three days (the app's Problems, app/workbench.ts); a task copied in two folders mid-sync shows once, as running
     recent: (() => {
       const rest = others.filter((t) => !active.some((a) => a.id === t.id));
       const open = rest.filter((t) => ["inbox", "nohost", "waiting", "parked", "blocked"].includes(t.state));
-      return [...open, ...rest.filter((t) => !open.includes(t) && !t.quiet).slice(0, 20)].sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? ""));
+      const ended = rest.filter((t) => !open.includes(t) && !t.quiet);
+      const failed = ended.slice(20).filter((t) => t.state === "failed" && Date.parse(t.updated ?? "") > Date.now() - 3 * 86_400_000)
+        .slice(0, 50); // shortcut: the newest 50, the Worker keeps the status in one row of at most 2 MB; count them instead if a storm must show whole
+      return [...open, ...ended.slice(0, 20), ...failed].sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? ""));
     })(),
     decisions: list(P("decisions", "open")).map((p) => { const m = readDoc(p).meta; return { id: m.id, kind: m.kind ?? "decision", question: m.question, held: !!m.held, task: m.task }; }),
     channels_revision: JSON.stringify(channels()),
@@ -371,7 +376,7 @@ export function accountPrefsPatch(v: unknown): Record<string, unknown> {
 }
 
 export async function saveSettings(patch: Record<string, unknown>) {
-  holdUnapproved(hostName(loadConfig())); // the owner's change must not carry an agent's along
+  guardRules(); // the owner's change must not carry an agent's along
   const cur = existsSync(P("settings.json")) ? JSON.parse(readFileSync(P("settings.json"), "utf8")) : {};
   const deep = (a: any, b: any): any => {
     const o = { ...a };
@@ -628,7 +633,7 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
         return mediaResponse(req, file, file.type, basename(f));
       }
       if (url.pathname === "/api/feed") return json({ events: feed(url.searchParams.get("since") ?? undefined) });
-      if (url.pathname === "/api/status") return json(status());
+      if (url.pathname === "/api/status") return json({ ...status(), skills: await localSkills() });
       if (url.pathname === "/api/files/list" && req.method === "GET") {
         const files = listDataFiles(url.searchParams.get("prefix") ?? "");
         return files ? json({ files }) : json({ error: "prefix not readable" }, 403);
@@ -760,10 +765,10 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
       open(ws) {
         sockets.add(ws);
         if (!ws.data?.status) return;
-        pushStatus(true); // the dashboard as of now (even unchanged), then on every change while this client watches
+        void pushStatus(true); // the dashboard as of now (even unchanged), then on every change while this client watches
         statusTimer ??= setInterval(pushStatus, STATUS_PUSH_MS);
       },
-      close(ws) { sockets.delete(ws); pushStatus(); }, // the last watcher leaving also stops the timer
+      close(ws) { sockets.delete(ws); void pushStatus(); }, // the last watcher leaving also stops the timer
       message(ws, m) { if (m === "ping") ws.send("pong"); }, // the app's heartbeat (the cloud hub auto-answers it)
     },
   });

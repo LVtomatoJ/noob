@@ -112,7 +112,9 @@ export async function fakeTransport(file: string, actor = hostname(), owner = fa
     db.exec("BEGIN IMMEDIATE");
     try {
       const url = new URL(req.url), who = owner ? "owner" : process.env.HUB_HOST || actor;
-      const r = await handleSkills(sql, req, url, { owner, actor: who }) ?? await handleFiles(sql, req, url, who);
+      const ended = init.body as Record<string, string>;
+      const r = path === "/local/uses" ? Response.json({ back: recordUses(sql, Object.keys(ended), (p) => ended[p]) }) // noteLocalUses: there the task files are not in this store
+        : await handleSkills(sql, req, url, { owner, actor: who }) ?? await handleFiles(sql, req, url, who);
       if (r?.ok && path === "/api/files/commit") recordUses(sql, ((init.body as any)?.changes ?? []).map((c: any) => String(c.path)));
       db.exec("COMMIT");
       meter.rowsWritten += changes() - c0;
@@ -130,6 +132,7 @@ export async function hubCall(path: string, init?: { method?: string; body?: unk
   return t ? t(path, init) : undefined;
 }
 
+export const hasWorker = async () => !!(await getTransport());
 async function getTransport(): Promise<Transport | null> {
   if (transport !== undefined) return transport;
   if (process.env.HUB_SYNC_FAKE) return (transport = await fakeTransport(process.env.HUB_SYNC_FAKE));
@@ -369,8 +372,9 @@ function applyRemote(st: State, f: Remote): "ok" | "merged" | "lost" {
     if (merged) { write = merged; outcome = "merged"; } else if (local || remote) outcome = "lost";
     if (outcome === "lost") console.error(`sync: ${f.path} changed remotely and locally — keeping the remote version`);
   }
-  if (write) { if (!local || hash(write) !== lh) writeAtomic(abs, write); } else rmFile(abs);
+  // The base goes first: a process that finds the new file without it takes the change for one made here (src/guard.ts).
   if (!badRemote) setBase(f.path, remote); // else keep the last good copy: integrity.recoverMemory restores from it
+  if (write) { if (!local || hash(write) !== lh) writeAtomic(abs, write); } else rmFile(abs);
   if (remote) st.files[f.path] = { v: f.version, h: f.hash ?? hash(remote), ...(outcome === "merged" || badRemote ? { m: -1, s: -1 } : stamp(f.path)) }; // badRemote: local is damaged too and gets restored in place, maybe within the same mtime tick and size
   else delete st.files[f.path];
   return outcome;
@@ -484,7 +488,7 @@ const wire = (c: Change[]) => c.map(({ _bytes, _hash, ...w }) => w);
  *  journals and heartbeats go up once per LAZY_PUSH_MS); false = lost a race or offline. force: push those too. */
 export async function commitPush(msg: string, opts: { force?: boolean } = {}): Promise<boolean> {
   const t = await getTransport();
-  if (!t) return true;
+  if (!t) { await (await import("./skills")).noteLocalUses(); return true; }
   return withLock(async () => {
     const st = loadState();
     for (let attempt = 0; attempt < 4; attempt++) {

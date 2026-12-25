@@ -54,7 +54,7 @@ What a run may do is decided by code and by the owner, never by a skill or by me
 - **Hard gates** (`src/gates.ts`) are deny rules for the CLI, not model judgment: `--disallowedTools` for Claude Code, `permissions.deny` for Antigravity. They cover merge, approve, release, publish, force-push, pushing to main, repo/secret admin, killing processes by name and GitHub REST loops. An owner's answer to a card unlocks merge, approve, release, publish, repository settings, push and the REST loops for that task only, until it ends. Repo deletion, secrets, `rm -rf /` or `~`, `pkill`/`killall` and `[gates] extra` stay blocked.
 - **Codex and a custom `[clis.x] command` get no deny rules.** Codex runs in its `workspace-write` sandbox with network access, and the policy in the prompt is what holds it back from a merge or a release. Leave Codex out of the list of an automation or project where that is not enough.
 - **Two exceptions the owner sets**: `noob pr merge` merges a green pull request of a repository listed in `[gates] agent_merge`, and `noob push` pushes to one listed in `[gates] direct_push`.
-- **The owner's rules are guarded** (`src/guard.ts`). When `config.toml`, `settings.json`, a file in `policies/`, or `[autonomy]`, `[gates]` or `[judge]` in this machine's `config.local.toml` changes while a run is working on that machine, the change is undone before anything syncs, a copy stays in `HOME_DIR/held/`, and the owner gets the difference. It stands when a task running there has an answered card of the owner behind it that names the file, or when the owner asked for one of those tasks and only automations changed. Edits in the app, or by hand while nothing runs, are the owner's.
+- **The owner's rules are guarded** (`src/guard.ts`). When `config.toml`, `settings.json`, a file in `policies/`, or `[autonomy]`, `[gates]`, `[judge]`, `[clis]`, `[[routine]]`, `[slack]`, `[discord]` or the machine's name in this machine's `config.local.toml` changes while a run is working on that machine, the change is undone before anything syncs, a copy stays in `HOME_DIR/held/`, and the owner gets the difference. It stands when a task running there has an answered card of the owner behind it that names the file, by itself or by its full path; the owner is then told what changed under which card. It also stands when the owner gave one of those tasks directly and only automations changed; a followup, or the Slack watch, does not count as that. A file that cannot be read is never accepted. Every `noob` command makes this check before it reads the settings. Edits in the app, or by hand while nothing runs, are the owner's.
 - **Autonomy** (`src/autonomy.ts`, `src/work.ts`): `[autonomy] level`, and `[autonomy.areas]` for one automation or project.
 
   | Level | Work Noob starts by itself | Cards |
@@ -65,7 +65,7 @@ What a run may do is decided by code and by the owner, never by a skill or by me
   At every level merge cards, Slack replies and cards marked `owner_approval_required` wait for the owner. The judge (`src/decisions.ts`) goes by policies, memory and the owner's past answers. It is not given skills.
 - **Signature**: anything posted outside Noob ends with Noob's signature, and its commits carry the trailer `Agent: noob`.
 - **Failures** are retried; tooling problems go to the medic; the owner is told only about failures of work they asked for or marked urgent, in one plain sentence.
-- **The machine key is the root of trust.** Every full machine holds it, and the Worker cannot tell the daemon from another process that uses it. It cannot answer cards, change settings or publish skills through the Worker, but it can write the files those end up in. The checks above stop mistakes and ordinary learning, not a program that sets out to abuse that key. A machine you do not trust that far joins as a [guest](guest-workers.md).
+- **The machine key is the root of trust.** Every full machine holds it, and the Worker cannot tell the daemon from another process that uses it. It cannot answer cards, change settings or publish skills through the Worker, but it can write the files those end up in. The primary's own port (`[server]`, 8787) has no other credential, so there the key acts as the owner. The checks above stop mistakes and ordinary learning, not a program that sets out to abuse that key. A machine you do not trust that far joins as a [guest](guest-workers.md).
 
 Installations from before skills had agents with roles. `noob migrate` shows what it would change and `noob migrate --apply`, on the primary, does it: per-role CLI lists and autonomy become settings of the automations those roles ran, and policies that described methods move to `memory/archive/policies/`. Tasks, decisions, the journal and the old `agents/` folder stay.
 
@@ -120,14 +120,14 @@ Machines download the web client from the latest release (`src/webclient.ts`); `
 
 | In `HOME_DIR` | What |
 |---|---|
-| `noop.toml` | Worker URL and machine key (readable only by you) |
+| `noop.toml` | Worker URL and machine key (readable only by you). The owner's rules are not read from it: `[autonomy]`, `[gates]`, `[judge]`, `[clis]`, `[[routine]]`, `[discord]`, and of `[slack]` only the tokens |
 | `data/` | the mirror (`DATA`). In it `config.local.toml`, `logs/` and `locks/` stay on this machine; `logs/runs/` has the full log of each run |
 | `sync.json`, `sync-base/` | sync state, and the last synced content of each file |
 | `skills/` | catalogue, downloaded versions and the folders runs read. Without a Worker also the store itself, `store.sqlite` |
 | `work/` | worktrees of tasks (`[resources] workspace_dir` moves it) |
 | `accounts/` | extra AI accounts |
 | `memory-snapshots/<day>/` | one copy of the memory files per day, newest 14 kept |
-| `rules-seen/`, `held/` | the rules as the owner last left them; changes the guard undid |
+| `rules-seen/`, `held/` | the rules as the owner last left them; changes the guard undid. Both sit beside the sync state |
 | `migrated/<time>/` | files `noob migrate` replaced |
 | `rules.md` | policies and memory in one file, for CLIs the owner runs by hand |
 
@@ -150,7 +150,8 @@ Auth: `Authorization: Bearer` with the machine key or an owner session from sign
 | `GET /api/channels`, `/api/channels/feed` | both | projects and their digest |
 | `POST /api/channels` | owner | open, edit, archive a project |
 | `POST /api/uploads`, `/api/media`, `GET /media/<id>` | both | images sent with a message, screenshots and recordings |
-| `/api/push/vapid`, `/answer` | both | Web Push key; answer from a notification |
+| `/api/push/vapid` | both | Web Push key |
+| `/api/push/answer` | owner | answer from a notification |
 | `/api/push/subscribe`, `/unsubscribe`, `/test` | owner | Web Push for a device |
 | `GET /api/files/list`, `/read`, `/search` | both | read policies, memory, knowledge, closed decisions, reports |
 | `POST /api/files/write` | owner | edit a Markdown file in `policies/`, `memory/` or `knowledge/` |
@@ -171,4 +172,6 @@ Auth: `Authorization: Bearer` with the machine key or an owner session from sign
 | `/mcp`, `/oauth/*`, `/.well-known/*` | see [mcp.md](mcp.md) | Claude and ChatGPT as clients |
 | `GET /api/updates/direct/*` | public | where installed apps look for an update; redirects to the latest GitHub release |
 
-Everything fits the Cloudflare Free plan with room for the owner's other projects: no polling where the Worker can push, and no history for logs. Once a day passes 70 % of what the free plan allows (`SHED`), the Worker drops routine notices and puts off journals and heartbeats; the owner's messages, tasks and cards go on.
+Everything fits the Cloudflare Free plan with room for the owner's other projects: no polling where the Worker can push, and no history for logs. Once a day passes 70 % of what the plan allows (`SHED`), the Worker drops routine notices and puts off journals and heartbeats. The owner's messages, tasks and cards go on, and so do notices about a task and Noob's answers to the owner.
+
+On the Workers Paid plan, set `plan = "paid"` under `[cloud]` in `config.toml`. From its next deploy the Worker measures against that plan, and shortens the files' history only past 5 GB instead of 500 MB. In both cases `policies/`, `memory/`, `knowledge/`, `config.toml` and `settings.json` keep their last ten versions.

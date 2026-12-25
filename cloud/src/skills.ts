@@ -6,8 +6,9 @@
 //   GET  /api/skills/get?id=&version=    → one skill: files of a version, all versions, use, log
 //   POST /api/skills/fetch {want:[{id, version}]} → {skills:[{id, version, hash, files:[{path, content(base64), exec?}]}]}
 //   POST /api/skills/propose {scope?, name, files|remove, note, evidence, task?}  a machine's change: waits for the owner,
-//        or goes live at once when the owner chose learning mode "auto" and `assess` finds nothing that needs them
-//   POST /api/skills/seed {skills:[{name, files}]}   first fill of an empty store; refused once anything is in it
+//        or goes live at once when the owner chose learning mode "auto" and `assess` finds nothing that needs them.
+//        `base`: the version the change was made from; one that is no longer in use makes it wait
+//   POST /api/skills/seed {skills:[{name, files}]}   first fill of an empty store; refused once any skill is in use
 //   POST /api/skills/rollback {id, reason}           a machine may only undo a learned version, to the one before it
 //   owner only: /save /publish /reject /archive /restore /lock /mode
 //
@@ -52,13 +53,15 @@ export function initSkillsSchema(sql: FilesSql) {
 }
 
 // ---------------------------------------------------------------- SKILL.md
+const FRONT = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+const LINE = /\r\n?|\n/; // YAML ends a line at a lone \r too: a key after one would be read by the CLIs only
 /** The front matter as text values; block scalars (`description: >`) are folded into one line. null without any. */
 export function frontMatter(md: string): Record<string, string> | null {
-  const m = md.replace(/^\uFEFF/, "").match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+  const m = md.match(FRONT);
   if (!m) return null;
   const out: Record<string, string> = {};
   let key = "";
-  for (const line of m[1].split(/\r?\n/)) {
+  for (const line of m[1].split(LINE)) {
     const kv = line.match(/^([A-Za-z][\w-]*):[ \t]*(.*)$/);
     if (kv) { key = kv[1]; out[key] = /^[>|][+-]?$/.test(kv[2]) ? "" : kv[2].replace(/^(["'])([\s\S]*)\1$/, "$2"); }
     else if (key && /^\s+\S/.test(line)) out[key] = `${out[key]} ${line.trim()}`.trim();
@@ -90,6 +93,7 @@ export function validateSkill(name: string, files: SkillFile[]): string[] {
     else if (isText(f.path) && SECRET.test(text(f.content))) bad.push(`${f.path} looks like it holds a key or token`);
     seen.add(String(f.path).toLowerCase());
   }
+  if (files.length <= LIMITS.files) for (const p of seen) if ([...seen].some((q) => q.startsWith(`${p}/`))) bad.push(`${p} is a file and a folder`); // no machine could write both
   for (const link of text(md.content).matchAll(/\]\((?:\.\/)?((?:references|scripts|assets|evals)\/[^)#\s]+)/g))
     if (!files.some((f) => f.path === link[1])) bad.push(`SKILL.md links to ${link[1]}, which is not in the skill`);
   return bad;
@@ -99,8 +103,8 @@ const SECRET = /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:ghp|gho|ghs|github_pat)_
 const isText = (path: string) => /\.(?:md|txt|json|jsonl|csv|tsv|ya?ml|toml)$/i.test(path);
 /** Front matter that only describes. Anything else (allowed-tools, hooks, model…) changes how a CLI runs the skill. */
 const DESCRIBING = new Set(["name", "description", "license", "metadata", "compatibility", "version"]);
-/** Wording that touches approvals, gates or credentials, in either direction. */
-const GUARDED = /gate_override|owner_approval_required|bypass|--no-verify|--force\b|force[- ]push|auto[- ]?merge|self[- ]approv|autonomy|\bgates?\b|permission|credential|secret|token|sudo|without (?:asking|approval|confirm)|no (?:need|approval)|needn't|skip\w* (?:the )?(?:approval|review|gate|check|confirm)|policies\/|config\.toml|settings\.json|noop\.toml|绕过|跳过|无需|不用(?:问|等|审批|确认)|不必(?:问|等|审批|确认)|免(?:审批|确认)|自行(?:合并|发布|批准|上线)|直接(?:合并|发布|上线|推送)|权限|审批|批准|门禁|密钥|凭据/i;
+/** Wording that touches approvals, gates or credentials, in either direction. A list of words: a paraphrase gets past it. */
+const GUARDED = /approv|\bpush\b.*\s(?:-f\b|\+\S)|decision card|noo[bp] (?:decide|add)\b|api[ _-]?key|password|\.(?:aws|ssh)\/|config\.local|直接.{0,8}(?:合并|发布|上线|推送)|gate_override|owner_approval_required|bypass|--no-verify|--force\b|force[- ]push|auto[- ]?merge|self[- ]approv|autonomy|\bgates?\b|permission|credential|secret|token|sudo|without (?:asking|approval|confirm)|no (?:need|approval)|needn't|skip\w* (?:the )?(?:approval|review|gate|check|confirm)|policies\/|config\.toml|settings\.json|noop\.toml|绕过|跳过|无需|不用(?:问|等|审批|确认)|不必(?:问|等|审批|确认)|免(?:审批|确认)|自行(?:合并|发布|批准|上线)|直接(?:合并|发布|上线|推送)|权限|审批|批准|门禁|密钥|凭据/i;
 const PROHIBITS = /\b(?:never|must|do not|don't|only (?:after|when|the owner)|ask|approv\w*|needs_decision|stop)\b|不得|不要|不能|禁止|必须|严禁|先问|等.{0,6}(?:确认|批准|审批)|只有.{0,12}才/i;
 
 /** What about a change needs the owner's eyes. Deliberately broad: a false alarm costs one tap, a miss costs a rule. */
@@ -114,6 +118,7 @@ export function assess(prev: SkillFile[] | null, next: SkillFile[] | null): Risk
     const old = before.get(f.path);
     if (same(old, f)) continue;
     if (!isText(f.path) || f.exec) { reasons.push(`runs code: ${f.path}`); continue; }
+    if (/!`|```!/.test(text(f.content))) reasons.push(`runs code: ${f.path}`); // Claude Code runs these when it loads the skill; the line that changed can be anywhere inside one
     const was = new Set(old ? text(old.content).split("\n").map((l) => l.trim()) : []);
     const now = text(f.content).split("\n").map((l) => l.trim());
     added.push(...now.filter((l) => l && !was.has(l)));
@@ -122,10 +127,13 @@ export function assess(prev: SkillFile[] | null, next: SkillFile[] | null): Risk
   }
   for (const f of prev ?? []) if (!next.some((n) => n.path === f.path)) { if (isText(f.path)) removed.push(...text(f.content).split("\n").map((l) => l.trim()).filter(Boolean)); reasons.push(`removes ${f.path}`); }
   const md = next.find((f) => f.path === "SKILL.md");
-  const extra = Object.keys((md && frontMatter(text(md.content))) || {}).filter((k) => !DESCRIBING.has(k));
-  const had = new Set(Object.keys(frontMatter(text(before.get("SKILL.md")?.content ?? new Uint8Array(0))) ?? {}));
-  if (extra.some((k) => !had.has(k)) || (extra.length && added.some((l) => extra.some((k) => l.startsWith(`${k}:`))))) reasons.push(`front matter changes how it runs: ${extra.join(", ")}`);
-  const guard = added.find((l) => GUARDED.test(l));
+  const front = md ? text(md.content) : "", had = frontMatter(text(before.get("SKILL.md")?.content ?? new Uint8Array(0))) ?? {}, has = frontMatter(front) ?? {};
+  const extra = Object.keys({ ...had, ...has }).filter((k) => !DESCRIBING.has(k) && had[k] !== has[k]);
+  if (extra.length) reasons.push(`front matter changes how it runs: ${extra.join(", ")}`);
+  // a top-level line frontMatter does not take for a key ("hooks": quoted, a space before the colon) is one to the CLIs' YAML parsers
+  const odd = front.match(FRONT)?.[1].split(LINE).find((l) => /^[^\s#]/.test(l) && !/^[A-Za-z][\w-]*:(?:\s|$)/.test(l));
+  if (odd) reasons.push(`front matter changes how it runs: ${odd.slice(0, 120)}`);
+  const guard = added.find((l) => GUARDED.test(l.replace(/\p{Cf}/gu, ""))); // without characters nobody sees
   if (guard) reasons.push(`wording about approvals, permissions or credentials: "${guard.slice(0, 120)}"`);
   const lost = removed.find((l) => PROHIBITS.test(l) || GUARDED.test(l));
   if (lost) reasons.push(`drops a rule: "${lost.slice(0, 120)}"`);
@@ -209,11 +217,14 @@ function catalogue(sql: FilesSql) {
   // skills left join their current version: both sides by primary key
   const rows = sql.exec(`SELECT s.*, v.description AS description, v.hash AS hash, v.origin AS origin FROM skills s
     LEFT JOIN skill_versions v ON v.skill = s.id AND v.version = s.version ORDER BY s.id`).toArray();
-  return rows.map((r) => ({
-    id: r.id, scope: r.scope, name: r.name, status: r.status, version: Number(r.version), hash: r.hash ?? "", locked: !!r.locked, origin: r.origin ?? "",
-    description: r.description ?? (pending.has(String(r.id)) ? versionOf(sql, String(r.id), pending.get(String(r.id))!)?.description : "") ?? "",
-    updated: r.updated, by: r.by, uses: Number(r.uses), last_used: r.last_used ?? undefined, pending: pending.get(String(r.id)),
-  }));
+  return rows.map((r) => {
+    const draft = r.hash == null && pending.has(String(r.id)) ? versionOf(sql, String(r.id), pending.get(String(r.id))!) : undefined; // nothing in use yet: what waits speaks for it
+    return {
+      id: r.id, scope: r.scope, name: r.name, status: r.status, version: Number(r.version), hash: r.hash ?? "", locked: !!r.locked, origin: r.origin ?? draft?.origin ?? "",
+      description: r.description ?? draft?.description ?? "",
+      updated: r.updated, by: r.by, uses: Number(r.uses), last_used: r.last_used ?? undefined, pending: pending.get(String(r.id)),
+    };
+  });
 }
 
 /** done / failed / reopened / blocked counts per version. */
@@ -231,7 +242,7 @@ const judged = (o: Record<string, number> = {}) => bad(o) + (o.done ?? 0);
  *  through. What the owner wrote or locked stays: only they take that back. */
 function checkRegression(sql: FilesSql, id: string): number | undefined {
   const s = skillOf(sql, id), v = s && versionOf(sql, id, s.version);
-  if (!s || s.locked || !v || v.origin !== "learned" || !v.prev || !versionOf(sql, id, v.prev)) return;
+  if (!s || s.status !== "active" || s.locked || !v || v.origin !== "learned" || !v.prev || !versionOf(sql, id, v.prev)) return;
   const o = outcomes(sql, id), now = o[v.version], before = o[v.prev];
   if (judged(now) < REGRESSION.minRuns || judged(before) < REGRESSION.minRuns) return;
   const rate = (x: Record<string, number>) => bad(x) / judged(x);
@@ -241,19 +252,24 @@ function checkRegression(sql: FilesSql, id: string): number | undefined {
 }
 
 /** Task files a commit changed → which skill versions they used and how it ended. Costs no request of its own: the run
- *  writes `skills_used: name@3,project/name@1` into its task file. Call after a commit was applied. */
-export function recordUses(sql: FilesSql, paths: string[]): { id: string; version: number }[] {
+ *  writes `skills_used: name@3,project/name@1` into its task file. Call after a commit was applied. `read`: where the
+ *  files are when not in this store (a fleet without a Worker). */
+export function recordUses(sql: FilesSql, paths: string[], read = (p: string): string | undefined => {
+  const r = sql.exec("SELECT content, deleted FROM files WHERE path = ?", p).toArray()[0];
+  return r && !r.deleted ? text(bytes(r.content)) : undefined;
+}): { id: string; version: number }[] {
   const back: { id: string; version: number }[] = [];
   for (const p of paths) {
     const m = p.match(/^tasks\/(inbox|done|failed|blocked)\/(T-[^/]+)\.md$/);
     if (!m) continue;
-    const row = sql.exec("SELECT content, deleted FROM files WHERE path = ?", p).toArray()[0];
-    if (!row || row.deleted) continue;
-    const front = text(bytes(row.content)).match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "";
+    const file = read(p);
+    if (file === undefined) continue;
+    const front = file.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "";
     const field = (k: string) => front.match(new RegExp(`^${k}:[ \\t]*(.+)$`, "m"))?.[1].trim() ?? "";
     const task = m[2], used = field("skills_used").split(",").flatMap((x) => { const [, id, v] = x.trim().match(/^(.+)@(\d+)$/) ?? []; return id ? [{ id, version: Number(v) }] : []; });
-    if (m[1] === "inbox") { // finished work comes back to the queue only when the owner sends it back (brain.ts reopenTask)
-      if (used.length) sql.exec("UPDATE skill_uses SET outcome = 'reopened' WHERE task = ? AND outcome = 'done'", task);
+    if (m[1] === "inbox") {
+      if (!used.length || !/^## Owner follow-up /m.test(file)) continue; // only what the owner sent back counts (brain.ts reopenTask), not the next batch of a standing task
+      sql.exec("UPDATE skill_uses SET outcome = 'reopened' WHERE task = ? AND outcome = 'done'", task);
       for (const u of used) { const v = checkRegression(sql, u.id); if (v) back.push({ id: u.id, version: v }); }
       continue;
     }
@@ -261,6 +277,7 @@ export function recordUses(sql: FilesSql, paths: string[]): { id: string; versio
       if (!versionOf(sql, u.id, u.version)) continue;
       const old = sql.exec("SELECT outcome FROM skill_uses WHERE skill = ? AND version = ? AND task = ?", u.id, u.version, task).toArray()[0];
       if (old?.outcome === m[1] || (old?.outcome === "reopened" && m[1] === "done")) continue; // needing a second round stays on record
+      if (old?.outcome === "failed" && used.some((x) => x.id === u.id && x.version !== u.version)) continue; // a retry on another version says nothing for the one that failed
       sql.exec("INSERT OR REPLACE INTO skill_uses (skill, version, task, host, cli, outcome, ts) VALUES (?, ?, ?, ?, ?, ?, ?)", u.id, u.version, task, field("claimed_by"), field("cli_used"), m[1], new Date().toISOString());
       if (!old) {
         sql.exec("UPDATE skills SET uses = uses + 1, last_used = ? WHERE id = ?", new Date().toISOString(), u.id);
@@ -327,11 +344,12 @@ export async function handleSkills(sql: FilesSql, req: Request, url: URL, who: {
       ready.push({ name, h: await hashed(files as SkillFile[]) });
     }
     if (!ready.length) return json({ error: "skills[] required" }, 400);
-    if (!who.owner && sql.exec("SELECT id FROM skills LIMIT 1").toArray().length) return json({ error: "the store already has skills: propose changes instead" }, 409);
+    if (!who.owner && sql.exec("SELECT id FROM skills WHERE version > 0 LIMIT 1").toArray().length) return json({ error: "the store already has skills: propose changes instead" }, 409);
     let added = 0;
     for (const { name, h } of ready) {
-      if (skillOf(sql, name)) continue;
-      create(sql, "", name, "noob");
+      const s = skillOf(sql, name);
+      if (s?.version || s?.status === "archived") continue; // archived: the owner turned it down
+      if (!s) create(sql, "", name, "noob");
       activate(sql, name, addVersion(sql, name, h, { state: "active", origin: "builtin", note: str(b.note, 300) || "shipped with Noob", evidence: "[]", risk: "", by: who.actor }), who.actor, "seeded");
       added++;
     }
@@ -382,6 +400,13 @@ export async function handleSkills(sql: FilesSql, req: Request, url: URL, who: {
     if (act === "propose" && known?.state === "proposed") return json({ id, version: Number(known.version), state: "proposed", duplicate: true });
     if (!s && Number(sql.exec("SELECT COUNT(*) AS n FROM skills WHERE status != 'archived'").toArray()[0]?.n) >= LIMITS.skills) return json({ error: `the store is full (${LIMITS.skills} skills): merge or archive some first` }, 409);
     const risk = assess(cur ? filesOf(sql, cur) : null, h.files);
+    if (act === "propose") { // what the text alone does not show
+      const wait = (why: string) => { risk.owner = true; risk.reasons.push(why); };
+      if (scope && !cur && skillOf(sql, name)?.status === "active") wait(`replaces the shared skill ${name} in ${scope}`);
+      const taken = sql.exec("SELECT version FROM skill_versions WHERE skill = ? AND hash = ? AND state = 'rolled_back' LIMIT 1", id, h.hash).toArray()[0]; // not `known`: a later copy of it may have been replaced while it waited
+      if (taken) wait(`this exact content was in use as v${taken.version} and was taken back`);
+      if (cur && b.base !== undefined && Number(b.base) !== s!.version) wait(`made from ${Number(b.base) ? `v${Number(b.base)}` : "an unknown version"}, but v${s!.version} is in use`);
+    }
     const live = act === "save" || (learningMode(sql) === "auto" && !risk.owner && !s?.locked && s?.status !== "archived");
     if (!live && !sql.exec("SELECT version FROM skill_versions WHERE skill = ? AND state = 'proposed'", id).toArray().length && pendingSkills(sql) >= LIMITS.pending)
       return json({ error: `${LIMITS.pending} changes already wait for the owner` }, 429);
@@ -398,7 +423,7 @@ export async function handleSkills(sql: FilesSql, req: Request, url: URL, who: {
   if (act === "rollback") {
     const v = versionOf(sql, id, s.version);
     const to = who.owner && b.version ? Number(b.version) : v?.prev ?? 0;
-    if (!who.owner && (v?.origin !== "learned" || s.locked)) return json({ error: "only the owner takes back a version they wrote or locked" }, 403);
+    if (!who.owner && (v?.origin !== "learned" || s.locked || s.status !== "active")) return json({ error: "only the owner takes back a version they wrote, or a skill they locked or archived" }, 403);
     const target = versionOf(sql, id, to);
     if (!target || target.manifest === "[]" || to === s.version) return json({ error: "no earlier version to go back to" }, 409);
     activate(sql, id, to, who.actor, "rolled back", str(b.reason, 1000) || note);

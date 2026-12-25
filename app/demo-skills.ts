@@ -46,7 +46,7 @@ export function createDemoSkills(iso: (agoMin?: number) => string) {
   const pending = () => skills.filter((s) => s.versions.some((v) => v.state === "proposed")).length;
   const current = (s: Entry) => s.versions.find((v) => v.version === s.version);
   const row = (s: Entry): Skill => { const v = current(s), p = s.versions.find((x) => x.state === "proposed"); return {
-    id: s.id, scope: s.scope, name: s.name, status: s.status, version: s.version, hash: v?.hash ?? "", locked: s.locked, origin: v?.origin ?? "", description: (v ?? p)?.description ?? "", updated: s.updated, by: s.by, uses: s.uses, last_used: s.last_used, pending: p?.version }; };
+    id: s.id, scope: s.scope, name: s.name, status: s.status, version: s.version, hash: v?.hash ?? "", locked: s.locked, origin: (v ?? p)?.origin ?? "", description: (v ?? p)?.description ?? "", updated: s.updated, by: s.by, uses: s.uses, last_used: s.last_used, pending: p?.version }; };
   const note = (s: Entry, v: number, action: string, by = "owner", text = "") => { s.log = [{ ts: iso(), version: v, action, by, note: text }, ...s.log]; s.updated = iso(); s.by = by; rev++; };
   const activate = (s: Entry, v: Version, action: string, text = "") => {
     for (const x of s.versions) if (x.state === "active") x.state = action === "rolled back" ? "rolled_back" : "superseded";

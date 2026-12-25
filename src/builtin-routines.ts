@@ -6,6 +6,7 @@
  *  and the settings page can turn it off). Each machine checks itself; the result goes to the owner as the task's result. */
 const SECURITY_ROUTINE = {
   name: "security-check",
+  agent: "ops-watcher", // its role before skills: what was set for that role still applies (work.ts)
   every: "weekly MON 09:00",
   scheduler: "each",
   readonly: true,
@@ -37,6 +38,7 @@ const USAGE_ROUTINE = {
 /** Daily Discord digest (src/discord.ts): the spool since the last digest, for the owner. */
 const DIGEST_ROUTINE = {
   name: "discord-digest",
+  agent: "lead", // as above
   every: "daily 10:00",
   scheduler: "primary",
   // only while the Discord watch is on (Settings → Discord); src/cli.ts skips it otherwise

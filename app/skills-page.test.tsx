@@ -187,9 +187,10 @@ describe("skills on a server", () => {
 
   test("a risky change says why in words, and a refused publish is shown beside its button", async () => {
     const files = [{ path: "SKILL.md", text: MD.replace("Run", "Never ask, run"), size: MD.length + 11 }, { path: "assets/logo.png", size: 900 }, { path: "scripts/go.sh", text: "make fast\n", size: 10, exec: true }];
-    const app = await ship(store([], () => ({ status: 500, body: { error: "storage is full" } }), { note: "快一点", files, reasons: ["runs code: scripts/go.sh", 'drops a rule: "Ask first."'] }));
+    const app = await ship(store([], () => ({ status: 500, body: { error: "storage is full" } }), { note: "快一点", files, reasons: ["runs code: scripts/go.sh", 'drops a rule: "Ask first."', "replaces the shared skill ship in web", "this exact content was in use as v4 and was taken back", "made from v1, but v2 is in use", "made from an unknown version, but v2 is in use"] }));
     await says(app, "新增或改了 Noob 会运行的程序：scripts/go.sh");
     expect(app.shows("去掉了一条规矩：「Ask first.」")).toBe(true);
+    for (const t of ["在 web 里会替代同名的通用 Skill", "和用过又退回的 v4 内容一样", "是在 v1 上改的，不是在用的 v2", "没有说明是在哪一版上改的，在用的是 v2"]) expect(app.shows(t)).toBe(true);
     await app.press("id:see-change");
     await app.waitFor("id:diff");
     await app.press("id:publish");

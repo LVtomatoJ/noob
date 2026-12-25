@@ -46,17 +46,20 @@ export function loadConfig(): Cfg {
   const read = (f: string) => (existsSync(P(f)) ? Bun.TOML.parse(readFileSync(P(f), "utf8")) : {});
   // noop.toml = machine-local bootstrap (Worker url + machine token), outside DATA because DATA itself comes from the Worker
   // settings.json = changes made from the UI (shared via the data repo), applied over config.toml; config.local.toml wins last
-  const { autonomy: _a, gates: _g, judge: _j, ...boot } = sync.readHubToml(); // the owner's rules are never read from there (src/guard.ts)
+  const { autonomy: _a, gates: _g, judge: _j, clis: _c, routine: _r, discord: _d, slack, ...boot } = sync.readHubToml(); // the owner's rules are never read from there (src/guard.ts)
+  if (slack) boot.slack = { app_token: slack.app_token, user_token: slack.user_token }; // of these only the tokens (docs/slack.md)
   const ui = existsSync(P("settings.json")) ? JSON.parse(readFileSync(P("settings.json"), "utf8")) : {};
   const local = read("config.local.toml") as Cfg;
   const cfg: Cfg = merge(merge(merge(boot, read("config.toml")), ui), local);
   // built-in routines (src/builtin-routines.ts) unless config.toml defines one of the same name
   cfg.routine = Array.isArray(cfg.routine) ? cfg.routine : [];
   for (const b of BUILTIN_ROUTINES) if (!cfg.routine.some((r: any) => r.name === b.name)) {
-    cfg.routine.push({ ...b, builtin: true });
+    const r: Record<string, unknown> = { ...b, builtin: true };
+    if (r.agent && !existsSync(P("agents", String(r.agent)))) r.agent = "lead"; // a fleet that never had that role
+    cfg.routine.push(r);
   }
   // from the UI: { routines: { <name>: { enabled, every, prompt, … } } } changes a routine of that name, or is one
-  for (const r of cfg.routine) Object.assign(r, ui.routines?.[r.name] ?? {});
+  for (const r of cfg.routine) Object.assign(r, ui.routines?.[r.name] ?? {}, r.kind === "learn" ? { agent: "apprentice" } : {}); // learning always ran as that role
   for (const [name, r] of Object.entries<any>(ui.routines ?? {}))
     if (r?.every && r?.prompt && !r.removed && !cfg.routine.some((x: any) => x.name === name)) cfg.routine.push({ ...r, name, custom: true });
   cfg.notify ??= {};
@@ -199,7 +202,7 @@ export function idTagFor(cfg: Cfg, host: string): string {
 // ------------------------------------------------------------------ tasks
 export type TaskOpts = {
   agent?: string; cli?: string; host?: string; requires?: string; soft_pins?: string; prefer?: string; weight?: string; repo?: string; priority?: string; source?: string;
-  /** The projects whose autonomy level counts, where that is not simply the task's: a run may file its follow-up under any project, not start it under that one's level. */
+  /** The projects whose autonomy level counts (kept as `gate_channels`), where that is not simply the task's: a run may file its follow-up under any project, not start it under that one's level. */
   gate?: string;
   extra?: Record<string, string>;
 };
@@ -318,7 +321,7 @@ export function newTask(title: string, body = "", o: TaskOpts = {}): string {
     id, title, agent: optText(o.agent) || AGENT, cli: o.cli ?? "auto", host: optText(o.host) ?? "any",
     // stored at creation so hosts without the repo checked out still know what it needs
     requires: [...new Set([...(requires ?? "").split(","), ...repoRequires(repo)].map((x) => x.trim()).filter(Boolean))].join(","), prefer: o.prefer ?? "", weight: o.weight ?? "normal", repo: repo ?? "", priority: optText(o.priority) ?? "normal", source: o.source ?? "owner",
-    created: now(), ...(o.extra ?? {}),
+    created: now(), ...("gate" in o ? { gate_channels: o.gate ?? "" } : {}), ...(o.extra ?? {}),
   }, body || title);
   return id;
 }

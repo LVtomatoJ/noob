@@ -48,6 +48,8 @@ general = ["claude"]
 
 旧版不认识这张表，会忽略它。更新到一半时，想让还是旧版的机器也守住这个列表，就在已有的 `[clis.agents]` 表里再加一行 `noob = ["claude"]`（没有这张表就建一张），迁移时它会一起去掉。自动化和旧任务原来的角色列表仍然优先。自主级别也一样：普通任务只看全局级别，原来某个角色更严的，要么把全局级别改严，要么接受这个变化。
 
+**某台机器的 `~/.noop/noop.toml` 里写过 `[clis]`、`[[routine]]`、`[slack]` 或 `[discord]` 的**，合并之前移到 `config.toml`，或者那台机器的 `config.local.toml`。新版不再从 `noop.toml` 里读这几张表，只有 `[slack]` 的两个 token 可以留在那里。
+
 **想自己决定 Worker 什么时候部署**，就在合并之前，在 `~/.noop/data/config.toml` 已有的 `[cloud]` 表里设好 `deploy_host`。表里已经有这一行的，记下原来的值再改；没有才加。同一个表或同一个键写两次，整个文件就读不出来，所有机器都会停住。
 
 ```toml
@@ -134,6 +136,16 @@ noob migrate --apply
 2. 在 `origin/main` 的提交上打一个比现有版本都高的 `v*` 标签。桌面 App 会自己更新，iPhone 通过 TestFlight 更新。如果事先写了草稿发布，CI 只会往里面加文件，要自己发布它：`gh release edit <标签> --draft=false`。
 3. 发布完成后，在负责部署的机器上再运行一次 `noob cloud deploy`，或者在 App 里点「更新所有机器」。Worker 上的网页是部署时从最新发布里取的，不重新部署就还是旧界面。
 
+## 5. 告诉 Worker 你用的是付费套餐
+
+Worker 默认按免费套餐的上限决定什么时候丢掉不重要的通知、什么时候缩短文件历史。账号是付费套餐的话，等所有机器都更新完，在 `config.toml` 的 `[cloud]` 表里加一行，再运行一次 `noob cloud deploy`：
+
+```toml
+plan = "paid"
+```
+
+不要提前加：旧版部署时会重写这张表，这一行会丢。Noob 平时的用量不变，仍按免费套餐的五分之一来设计。
+
 ## 为什么不会重复执行
 
 - **定时任务**：上次运行时间记在主控机的 `data/logs/routine-state.json`，按自动化的名字存（每台机器各跑一遍的自动化，各记各的）。更新和迁移都不碰它。上一次还在排队或运行时，也不会再开一次。
@@ -186,7 +198,7 @@ git revert -m 1 <合并提交>
 
 **退回客户端。** App 不接受比自己旧的版本，只能修好之后发一个更高的版本。
 
-**退回单个文件。** 先从第 0 步的备份里取。Worker 也留着历史（最多 90 天，每个文件最多 30 个版本；总存储超过 500 MB 时只留最新一版；日志、心跳、`memory/experience/`、`memory/lessons.md` 和 `memory/judge-feedback.md` 没有），但 App 和命令行里都没有入口，只能带着登录会话调用 `/api/files/history` 和 `/api/files/revert`。
+**退回单个文件。** 先从第 0 步的备份里取。Worker 也留着历史（最多 90 天，每个文件最多 30 个版本；总存储超过 500 MB（设了 `[cloud] plan = "paid"` 是 5 GB）时只留最新一版，规则、记忆、知识和设置留最近十版；日志、心跳、`memory/experience/`、`memory/lessons.md` 和 `memory/judge-feedback.md` 没有），但 App 和命令行里都没有入口，只能带着登录会话调用 `/api/files/history` 和 `/api/files/revert`。
 
 ## 只有你同意才会发生的事
 

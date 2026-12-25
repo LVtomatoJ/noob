@@ -46,7 +46,7 @@ import { migrate } from "./migrate";
 import { recall, remember, trimExperience } from "./recall";
 import { due, validEvery } from "./schedule";
 import { AGENT, areaOf, clisFor } from "./work";
-import { holdUnapproved } from "./guard";
+import { guardRules } from "./guard";
 import { learningDigest } from "./learning";
 import { offerShipped, skillCmd, skillSet, skillsUsed } from "./skills";
 import { shellBash } from "./shell";
@@ -363,11 +363,12 @@ async function processTask(path: string, cfg: Cfg, host: string) {
       continue;
     }
     const id = newTask(f.title, f.body ?? "", { priority: f.priority ?? meta.priority, repo: f.repo, requires: f.requires, host: f.host,
-      source: `followup:${meta.id}`, gate: meta.channels, extra: { depth: String(depth), ...((f as any).difficulty === "hard" ? { difficulty: "hard" } : {}), ...(ownerWork ? { origin: "owner" } : {}), ...(delegated ? { parent: meta.id } : {}), ...(followChans ? { channels: resolveChannels(followChans.split(",")).join(",") } : {}) } });
+      source: `followup:${meta.id}`, gate: meta.gate_channels ?? meta.channels, extra: { depth: String(depth), ...((f as any).difficulty === "hard" ? { difficulty: "hard" } : {}), ...(ownerWork ? { origin: "owner" } : {}), ...(delegated ? { parent: meta.id } : {}), ...(followChans ? { channels: resolveChannels(followChans.split(",")).join(",") } : {}) } });
     children.push(id);
     journal(host, `  ↳ ${id}: ${f.title}`);
   }
-  const done = { ...meta, channels: chans, cli_used: cli, finished: now(), status: res.status, gate_override: undefined, requeue_note: undefined, stalls: undefined };
+  // gate_channels: the projects the task had before a run named its own (work.ts gated); "" is none, and has to stay
+  const done = { ...meta, channels: chans, gate_channels: meta.gate_channels ?? meta.channels ?? "", cli_used: cli, finished: now(), status: res.status, gate_override: undefined, requeue_note: undefined, stalls: undefined };
   // followups asked for but not created are recorded, never dropped silently; a rerun re-emitting them is not news
   const left = asked.slice(spawn.length);
   const dropped = droppedFollowups(left, capped);
@@ -1034,15 +1035,6 @@ function maybeSupervise(cfg: Cfg, host: string) {
   try { supervise(cfg, host); } catch (e) { journal(host, `💥 supervisor: ${e}`); }
 }
 
-/** Undo what an agent changed in the owner's rules without approval, and tell the owner. */
-function guardRules() {
-  const cfg = loadConfig(), host = hostName(cfg);
-  for (const h of holdUnapproved(host)) {
-    journal(host, `🛡️ ${h.tasks.join(", ")}: unapproved change to ${h.file} undone, kept in ${h.kept}`);
-    void notify(L(`${h.file} was changed while ${h.tasks.join(", ")} ran, without your approval. It is back as it was; the change is kept in ${h.kept} on ${host}:\n${h.diff}`,
-      `${h.tasks.join("、")} 运行期间改动了 ${h.file}，没有经过你批准。文件已恢复原样，改动保存在 ${host} 的 ${h.kept}：\n${h.diff}`), cfg, { kind: "notice", ref: h.tasks[0] });
-  }
-}
 let offerSkillsAt = 0;
 export async function tick(cfg: Cfg, background = false) {
   const host = hostName(cfg);
@@ -1572,7 +1564,7 @@ async function status(cfg: Cfg, brief = false) {
   const hub = String(readHubToml().cloud?.url ?? "").replace(/\/$/, ""), shared = String(cfg.cloud?.url ?? "").replace(/\/$/, "");
   if (!hub) row("server", warn("local only") + C.dim("  not connected to a hub: noob init <url>"));
   else {
-    // one request per `noob status`, run by a person: today's Cloudflare usage against the free plan (cloud/src/budget.ts)
+    // one request per `noob status`, run by a person: today's Cloudflare usage against the deployment's plan (cloud/src/budget.ts)
     const r = await fetch(`${hub}/api/usage`, { headers: { Authorization: `Bearer ${cfg.server?.token}` }, signal: AbortSignal.timeout(5000) }).catch((e) => e as Error);
     const u = r instanceof Error || !r.ok ? null : await r.json().catch(() => null) as any;
     row("server", `${r instanceof Error ? bad("unreachable") : r.ok ? ok("connected") : warn(`HTTP ${r.status}`)}  ${hub}`);
@@ -1581,11 +1573,12 @@ async function status(cfg: Cfg, brief = false) {
       if (Math.abs(skew) >= CLOCK_WARN_MS) row("clock", warn(`${skewText(skew)} off the server`) + C.dim("  sync this machine's time, or other machines see it offline"));
     }
     if (shared && shared !== hub) row("", C.yellow(`shared config says ${shared}: switching on the next tick`));
-    if (u?.free) {
-      const pct = (k: string) => { const n = Math.round((100 * u[k]) / u.free[k]); return (n >= 80 ? C.red : n >= 50 ? C.yellow : C.green)(`${n}%`); };
+    const limits = u?.limits ?? u?.free; // a Worker from before plans only knows the free one
+    if (limits) {
+      const pct = (k: string) => { const n = Math.round((100 * u[k]) / limits[k]); return (n >= 80 ? C.red : n >= 50 ? C.yellow : C.green)(`${n}%`); };
       row("cloudflare", `${u.requests} requests ${pct("requests")} · ${u.rowsRead} rows read ${pct("rowsRead")} · ${u.rowsWritten} rows written ${pct("rowsWritten")} · db ${(u.dbBytes / 1e6).toFixed(0)} MB · ${u.level === "ok" ? C.green(u.level) : C.yellow(u.level)}`);
-      const customBudget = u.dailyWriteBudget && u.dailyWriteBudget !== u.free.rowsWritten;
-      row("", C.dim("of the free plan, today (UTC)" + (customBudget ? ` · deployment write budget: ${u.dailyWriteBudget} rows/day` : "")));
+      const customBudget = u.dailyWriteBudget && u.dailyWriteBudget !== limits.rowsWritten;
+      row("", C.dim(`of the ${u.plan ?? "free"} plan, today (UTC)` + (customBudget ? ` · deployment write budget: ${u.dailyWriteBudget} rows/day` : "")));
     }
   }
 
@@ -1684,11 +1677,14 @@ const HELP = `Noob — an AI agent that works on your own machines and asks you 
 async function main() {
   const [cmd, ...rest] = Bun.argv.slice(2);
   if (cmd === "guest") return guestCmd(rest, loadConfig); // a guest machine has no hub config at all
+  // an agent's shell reaches this command too; what stands for the owner's word is not its to say
+  if (process.env.NOOB_TASK && ["add", "learn", "decide", "migrate", "2fa", "revoke-sessions"].includes(cmd ?? "")) { console.error(`noob ${cmd} is for the owner, not for a run (${process.env.NOOB_TASK}): return a followup or needs_decision instead`); process.exit(1); }
+  // before the settings are read: a run may have widened the gates for this very command (pr merge, push), or left a file
+  // that cannot be read. After the exit above, which would cut off the message to the owner
+  guardRules();
   const cfg = loadConfig();
   setApprovalGate((src, channels) => needsApproval(loadConfig(), src, channels));
   setBeforeSync(guardRules);
-  // an agent's shell reaches this command too; what stands for the owner's word is not its to say
-  if (process.env.NOOB_TASK && ["decide", "migrate", "2fa", "revoke-sessions"].includes(cmd ?? "")) { console.error(`noob ${cmd} is for the owner, not for a run (${process.env.NOOB_TASK}): return needs_decision instead`); process.exit(1); }
   setIdTag(idTagFor(cfg, hostName(cfg))); // every id minted on a non-primary host carries its tag (T-M0001)
   const host = hostName(cfg);
   switch (cmd) {

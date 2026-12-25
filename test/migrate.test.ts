@@ -112,7 +112,7 @@ test("applied: same CLIs for the same work, records untouched, a second run chan
 });
 
 test("a run cannot migrate, and a machine that is not the primary only looks", () => {
-  const env = { ...process.env, NOOB_HOME: home, HUB_DATA: data, HUB_HOST: "laptop" };
+  const env = { ...process.env, NOOB_HOME: home, HUB_DATA: data, HUB_HOST: "laptop", NOOB_TASK: "" };
   const as = (extra: Record<string, string>) => Bun.spawnSync([process.execPath, join(import.meta.dir, "..", "src", "cli.ts"), "migrate", "--apply"], { env: { ...env, ...extra }, stdout: "pipe", stderr: "pipe" });
   expect(as({ NOOB_TASK: "T-0001", HUB_HOST: "pc" }).stderr.toString()).toContain("for the owner");
   expect(as({}).stderr.toString()).toContain("primary");
@@ -124,4 +124,27 @@ test("moving to skills loosens no level: a freer role's automation goes by the l
   const next = areaSettings({}, cfg, { free: "a", strict: "b", same: "c" }, new Set(), notes);
   expect(next.autonomy).toEqual({ areas: { strict: "onboarding" } });
   expect(notes.map((n) => n.split(":")[0])).toEqual(["automation free", "automation strict"]);
+});
+
+test("the automations that come with the code keep what was set for the role they used to run as", () => {
+  const ask = ["security-check", "learn-me", "discord-digest"];
+  const look = (dir: string, ...args: string[]) => {
+    const r = Bun.spawnSync([process.execPath, ...(args.length ? [join(import.meta.dir, "..", "src", "cli.ts"), ...args] : ["-e", `
+      const { loadConfig } = await import("./src/core"), { clisFor, level } = await import("./src/work"), cfg = loadConfig();
+      console.log(JSON.stringify(${JSON.stringify(ask)}.map((n) => { const m = { source: "routine:" + n, agent: "noob" }; return [clisFor(m, cfg) ?? null, level(cfg, m)]; })));`])],
+      { cwd: join(import.meta.dir, ".."), env: { ...process.env, NOOB_HOME: dir, HUB_DATA: join(dir, "data"), HUB_HOST: "pc", NOOB_TASK: "" }, stdout: "pipe", stderr: "pipe" });
+    return args.length ? r.stdout.toString() : JSON.parse(r.stdout.toString());
+  };
+  // with the role's folder, and on a fleet that never had it: lead ran the check there
+  for (const [name, role, want] of [["had", "ops-watcher", [[["claude"], "onboarding"], [["claude"], "autonomous"], [null, "autonomous"]]],
+    ["never", "lead", [[["claude"], "onboarding"], [["codex"], "autonomous"], [["claude"], "onboarding"]]]] as const) {
+    const dir = join(root, name);
+    put(join(dir, "data", "config.toml"), `[fleet]\nprimary = "pc"\n[clis.agents]\n${role} = ["claude"]\napprentice = ["${name === "had" ? "claude" : "codex"}"]\n[autonomy]\nlevel = "autonomous"\n[autonomy.agents]\n${role} = "onboarding"\n[[routine]]\nname = "learn-me"\nevery = "1d"\nkind = "learn"\n`);
+    put(join(dir, "data", "journal", ".gitkeep"), "");
+    if (name === "had") put(join(dir, "data", "agents", role, "profile.md"), "# Watches the machines\n");
+    expect([name, look(dir)]).toEqual([name, want]);
+    expect(look(dir, "migrate", "--apply")).toContain('! automation security-check: "onboarding" came from its role');
+    expect(readFileSync(join(dir, "data", "config.toml"), "utf8")).not.toContain(".agents]");
+    expect([name, look(dir)]).toEqual([name, want]);
+  }
 });

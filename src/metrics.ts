@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { type Cfg, CODE, P, list, loadConfig, readDoc, hostCaps, knownHostCaps, unrunnableReason } from "./core";
 import { judgeAccuracy, proposalPicks, routinesAwaitingApproval } from "./autonomy";
 import { choice } from "./waits";
-import { areaOf } from "./work";
+import { areaOf, routineOf } from "./work";
 
 // Which code produced these numbers. Twice now a host reported a healthy fleet while the daemon was still running a
 // checkout pinned 20+ commits back by local edits, so every fix merged upstream was inert there and every figure below
@@ -142,7 +142,8 @@ export function computeMetrics(days = 7, { persist = true } = {}) {
 
 /** The numbers an evolve run starts from; undefined for any other task. */
 export function evolutionMetrics(source?: string) {
-  if (!source?.startsWith("routine:evolve")) return;
-  const days = source === "routine:evolve-deep" ? 30 : 7;
+  const name = routineOf(source); // "Run now" says "approved:routine:…"
+  if (!name.startsWith("evolve")) return;
+  const days = name === "evolve-deep" ? 30 : 7;
   return computeMetrics(days, { persist: days === 7 });
 }

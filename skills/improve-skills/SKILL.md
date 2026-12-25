@@ -65,7 +65,9 @@ noob skill propose <id> --remove --note "why" --evidence <task id>
   replaces the waiting one. Read that first (`noob skill show <id> --version 4`) and carry over what is still right.
 - Edits in the skill folder a run was given do not last; it is restored before the next run.
 - The owner approves proposals. If they let harmless wording go live by itself, removals, code, dropped prohibitions, big cuts and
-  wording about approvals or credentials still wait. Do not reword to get past that filter; it exists to show them the change.
+  wording about approvals or credentials still wait. So do an edit that does not start from a fresh `noob skill get`, a project's
+  skill that replaces a shared one, and text that was taken back before. Do not reword to get past that filter; it exists to
+  show them the change.
 - The store refuses text the owner already turned down. Come back only with new evidence and a different change.
 
 ## Judge earlier changes

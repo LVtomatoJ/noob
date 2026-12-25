@@ -73,7 +73,7 @@ Only Claude (`claude.ai`, `claude.com`), ChatGPT (`chatgpt.com`, `chat.openai.co
 The access token is an owner session that works on `/mcp` only. `noob revoke-sessions` on one of your machines signs out
 every connector, together with every browser and phone. Refresh tokens rotate on every use.
 
-Local clients can skip OAuth and send `Authorization: Bearer <session or HUB_TOKEN>`.
+Local clients can skip OAuth and send `Authorization: Bearer <session or HUB_TOKEN>`. With `HUB_TOKEN`, the machine key, a client can only read: creating tasks, answering cards and every other write need an owner session.
 
 ## Claude
 

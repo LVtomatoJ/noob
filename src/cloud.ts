@@ -315,6 +315,7 @@ export async function cloudDeploy(cfg: Cfg) {
     secrets.HUB_MAIL_FROM = String(e.from).match(/<([^>]+)>/)?.[1] ?? String(e.from);
   } else console.log(L("Email is not configured, login codes cannot be sent: fill in [email] in the shared config.toml and run noob cloud deploy again", "还没配置邮箱：登录验证码发不出去，在共享的 config.toml 里填 [email] 后重新运行 noob cloud deploy"));
   if (cfg.owner?.language) secrets.HUB_LANG = String(cfg.owner.language);
+  secrets.HUB_PLAN = cfg.cloud?.plan === "paid" ? "paid" : "free"; // cloud/src/budget.ts PLANS
   // Keep the deployed pair when another host takes over; local pairs are machine-specific.
   const existing = await $`${wr} secret list --name ${name}`.cwd(dir).env(env).quiet().nothrow();
   if (existing.exitCode !== 0) return fail("Could not inspect existing Worker secrets; refusing to replace Web Push keys.");
@@ -338,7 +339,7 @@ export async function cloudDeploy(cfg: Cfg) {
     const f = P("config.toml");
     let s = readFileSync(f, "utf8");
     // keep the account too: without it the primary's next redeploy (on every update) may land in another account
-    const block = `[cloud]\n${cfg.cloud?.deploy_host ? `deploy_host = ${JSON.stringify(cfg.cloud.deploy_host)}\n` : ""}url = "${url}"\nname = "${name}"\n${account ? `account = "${account}"\n` : ""}${domain ? `domain = "${domain}"\n` : ""}${allow !== undefined ? `allow_ips = "${allow}"\n` : ""}`;
+    const block = `[cloud]\n${["deploy_host", "plan"].map((k) => (cfg.cloud?.[k] ? `${k} = ${JSON.stringify(cfg.cloud[k])}\n` : "")).join("")}url = "${url}"\nname = "${name}"\n${account ? `account = "${account}"\n` : ""}${domain ? `domain = "${domain}"\n` : ""}${allow !== undefined ? `allow_ips = "${allow}"\n` : ""}`;
     s = /^\[cloud\]/m.test(s) ? s.replace(/^\[cloud\][^\[]*/m, `${block}\n`) : `${s.trimEnd()}\n\n${block}`;
     writeFileSync(f, s);
     acceptRule("config.toml");

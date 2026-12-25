@@ -50,7 +50,7 @@ export function redact(s: string): string {
 }
 
 // ---------------------------------------------------------------- filters
-const FLEET_PROMPT = /^You are \*\*[^*]+\*\*, a permanent member|^You are Noob, |You are the owner's JUDGE|^\[SYSTEM NOTIFICATION|^You place tasks for an AI agent fleet|^You are the Noob MEDIC/;
+const FLEET_PROMPT = /^You are \*\*[^*]+\*\*, a permanent member|^You are Noob, |You are the owner's JUDGE|^\[SYSTEM NOTIFICATION|^You place tasks for an AI agent fleet|^You are the Noo[bp] MEDIC/;
 const INJECTED = /^(<environment_context>|<user_instructions>|# AGENTS\.md|<permissions instructions>|<local-command|<command-name>|<command-message>|<task-notification>|<bash-|<agent-message|Caveat:|\[Request interrupted|This session is being continued|<artifact-content-authored-by-others|<turn_aborted>|<external_codex_apps_open_page|The following is the Codex agent history)/;
 
 function clean(text: string): string {

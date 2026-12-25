@@ -85,7 +85,7 @@ test("ownerText: a secret across the length cap is redacted, not cut", () => {
 });
 
 test("readers: fleet planner and medic sessions are dropped whole", () => {
-  for (const p of ["You place tasks for an AI agent fleet running on several machines.", "You are the Noob MEDIC on this machine. Something is broken; fix it."]) {
+  for (const p of ["You place tasks for an AI agent fleet running on several machines.", "You are the Noob MEDIC on this machine. Something is broken; fix it.", "You are the Noop MEDIC on this machine. Something is broken; fix it."]) {
     expect(readCodex(jsonl([codexMsg("user", p), codexMsg("user", "should not appear")]))).toEqual([]);
     expect(readClaude(jsonl([claudeUser(p), claudeUser("should not appear")]), "proj")).toEqual([]);
   }

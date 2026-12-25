@@ -55,7 +55,7 @@ test("the Worker: the owner edits and searches rules and knowledge; machines can
   expect((await write({ path: "knowledge/mail-app.md", content: "Deploys go out on Friday.\n", version: v1 })).status).toBe(200);
   expect((await owner("/api/files/search?q=deploys friday")).json.files).toMatchObject([{ path: "knowledge/mail-app.md", lines: ["Deploys go out on Friday."] }]);
   expect((await owner("/api/files/search?q=tuesday")).json.files).toEqual([]);
-  for (const [path, body] of [["/api/files/write", { path: "policies/autonomy.md", content: "auto", version: 0 }], ["/api/routines/run", { name: "watch" }], ["/api/channels", { name: "X" }], ["/api/messages", { text: "A", reply_to: "D-0001" }]] as const) expect((await machine(path, { body })).status).toBe(403);
+  for (const [path, body] of [["/api/files/write", { path: "policies/autonomy.md", content: "auto", version: 0 }], ["/api/routines/run", { name: "watch" }], ["/api/channels", { name: "X" }], ["/api/messages", { text: "A", reply_to: "D-0001" }], ["/api/push/answer", { ref: "D-0001", answer: "A" }]] as const) expect((await machine(path, { body })).status).toBe(403);
   expect((await machine("/api/settings", { method: "PUT", body: { autonomy: { level: "autonomous" } } })).status).toBe(403);
   expect((await owner("/api/channels", { body: { name: "Mail app" } })).json).toEqual({ ok: true, slug: "mail-app" });
   expect((await owner("/api/routines/run", { body: { name: "watch" } })).status).toBe(200);

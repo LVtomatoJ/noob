@@ -3,7 +3,7 @@
 // Covers what the owner checks in a real workspace: the status turns connected, DMs and @mentions go to one standing task,
 // a fact reply goes out once per thread, and nothing is posted where the owner already answered.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { P } from "../src/core";
 import { readState, replyCmd, sendCmd, slackStatus, superviseSlack } from "../src/slack";
 
@@ -133,7 +133,8 @@ test("later messages go to the same Slack task instead of a new one each time", 
   // finished: the same task is reopened with only the new message
   const done = P("tasks", "done", `${id}.md`);
   mkdirSync(P("tasks", "done"), { recursive: true });
-  renameSync(batchTask(), done);
+  writeFileSync(done, readFileSync(batchTask(), "utf8").replace("---\n", "---\nskills_used: reporting@1\n"));
+  rmSync(batchTask());
   push({ channel: "D9", channel_type: "im", user: PEER, text: "And #15?" });
   await until(() => !!batchTask() && readFileSync(batchTask(), "utf8").includes("And #15?"));
   expect(readState().task).toBe(id);
@@ -141,6 +142,7 @@ test("later messages go to the same Slack task instead of a new one each time", 
   const body = readFileSync(batchTask(), "utf8");
   expect(body).not.toContain("look at #14");
   expect(body).toContain("title: Slack：1 条消息待看");
+  expect(body).not.toContain("skills_used"); // a new batch is new work, not that run sent back
 });
 
 test("noob slack send opens a DM with a listed contact and posts once, signed; anyone else is refused", async () => {

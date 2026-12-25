@@ -22,7 +22,7 @@ policies/autonomy.md says what has to be asked. This is about asking well. Every
 - Cards with the word "merge" ("merging" does not count) or 「合并」 in the question stay for the owner. For any other action only the owner may approve (publish, tag, approving a review, switching a running service, production config, permissions, secrets, money) set `owner_approval_required: true`. Without it the judge may answer, and its answer unlocks nothing: you come back with an "A" and a denied command.
 - Leave the flag out for scope, design, wording and priorities. There the judge saves the owner a card.
 - The owner's answer unlocks the gated commands for this task, waits included. It is gone when the task ends, returns `delegated` or raises another card, and a followup never inherits it. So put all gated steps of one path on one card and carry them out here.
-- The answer covers what the card says, nothing more. Name the exact object: head commit, version, target. If it changes afterwards, the answer no longer fits.
+- The answer covers what the card says, nothing more. Name the exact object: head commit, version, target, and for a setting or a policy the file (`config.toml`, `settings.json`, `policies/autonomy.md`): a change to one the card does not name is undone. If it changes afterwards, the answer no longer fits.
 
 ## The fields
 

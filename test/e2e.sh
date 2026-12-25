@@ -7,6 +7,7 @@ SRC=$(cd "$(dirname "$0")/.." && pwd)
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 # ticks scan and clean ~/.noob/work: never the real one. Git still reads the caller's ~/.gitconfig (CI sets its identity there)
 export GIT_CONFIG_GLOBAL="${GIT_CONFIG_GLOBAL:-$HOME/.gitconfig}" HOME="$W/home"; mkdir "$HOME"
+unset NOOB_TASK NOOP_TASK # set where a run starts this script: what is the owner's is refused there
 export NOOB_HOME="$W" HUB_DATA="$W/data" HUB_HOST=pc HUB_SYNC_FAKE="$W/worker.sqlite"
 cd "$SRC"; hub() { bun "$SRC/src/cli.ts" "$@"; }
 hub init --primary >/dev/null

@@ -131,6 +131,7 @@ test("weekly and daily evolution receive their own metrics when a queued run sta
   expect(weekly.areas.reviewer.runs).toBe(1);
   expect(weekly.areas.lead.runs).toBe(1);
   expect(readFileSync(path, "utf8")).toBe(before);
+  expect(M.evolutionMetrics("approved:routine:evolve-deep")!.window_days).toBe(30); // "Run now"
 
   const daily = M.evolutionMetrics("routine:evolve")!;
   expect(daily.window_days).toBe(7);

@@ -18,7 +18,7 @@
 // Every other /api/* and /media/* needs Bearer <HUB_TOKEN|session> (or ?token= for WebSocket / <img>).
 import { DurableObject } from "cloudflare:workers";
 import { b64dec, b64enc, handleFiles, handleReadFiles, initFilesSchema, writeOwnerFile } from "./files";
-import { FREE, LEAN, SHED, TARGET, latestOnly } from "./budget";
+import { FREE, LEAN, PLANS, SHED, TARGET, latestOnly } from "./budget";
 import { channelDigest, channelEdit, channelsView, historyQuery, taskHistory, taskInfo } from "./tools";
 import { CODE_RE, newCode, normCode } from "./authcode";
 import { newSecret, otpauthUri, totpMatch } from "./totp";
@@ -57,6 +57,7 @@ interface Env {
   HUB_MOVED_TO?: string;    // the hub moved to another Worker (e.g. another account): forward every request there
   HUB_LANG?: string;        // [owner] language: "en" gives English text, otherwise Simplified Chinese
   HUB_ALLOW_IPS?: string;   // optional source-IP allow-list (IPs / CIDRs, comma or space separated); set → everyone else gets 403
+  HUB_PLAN?: string;        // "paid": measure against the Workers Paid plan (budget.ts PLANS); anything else is the free plan
   HUB_DAILY_WRITE_BUDGET?: string; // optional deployment-specific SQLite row allowance for throttling
 }
 
@@ -64,8 +65,11 @@ const json = (d: unknown, status = 200) => Response.json(d, { status });
 const CHUNK = 1_000_000; // SQLite row limit is 2 MB
 const MAX_MEDIA = 30_000_000;
 const STALE_MS = 3 * 60_000;
-// Free-plan budget (cloud/src/budget.ts): every request and every row read/written is metered below.
-const SHEDDABLE = new Set(["system", "daemon", "notice"]);
+// Budget (cloud/src/budget.ts): every request and every row read/written is metered below.
+/** Fleet chatter the feed can miss on a day over budget. A notice about a task is not: it is how the result of what the
+ *  owner asked for, its failure or its being stuck reaches them (src/cli.ts; routine results go out as "system"). Nor is
+ *  what the primary itself ("hub") answers to the owner's chat message or button. */
+const sheddable = (e: Partial<Ev>) => (e.kind === "system" && e.from !== "hub") || e.kind === "daemon" || (e.kind === "notice" && !/^T-/.test(String(e.ref ?? "")));
 const HOT = new Set(["status", "host_seen"]), HOT_PERSIST_MS = 5 * 60_000;
 const CODE_TTL = 10 * 60_000, CODE_TRIES = 5, RESEND_MS = 60_000, SENDS_PER_HOUR = 10, SEEN_EVERY = 3600_000;
 // Wrong code guesses are capped per UTC day across every code (authcode.ts: 31^8 codes), so guessing can't add up over
@@ -324,7 +328,7 @@ export class Hub extends DurableObject<Env> {
       .catch((err) => console.error(`alert mail to ${to}: ${err}`)))));
   }
 
-  // ---- free-plan budget. Past the daily allowance every DO operation of that kind errors until 00:00 UTC, so the Hub
+  // ---- budget. Past the free plan's daily allowance every DO operation of that kind errors until 00:00 UTC, so the Hub
   // meters itself (requests, and the rows each query really read and wrote) and gets frugal well before the cap:
   // "lean" persists hot state rarely, "shed" refuses fleet chatter (heartbeats, journals, routine notices).
   mem = new Map<string, string>();
@@ -355,15 +359,16 @@ export class Hub extends DurableObject<Env> {
       this.ctx.storage.sql.exec("INSERT OR REPLACE INTO kv (k, v) VALUES ('usage', ?)", JSON.stringify(u));
     }
   }
-  /** The tightest of today's allowances, as a fraction of the free plan. */
+  plan(): keyof typeof PLANS { return this.env.HUB_PLAN === "paid" ? "paid" : "free"; }
   writeBudget() {
     const n = Number(this.env.HUB_DAILY_WRITE_BUDGET);
-    return Number.isSafeInteger(n) && n > 0 ? n : FREE.rowsWritten;
+    return Number.isSafeInteger(n) && n > 0 ? n : PLANS[this.plan()].limits.rowsWritten;
   }
-  used() { const u = this.today(); return Math.max(u.requests / FREE.requests, u.rowsRead / FREE.rowsRead, u.rowsWritten / this.writeBudget()); }
+  /** The tightest of today's allowances, as a fraction of the plan's. */
+  used() { const u = this.today(), { requests, rowsRead } = PLANS[this.plan()].limits; return Math.max(u.requests / requests, u.rowsRead / rowsRead, u.rowsWritten / this.writeBudget()); }
   level(): "ok" | "lean" | "shed" { const f = this.used(); return f < LEAN ? "ok" : f < SHED ? "lean" : "shed"; }
   usageView() {
-    return { ...this.today(), level: this.level(), dailyWriteBudget: this.writeBudget(), dbBytes: this.ctx.storage.sql.databaseSize, free: FREE, target: TARGET,
+    return { ...this.today(), level: this.level(), dailyWriteBudget: this.writeBudget(), dbBytes: this.ctx.storage.sql.databaseSize, plan: this.plan(), limits: PLANS[this.plan()].limits, free: FREE, target: TARGET, // `free`: older clients divide by it
       sockets: { owner: this.ctx.getWebSockets("owner").length, host: this.ctx.getWebSockets("host").length } };
   }
 
@@ -500,13 +505,13 @@ export class Hub extends DurableObject<Env> {
   async push(p: string, req: Request, who: "machine" | { session: string; scope: string }): Promise<Response> {
     if (p === "/api/push/vapid") { const v = this.vapid(); return v ? json({ publicKey: v.publicKey }) : json({ error: "push not configured" }, 503); }
     if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
+    if (who === "machine") return json({ error: "owner session required" }, 403); // above /answer: that is the owner's word on a card
     const b = (await req.json().catch(() => ({}))) as any;
     if (p === "/api/push/answer") {
       const ref = typeof b?.ref === "string" ? b.ref.trim() : "", answer = typeof b?.answer === "string" ? b.answer.trim() : "";
       if (!ref || !answer) return json({ error: "ref and answer required" }, 400);
       return json(this.ownerMessage(`${ref} ${answer}`, ref));
     }
-    if (who === "machine") return json({ error: "owner session required" }, 403);
     if (p === "/api/push/subscribe") {
       const s = b?.subscription;
       if (typeof s?.endpoint !== "string" || !/^https:\/\/|^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(s.endpoint) || typeof s?.keys?.p256dh !== "string" || typeof s?.keys?.auth !== "string")
@@ -718,7 +723,7 @@ export class Hub extends DurableObject<Env> {
     const actor = who === "machine" ? (req.headers.get("x-noop-host") ?? "machine") : "owner";
     const sk = await handleSkills(this.sql, req, url, { owner: who !== "machine", actor });
     if (sk) { if (m === "POST" && p !== "/api/skills/fetch" && sk.ok) this.pushStatus(); return sk; }
-    if (p === "/api/files/write" && m === "POST") return who === "machine" ? json({ error: "forbidden" }, 403) : writeOwnerFile(this.sql, req);
+    if (p === "/api/files/write" && m === "POST") return who === "machine" ? json({ error: "forbidden" }, 403) : writeOwnerFile(this.sql, req, PLANS[this.plan()].historyBytes);
     if ((p === "/api/files/list" || p === "/api/files/read" || p === "/api/files/search") && m === "GET") { // owner (and machine) read of READABLE prefixes
       const r = handleReadFiles(this.sql, url);
       if (r) return r;
@@ -732,7 +737,7 @@ export class Hub extends DurableObject<Env> {
       const ownerOnly = p === "/api/files/history" || p === "/api/files/revert";
       if (ownerOnly ? who === "machine" : who !== "machine") return json({ error: "forbidden" }, 403);
       const rev0 = Number(this.sql.exec("SELECT COALESCE(MAX(rev), 0) AS n FROM files").one().n);
-      const r = await handleFiles(this.sql, req, url, actor);
+      const r = await handleFiles(this.sql, req, url, actor, PLANS[this.plan()].historyBytes);
       if (r && m === "POST") { // tasks / decisions changed → MCP resources/updated
         const paths = this.sql.exec("SELECT path FROM files WHERE rev > ?", rev0).toArray().map((x) => String(x.path));
         const uris = new Set<string>();
@@ -1062,7 +1067,7 @@ export class Hub extends DurableObject<Env> {
     if (p === "/api/events" && m === "POST") {
       const e = (await req.json()) as Partial<Ev>;
       // over budget, routine fleet chatter is dropped (still in the local journal); what the owner must see still goes through
-      if (this.level() === "shed" && SHEDDABLE.has(String(e.kind ?? ""))) return json({ dropped: "write budget" });
+      if (this.level() === "shed" && sheddable(e)) return json({ dropped: "write budget" });
       // the event id is the idempotency key: a host that never saw the reply (timeout, Worker restart, a retry after a
       // dropped response) posts the same event again, and storing it twice shows the same message twice in the chat.
       // Same rule ownerMessage already applies to client_id. The check and the insert below run without an await in

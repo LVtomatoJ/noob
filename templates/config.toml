@@ -208,3 +208,4 @@ autonomy? Bring those as one card with the evidence. Do the first two yourself t
 # That machine needs Cloudflare credentials for the existing account. Omitted = primary.
 # [cloud]
 # deploy_host = "my-macbook"
+# plan = "paid"                       # the account is on the Workers Paid plan: the Worker sheds load and shortens history later

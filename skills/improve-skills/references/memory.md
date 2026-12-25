@@ -1,10 +1,10 @@
 # Editing memory
 
 ## How memory reaches a run
-- The first 3,000 characters of `owner.md` and the first 2,500 of `focus.md` stand in every prompt. Everything else in `memory/` and
-  `knowledge/`, and the owner's past answers, is found by shared words: a run gets the few entries that fit its task, each cut at 500
-  characters, plus a list of the files with their first heading. `noob recall "<words>"` shows what a task would find; use it to
-  test an entry you wrote.
+- The first 3,000 characters of `owner.md` and the first 2,500 of `focus.md` stand in every prompt. Everything else in `memory/`
+  (what stands later in those two included) and `knowledge/`, and the owner's past answers, is found by shared words: a run gets
+  the few entries that fit its task, each cut at 500 characters, plus a list of the files with their first heading.
+  `noob recall "<words>"` shows what a task would find; use it to test an entry you wrote.
 - The judge has no tools and one window of 16,000 characters: `focus.md`, `owner.md` and `principles.md`, then other files as far as
   they fit. Keep those three together below that. What it needs to answer a card in the owner's place stands in `principles.md`,
   the standing rules at the top.

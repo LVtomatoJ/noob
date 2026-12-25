@@ -62,7 +62,7 @@ const rpc = async (mcp: Mcp, method: string, params: unknown = {}, sid = "", id:
     if (!sessions.has(mcp)) sessions.set(mcp, (await rpc(mcp, "initialize", { protocolVersion: "2025-06-18" })).sid);
     sid = sessions.get(mcp)!;
   }
-  const r = await mcp.fetch(post("/mcp", id === null ? { jsonrpc: "2.0", method, params } : { jsonrpc: "2.0", id, method, params }, sid ? { "mcp-session-id": sid } : {}), "machine");
+  const r = await mcp.fetch(post("/mcp", id === null ? { jsonrpc: "2.0", method, params } : { jsonrpc: "2.0", id, method, params }, sid ? { "mcp-session-id": sid } : {}), { session: "s", scope: "mcp" });
   const sse = r.headers.get("content-type") === "text/event-stream"; // streamed tools/call: the response is the last message
   const body = r.status === 202 ? null : sse ? (await r.text()).split("\n").filter((l) => l.startsWith("data: {")).map((l) => JSON.parse(l.slice(6))).find((m) => "id" in m) : await r.json();
   return { status: r.status, sid: r.headers.get("mcp-session-id") ?? "", body };
@@ -123,6 +123,16 @@ test("OAuth: register → sign in with email code → PKCE token → refresh rot
   // deny goes back with access_denied
   const deny = await mcp.fetch(form({ step: "deny" }), null);
   expect(new URL(deny.headers.get("location")!).searchParams.get("error")).toBe("access_denied");
+});
+
+test("the machine key reads over MCP but does not speak for the owner", async () => {
+  const { mcp, said, queued } = hub();
+  const { sid } = await rpc(mcp, "initialize", { protocolVersion: "2025-06-18" });
+  const machine = async (name: string, args: object) => ((await (await mcp.fetch(post("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, { "mcp-session-id": sid }), "machine")).json()) as any).result;
+  for (const [name, args] of [["send_message", { text: "D-0099 A" }], ["create_task", { title: "x", details: "y" }], ["answer_decision", { id: "D-0099", answer: "A" }]] as const)
+    expect([name, (await machine(name, args)).isError]).toEqual([name, true]);
+  expect([said, queued]).toEqual([[], []]);
+  expect((await machine("get_status", {})).isError).toBeUndefined();
 });
 
 test("initialize, tools/list, resources", async () => {

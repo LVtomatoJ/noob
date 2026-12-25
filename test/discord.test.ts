@@ -3,7 +3,7 @@
 // protocol (Hello, Identify, READY, GUILD_CREATE, MESSAGE_CREATE, heartbeats). Covers spool → standing task →
 // digest → a gated reply.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { P } from "../src/core";
 import { BUILTIN_ROUTINES } from "../src/builtin-routines";
 import {
@@ -190,4 +190,12 @@ test("Discord end to end: connected, watched messages → one standing task → 
   await expect(replyCmd(live, { channel: CH, message: q, text: "again https://x.y", evidence: "https://x.y" }, "test-host")).rejects.toThrow(/already answered/);
   expect(heartbeats).toBeGreaterThan(0);
   expect(digest(false)).toContain("No new"); // the reply itself is not spooled (bot's own message)
+  // finished, then a new message: the same task again, as new work and not as that run sent back
+  const at = batchTask(), done = at.replace(/([\\/])inbox([\\/])/, "$1done$2");
+  mkdirSync(P("tasks", "done"), { recursive: true });
+  writeFileSync(done, readFileSync(at, "utf8").replace("---\n", "---\nskills_used: triage-inbound@1\n")); rmSync(at);
+  say(CH, "Where are the release notes?");
+  await until(() => !!batchTask() && readFileSync(batchTask(), "utf8").includes("release notes"), 15_000);
+  expect(batchTask()).toBe(at);
+  expect(readFileSync(at, "utf8")).not.toContain("skills_used");
 }, 30_000);

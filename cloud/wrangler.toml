@@ -1,4 +1,4 @@
-# Your own Noob coordination plane on Cloudflare's free plan.
+# Your own Noob coordination plane on Cloudflare; the free plan is enough.
 # Deployed by `noob cloud deploy` (also run by `noob init` on the primary). Each user deploys into their own account.
 name = "noop"
 main = "src/index.ts"
@@ -11,6 +11,7 @@ routes = [{ pattern = "noop.lvtomatoj.stream", custom_domain = true }]
 #   HUB_TOKEN        machine (fleet) credential
 #   HUB_OWNER_EMAIL  owner allow-list for email-code login (comma-separated) — from [email] to
 #   HUB_SMTP         JSON {host, port, secure, user, pass, from} — from [email]
+#   HUB_PLAN         "paid" or "free" — from [cloud] plan; which daily limits the Worker measures against
 
 [assets]
 binding = "ASSETS"

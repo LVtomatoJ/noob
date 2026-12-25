@@ -7,8 +7,6 @@ import { MEMORY_LOGS, P, asText, isMemoryArchive, list, readDoc, today } from ".
 import { answerText, choice, isMergeCard } from "./waits";
 
 export type Hit = { text: string; src: string; score: number };
-/** Inlined whole in every prompt (runner.ts), so never recalled as well. */
-export const ALWAYS = ["owner.md", "focus.md"];
 
 /** Latin words (and the parts of compound ones), numbers, and pairs of CJK characters. */
 export function words(text: string): string[] {
@@ -36,7 +34,7 @@ type Doc = { text: string; src: string; boost: number };
 function corpus(projects: string[]): Doc[] {
   const docs: Doc[] = [];
   const add = (path: string, src: string, boost = 1) => { for (const text of entries(path)) docs.push({ text, src, boost }); };
-  for (const p of list(P("memory"))) if (!ALWAYS.includes(basename(p)) && !isMemoryArchive(basename(p))) add(p, `memory/${basename(p)}`, MEMORY_LOGS.has(basename(p)) ? 1.1 : 1);
+  for (const p of list(P("memory"))) if (!isMemoryArchive(basename(p))) add(p, `memory/${basename(p)}`, MEMORY_LOGS.has(basename(p)) ? 1.1 : 1);
   for (const p of list(P("knowledge"))) add(p, `knowledge/${basename(p)}`, projects.includes(basename(p, ".md")) ? 1.2 : 1);
   for (const p of list(P("memory", "experience"))) add(p, `memory/experience/${basename(p)}`, projects.includes(basename(p, ".md")) ? 1.3 : 1);
   for (const d of list(P("agents"), /.*/)) if (existsSync(`${d}/memory.md`)) add(`${d}/memory.md`, `agents/${basename(d)}/memory.md`); // lessons from before skills
@@ -49,9 +47,11 @@ function corpus(projects: string[]): Doc[] {
   return docs;
 }
 
-/** The entries that fit `query` best (BM25), without near-copies of one another, within `chars`. */
-export function recall(query: string, o: { projects?: string[]; chars?: number; max?: number } = {}): Hit[] {
-  const docs = corpus(o.projects ?? []).map((d) => ({ ...d, words: words(d.text) }));
+/** The entries that fit `query` best (BM25), without near-copies of one another, within `chars`. `shown`: text the reader
+ *  already has (a prompt opens with the start of owner.md and focus.md), whose entries would only take room. */
+export function recall(query: string, o: { projects?: string[]; chars?: number; max?: number; shown?: string } = {}): Hit[] {
+  const flat = (s: string) => s.replace(/\s+/g, " "), shown = flat(o.shown ?? "");
+  const docs = corpus(o.projects ?? []).filter((d) => !shown.includes(flat(d.text))).map((d) => ({ ...d, words: words(d.text) }));
   if (!docs.length) return [];
   const want = new Set(words(query)), df = new Map<string, number>();
   for (const d of docs) for (const w of new Set(d.words)) if (want.has(w)) df.set(w, (df.get(w) ?? 0) + 1);

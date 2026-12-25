@@ -62,7 +62,8 @@ starts, and the judge may answer cards; never a merge card, a Slack reply or a c
 
 The app writes the same keys to `settings.json`, which wins over `config.toml`. When the automation that started a task has
 its own setting, that one counts; then the task's projects, in their order; then `clis.areas.general` and
-`autonomy.level`, which cover everything else.
+`autonomy.level`, which cover everything else. A run can file its task under another project, but that does not raise its
+autonomy: only the projects the task had before count there, for its followups too.
 
 ## In the app
 

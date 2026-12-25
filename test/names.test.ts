@@ -12,7 +12,8 @@ test("either spelling of a variable fills the other, and never overwrites it", (
   expect(bothNames({ NOOP_HOME: "/old", NOOB_HOME: "/new" })).toEqual({ NOOP_HOME: "/old", NOOB_HOME: "/new" });
 });
 
-test("a run cannot answer the owner's cards by using the old command or the old variable", () => {
+// shell scripts: Windows starts the .cmd beside them
+test.skipIf(process.platform === "win32")("a run cannot answer the owner's cards by using the old command or the old variable", () => {
   for (const cmd of ["noob", "noop", "hub"]) for (const task of ["NOOB_TASK", "NOOP_TASK"]) {
     const env: Record<string, string | undefined> = { ...process.env, NOOB_TASK: undefined, NOOP_TASK: undefined, [task]: "T-1" };
     const r = Bun.spawnSync([resolve(import.meta.dir, "../bin", cmd), "decide", "D-1", "A"], { env, stdout: "pipe", stderr: "pipe" });

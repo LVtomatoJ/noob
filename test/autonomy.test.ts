@@ -2,6 +2,7 @@
 import { afterAll, beforeEach, expect, mock, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const sent: string[] = [];
 const realNotify = await import("../src/notify");
@@ -496,3 +497,60 @@ test("a run may file its follow-up under a freer project, not start it under tha
   expect(state(next("site"))).toBe("inbox");
   setApprovalGate(() => false);
 });
+
+test("a task redone because the owner overrode the judge keeps the level of the first one", async () => {
+  const { overrideJudge } = await import("../src/decisions"), { level } = await import("../src/work");
+  mkdirSync(P("memory"), { recursive: true });
+  writeDoc(P("decisions", "closed", "D-0001.md"), { id: "D-0001", task: "T-0001", question: "Go on?", answer: "A", answered_by: "judge", channels: "site", gate_channels: "" }, "");
+  expect(overrideJudge("D-0001", "B", "app", "pc")).toBe(true);
+  const { meta } = readDoc(P("tasks", "inbox", files("tasks", "inbox")[0]));
+  expect([meta.channels, level({ autonomy: { areas: { site: "autonomous" } } }, meta)]).toEqual(["site", "onboarding"]);
+});
+
+test("a run that names a freer project gains nothing by it, not after a wait, on a card or in its follow-ups", () => {
+  // A child process, for its own daemon counters and module mocks. The tick, the worker and the agent process are real.
+  const proc = Bun.spawnSync([process.execPath, "--preload", "./test/preload.ts", "--eval", `
+    import { mock } from "bun:test";
+    import assert from "node:assert/strict";
+    import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+    const core = { ...await import("./src/core") }, { P, readDoc, writeDoc } = core;
+    const accounts = { ...await import("./src/accounts") }, resources = { ...await import("./src/resources") }, github = { ...await import("./src/github") };
+    for (const d of ["journal", "channels", "fleet/hosts"]) mkdirSync(P(d), { recursive: true });
+    mock.module("./src/core", () => ({ ...core, hostName: () => "worker" }));
+    const account = { cli: "sh", name: "default", dir: P("account") };
+    mock.module("./src/accounts", () => ({ ...accounts, pickAccount: () => account, taskAccount: () => account, pendingLoginIds: () => new Set(), retryLogins: async () => {} }));
+    mock.module("./src/resources", () => ({ ...resources, sample: () => ({ loadRatio: 0 }), allowedParallel: () => 3, canRunHeavy: () => true, ensureDisk: async () => {} }));
+    mock.module("./src/github", () => ({ ...github, githubStarved: async () => ({ starved: false }) }));
+    const { tick } = await import("./src/cli"), { needsApproval } = await import("./src/autonomy"), { level } = await import("./src/work");
+    const fence = String.fromCharCode(96).repeat(3), say = P("say");
+    const cfg = { fleet: { primary: "primary" }, autonomy: { level: "onboarding", areas: { playground: "autonomous", site: "assisted" } },
+      clis: { sh: { command: [process.execPath, "-e", 'console.log(require("node:fs").readFileSync(process.argv[1], "utf8"))', say] } } };
+    core.setApprovalGate((source, channels) => needsApproval(cfg, source, channels));
+    writeFileSync(P("channels", "playground.md"), "---\\nname: Playground\\nstatus: active\\n---\\ntries");
+    writeFileSync(P("channels", "site.md"), "---\\nname: Site\\nstatus: active\\n---\\nthe site");
+    const at = (dir) => existsSync(P("tasks", dir)) ? readdirSync(P("tasks", dir)) : [];
+    for (const [own, want] of [[undefined, "onboarding"], ["site", "assisted"]]) {
+      for (const d of ["tasks", "decisions"]) { rmSync(P(d), { recursive: true, force: true }); }
+      for (const d of ["tasks/inbox", "tasks/active", "decisions/open", "decisions/closed"]) mkdirSync(P(d), { recursive: true });
+      const run = async (dir, result) => {
+        writeFileSync(say, fence + "json\\n" + JSON.stringify({ channels: ["playground"], ...result }) + "\\n" + fence);
+        const from = P("tasks", dir, "T-0001.md");
+        const meta = dir === "inbox" ? { id: "T-0001", title: "x", channels: own, source: "approved:routine:a" } : readDoc(from).meta;
+        rmSync(from, { force: true });
+        writeDoc(P("tasks", "inbox", "T-0001.md"), { ...meta, cli: "sh", planned: "yes", created: core.now(), claimed_by: undefined, status: undefined, wake_at: undefined }, "work");
+        await tick(cfg, false);
+      };
+      await run("inbox", { status: "waiting", summary: "started", waiting_on: "CI", wait_kind: "ci", wait_minutes: 60 });
+      const parked = readDoc(P("tasks", "waiting", "T-0001.md")).meta;
+      assert.equal(parked.channels, own ? "site,playground" : "playground"); // it is filed there all the same
+      assert.equal(level(cfg, parked), want);
+      await run("waiting", { status: "needs_decision", summary: "s", question: "Go on?", options: ["A: yes", "B: no"], recommendation: "A" });
+      assert.equal(level(cfg, readDoc(P("decisions", "open", at("../decisions/open")[0])).meta), want);
+      await run("blocked", { status: "done", summary: "s", followups: [{ title: "next" }] });
+      const [kid] = at("proposed").length ? at("proposed") : at("inbox"), next = readDoc(P("tasks", at("proposed").length ? "proposed" : "inbox", kid)).meta;
+      assert.deepEqual([at("proposed").length, next.source, level(cfg, next)], [own ? 0 : 1, "followup:T-0001", want]);
+    }
+  `], { cwd: join(import.meta.dir, ".."), stdout: "pipe", stderr: "pipe", timeout: 90_000 });
+  expect(proc.stderr.toString()).toBe("");
+  expect(proc.exitCode).toBe(0);
+}, 120_000);

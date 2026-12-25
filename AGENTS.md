@@ -25,6 +25,7 @@ Every machine follows `origin/main` and updates itself when idle; the deploying 
 Noob must run on the owner's Cloudflare Workers Free plan. The free plan allows, per account per day, 100k requests, 5M SQLite rows read and 100k rows written, and 5 GB of storage in total. Past a limit every operation of that kind fails until 00:00 UTC, and the account is shared with other projects. Noob's own steady state must stay under `TARGET` in `cloud/src/budget.ts`, a fifth of the free plan.
 
 - `test/budget.test.ts` simulates a fleet day and fails when it goes over `TARGET`. Never raise `TARGET` or loosen the simulation to make a change pass. Redesign the change instead.
+- `[cloud] plan = "paid"` tells the Worker (`HUB_PLAN`, at its next deploy) that the account is on the paid plan. That moves the levels at which the Worker reacts (`PLANS` in `cloud/src/budget.ts`), never `TARGET`.
 - Anything that talks to the Worker on a timer, or once per event, needs a budget argument before it lands: requests per day for three machines, rows written per request, and what it costs while nobody is looking.
 - No polling where a push exists. Owner clients take `$status` frames over `/api/stream?v=2`, and the primary takes inbox nudges over the hibernating `/api/host/stream`. Fall back to slow polling only while the socket is down.
 - Journals, logs and heartbeats (`latestOnly`) keep no history and are pushed lazily. Pulls are debounced. Do not add `{ force: true }` pushes outside shutdown and owner-visible update steps.

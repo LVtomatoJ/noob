@@ -8,6 +8,9 @@ export const AGENT = "noob";
 type Meta = Record<string, string | undefined>;
 
 export const routineOf = (source?: string): string => source?.match(/^(?:approved:)?routine:(.+)$/)?.[1] ?? "";
+/** The task as its level sees it: `gate_channels`, where set, are its projects without the ones its own runs named, or a
+ *  run could raise its level by naming a freer project. */
+const gated = (meta: Meta): Meta => ({ ...meta, channels: meta.gate_channels ?? meta.channels });
 const projects = (meta: Meta) => (meta.channels ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 
 /** The one name statistics and allowances count this work under. */
@@ -42,6 +45,6 @@ export type Level = "onboarding" | "assisted" | "autonomous";
 /** How much this work may decide without the owner. Unlike the CLI list, a level given to `lead` covers only tasks that
  *  still name it: a wider reach here would be a permission nobody gave. */
 export const level = (cfg: Cfg, meta?: Meta): Level =>
-  (meta && setting<Level>(cfg.autonomy, meta, cfg)) || cfg.autonomy?.level || "onboarding";
+  (meta && setting<Level>(cfg.autonomy, gated(meta), cfg)) || cfg.autonomy?.level || "onboarding";
 /** May this work start without the owner? A level a former role had never counted here, so it does not now. */
-export const startLevel = (cfg: Cfg, meta: Meta): Level => own<Level>(cfg.autonomy, meta) || cfg.autonomy?.level || "onboarding";
+export const startLevel = (cfg: Cfg, meta: Meta): Level => own<Level>(cfg.autonomy, gated(meta)) || cfg.autonomy?.level || "onboarding";

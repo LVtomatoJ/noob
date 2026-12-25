@@ -17,9 +17,10 @@
 // Every write gets its own global `rev` (monotonic), so `changes?since=` pagination never splits a row.
 // History keeps ≤ 90 days, ≤ 20k rows and ≤ 30 versions per path, but always the latest row of each path.
 // Journals, logs and heartbeats keep no history (their history view is the current row): each write was a full copy,
-// and an append-only journal rewritten every minute alone grew history past a gigabyte. Past TARGET.storageBytes the
-// daily prune keeps only the latest row of every path. reports/ (evidence, written once and by far the largest prefix)
-// then keeps no history either: that latest row is a second copy of the current file and doubled the database.
+// and an append-only journal rewritten every minute alone grew history past a gigabyte. Past the plan's historyBytes
+// (budget.ts PLANS) the daily prune keeps only the latest row of every path. reports/ (evidence, written once and by far
+// the largest prefix) then keeps no history either: that latest row is a second copy of the current file and doubled the
+// database. Rules, memory, knowledge and settings keep their last ten versions whatever the size and age (KEEP_SQL).
 // A deleted path stays as a tombstone row (machines behind it learn the delete from `changes?since=`), and every task
 // move leaves one in the folder it left: tasks/inbox/ and tasks/active/ hold a row for every task ever run. Directory
 // listings (`path` range AND deleted = 0) walk the files_live partial index, so they read the live rows only; on the
@@ -32,10 +33,12 @@ export const MAX_FILE = 1_500_000;          // bytes per file (SQLite row limit 
 const PAGE_BYTES = 8_000_000;               // response budget for one changes page
 const PAGE_ROWS = 1000;
 const HISTORY_DAYS = 90, HISTORY_ROWS = 20_000, HISTORY_PER_PATH = 30;
-/** reports/ history rows dropped per daily prune past TARGET.storageBytes, largest first. Each costs two billed rows
+/** reports/ history rows dropped per daily prune past the plan's historyBytes, largest first. Each costs two billed rows
  *  written (row and index): a backlog of 100k at once would use up the free plan's day and stop every write. */
 export const REPORTS_PER_PRUNE = 2000;
 export { latestOnly };
+/** Versions of a path no prune takes: undoing a change to what steers the fleet needs more than the latest. */
+const KEEP_SQL = `CASE WHEN path LIKE 'policies/%' OR path LIKE 'memory/%' OR path LIKE 'knowledge/%' OR path IN ('config.toml', 'settings.json') THEN 10 ELSE 1 END`;
 const LATEST_ONLY_SQL = `(path LIKE 'journal/%' OR path LIKE 'logs/%' OR path LIKE 'fleet/%' OR path LIKE 'memory/experience/%' OR path IN ('memory/lessons.md', 'memory/judge-feedback.md'))`;
 
 import { TARGET, latestOnly } from "./budget";
@@ -85,12 +88,12 @@ const liveVersion = (r?: Row) => (r && !r.deleted ? Number(r.version) : 0);
 type Prepared = { path: string; base: number; content: Uint8Array | null; hash: string | null };
 
 /** Synchronous check-and-apply: no awaits inside, so the DO cannot interleave another request. */
-function applyCas(sql: FilesSql, items: Prepared[], actor: string, msg: string): Response {
+function applyCas(sql: FilesSql, items: Prepared[], actor: string, msg: string, historyBytes: number): Response {
   const conflicts = items.filter((it) => liveVersion(rowOf(sql, it.path)) !== it.base).map((it) => it.path);
   if (conflicts.length) return json({ conflicts }, 409);
   let rev = curRev(sql);
   const ts = new Date().toISOString();
-  const over = (sql.databaseSize ?? 0) > TARGET.storageBytes;
+  const over = (sql.databaseSize ?? 0) > historyBytes;
   const out: { path: string; version: number; hash: string | null; deleted: boolean }[] = [];
   for (const it of items) {
     const r = rowOf(sql, it.path);
@@ -110,24 +113,23 @@ function applyCas(sql: FilesSql, items: Prepared[], actor: string, msg: string):
     out.push({ path: it.path, version, hash: it.hash, deleted: !it.content });
   }
   setRev(sql, rev);
-  pruneHistory(sql, Date.now(), sql.databaseSize ?? 0);
+  pruneHistory(sql, Date.now(), sql.databaseSize ?? 0, historyBytes);
   return json({ rev, files: out });
 }
 
-export function pruneHistory(sql: FilesSql, now = Date.now(), dbBytes = 0) {
+export function pruneHistory(sql: FilesSql, now = Date.now(), dbBytes = 0, historyBytes: number = TARGET.storageBytes) {
   // the prune scans the whole history (rows_read is billed per row, tens of thousands here): once a day, not on every commit
   const last = Number(sql.exec("SELECT v FROM files_meta WHERE k = 'pruned'").toArray()[0]?.v ?? 0);
   if (now - last < 86_400_000) return;
   sql.exec("INSERT OR REPLACE INTO files_meta (k, v) VALUES ('pruned', ?)", now);
   const cutoff = new Date(now - HISTORY_DAYS * 86400_000).toISOString();
-  sql.exec(`DELETE FROM history WHERE (ts < ? OR seq <= (SELECT MAX(seq) FROM history) - ?)
-    AND seq NOT IN (SELECT MAX(seq) FROM history GROUP BY path)`, cutoff, HISTORY_ROWS);
+  const over = dbBytes > historyBytes;
+  const past = (n: string | number) => `SELECT seq FROM (SELECT seq, path, ROW_NUMBER() OVER (PARTITION BY path ORDER BY seq DESC) AS rn FROM history) WHERE rn > ${n}`;
+  sql.exec(`DELETE FROM history WHERE (ts < ? OR seq <= (SELECT MAX(seq) FROM history) - ?) AND seq IN (${past(KEEP_SQL)})`, cutoff, HISTORY_ROWS);
   sql.exec(`DELETE FROM history WHERE ${LATEST_ONLY_SQL}`);
-  // older versions beyond the per-path cap (all but the latest once the database is over its storage target)
-  sql.exec(`DELETE FROM history WHERE seq IN (SELECT seq FROM (SELECT seq,
-      ROW_NUMBER() OVER (PARTITION BY path ORDER BY seq DESC) AS rn FROM history) WHERE rn > ?)`,
-    dbBytes > TARGET.storageBytes ? 1 : HISTORY_PER_PATH);
-  if (dbBytes > TARGET.storageBytes) sql.exec(`DELETE FROM history WHERE seq IN (SELECT seq FROM history
+  // older versions beyond the per-path cap (all but those of KEEP_SQL once the database is over its size)
+  sql.exec(`DELETE FROM history WHERE seq IN (${past(over ? KEEP_SQL : HISTORY_PER_PATH)})`);
+  if (over) sql.exec(`DELETE FROM history WHERE seq IN (SELECT seq FROM history
     WHERE path >= 'reports/' AND path < 'reports0' ORDER BY LENGTH(content) DESC LIMIT ?)`, REPORTS_PER_PRUNE);
 }
 
@@ -189,17 +191,17 @@ export function handleReadFiles(sql: FilesSql, url: URL): Response | null {
 async function body(req: Request): Promise<any> { try { return await req.json(); } catch { return null; } }
 
 /** The owner saves a rule, a memory or a project's facts; machines get it with their next pull. */
-export async function writeOwnerFile(sql: FilesSql, req: Request): Promise<Response> {
+export async function writeOwnerFile(sql: FilesSql, req: Request, historyBytes: number = TARGET.storageBytes): Promise<Response> {
   const b = await body(req), bad = editProblem(b);
   if (bad) return json({ error: bad }, 400);
   const content = new TextEncoder().encode(b.content);
-  const r = applyCas(sql, [{ path: b.path, base: Number(b.version) || 0, content, hash: await sha256hex(content) }], "owner", `owner edited ${b.path}`);
+  const r = applyCas(sql, [{ path: b.path, base: Number(b.version) || 0, content, hash: await sha256hex(content) }], "owner", `owner edited ${b.path}`, historyBytes);
   if (r.status !== 200) return json({ error: "the file changed meanwhile", version: liveVersion(rowOf(sql, b.path)) }, 409);
   return json({ path: b.path, version: ((await r.json()) as any).files[0].version, updated: new Date().toISOString() });
 }
 
 // ---------------------------------------------------------------- routes
-export async function handleFiles(sql: FilesSql, req: Request, url: URL, actor: string): Promise<Response | null> {
+export async function handleFiles(sql: FilesSql, req: Request, url: URL, actor: string, historyBytes: number = TARGET.storageBytes): Promise<Response | null> {
   const p = url.pathname;
   if (!p.startsWith("/api/files/")) return null;
 
@@ -241,7 +243,7 @@ export async function handleFiles(sql: FilesSql, req: Request, url: URL, actor: 
       if (content.length > MAX_FILE) return json({ error: `file too large: ${c.path} is ${content.length} bytes (max ${MAX_FILE}); keep large artifacts outside the data folder` }, 413);
       items.push({ path: c.path, base, content, hash: await sha256hex(content) });
     }
-    return applyCas(sql, items, actor, String(b.msg ?? "").slice(0, 500));
+    return applyCas(sql, items, actor, String(b.msg ?? "").slice(0, 500), historyBytes);
   }
 
   if (p === "/api/files/history" && req.method === "GET") {
@@ -250,7 +252,7 @@ export async function handleFiles(sql: FilesSql, req: Request, url: URL, actor: 
     const limit = Math.min(500, Math.max(1, Number(url.searchParams.get("limit") ?? 50) || 50));
     const withContent = url.searchParams.get("content") === "1";
     const rows = latestOnly(path) ? [] : sql.exec("SELECT seq, version, hash, content, ts, by, msg FROM history WHERE path = ? ORDER BY seq DESC LIMIT ?", path, limit).toArray();
-    // no history row for the current version (journals always, reports/ past the storage target): show it from files
+    // no history row for the current version (journals always, reports/ past the plan's historyBytes): show it from files
     const cur = sql.exec("SELECT 0 AS seq, version, hash, CASE WHEN deleted THEN NULL ELSE content END AS content, updated AS ts, by, '' AS msg FROM files WHERE path = ?", path).toArray()[0];
     if (cur && Number(rows[0]?.version) !== Number(cur.version)) { rows.unshift(cur); rows.splice(limit); }
     return json({
@@ -270,7 +272,7 @@ export async function handleFiles(sql: FilesSql, req: Request, url: URL, actor: 
     const content = h.content == null ? null : bytes(h.content);
     const base = liveVersion(rowOf(sql, b.path));
     const res = applyCas(sql, [{ path: b.path, base, content, hash: content ? String(h.hash) : null }], actor,
-      String(b.msg ?? `revert ${b.path} to v${b.version}`).slice(0, 500));
+      String(b.msg ?? `revert ${b.path} to v${b.version}`).slice(0, 500), historyBytes);
     if (res.status !== 200) return res;
     const r = await res.json() as any;
     return json({ rev: r.rev, version: r.files[0].version });

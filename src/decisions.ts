@@ -67,7 +67,7 @@ export function openDecision(task: Record<string, string>, res: Result, host: st
   const tasks = prior ? [...new Set([...cardTasks(prior), task.id])] : [];
   writeDoc(P("decisions", "open", `${id}.md`), {
     id, task: task.id, tasks: tasks.length > 1 ? tasks.join(",") : undefined, agent: task.agent || AGENT, host,
-    created: prior?.created ?? now(), source: task.source, channels: task.channels || undefined,
+    created: prior?.created ?? now(), source: task.source, channels: task.channels || undefined, gate_channels: task.gate_channels,
     question: res.question ?? "", recommendation: res.recommendation ?? "", options: opts.join(" | "),
     owner_approval_required: res.owner_approval_required === true || prior?.owner_approval_required === "yes" ? "yes" : undefined,
     attachments: (res.attachments ?? []).join(" | ") || undefined,
@@ -372,7 +372,7 @@ export function overrideJudge(id: string, answer: string, src: string, host: str
   if (!existsSync(fb)) writeFileSync(fb, "# Owner corrections to judge rulings\n\n");
   appendFileSync(fb, `- ${today()} ${id}: Q「${meta.question}」judge said「${meta.answer}」→ owner: **${answer}**\n`);
   newTask(`Redo per owner override of ${id}`, `Judge answered "${meta.answer}" but the owner overrode it:\n\n**${answer}**\n\nOriginal question: ${meta.question}\nRelated task: ${meta.task}. Adjust/revert the earlier work accordingly.`,
-    { priority: "high", source: `override:${id}`, ...(meta.channels ? { extra: { channels: meta.channels } } : {}) });
+    { priority: "high", source: `override:${id}`, ...(meta.channels ? { gate: meta.gate_channels ?? meta.channels, extra: { channels: meta.channels } } : {}) });
   journal(host, `🔁 owner overrode judge on ${id}: ${answer}`);
   return true;
 }

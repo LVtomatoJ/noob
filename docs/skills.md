@@ -57,6 +57,7 @@ Finished: every changed key was read in its screen, and terms match the list.
 | `SKILL.md` | 24,000 bytes |
 | Files | 60 per skill, 400,000 bytes each, 1,000,000 bytes together |
 | Links | a link to `references/`, `scripts/`, `assets/` or `evals/` must point at a file in the skill |
+| Paths | a path cannot be both a file and a folder |
 
 The library holds 300 skills that are not archived, and 40 changes that wait for the owner.
 
@@ -89,7 +90,7 @@ A version never changes once it is stored. The skill points at the version in us
 | `active` | in use |
 | `superseded` | replaced by a later version or a newer proposal |
 | `rejected` | turned down; the same content is not accepted as a proposal again |
-| `rolled_back` | was in use and was taken back |
+| `rolled_back` | was in use and was taken back; the same content, proposed again, waits for the owner |
 
 Each version also has an origin: `builtin` (shipped with Noob, in the first fill or a later release), `owner` (saved by the owner) or `learned` (came in as a proposal, also after the owner approved it).
 
@@ -132,13 +133,16 @@ What happens next depends on the learning mode, which the owner sets in the app,
 "Harmless" is decided by code (`assess`), not by the agent that proposes. These changes always wait:
 
 - removing a skill or one of its files,
-- code: any file that is not plain text or data, and any executable file,
+- code: any file that is not plain text or data, any executable file, and any change to a text file with a command that a CLI runs when it loads the skill (`` !`…` `` or a ```` ```! ```` block),
 - front matter that changes how the skill runs,
 - new wording about approvals, gates, permissions, credentials or force-pushes,
 - dropping a line that forbids or requires something,
-- cutting more than half of the text.
+- cutting more than half of the text,
+- a project's skill that would take the place of a shared one,
+- content that was in use before and was taken back,
+- an edit that does not start from the version in use. `noob skill get` notes which one a folder holds in `.version`; without that file, a change to an existing skill waits.
 
-For a new skill all of its text counts as new wording. The filter is broad on purpose: a false alarm costs one tap. It decides what the owner gets to see. It is not what keeps a run within its limits; the gates and the policy do that, whatever a skill says.
+For a new skill all of its text counts as new wording. The points about wording and dropped rules go by a list of words. It is broad on purpose, because a false alarm costs one tap, but a paraphrase can get past it. **Ask me first** shows you every change. It decides what the owner gets to see. It is not what keeps a run within its limits; the gates and the policy do that, whatever a skill says.
 
 ## Results, and the way back
 

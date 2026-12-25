@@ -92,3 +92,20 @@ test("the prompt names no role to play, and says where an old task's role notes 
   expect(p).not.toContain("reads every PR twice"); // pointed at, not poured in
   expect(buildPrompt({ id: "T-7", title: "x", agent: "noob" }, "body", {} as any)).not.toContain("former role");
 });
+
+test("what stands past the opening of owner.md is found by the task it fits, and the prompt says the file is cut", () => {
+  mkdirSync(P("memory"), { recursive: true });
+  const first = "- Payments gateway changes are announced in the shop channel first", late = "- Never deploy the payments gateway on Fridays";
+  const text = `# Owner\n${first}\n${Array.from({ length: 80 }, (_, i) => `- Weekday note ${i}: ${"tea ".repeat(8)}`).join("\n")}\n${late}\n`;
+  writeFileSync(P("memory", "owner.md"), text);
+  expect(recall("deploy payments gateway Friday").map((h) => h.src)).toContain("memory/owner.md");
+  const p = buildPrompt({ id: "T-8", title: "Deploy the payments gateway this Friday" }, "The build is ready.", {} as any);
+  expect(p.split(late.slice(2)).length).toBe(2);
+  expect(p.split(first.slice(2)).length).toBe(2); // already in the opening, so it takes no room among the recalled lines
+  expect(p).toMatch(/\[… cut: \d+ more characters in \S+owner\.md/);
+  const opening = p.slice(p.indexOf("# The owner\n") + 12, p.indexOf("[… cut"));
+  expect(opening.length).toBeLessThanOrEqual(3001);
+  // one endless line has no line end to cut at
+  writeFileSync(P("memory", "owner.md"), "x".repeat(9000));
+  expect(buildPrompt({ id: "T-9", title: "x" }, "y", {} as any)).not.toContain("x".repeat(3001));
+});

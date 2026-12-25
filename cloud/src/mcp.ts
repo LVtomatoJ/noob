@@ -12,8 +12,9 @@
 // Notifications: every hub event as notifications/message (logger "noob", honours logging/setLevel), and
 //   notifications/resources/updated for subscribed resources (noob://status, noob://feed, noob://tasks/<id>).
 //   Clients that ignore notifications can poll with the `wait_for_events` tool.
-// Auth (Bearer): HUB_TOKEN, an owner session, or an OAuth 2.1 access token (which *is* an owner session, minted by
-//   /oauth/token after the owner signs in with the email code). Unauthenticated → 401 + WWW-Authenticate pointing at
+// Auth (Bearer): an owner session, an OAuth 2.1 access token (which *is* an owner session, minted by /oauth/token after the
+//   owner signs in with the email code), or HUB_TOKEN, which may only read: a run that finds the machine key cannot speak
+//   for the owner. Unauthenticated → 401 + WWW-Authenticate pointing at
 //   /.well-known/oauth-protected-resource, which leads to /.well-known/oauth-authorization-server:
 //   POST /oauth/register (dynamic client registration, public clients + PKCE S256 only)
 //   GET|POST /oauth/authorize (email-code sign-in page) · POST /oauth/token (authorization_code, refresh_token)
@@ -21,7 +22,7 @@
 
 import { L } from "./i18n";
 import { handleSkills } from "./skills";
-import { type Ev, type FileRow, type ToolStore, type WriteOp, DECISION_ID, TASK_ID, feedView, getTask, listDecisions, listTasks, runTool, statusView, toolsFor } from "./tools";
+import { type Ev, type FileRow, type ToolStore, type WriteOp, DECISION_ID, TASK_ID, feedView, getTask, isWrite, listDecisions, listTasks, runTool, statusView, toolsFor } from "./tools";
 export { parseDoc, listTasks, getTask, listDecisions } from "./tools";
 
 export interface McpSql { exec(query: string, ...bindings: any[]): { toArray(): any[] } }
@@ -378,6 +379,7 @@ export class Mcp {
           return ok({});
         case "tools/list": return ok({ tools: MCP_TOOLS.map(({ write, only, ...t }) => t) });
         case "tools/call": {
+          if (who === "machine" && isWrite(String(p.name))) return ok({ content: [{ type: "text", text: "the machine key cannot speak for the owner: sign in" }], isError: true });
           const r = await this.call(String(p.name ?? ""), p.arguments ?? {}, base, ctx);
           return r === null ? null : ok(r);
         }

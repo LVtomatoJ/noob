@@ -75,6 +75,9 @@ function riskWords(reason: string): string {
     [/^removes (.+)$/, (x) => L(`Removes the file ${x}`, `删掉了文件 ${x}`)],
     [/^front matter changes how it runs: (.+)$/, (x) => L(`Changes how it is run: ${x}`, `改变了它的运行方式：${x}`)],
     [/^wording about approvals, permissions or credentials: "([\s\S]+)"$/, (x) => L(`Touches approvals, permissions or keys: “${x}”`, `涉及审批、权限或密钥：「${x}」`)],
+    [/^replaces the shared skill \S+ in (.+)$/, (x) => L(`Takes the place of the shared skill of that name in ${x}`, `在 ${x} 里会替代同名的通用 Skill`)],
+    [/^this exact content was in use as (v\d+) and was taken back$/, (x) => L(`The same content was in use as ${x} and was taken back`, `和用过又退回的 ${x} 内容一样`)],
+    [/^made from (.+) is in use$/, (x) => { const [from, now] = x.split(", but "); return /^v/.test(from) ? L(`Made from ${from}, not from ${now}, which is in use`, `是在 ${from} 上改的，不是在用的 ${now}`) : L(`Does not say which version it was made from; ${now} is in use`, `没有说明是在哪一版上改的，在用的是 ${now}`); }],
     [/^drops a rule: "([\s\S]+)"$/, (x) => L(`Drops a rule: “${x}”`, `去掉了一条规矩：「${x}」`)],
   ];
   for (const [re, words] of say) { const m = reason.match(re); if (m) return words((m[1] ?? "").replace(/^[-*] /, "")); }
