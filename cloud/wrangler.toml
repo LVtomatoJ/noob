@@ -4,9 +4,12 @@ name = "noop"
 main = "src/index.ts"
 compatibility_date = "2026-10-01"
 workers_dev = true
-# A second address, built into the installed clients as their update source (nsh.json "updater"). The machines keep
-# [cloud] url: changing it resets each one's inbox cursor.
-routes = [{ pattern = "noop.lvtomatoj.stream", custom_domain = true }]
+# The owner's address, and the one from before 2026-12-25, which must stay: it is built into the installed clients as
+# their update source (nsh.json "updater"). The machines keep [cloud] url: changing it resets each one's inbox cursor.
+routes = [
+  { pattern = "noob.lvtomatoj.stream", custom_domain = true },
+  { pattern = "noop.lvtomatoj.stream", custom_domain = true },
+]
 # Secrets (set by `noob cloud deploy`, never in this file):
 #   HUB_TOKEN        machine (fleet) credential
 #   HUB_OWNER_EMAIL  owner allow-list for email-code login (comma-separated) — from [email] to

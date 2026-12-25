@@ -29,7 +29,7 @@ import { AREA, type Brief, briefFeedback } from "./briefing";
 import { acceptRule, guardRules } from "./guard";
 import { nextRun } from "./schedule";
 import { localSkills, skillStore } from "./skills";
-import { level } from "./work";
+import { level, routineOf } from "./work";
 import { ensureWebClient } from "./webclient";
 import { localSecretList, localSecretPut, localSecretReveal } from "./secrets";
 import { checkSlack, OLD_MARK, SLACK_MANIFEST, slackOn, slackStatus } from "./slack";
@@ -270,15 +270,17 @@ export function status() {
     .map((t) => ({ ...t, activity: beats.find((h) => h.host === t.host)?.activity?.[t.id] }));
   const others = ["done", "failed", "blocked", "waiting", "inbox"].flatMap((f) => list(P("tasks", f), /^T-.*\.md$/).map((p) => taskView(p, f, log)))
     .sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? ""));
+  const good = new Map<string, string>(); // automation → when it last went well: a failure before that is over
+  for (const t of others) { const a = routineOf(t.source); if (a && t.state === "done" && !good.has(a)) good.set(a, t.updated ?? ""); }
   return {
     tasks: Object.fromEntries(["proposed", "inbox", "active", "waiting", "blocked", "failed", "done"].map((f) => [f, count(f)])),
     active,
     // every open task (queued, waiting on sub-tasks or something slow, blocked), the newest finished ones that did something and
-    // what failed in the last three days (the app's Problems, app/workbench.ts); a task copied in two folders mid-sync shows once, as running
+    // what failed in the last three days (the app's Problems, app/workbench.ts), unless its automation went well since; a task copied in two folders mid-sync shows once, as running
     recent: (() => {
       const rest = others.filter((t) => !active.some((a) => a.id === t.id));
       const open = rest.filter((t) => ["inbox", "nohost", "waiting", "parked", "blocked"].includes(t.state));
-      const ended = rest.filter((t) => !open.includes(t) && !t.quiet);
+      const ended = rest.filter((t) => !open.includes(t) && !t.quiet && !(t.state === "failed" && (t.updated ?? "") < (good.get(routineOf(t.source)) ?? "")));
       const failed = ended.slice(20).filter((t) => t.state === "failed" && Date.parse(t.updated ?? "") > Date.now() - 3 * 86_400_000)
         .slice(0, 50); // shortcut: the newest 50, the Worker keeps the status in one row of at most 2 MB; count them instead if a storm must show whole
       return [...open, ...ended.slice(0, 20), ...failed].sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? ""));

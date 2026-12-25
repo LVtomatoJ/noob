@@ -19,8 +19,8 @@ your Noob deployment.
    10 minutes, as install lines for Windows and macOS/Linux.
 2. On the shared machine, in the account that will run it, paste the line for its OS. It installs bun and Noob and
    joins as the guest, with no owner login and no machine key:
-   - Windows (PowerShell): `$env:NOOB_GUEST = "<url> <code>"; irm https://raw.githubusercontent.com/LVtomatoJ/noop/main/install.ps1 | iex`
-   - macOS / Linux: `curl -fsSL https://raw.githubusercontent.com/LVtomatoJ/noop/main/install.sh | bash -s -- --guest <url> <code>`
+   - Windows (PowerShell): `$env:NOOB_GUEST = "<url> <code>"; irm https://raw.githubusercontent.com/LVtomatoJ/noob/main/install.ps1 | iex`
+   - macOS / Linux: `curl -fsSL https://raw.githubusercontent.com/LVtomatoJ/noob/main/install.sh | bash -s -- --guest <url> <code>`
    - Noob already installed: `noob guest join <url> <code>`
 
    The install lines also start the guest as a per-account background service (systemd user unit, launchd agent, or

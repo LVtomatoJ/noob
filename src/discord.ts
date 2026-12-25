@@ -271,7 +271,7 @@ export const botToken = (cfg: Cfg, keys: Record<string, string> = cachedSecrets(
 
 export async function discordApi(token: string, method: string, path: string, body?: unknown, fetcher: typeof fetch = fetch): Promise<any> {
   const r = await fetcher(`${API}${path}`, {
-    method, headers: { Authorization: `Bot ${token}`, "Content-Type": "application/json", "User-Agent": "DiscordBot (https://github.com/LVtomatoJ/noop, 1)" },
+    method, headers: { Authorization: `Bot ${token}`, "Content-Type": "application/json", "User-Agent": "DiscordBot (https://github.com/LVtomatoJ/noob, 1)" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(15_000),
   });
   const j = await r.json().catch(() => ({})) as any;

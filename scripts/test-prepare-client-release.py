@@ -36,6 +36,7 @@ class ReleaseMetadataTest(unittest.TestCase):
             subprocess.run(['python3', str(SCRIPT), '--app', directory, '--config', str(app / 'nsh.json'), '--version', '1.0.1', '--build', '3', '--channel', 'testflight'], check=True)
             config = json.loads((app / 'nsh.json').read_text())
             self.assertEqual((config['id'], config['version'], config['build']), ('com.lvtomatoj.noop', '1.0.1', 3))
+            self.assertEqual(config['name'], 'Noob')
             self.assertEqual(config['capabilities'], original['capabilities'])
             self.assertNotIn('updater', config)
             self.assertIs(config['ios']['infoPlist']['ITSAppUsesNonExemptEncryption'], False)

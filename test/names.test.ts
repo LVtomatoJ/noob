@@ -37,7 +37,7 @@ test("an install made under an earlier name keeps its one service; a new one is 
 });
 
 test("replies signed under the old name are still ours", () => {
-  for (const mark of ["<https://huacnlee.github.io/noop|Noop>", "<https://github.com/LVtomatoJ/noop|Noob>", "— sent by Noop for the owner"])
+  for (const mark of ["<https://huacnlee.github.io/noop|Noop>", "<https://github.com/LVtomatoJ/noop|Noob>", "<https://github.com/LVtomatoJ/noob|Noob>", "— sent by Noop for the owner"])
     expect(isOurs({} as any, { ts: "1", text: `ok\n\n🤖 ${mark} · AI agent` })).toBe(true);
 });
 

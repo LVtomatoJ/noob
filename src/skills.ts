@@ -256,8 +256,9 @@ export function noteSkillUse(set: SkillSet | undefined, call: { skill?: unknown;
   if (!set?.skills.length) return;
   const asked = typeof call.skill === "string" ? call.skill.replace(/^noo[bp]:/, "") : undefined;
   const text = (call.text ?? "").replace(/\\+/g, "/"), dir = set.dir.replace(/\\/g, "/");
-  for (const s of set.skills)
-    if (asked === s.name || LAYOUTS.some((l) => text.includes(`${dir}/${l.replace(/\\/g, "/")}/${s.name}/`))) set.used.add(`${s.id}@${s.version}`);
+  // one command may open several: `cat …/skills/{a,b}/SKILL.md`
+  const opened = LAYOUTS.flatMap((l) => text.split(`${dir}/${l.replace(/\\/g, "/")}/`).slice(1)).flatMap((rest) => (/^\{([^{}]*)\}\//.exec(rest) ?? /^([^/]*)\//.exec(rest))?.[1]!.split(",") ?? []);
+  for (const s of set.skills) if (asked === s.name || opened.includes(s.name)) set.used.add(`${s.id}@${s.version}`);
 }
 /** The task's `skills_used` after this run: every version any of its runs opened. */
 export function skillsUsed(before: string | undefined, set: SkillSet): string | undefined {

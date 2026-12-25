@@ -762,7 +762,7 @@ const TEMPLATE_GITHUB = "your-github";
 export function signature(cfg: Cfg) {
   const gh = (cfg.owner?.github ?? "").trim().replace(/^@/, "");
   const who = gh && gh !== TEMPLATE_GITHUB ? `@${gh}` : "its owner"; // no login → no mention at all
-  return `🤖 [Noob](https://github.com/LVtomatoJ/noop) · AI agent acting for ${who}`;
+  return `🤖 [Noob](https://github.com/LVtomatoJ/noob) · AI agent acting for ${who}`;
 }
 
 /** How a record's `agent` is shown: "Noob", or the name of the role that wrote it before skills. */

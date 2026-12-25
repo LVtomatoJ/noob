@@ -31,7 +31,7 @@ jobs:
       - run: bun run build
         env:
           SITE_URL: https://lvtomatoj.github.io
-          BASE_PATH: /noop
+          BASE_PATH: /noob
       - run: bun --bun x playwright install --with-deps chromium
       - run: bun run test
       - name: Upload browser diagnostics

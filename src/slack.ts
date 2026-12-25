@@ -23,10 +23,12 @@ import { cachedSecrets, sharedSecrets } from "./secrets";
 export type SlackEvent = { channel: string; ts: string; thread: string; user: string; dm: boolean; mention: boolean; self: boolean; text: string };
 
 /** The link in every default signature, which tells Noob's replies apart from the owner's own messages. */
-export const MARK = "<https://github.com/LVtomatoJ/noop|Noob>";
+export const MARK = "<https://github.com/LVtomatoJ/noob|Noob>";
 /** The default signature of earlier versions: still recognised in old threads, and read as "use the default". */
 export const OLD_MARK = "— sent by Noop for the owner";
-const marked = (text: string) => [MARK, OLD_MARK, "<https://huacnlee.github.io/noop|Noop>"].some((m) => text.includes(m));
+/** The links earlier signatures had, the second from when the repository was called noop. */
+const OLD_LINKS = ["<https://huacnlee.github.io/noop|Noop>", "<https://github.com/LVtomatoJ/noop|Noob>"];
+const marked = (text: string) => [MARK, OLD_MARK, ...OLD_LINKS].some((m) => text.includes(m));
 
 /** The signature under Noob's replies, the line Noob signs its GitHub comments with: "🤖 Noob (lead) · Opus 5.6 acting
  *  for @owner", the owner as a Slack mention. A signature set in Settings → Slack replaces it. */

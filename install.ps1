@@ -1,6 +1,6 @@
 # Noob installer (Windows)
-#   a machine (joins your Noob):  irm https://raw.githubusercontent.com/LVtomatoJ/noop/main/install.ps1 | iex
-#   a guest on a shared machine:  $env:NOOB_GUEST = "<noob-url> <code>"; irm https://raw.githubusercontent.com/LVtomatoJ/noop/main/install.ps1 | iex
+#   a machine (joins your Noob):  irm https://raw.githubusercontent.com/LVtomatoJ/noob/main/install.ps1 | iex
+#   a guest on a shared machine:  $env:NOOB_GUEST = "<noob-url> <code>"; irm https://raw.githubusercontent.com/LVtomatoJ/noob/main/install.ps1 | iex
 #                                 (the line `noob guest invite <label>` prints; no login, no machine key)
 $ErrorActionPreference = "Stop"
 # Either spelling of the variables works, and a machine installed under an earlier name keeps its folder
@@ -49,7 +49,7 @@ if (Test-Path "$App\.git") {
   $dirty = & { $ErrorActionPreference = "Continue"; git -C $App status --porcelain --untracked-files=no 2>$null }
   if ($dirty) { Run { git -C $App stash push -q -m "install: local edits before update" } }
   Run { git -C $App pull -q --ff-only --no-rebase }
-} else { Run { git clone -q https://github.com/LVtomatoJ/noop.git $App } }
+} else { Run { git clone -q https://github.com/LVtomatoJ/noob.git $App } }
 Push-Location $App; Run { bun install --frozen-lockfile }; Pop-Location
 # the noob command: bin\noob.cmd, on the user's PATH from the next terminal on and in this one now
 $Bin = "$App\bin"

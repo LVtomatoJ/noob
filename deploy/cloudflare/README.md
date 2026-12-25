@@ -1,6 +1,6 @@
 # Deploy Noob to Cloudflare
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/LVtomatoJ/noop/tree/main/deploy/cloudflare)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/LVtomatoJ/noob/tree/main/deploy/cloudflare)
 
 This template deploys your own Noob Worker: the server your machines sync through, which also keeps your skills and serves the web client you open in a browser. It runs in your Cloudflare account, and the free plan is enough.
 
@@ -16,13 +16,13 @@ It holds no Noob code itself. The build (`npm run build`, see `build.mjs`) downl
 4. On an always-on macOS or Linux machine, connect it as the primary:
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/LVtomatoJ/noop/main/install.sh | bash -s -- --primary https://noop.<you>.workers.dev --token <HUB_TOKEN>
+   curl -fsSL https://raw.githubusercontent.com/LVtomatoJ/noob/main/install.sh | bash -s -- --primary https://noop.<you>.workers.dev --token <HUB_TOKEN>
    ```
 
 5. On the same machine, run `noob 2fa setup` and scan the code with an authenticator app. Nobody can sign in before this.
 6. Open the Worker address and sign in. Until the Worker can send email, `noob login` on the primary shows the login code.
 
-Add more machines with `install.sh` as usual: see [Install](https://github.com/LVtomatoJ/noop#install).
+Add more machines with `install.sh` as usual: see [Install](https://github.com/LVtomatoJ/noob#install).
 
 ## Email login codes
 

@@ -37,7 +37,7 @@ export type Result = {
   /** Ask for a place in the owner's Briefing (src/briefing.ts); rationed per area of work. */
   attention?: { reason: "risk" | "milestone" | "blocker"; why: string };
   channels?: unknown[];
-  followups?: { title: string; body?: string; priority?: string; repo?: string; requires?: string; host?: string }[];
+  followups?: { title: string; body?: string; priority?: string; repo?: string; requires?: string; host?: string; channels?: unknown }[];
 };
 
 export type RunLimits = {
@@ -83,7 +83,7 @@ End your final reply with EXACTLY one fenced \`\`\`json block; leave out what do
   "wait_check": "a quick read-only shell command whose exit code changes when the wait is over; the daemon runs it and wakes you",
   "wait_minutes": 15,   // ci: wake you by then at the latest (5-120)
   "wait_until": "event: ISO date it is expected",
-  "followups": [{"title": "...", "body": "the goal, what done means and how to check it", "repo": "...", "requires": "only when it cannot run elsewhere: os:macos, ios, android, os:windows|windows-vm, bench", "priority": "normal", "difficulty": "hard if it needs deep engineering or design"}],
+  "followups": [{"title": "...", "body": "the goal, what done means and how to check it", "repo": "...", "requires": "only when it cannot run elsewhere: os:macos, ios, android, os:windows|windows-vm, bench", "priority": "normal", "difficulty": "hard if it needs deep engineering or design", "channels": ["existing-slug: its own project, when this task covers several"]}],
   "lessons": ["what a later run needs and cannot find in the code or the docs: the trap, when it applies, what to do instead. Most runs have none"],
   "attachments": ["/abs/path/screenshot.png", "/abs/path/report.md"],   // shown to the owner; a long report goes here, never as \"see file\"
   "attention": {"reason": "risk" | "milestone" | "blocker", "why": "one sentence"},   // rare, see below

@@ -72,7 +72,7 @@ test("capability matching", () => {
 test("external signature links the Noob name to its site", () => {
   const cfg = { owner: { github: "huacnlee" } } as Cfg;
   expect(signature(cfg)).toBe(
-    "🤖 [Noob](https://github.com/LVtomatoJ/noop) · AI agent acting for @huacnlee",
+    "🤖 [Noob](https://github.com/LVtomatoJ/noob) · AI agent acting for @huacnlee",
   );
 });
 

@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const REPO = process.env.NOOB_REPO ?? "LVtomatoJ/noop";
+const REPO = process.env.NOOB_REPO ?? "LVtomatoJ/noob";
 const OUT = "noob";
 
 async function get(url) {

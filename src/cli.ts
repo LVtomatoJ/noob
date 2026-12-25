@@ -348,6 +348,11 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   // followups are real work topics, so they still get the result's picks even when the task itself takes none
   const chans = taskChannels(meta, res.channels) || undefined;
   const followChans = chans ?? (resolveChannels(res.channels).join(",") || undefined);
+  // what it names itself; else its parent's, unless that covered several projects: then the planner files it by its own text
+  const filed = (f: { channels?: unknown }) => {
+    const own = resolveChannels(f.channels), all = resolveChannels((followChans ?? "").split(","));
+    return (own.length ? own : delegated || all.length === 1 ? all : []).join(",");
+  };
   // a rerun of the same task (woken from waiting, requeued) re-emits the followup it already spawned: reuse the open one
   const openKids = openFollowups(meta.id);
   remember({ ...meta, channels: chans }, res.lessons);
@@ -363,7 +368,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
       continue;
     }
     const id = newTask(f.title, f.body ?? "", { priority: f.priority ?? meta.priority, repo: f.repo, requires: f.requires, host: f.host,
-      source: `followup:${meta.id}`, gate: meta.gate_channels ?? meta.channels, extra: { depth: String(depth), ...((f as any).difficulty === "hard" ? { difficulty: "hard" } : {}), ...(ownerWork ? { origin: "owner" } : {}), ...(delegated ? { parent: meta.id } : {}), ...(followChans ? { channels: resolveChannels(followChans.split(",")).join(",") } : {}) } });
+      source: `followup:${meta.id}`, gate: meta.gate_channels ?? meta.channels, extra: { depth: String(depth), ...((f as any).difficulty === "hard" ? { difficulty: "hard" } : {}), ...(ownerWork ? { origin: "owner" } : {}), ...(delegated ? { parent: meta.id } : {}), ...(filed(f) ? { channels: filed(f) } : {}) } });
     children.push(id);
     journal(host, `  ↳ ${id}: ${f.title}`);
   }
@@ -1298,7 +1303,7 @@ async function foreground(cfg: Cfg) {
 /** The owner cancelled a task or marked it done: stop its run here, close it with its sub-tasks and open cards. */
 export const closeTask = (host: string, tid: string, done = false) => locked(async () => {
   await _pull();
-  const where = ["inbox", "waiting", "blocked", "proposed", "active"].find((d) => existsSync(P("tasks", d, `${tid}.md`)));
+  const where = ["inbox", "waiting", "blocked", "proposed", "active", "failed"].find((d) => existsSync(P("tasks", d, `${tid}.md`)));
   if (!where) return "not found";
   const f = P("tasks", where, `${tid}.md`);
   const { meta, body } = readDoc(f);

@@ -546,9 +546,12 @@ test("a run that names a freer project gains nothing by it, not after a wait, on
       assert.equal(level(cfg, parked), want);
       await run("waiting", { status: "needs_decision", summary: "s", question: "Go on?", options: ["A: yes", "B: no"], recommendation: "A" });
       assert.equal(level(cfg, readDoc(P("decisions", "open", at("../decisions/open")[0])).meta), want);
-      await run("blocked", { status: "done", summary: "s", followups: [{ title: "next" }] });
-      const [kid] = at("proposed").length ? at("proposed") : at("inbox"), next = readDoc(P("tasks", at("proposed").length ? "proposed" : "inbox", kid)).meta;
-      assert.deepEqual([at("proposed").length, next.source, level(cfg, next)], [own ? 0 : 1, "followup:T-0001", want]);
+      await run("blocked", { status: "done", summary: "s", followups: [{ title: "next" }, { title: "own", channels: ["site"] }] });
+      const [kid, named] = (at("proposed").length ? at("proposed") : at("inbox")).sort(), next = readDoc(P("tasks", at("proposed").length ? "proposed" : "inbox", kid)).meta;
+      assert.deepEqual([at("proposed").length, next.source, level(cfg, next)], [own ? 0 : 2, "followup:T-0001", want]);
+      // filed under the project it names, else under its parent's only one: with several the planner reads its text
+      const other = readDoc(P("tasks", own ? "inbox" : "proposed", named)).meta;
+      assert.deepEqual([next.channels, other.channels, level(cfg, other)], [own ? undefined : "playground", "site", want]);
     }
   `], { cwd: join(import.meta.dir, ".."), stdout: "pipe", stderr: "pipe", timeout: 90_000 });
   expect(proc.stderr.toString()).toBe("");

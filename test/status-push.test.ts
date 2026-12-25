@@ -115,3 +115,15 @@ test("a failure stays in the dashboard for three days, however much finished sin
     expect(ids.filter((id) => /^T-62/.test(id)).length).toBeLessThanOrEqual(20);
   } finally { for (const d of ["done", "failed"]) rmSync(P("tasks", d), { recursive: true, force: true }); }
 });
+
+test("an automation's failure leaves the dashboard once a later run went well, quiet or not", () => {
+  const run = (dir: string, id: string, h: number, source: string, said = "did it") => writeDoc(P("tasks", dir, `${id}.md`),
+    { id, title: id, source, finished: new Date(Date.now() - h * 3_600_000).toISOString(), claimed_by: "h1" }, `x\n\n## Run 2026-12-01 · h1 · claude\n**${dir}** — ${said}\n`);
+  try {
+    run("failed", "T-6301", 5, "routine:sweep"); run("done", "T-6302", 4, "approved:routine:sweep", "no change");
+    run("failed", "T-6303", 3, "routine:sweep"); // it broke again since
+    run("failed", "T-6304", 5, "routine:other"); run("done", "T-6305", 6, "routine:other"); // went well before, not after
+    run("failed", "T-6306", 5, "owner");
+    expect(status().recent.filter((t) => t.state === "failed").map((t) => t.id).sort()).toEqual(["T-6303", "T-6304", "T-6306"]);
+  } finally { for (const d of ["done", "failed"]) rmSync(P("tasks", d), { recursive: true, force: true }); }
+});

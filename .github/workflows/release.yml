@@ -33,7 +33,7 @@ concurrency:
 
 env:
   # The NSH release Noop is packaged with: the repository variable NSH_VERSION (`v0.10.0`, `nightly`, or a commit to
-  # build from source), so switching needs no commit: `gh variable set NSH_VERSION -R LVtomatoJ/noop -b v0.10.0`.
+  # build from source), so switching needs no commit: `gh variable set NSH_VERSION -R LVtomatoJ/noob -b v0.10.0`.
   # A release tag reuses that release's prebuilt CLI and runtimes, so a release does not compile NSH.
   # Every job resolves it the same way, so all client runtimes and the OTA package share one commit.
   NSH_REF: ${{ vars.NSH_VERSION || 'v0.10.0' }}
@@ -235,8 +235,8 @@ jobs:
           python3 scripts/prepare-client-release.py --version "$version" --build "$build" --channel testflight
           out="$RUNNER_TEMP/out"
           nsh package --target ios --build "$build" --app-version "$version" -o "$out"
-          bash scripts/check-ios-sdk.sh "$out/Noop.app/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$out/Noop.app/Info.plist")"
-          mkdir "$out/Payload" && mv "$out/Noop.app" "$out/Payload/"
+          bash scripts/check-ios-sdk.sh "$out/Noob.app/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$out/Noob.app/Info.plist")"
+          mkdir "$out/Payload" && mv "$out/Noob.app" "$out/Payload/"
           (cd "$out" && zip -qry "$GITHUB_WORKSPACE/noop-ios-unsigned.ipa" Payload)
       - uses: actions/upload-artifact@v4
         with:

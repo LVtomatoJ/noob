@@ -28,6 +28,9 @@ test("problems: only what needs a look now, worst first", () => {
     ],
   }), NOW);
   expect(found.map((p) => p.id)).toEqual(["primary", "T-new", "T-stuck", "login:a:codex:default", "quota:claude", "disk:a", "nohost:os:ios"]);
+  // a small disk with a fifth of it free is fine, until the machine would stop taking work
+  const disk = (diskFreeGB: number, diskFreePct: number) => problems(status({ hosts: [{ host: "a", caps: [], stats: { diskFreeGB, diskFreePct } }] }), NOW).length;
+  expect([disk(7, 33), disk(7, 5), disk(4, 40), disk(12, 2)]).toEqual([0, 1, 1, 0]);
   // one account that still works is enough
   expect(problems(status({ hosts: [{ host: "a", caps: [], accounts: [account("cooldown"), account("ok", { name: "two" })] }] }), NOW)).toEqual([]);
 });

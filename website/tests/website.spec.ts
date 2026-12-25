@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 
-const scripts = 'https://raw.githubusercontent.com/LVtomatoJ/noop/main';
+const scripts = 'https://raw.githubusercontent.com/LVtomatoJ/noob/main';
 const primaryCommand = `curl -fsSL ${scripts}/install.sh | bash -s -- --primary`;
 
 test('English and Chinese routes keep correct links, language and metadata', async ({ page }) => {
@@ -9,13 +9,13 @@ test('English and Chinese routes keep correct links, language and metadata', asy
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('./');
   await expect(page.locator('h1')).toHaveText('It does the work. You decide.');
-  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://lvtomatoj.github.io/noop/');
-  await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', '/noop/icon.png');
-  expect((await page.request.get('/noop/icon.png')).ok()).toBe(true);
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://lvtomatoj.github.io/noob/');
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', '/noob/icon.png');
+  expect((await page.request.get('/noob/icon.png')).ok()).toBe(true);
   await expect(page.locator('#set-up')).toHaveAttribute('href', '#install');
   await expect(page.locator('#desktop-download')).toHaveAttribute('href', /noop-(macos-arm64\.zip|windows-x86_64\.zip|linux-x86_64\.tar\.gz)$/);
   for (const [name, file] of [['Windows', 'noop-windows-x86_64.zip'], ['Linux', 'noop-linux-x86_64.tar.gz']]) {
-    await expect(page.locator('.get-app-note').getByRole('link', { name, exact: true })).toHaveAttribute('href', `https://github.com/LVtomatoJ/noop/releases/latest/download/${file}`);
+    await expect(page.locator('.get-app-note').getByRole('link', { name, exact: true })).toHaveAttribute('href', `https://github.com/LVtomatoJ/noob/releases/latest/download/${file}`);
   }
   await expect(page.getByRole('link', { name: 'Native Shell' })).toHaveAttribute('href', 'https://nsh.dev');
   await expect(page.locator('footer').getByRole('link', { name: 'huacnlee/noop' })).toHaveAttribute('href', 'https://github.com/huacnlee/noop');
@@ -24,15 +24,15 @@ test('English and Chinese routes keep correct links, language and metadata', asy
   await page.getByRole('menuitemradio', { name: '简体中文' }).click();
   await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
   await expect(page.locator('h1')).toHaveText('它干活，你拿主意');
-  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://lvtomatoj.github.io/noop/zh-CN/');
-  await expect(page.getByRole('link', { name: 'GitHub', exact: true })).toHaveAttribute('href', 'https://github.com/LVtomatoJ/noop');
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://lvtomatoj.github.io/noob/zh-CN/');
+  await expect(page.getByRole('link', { name: 'GitHub', exact: true })).toHaveAttribute('href', 'https://github.com/LVtomatoJ/noob');
   await expect(page.locator('#command-first-0')).toHaveText(primaryCommand);
   expect(errors).toEqual([]);
 });
 
 test('published installers are the repository installers', async ({ page }) => {
   for (const file of ['install.sh', 'install.ps1', 'install-client.sh', 'install-client.ps1']) {
-    const response = await page.request.get(`/noop/${file}`);
+    const response = await page.request.get(`/noob/${file}`);
     expect(response.ok()).toBe(true);
     const body = await response.text();
     expect(body).toBe(readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8'));
@@ -111,7 +111,7 @@ test('tabs switch with mouse and keyboard and copy the chosen command', async ({
   await first.focus();
   await page.keyboard.press('ArrowRight');
   await expect(page.getByRole('tab', { name: 'One-click deploy', exact: true })).toBeFocused();
-  await expect(page.getByRole('tabpanel').getByRole('link', { name: 'Deploy to Cloudflare' })).toHaveAttribute('href', 'https://deploy.workers.cloudflare.com/?url=https://github.com/LVtomatoJ/noop/tree/main/deploy/cloudflare');
+  await expect(page.getByRole('tabpanel').getByRole('link', { name: 'Deploy to Cloudflare' })).toHaveAttribute('href', 'https://deploy.workers.cloudflare.com/?url=https://github.com/LVtomatoJ/noob/tree/main/deploy/cloudflare');
   await page.locator('[data-copy="command-cloudflare-0"]').click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`curl -fsSL ${scripts}/install.sh | bash -s -- --primary https://noop.<you>.workers.dev --token <HUB_TOKEN>`);
   await page.keyboard.press('Tab');
@@ -126,7 +126,7 @@ test('tabs switch with mouse and keyboard and copy the chosen command', async ({
   await page.getByRole('tab', { name: 'More machines', exact: true }).focus();
   await page.keyboard.press('End');
   await expect(client).toBeFocused();
-  await expect(page.getByRole('tabpanel').getByRole('link', { name: /Intel Mac/ })).toHaveAttribute('href', 'https://github.com/LVtomatoJ/noop/releases/latest/download/noop-macos-x86_64.zip');
+  await expect(page.getByRole('tabpanel').getByRole('link', { name: /Intel Mac/ })).toHaveAttribute('href', 'https://github.com/LVtomatoJ/noob/releases/latest/download/noop-macos-x86_64.zip');
   await page.locator('[data-copy="command-client-0"]').click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`curl -fsSL ${scripts}/install-client.sh | bash`);
   await page.keyboard.press('Tab');
@@ -176,7 +176,7 @@ test('keyboard reaches skip link and download buttons', async ({ page }) => {
 
 for (const [device, userAgent] of [['iPhone', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148'], ['Android', 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36']]) {
   test(`${device} hides the desktop download and highlights setting up`, async ({ browser }) => {
-    const context = await browser.newContext({ userAgent, viewport: { width: 390, height: 844 }, baseURL: 'http://127.0.0.1:4327/noop/' });
+    const context = await browser.newContext({ userAgent, viewport: { width: 390, height: 844 }, baseURL: 'http://127.0.0.1:4327/noob/' });
     const page = await context.newPage();
     await page.goto('./');
     await expect(page.locator('#desktop-download')).toBeHidden();

@@ -31,7 +31,7 @@ It serves one person: you, the owner. There is no shared service and no account 
 ### 1. The primary
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/LVtomatoJ/noop/main/install.sh | bash -s -- --primary
+curl -fsSL https://raw.githubusercontent.com/LVtomatoJ/noob/main/install.sh | bash -s -- --primary
 ```
 
 This installs Noob in `~/.noob`, deploys a Worker to your Cloudflare account and starts the background service. If you are not signed in to Cloudflare on that machine, it says so and goes on without the Worker: the next step deploys it.
@@ -65,24 +65,24 @@ Nobody can sign in before this. Then open your Noob address, enter your email ad
 
 ```bash
 # macOS or Linux
-curl -fsSL https://raw.githubusercontent.com/LVtomatoJ/noop/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/LVtomatoJ/noob/main/install.sh | bash
 ```
 
 ```powershell
 # Windows
-irm https://raw.githubusercontent.com/LVtomatoJ/noop/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/LVtomatoJ/noob/main/install.ps1 | iex
 ```
 
 It asks for your Noob address and signs you in once. For a machine you share with other people, use a [guest worker](docs/guest-workers.md) instead: it sees only the tasks you give it.
 
 ### Or deploy the Worker from the Cloudflare dashboard
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/LVtomatoJ/noop/tree/main/deploy/cloudflare)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/LVtomatoJ/noob/tree/main/deploy/cloudflare)
 
 Use this when you cannot sign in to Cloudflare from the primary's terminal. The button asks for two values: `HUB_TOKEN`, a long random string such as the output of `openssl rand -hex 32`, and `HUB_OWNER_EMAIL`, the only address that can sign in. Then connect the primary, and go on with step 3:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/LVtomatoJ/noop/main/install.sh | bash -s -- --primary https://noop.<you>.workers.dev --token <HUB_TOKEN>
+curl -fsSL https://raw.githubusercontent.com/LVtomatoJ/noob/main/install.sh | bash -s -- --primary https://noop.<you>.workers.dev --token <HUB_TOKEN>
 ```
 
 Email codes, language and updates work differently for such a Worker: see [deploy/cloudflare](deploy/cloudflare/README.md).
@@ -95,15 +95,15 @@ The desktop app is optional. It still installs under the project's earlier name,
 
 ```bash
 # macOS 14+ on Apple silicon, or x86_64 Linux with GTK 4.14+ and glibc 2.39+ (Ubuntu 24.04 or newer)
-curl -fsSL https://raw.githubusercontent.com/LVtomatoJ/noop/main/install-client.sh | bash
+curl -fsSL https://raw.githubusercontent.com/LVtomatoJ/noob/main/install-client.sh | bash
 ```
 
 ```powershell
 # Windows (x86_64)
-irm https://raw.githubusercontent.com/LVtomatoJ/noop/main/install-client.ps1 | iex
+irm https://raw.githubusercontent.com/LVtomatoJ/noob/main/install-client.ps1 | iex
 ```
 
-After that it downloads new versions itself and offers a restart. The archives are on the [releases page](https://github.com/LVtomatoJ/noop/releases/latest), with one for Intel Macs (`noop-macos-x86_64.zip`) that the installer does not cover. The macOS app is not notarized, so macOS stops a copy downloaded with a browser until you allow it in System Settings › Privacy & Security.
+After that it downloads new versions itself and offers a restart. The archives are on the [releases page](https://github.com/LVtomatoJ/noob/releases/latest), with one for Intel Macs (`noop-macos-x86_64.zip`) that the installer does not cover. The macOS app is not notarized, so macOS stops a copy downloaded with a browser until you allow it in System Settings › Privacy & Security.
 
 To look around first, install the app and choose **Try the demo** on its sign-in screen. It runs on your device with made-up data.
 

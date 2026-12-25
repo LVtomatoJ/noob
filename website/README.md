@@ -2,11 +2,11 @@
 
 Static Astro site using Bun, for GitHub Pages. Fonts are bundled locally. The texts of both languages are in `src/lib/copy.ts`.
 
-GitHub Pages serves a project's site under the repository's name, so the site lives at `/noop/` (English) and `/noop/zh-CN/` (Simplified Chinese). The workflow builds with that base, and the browser tests check it. Set the same base for local work:
+GitHub Pages serves a project's site under the repository's name, so the site lives at `/noob/` (English) and `/noob/zh-CN/` (Simplified Chinese). The workflow builds with that base, and the browser tests check it. Set the same base for local work:
 
 ```sh
 cd website
-export BASE_PATH=/noop
+export BASE_PATH=/noob
 bun install --frozen-lockfile
 bun run dev
 bun run build

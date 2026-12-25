@@ -38,8 +38,8 @@ export type MenuApp = {
   open: (url: string) => void;
 };
 
-export const HOMEPAGE = "https://github.com/LVtomatoJ/noop";
-export const ISSUES = "https://github.com/LVtomatoJ/noop/issues";
+export const HOMEPAGE = "https://github.com/LVtomatoJ/noob";
+export const ISSUES = "https://github.com/LVtomatoJ/noob/issues";
 
 /** The application menu for `chat` (null while signed out). Shortcuts the chat page binds with `keymap` are listed with
  * the same keystroke and `when`, so the menu shows them and the page's binding, which comes first, keeps running them. */
