@@ -60,6 +60,14 @@ test("recall finds the owner's past answers and lessons of former roles, in eith
   expect(recall("登录页面 深色模式").map((h) => h.src)).toEqual(["agents/reviewer/memory.md"]);
   expect(recall("publish weekly newsletter").map((h) => h.src)).toEqual(["D-0001"]);
   expect(recall("nothing related here")).toEqual([]);
+  // project facts count too; an answer by letter is told in words, and a merge that simply went ahead teaches nothing
+  mkdirSync(P("knowledge"), { recursive: true });
+  writeFileSync(P("knowledge", "site.md"), "# Site\n- The checkout page is served by the billing worker\n");
+  writeDoc(P("decisions", "closed", "D-0003.md"), { id: "D-0003", question: "Merge the checkout page change?", options: "A: merge | B: wait", recommendation: "A", answer: "A", answered_by: "owner(chat)" }, "");
+  writeDoc(P("decisions", "closed", "D-0004.md"), { id: "D-0004", question: "Which checkout page layout?", options: "A: one column | B: two columns", recommendation: "A", answer: "B", answered_by: "owner(chat)" }, "");
+  const hits = recall("change the checkout page");
+  expect(hits.map((h) => h.src).sort()).toEqual(["D-0004", "knowledge/site.md"]);
+  expect(hits.find((h) => h.src === "D-0004")!.text).toContain("B: two columns");
 });
 
 test("an outgrown lessons file moves its oldest lines to the archive, and loses none", () => {

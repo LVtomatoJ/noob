@@ -66,6 +66,19 @@ export function waitMeta(res: { wait_kind?: string; waiting_on?: string; wait_mi
   return { kind, wake_at: new Date(now + minutes * 60_000).toISOString(), minutes };
 }
 
+/** Leading option letter/number of an answer ("B: merge…" → "B"; "1,3" → "1,3"); free text → whole text, lower-cased. */
+export function choice(s: string | undefined): string {
+  const t = (s ?? "").trim();
+  const m = t.match(/^([A-Za-z]|\d+(?:\s*[,，]\s*\d+)*)(?=$|[\s:：.)、,，])/);
+  return m ? m[1].replace(/\s/g, "").replace(/，/g, ",").toUpperCase() : t.toLowerCase();
+}
+
+/** An answer in words: a bare option letter as the option it stands for. */
+export function answerText(meta: Record<string, string | undefined>, answer = ""): string {
+  const letter = /^[A-Z]$/i.test(answer.trim()) && answer.trim().toUpperCase();
+  return (letter && (meta.options ?? "").split(" | ").map((o) => o.trim()).find((o) => o.toUpperCase().startsWith(`${letter}:`))) || answer;
+}
+
 /** Merge cards are never answered by the judge: its answer cannot open the merge gate, so the owner clicks anyway. */
 export function isMergeCard(meta: { question?: string; options?: string; kind?: string }): boolean {
   if (meta.kind === "menu") return false;

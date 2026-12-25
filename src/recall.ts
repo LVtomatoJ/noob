@@ -1,8 +1,10 @@
-// Memory that finds the task instead of filling every prompt: the lines of memory/, of the lessons runs left behind and
-// of the owner's past answers that share words with it. `noop recall "<words>"` asks the same question by hand.
+// Memory that finds the task instead of filling every prompt: the lines of memory/ and knowledge/ (facts about one
+// project or tool per file), of the lessons runs left behind and of the owner's past answers that share words with it.
+// `noop recall "<words>"` asks the same question by hand.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { MEMORY_LOGS, P, asText, isMemoryArchive, list, readDoc, today } from "./core";
+import { answerText, choice, isMergeCard } from "./waits";
 
 export type Hit = { text: string; src: string; score: number };
 /** Inlined whole in every prompt (runner.ts), so never recalled as well. */
@@ -35,12 +37,14 @@ function corpus(projects: string[]): Doc[] {
   const docs: Doc[] = [];
   const add = (path: string, src: string, boost = 1) => { for (const text of entries(path)) docs.push({ text, src, boost }); };
   for (const p of list(P("memory"))) if (!ALWAYS.includes(basename(p)) && !isMemoryArchive(basename(p))) add(p, `memory/${basename(p)}`, MEMORY_LOGS.has(basename(p)) ? 1.1 : 1);
+  for (const p of list(P("knowledge"))) add(p, `knowledge/${basename(p)}`, projects.includes(basename(p, ".md")) ? 1.2 : 1);
   for (const p of list(P("memory", "experience"))) add(p, `memory/experience/${basename(p)}`, projects.includes(basename(p, ".md")) ? 1.3 : 1);
   for (const d of list(P("agents"), /.*/)) if (existsSync(`${d}/memory.md`)) add(`${d}/memory.md`, `agents/${basename(d)}/memory.md`); // lessons from before skills
   for (const p of list(P("decisions", "closed"))) {
     const m = readDoc(p).meta;
     if (!m.question || !m.answer || m.superseded_by || m.answered_by === "system" || m.kind === "proposals") continue;
-    docs.push({ text: `${m.question} → ${m.answer} (${/^owner/.test(m.answered_by ?? "") ? "owner" : m.answered_by}, ${(m.answered ?? "").slice(0, 10)})`, src: m.id ?? basename(p, ".md"), boost: /^owner/.test(m.answered_by ?? "") ? 1.2 : 1 });
+    if (isMergeCard(m) && choice(m.answer) === choice(m.recommendation)) continue; // that one merge went ahead: nothing to learn from it
+    docs.push({ text: `${m.question} → ${answerText(m, m.answer).slice(0, 200)} (${/^owner/.test(m.answered_by ?? "") ? "owner" : m.answered_by}, ${(m.answered ?? "").slice(0, 10)})`, src: m.id ?? basename(p, ".md"), boost: /^owner/.test(m.answered_by ?? "") ? 1.2 : 1 });
   }
   return docs;
 }

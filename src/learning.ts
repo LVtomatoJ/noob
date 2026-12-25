@@ -3,11 +3,11 @@
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { P, list, readDoc } from "./core";
-import { choice } from "./decisions";
 import { redact } from "./sessions";
 import { skillStore } from "./skills";
 import { areaOf } from "./work";
 import { words } from "./recall";
+import { answerText, choice } from "./waits";
 
 const DAY = 86_400_000;
 const line = (s: string, max = 240) => { const t = redact(s.replace(/[!-~]{100,}/g, "<long link>").replace(/\s+/g, " ").trim()); return t.length > max ? `${t.slice(0, max - 1)}…` : t; };
@@ -39,8 +39,7 @@ function overruled(since: string): string[] {
     .filter((m) => (m.answered ?? "") >= since && /^owner/.test(m.answered_by ?? "") && m.kind !== "proposals" && m.kind !== "menu"
       && (m.overridden_judge || (m.recommendation && choice(m.answer ?? "") !== choice(m.recommendation))))
     .sort((a, b) => b.answered.localeCompare(a.answered))
-    .map((m) => ({ ...m, said: (a = "") => (/^[A-Z]$/i.test(a.trim()) && (m.options ?? "").split(" | ").find((o) => o.trim().toUpperCase().startsWith(`${a.trim().toUpperCase()}:`))) || a }) as Record<string, any>)
-    .map((m) => `${m.id} (${m.task ?? "?"}, ${areaOf(m)}) ${line(m.question ?? "", 160)}: ${m.overridden_judge ? `the judge said "${line(m.overridden_judge, 80)}"` : `recommended "${line(m.said(m.recommendation), 120)}"`}, the owner answered "${line(m.said(m.answer), 200)}"`);
+    .map((m) => `${m.id} (${m.task ?? "?"}, ${areaOf(m)}) ${line(m.question ?? "", 160)}: ${m.overridden_judge ? `the judge said "${line(m.overridden_judge, 80)}"` : `recommended "${line(answerText(m, m.recommendation), 120)}"`}, the owner answered "${line(answerText(m, m.answer), 200)}"`);
 }
 
 /** Lessons of the runs since, the ones several tasks noted first. */

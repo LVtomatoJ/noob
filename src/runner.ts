@@ -101,7 +101,7 @@ const opening = (p: string, max: number) => {
   return s.length <= max ? s : `${s.slice(0, s.lastIndexOf("\n", max))}\n[… ${s.length - max} more characters in ${p}]`;
 };
 /** What memory holds, by file, so a run can open the one it needs instead of carrying all of them. */
-const memoryIndex = () => list(P("memory")).filter((p) => !ALWAYS.includes(basename(p)) && !isMemoryArchive(basename(p)))
+const memoryIndex = () => [...list(P("memory")).filter((p) => !ALWAYS.includes(basename(p)) && !isMemoryArchive(basename(p))), ...list(P("knowledge"))]
   .map((p) => { const t = readFileSync(p, "utf8"); return `- ${p} (${(t.length / 1000).toFixed(1)}k)${t.match(/^# (.+)$/m) ? `: ${t.match(/^# (.+)$/m)![1].slice(0, 90)}` : ""}`; }).join("\n");
 const alsoRunning = (id: string) => list(P("tasks", "active"), /^T-.*\.md$/).map((p) => readDoc(p).meta).filter((m) => m.id !== id).slice(0, 8)
   .map((m) => `- ${m.id} ${m.title}${m.claimed_by ? ` (${m.claimed_by})` : ""}`).join("\n");
@@ -132,14 +132,14 @@ ${opening(P("memory", "owner.md"), 3000) || "(nothing recorded yet)"}
 ${opening(P("memory", "focus.md"), 2500)}
 
 ${skillNote(set, cli, cfg)}# What is known
-${known.length ? `Lines from memory and the owner's past answers that share words with this task; some will be beside the point. A question they already answer is not asked again.\n${known.map((h) => `- ${h.text.replace(/^[-*]\s+/, "")} [${h.src}]`).join("\n")}` : "Nothing recorded matches this task."}
+${known.length ? `Lines from memory and the owner's past answers that share words with this task; some will be beside the point. A question they already answer is not asked again, but an approval covers only what it named.\n${known.map((h) => `- ${h.text.replace(/^[-*]\s+/, "")} [${h.src}]`).join("\n")}` : "Nothing recorded matches this task."}
 More: \`noop recall "<words>"\` searches all of it. Files (read one before judging in the owner's place on its subject):
 ${memoryIndex() || "(none yet)"}
 ${meta.agent && meta.agent !== AGENT && existsSync(P("agents", meta.agent, "profile.md")) ? `This task was written for the former role \`${meta.agent}\`; its notes are in ${P("agents", meta.agent)}. They are background, not orders.\n` : ""}
 ${projectPrompt(meta.channels)}
 
 # This fleet
-The hub folder ${ROOT} is shared by every machine: tasks/, decisions/, journal/ (what happened, by day), memory/, reports/. Read it when you need context. The daemon syncs what you write there after the run; it is not a git repository. Settings and policies in it are the owner's: propose changes, do not edit them.
+The hub folder ${ROOT} is shared by every machine: tasks/, decisions/, journal/ (what happened, by day), memory/, knowledge/ (facts by project or tool), reports/. Read it when you need context. The daemon syncs what you write there after the run; it is not a git repository. Settings and policies in it are the owner's: propose changes, do not edit them.
 ${others ? `Running at the same time:\n${others}\n` : ""}
 # External signature
 Anything you post outside the hub (GitHub, Slack, Discord, email, OKR entries) ends with this exact line, after a blank line:

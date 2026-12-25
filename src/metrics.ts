@@ -3,7 +3,7 @@ import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Cfg, CODE, P, list, loadConfig, readDoc, hostCaps, knownHostCaps, unrunnableReason } from "./core";
 import { judgeAccuracy, proposalPicks, routinesAwaitingApproval } from "./autonomy";
-import { choice } from "./decisions";
+import { choice } from "./waits";
 import { areaOf } from "./work";
 
 // Which code produced these numbers. Twice now a host reported a healthy fleet while the daemon was still running a
