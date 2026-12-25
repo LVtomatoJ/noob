@@ -7,7 +7,11 @@ cd "$(dirname "$0")/.."
 version=$(nsh --version | awk '{ print $2 }')
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 0   # a nightly brings its own nsh-core
 nsh check > /dev/null 2>&1 || true                     # installs the packages; fails here when the versions are apart
-for f in "${NSH_HOME:-$HOME/.nsh}"/nshms/nsh-icon*/*/Cargo.toml; do
+# Only the versions nsh.lock names: a CI cache brings older ones along.
+dirs=$(tr -d '\r' < nsh.lock | sed -n 's/^ *"dir": "\(nsh-icon[^"]*\)".*/\1/p')
+[ -n "$dirs" ] || { echo "::error::nsh.lock names no icon package"; exit 1; }
+for d in $dirs; do
+  f="${NSH_HOME:-$HOME/.nsh}/nshms/$d/Cargo.toml"
   sed -i.bak "s/^version = \">\{0,1\}=[^\"]*\"\$/version = \"=$version\"/" "$f"   # -i.bak: GNU and BSD sed
   rm -f "$f.bak"
   grep -q "^version = \"=$version\"\$" "$f" || { echo "::error::$f names no nsh-core version to pin"; exit 1; }
