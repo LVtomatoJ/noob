@@ -67,7 +67,7 @@ export function projectPrompt(slugs = ""): string {
     `${c.name} (\`${c.slug}\`): ${c.goal}${c.repos.length ? `\nRepositories: ${c.repos.join(", ")}` : ""}${c.notes ? `\n${c.notes.slice(0, 3000)}` : ""}`);
   const rest = act.filter((c) => !mine.includes(c.slug)).map((c) => `\`${c.slug}\` (${c.name})`);
   return `# Projects
-${own.length ? `This task belongs to:\n${own.join("\n\n")}\n` : ""}${rest.length ? `${own.length ? "Others" : "Known projects"}: ${rest.join(", ")}.\n` : ""}In the result, "channels" names the projects this work belongs to: slugs from here, or {"name", "goal"} for a new one when none fits. A project is a topic of work, not a repo. Zero to three; none for the fleet's own chores. A run that covers several projects writes one short summary line for each, starting with its name.`;
+${own.length ? `This task belongs to:\n${own.join("\n\n")}\n` : ""}${rest.length ? `${own.length ? "Others" : "Known projects"}: ${rest.join(", ")}.\n` : ""}In the result, "channels" names the projects this work belongs to: slugs from here, or {"name", "goal"} for a new one when none fits. A project is a topic of work, not a repo. Zero to three; none for the fleet's own chores. Name one only when the result is news for it: the whole report shows up there, so a project you merely looked at and found fine is not named. A run that covers several projects writes one short summary line for each, starting with its name.`;
 }
 
 /** For the planner and the chat, which file work: every active channel with its goal. */
