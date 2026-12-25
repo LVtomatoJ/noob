@@ -67,6 +67,11 @@ test("closing a task discards only the run that was alive: the run after a reope
     add("waiting", "T-9603");
     assert.equal(await closeTask("worker", "T-9603", true), "done");
     await runReopened("T-9603");
+
+    // 4. A failed task can be put away too.
+    add("failed", "T-9604");
+    assert.equal(await closeTask("worker", "T-9604", true), "done");
+    assert.ok(existsSync(file("done", "T-9604")) && !existsSync(file("failed", "T-9604")));
     process.exit(0);
   `], { cwd: resolve(import.meta.dir, ".."), stdout: "pipe", stderr: "pipe", timeout: 90_000 });
   expect(proc.stderr.toString()).toBe("");

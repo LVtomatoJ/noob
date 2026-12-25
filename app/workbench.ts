@@ -24,6 +24,8 @@ export type Problem = { id: string; tone: "danger" | "warn"; title: string; deta
 
 const DAY = 86_400_000;
 const LOW_DISK_GB = 10;
+/** Below this a machine starts nothing new (`disk_hard_min_gb` in src/resources.ts). Above it, a small disk with a fifth free is fine. */
+const STOP_DISK_GB = 5;
 /** Failed work older than this is history, not something to act on now. */
 const FAILED_FOR = 3 * DAY;
 
@@ -53,7 +55,7 @@ export function problems(s: Status | null, now = Date.now()): Problem[] {
   }
   for (const h of s.hosts) {
     const free = h.stats?.diskFreeGB;
-    if (free != null && free < LOW_DISK_GB) out.push({ id: `disk:${h.host}`, tone: free < 3 ? "danger" : "warn", title: L(`${h.host} is almost out of disk space`, `${h.host} 磁盘快满了`), detail: L(`${free} GB free`, `剩余 ${free} GB`), route: { name: "host", host: h.host } });
+    if (free != null && free < LOW_DISK_GB && (free < STOP_DISK_GB || (h.stats?.diskFreePct ?? 0) < 20)) out.push({ id: `disk:${h.host}`, tone: free < 3 ? "danger" : "warn", title: L(`${h.host} is almost out of disk space`, `${h.host} 磁盘快满了`), detail: L(`${free} GB free`, `剩余 ${free} GB`), route: { name: "host", host: h.host } });
   }
   const stranded = new Map<string, TaskInfo[]>();
   for (const t of s.recent ?? []) if (t.state === "nohost") stranded.set(t.needs ?? "", [...(stranded.get(t.needs ?? "") ?? []), t]);

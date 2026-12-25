@@ -1298,7 +1298,7 @@ async function foreground(cfg: Cfg) {
 /** The owner cancelled a task or marked it done: stop its run here, close it with its sub-tasks and open cards. */
 export const closeTask = (host: string, tid: string, done = false) => locked(async () => {
   await _pull();
-  const where = ["inbox", "waiting", "blocked", "proposed", "active"].find((d) => existsSync(P("tasks", d, `${tid}.md`)));
+  const where = ["inbox", "waiting", "blocked", "proposed", "active", "failed"].find((d) => existsSync(P("tasks", d, `${tid}.md`)));
   if (!where) return "not found";
   const f = P("tasks", where, `${tid}.md`);
   const { meta, body } = readDoc(f);

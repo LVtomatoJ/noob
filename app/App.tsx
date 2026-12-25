@@ -2441,7 +2441,7 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onSkill: (id: 
   let wasListed = false, again: ReturnType<typeof setTimeout> | undefined;
   effect(() => { const now = listed(); clearTimeout(again); if (wasListed && !now) again = setTimeout(read, 2000); wasListed = now; });
   cleanup(() => clearTimeout(again));
-  const cancellable = () => ["active", "inbox", "nohost", "waiting", "parked", "blocked", "proposed"].includes(t()?.state ?? "");
+  const cancellable = () => ["active", "inbox", "nohost", "waiting", "parked", "blocked", "proposed", "failed"].includes(t()?.state ?? "");
   const cancelling = signal(false);
   async function end(body: { id: string; done?: true }) {
     cancelling.set(true); note.set("");
