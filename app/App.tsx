@@ -235,6 +235,10 @@ import {
 } from "./hub";
 import { notificationFor, type NotifyRules } from "./notify";
 import { type McpServer, mcpServers, mcpProblem, mcpVars, formatPairs, parsePairs, splitCommand, joinCommand } from "./mcp-servers";
+import {
+  ago, AUTONOMY_DETAIL, type DropdownOption, cliDetail, clock, dialogStack, Dropdown, EDGE_FADE, fadeBottom, fadeTop, Field, FieldHint, FieldLabel, fieldHover, fieldLook,
+  FormDialog, linkColor, Meter, MONO, Section, SetRow, since, STATE_OF, TaskLine, TONE,
+} from "./parts";
 import { DEMO_CODE, DEMO_EMAIL, DEMO_TOKEN, DEMO_TOTP, DEMO_URL, hubFetch, isDemo, openSocket, type Socket } from "./demo";
 // Email sign-in code length (cloud/src/index.ts CODE_LEN): letters and digits, case-insensitive.
 const CODE_LEN = 8;
@@ -244,7 +248,6 @@ type Config = { url: string; token: string };
 const KEYS = { url: "hub.url", token: "hub.token", email: "hub.email", theme: "hub.theme", seen: "hub.lastSeen", notifyOff: "hub.notifyOff", draft: "hub.draft", channelsOpen: "hub.channelsOpen" };
 /** iOS and Android draw the pages' headers (title, back, swipe back); the desktops and the web show the app's. */
 const systemHeader = platform.os === "ios" || platform.os === "android";
-const MONO = "monospace";
 
 
 // ---------------------------------------------------------------- settings & connection
@@ -542,15 +545,6 @@ const themeTitle = (pref: ThemePref) => pref === "system" ? L("Auto", "自动") 
 
 // ---------------------------------------------------------------- small pieces (the gallery's idioms)
 
-/**
- * Masks for a scroll's edge where no hairline parts it from what is beside it: its content fades out over that edge
- * rather than being cut off at it. A view takes one mask; a scroll that fades at both ends takes the top one on a view
- * around it.
- */
-/** One fade length everywhere, kept short so a screen has few blurred bands. */
-const EDGE_FADE = 12;
-const fadeTop = () => `linear-gradient(transparent, black ${EDGE_FADE}px)`;
-const fadeBottom = () => `linear-gradient(to top, transparent, black ${EDGE_FADE}px)`;
 /** Shared edge for controls and grouped settings surfaces. */
 const surfaceEdge = () => colors.line;
 /** The desktops whose window has a system material behind it (`nsh.json` `window.backdrop`): macOS's sidebar material,
@@ -585,9 +579,6 @@ const paneGlass = (): ViewStyle => {
 };
 /** The report reader's width when it first opens. */
 const READER_WIDTH = 760;
-
-/** Links use a quiet, underlined accent shared by the app's themes. */
-const linkColor = () => token("link");
 
 /** The app's mark: a dark square with a live dot (the hub). */
 function Mark(props: { size?: number }) {
@@ -2113,36 +2104,12 @@ function TaskRefLine(props: { id: string; title: string; state?: string }) {
   );
 }
 
-/** A task's state as a status dot: running blue, waiting yellow, done green, failed red, the rest grey. */
-const TONE: Record<string, IndicatorStatus> = { active: "running", blocked: "waiting", failed: "error", done: "done", cancelled: "idle", inbox: "queued", waiting: "waiting", nohost: "waiting", parked: "waiting" };
-
-/** A task's state: its label, color (its dot's, `TONE`) and mark. */
-const STATE_OF = (): Record<string, [string, string, string]> => ({
-  active: [L("In progress", "进行中"), statusColor("running"), "●"], inbox: [L("Queued", "排队中"), statusColor("queued"), "○"], waiting: [L("Waiting on subtasks", "等子任务"), statusColor("waiting"), "○"], nohost: [L("Waiting for a machine", "等机器"), statusColor("waiting"), "○"], parked: [L("Waiting on external result", "等外部结果"), statusColor("waiting"), "○"],
-  blocked: [L("Needs your decision", "等你决定"), statusColor("waiting"), "!"], failed: [L("Failed", "失败"), statusColor("error"), "✕"], done: [L("Done", "完成"), statusColor("done"), "✓"], cancelled: [L("Cancelled", "已取消"), statusColor("idle"), "✕"],
-});
-
 /** A progress step's icon and color. */
 const STEP_OF = (): Record<string, [IconName, string]> => ({
   chat: ["chat", colors.muted], start: ["play", colors.info], done: ["check", colors.up], fail: ["close", colors.danger],
   decision: ["pause", colors.warn], retry: ["replace", colors.muted], followup: ["plus", colors.muted],
   delegated: ["layers", colors.info], judge: ["sliders", colors.muted], edit: ["document", colors.muted],
 });
-
-/** "11-02 16:34", or "16:34" today. */
-function clock(iso: string): string {
-  const d = new Date(iso);
-  const p = (n: number) => String(n).padStart(2, "0");
-  const today = new Date().toDateString() === d.toDateString();
-  return `${today ? "" : `${p(d.getMonth() + 1)}-${p(d.getDate())} `}${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-
-/** "3 分钟" since an ISO time (to now, or to `end`). */
-function since(iso?: string, end?: string): string {
-  if (!iso) return "";
-  const m = Math.max(0, Math.round(((end ? Date.parse(end) : Date.now()) - Date.parse(iso)) / 60000));
-  return m < 1 ? L("just now", "刚刚") : m < 60 ? L(`${m} min`, `${m} 分钟`) : m < 1440 ? L(`${Math.floor(m / 60)} h`, `${Math.floor(m / 60)} 小时`) : L(`${Math.floor(m / 1440)} d`, `${Math.floor(m / 1440)} 天`);
-}
 
 const HISTORY_PAGE = 50;
 
@@ -2426,30 +2393,7 @@ function TaskHistory(props: { hub: Hub; wide: boolean; onTask: (id: string) => v
         <View>
           <Text style={{ fontSize: 13, fontWeight: "500", color: colors.faint, marginTop: 8, marginBottom: 4 }}>{dayRangeLabel(g().newest, g().oldest)}</Text>
           <Each of={g().items} key={(t) => t.id}>
-            {(t) => (
-              <View
-                role="button"
-                testID="task-row"
-                accessibilityLabel={`${t().id} ${t().title}`}
-                onPress={() => props.onTask(t().id)}
-                hoverStyle={hovered()}
-                style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, paddingHorizontal: 10, paddingVertical: 10, marginHorizontal: -10, borderRadius: 10 }}
-              >
-                {/* the dot sits on the title's line, the way a list marker does */}
-                <View style={{ height: 21, justifyContent: "center" }}><TaskMark state={t().state} /></View>
-                <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-                  <View style={{ flexDirection: "row", alignItems: "baseline", gap: 10 }}>
-                    <Text style={{ flex: 1, minWidth: 0, fontSize: 15, lineHeight: 21, fontWeight: "500", color: colors.text, numberOfLines: 1 }}>{t().title}</Text>
-                    <Text style={{ flexShrink: 0, fontSize: 12.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{clock(t().updated ?? "")}</Text>
-                  </View>
-                  <View style={{ flexDirection: "row", alignItems: "baseline", gap: 6 }}>
-                    <Text style={{ flexShrink: 0, fontSize: 13, lineHeight: 18, color: STATE_OF()[t().state ?? ""]?.[1] ?? colors.muted }}>{STATE_OF()[t().state ?? ""]?.[0] ?? ""}</Text>
-                    <Text style={{ flexShrink: 0, fontFamily: MONO, fontSize: 12, color: colors.faint }}>{t().id}</Text>
-                    <If when={t().summary}><Text style={{ flex: 1, minWidth: 0, fontSize: 13, lineHeight: 18, color: colors.muted, numberOfLines: 1 }}>{t().summary}</Text></If>
-                  </View>
-                </View>
-              </View>
-            )}
+            {(t) => <TaskLine task={t()} onPress={props.onTask} />}
           </Each>
         </View>
           )}
@@ -2806,22 +2750,10 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
   );
 }
 
-/** A short horizontal meter: how full something is, 0..100. */
-function Meter(props: { pct: number; tone?: "up" | "warn" | "danger" }) {
-  const fill = () => ({ up: colors.up, warn: colors.warn, danger: colors.danger })[props.tone ?? "up"];
-  return (
-    <View style={{ height: 6, borderRadius: 3, backgroundColor: colors.raised, overflow: "hidden" }}>
-      <View style={{ width: `${Math.max(0, Math.min(100, props.pct))}%`, height: 6, borderRadius: 3, backgroundColor: fill() }} />
-    </View>
-  );
-}
-
 const ACCOUNT_STATE = (): Record<string, [string, "neutral" | "warn" | "danger"]> => ({ ok: [L("Available", "可用"), "neutral"], cooldown: [L("Cooling down", "冷却中"), "warn"], login: [L("Sign-in needed", "需要登录"), "danger"], off: [L("Paused", "已暂停"), "neutral"] });
 /** An account's name as Settings → AI accounts shows it: the owner's label, else the built-in name. */
 const accountTitle = (a: { cli: string; name: string; label?: string }) => a.label || (a.name !== "default" && a.name !== "api" ? a.name
   : a.cli === "claude" ? (a.name === "api" ? "claude-api" : "claude") : a.cli === "agy" ? "antigravity" : a.cli);
-
-const ago = (iso?: string) => { const s = since(iso); return s === L("just now", "刚刚") || !s ? s : L(`${s} ago`, `${s}前`); };
 
 function MachineDetail(props: { hub: Hub; host: string; wide: boolean; onTask: (id: string) => void }) {
   const h = () => props.hub.status()?.hosts.find((x) => x.host === props.host);
@@ -3732,55 +3664,6 @@ function ParallelInput(props: { value: number; onChange: (value: number) => void
 }
 
 /** A settings section: the gallery's Card (a title above one flat surface). */
-const AUTONOMY_DETAIL = (): Record<string, string> => ({
-  onboarding: L("Asks you about most things and learns from your answers", "大多数事先问你，从你的回答里学习"),
-  assisted: L("Handles routine work, asks you about important things", "常规的事自己做，重要的先问你"),
-  autonomous: L("Decides on its own, asks only about high-risk things", "自己拿主意，只有高风险的事才问你"),
-});
-const cliDetail = (c: string[]) => {
-  const name = (x: string) => cliLabel([x]).replace(/^(仅|only)\s*/i, "");
-  return c.length === 1
-    ? L(`Only ${name(c[0]!)}`, `只用 ${name(c[0]!)}`)
-    : L(`${name(c[0]!)} first, then ${c.slice(1).map(name).join(" → ")} on failure or when out of quota`, `先用 ${name(c[0]!)}，失败或额度用尽时换 ${c.slice(1).map(name).join(" → ")}`);
-};
-
-type DropdownOption = { id: string; label: string; detail?: string; testID?: string };
-
-/** A labelled value that opens a menu of its choices (each with a line saying what it means). */
-function Dropdown(props: { label: string; value: string; options: DropdownOption[]; selected: string; onPick: (id: string) => void; testID?: string }) {
-  return (
-    <Menu
-      align="end"
-      offset={6}
-      margin={8}
-      popupStyle={menuBox()} popupStartingStyle={menuEnter()}
-      trigger={
-        <View
-          role="button"
-          testID={props.testID}
-          accessibilityLabel={`${props.label}${L(": ", "：")}${props.value}`}
-          // The look of a secondary `Button`: the field's fill and a hairline edge, at a control's height
-          hoverStyle={{ backgroundColor: colors.field, borderColor: alpha(colors.text, edge.hover) }}
-          style={{ flexDirection: "row", alignItems: "center", gap: 6, height: size.control, paddingLeft: 12, paddingRight: 10, borderRadius: corner.control, borderCurve: "continuous", borderWidth: 1, borderColor: alpha(colors.text, edge.rest), backgroundColor: colors.field, cursor: "default" }}
-        >
-          <Text style={{ fontSize: font.xs, color: colors.muted }}>{props.label}</Text>
-          <Text style={{ fontSize: font.sm, fontWeight: "500", color: colors.text }}>{props.value}</Text>
-          <Icon name="chevron-down" size={12} tint={colors.muted} />
-        </View>
-      }
-    >
-      <MenuPanel style={{ minWidth: 260, maxWidth: 340 }}>
-      <Each of={props.options}>
-        {(o) => (
-          <MenuRow testID={o().testID} label={o().label} detail={o().detail} checked={o().id === props.selected}
-            onSelect={() => o().id !== props.selected && props.onPick(o().id)} />
-        )}
-      </Each>
-      </MenuPanel>
-    </Menu>
-  );
-}
-
 const Group = SettingsGroup;
 
 // ---------------------------------------------------------------- notifications (Web Push through host.js; the system's in an installed app)
@@ -4477,26 +4360,6 @@ function notifyModel(push: Push, view: () => SettingsView | null, save: (patch: 
     return i.subscribed ? L("On", "已开启") : L("Off", "未开启");
   };
   return { prefs, setPrefs, state, short };
-}
-
-/** A grouped, inset section: a muted title above, rows on one rounded surface, a hint below. */
-/** `glass`: on a glass sheet, a card that keeps the material's tint and its rows readable over what is behind. */
-function Section(props: { title?: string; hint?: string; testID?: string; glass?: boolean; children: JSX.Element }) {
-  return (
-    <View testID={props.testID} style={{ gap: 7 }}>
-      <If when={props.title}>
-        <Text style={{ paddingHorizontal: 32, fontSize: 13, fontWeight: "500", color: colors.muted }}>{props.title}</Text>
-      </If>
-      {/* iOS draws a grouped card with no edge, as the system's Settings; elsewhere a hairline, as the composer's. */}
-      <View style={{ marginHorizontal: 16, borderRadius: radius.card, borderCurve: "continuous", overflow: "hidden",
-        ...(props.glass ? { backgroundColor: alpha(colors.surface, 0.75) }
-          : platform.os === "ios" ? { backgroundColor: colors.surface }
-          : { borderWidth: 0.5, borderColor: alpha(colors.text, 0.12), backgroundColor: colors.surface }) }}>{props.children}</View>
-      <If when={props.hint}>
-        <Text style={{ paddingHorizontal: 32, fontSize: 13, lineHeight: 18, color: colors.faint }}>{props.hint}</Text>
-      </If>
-    </View>
-  );
 }
 
 /** A row of a section, at least 48 pt tall: a label (and a line under it), then a value, a control or a chevron. */
@@ -5510,70 +5373,6 @@ function VersionRows(props: { hub: Hub; onMachine?: (host: string) => void }) {
   );
 }
 
-function SetRow(props: {
-  label: string;
-  /** A tag right after the label (the primary machine). */
-  badge?: JSX.Element;
-  detail?: string;
-  value?: string;
-  first?: boolean;
-  chevron?: boolean;
-  tone?: "danger" | "accent";
-  leading?: JSX.Element;
-  trailing?: JSX.Element;
-  /** Under the label and detail (a progress line). */
-  below?: JSX.Element;
-  inset?: number;
-  disabled?: boolean;
-  onPress?: () => void;
-  testID?: string;
-}) {
-  const press = () => (props.disabled ? undefined : props.onPress);
-  return (
-    <View
-      role={props.onPress ? "button" : undefined}
-      testID={props.testID}
-      accessibilityLabel={props.onPress ? [props.label, props.value].filter(Boolean).join("，") : undefined}
-      accessibilityState={props.onPress ? { disabled: !!props.disabled } : undefined}
-      onPress={press()}
-      class={props.onPress && !props.disabled ? "active:bg-raised" : undefined}
-      style={{ minHeight: 46, flexDirection: "row", alignItems: "center", gap: 12, paddingLeft: 16, paddingRight: 14, paddingVertical: 9 }}
-    >
-      <If when={!props.first}>
-        <Separator top inset={props.inset} />
-      </If>
-      {props.leading}
-      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 }}>
-        <Text
-          style={{
-            flexShrink: 1,
-            flexGrow: props.badge ? 0 : 1,
-            fontSize: 16,
-            textAlign: props.tone === "danger" && !props.trailing && !props.chevron ? "center" : "left",
-            color: props.disabled ? colors.faint : props.tone === "danger" ? colors.danger : props.tone === "accent" ? colors.info : colors.text,
-            numberOfLines: 1,
-          }}
-        >
-          {props.label}
-        </Text>
-        {props.badge}
-        </View>
-        <If when={props.detail}>
-          <Text style={{ fontSize: 13, lineHeight: 18, color: colors.muted }}>{props.detail}</Text>
-        </If>
-        {props.below}
-      </View>
-      <If when={props.value}>
-        <Text style={{ flexShrink: 1, fontSize: 15, color: colors.faint, numberOfLines: 1 }}>{props.value}</Text>
-      </If>
-      {props.trailing}
-      <If when={props.chevron}>
-        <Icon name="chevron" size={12} tint={colors.faint} />
-      </If>
-    </View>
-  );
-}
 
 /** The two tokens Slack gives, stored as the team's shared keys (src/slack.ts reads them on the primary). */
 const SLACK_KEYS = [
@@ -8358,155 +8157,6 @@ function DropTarget(props: { files: string[] }) {
 }
 
 // ---------------------------------------------------------------- connect
-
-/**
- * The settings editors' dialog (keys, MCP servers, commands): one frame for all of them. A floating card with a soft
- * drop instead of a hard edge, the title (and what it edits, `subtitle`) in the header without a rule under it, and
- * the footer's actions: a destructive one (`danger`) on the leading side, as quiet text, Cancel and the main action
- * on the trailing side.
- */
-/** Close callbacks of the open FormDialogs, newest last: the page-level Escape closes the top one first. */
-const dialogStack: (() => void)[] = [];
-function FormDialog(props: {
-  testID: string;
-  open: boolean;
-  title: string;
-  subtitle?: string;
-  /** The subtitle is an identifier (a key's name): monospace. */
-  mono?: boolean;
-  width?: number;
-  onClose: () => void;
-  footer: JSX.Element;
-  /** The body scrolls when it outgrows the window (the MCP server form). */
-  scroll?: boolean;
-  children: JSX.Element;
-}) {
-  effect(() => {
-    if (!props.open) return;
-    const close = () => untracked(() => props.onClose());
-    dialogStack.push(close);
-    cleanup(() => { const i = dialogStack.indexOf(close); if (i >= 0) dialogStack.splice(i, 1); });
-  });
-  const body = <View style={{ gap: 18, paddingHorizontal: 24, paddingTop: 18, paddingBottom: 4 }}>{props.children}</View>;
-  return (
-    <Dialog
-      testID={props.testID}
-      open={props.open}
-      animation="fade"
-      onOpenChange={({ open }) => !open && props.onClose()}
-      backdropClass="bg-scrim"
-      style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 16, pointerEvents: "box-none" }}
-    >
-      <View
-        style={{
-          width: "100%",
-          maxWidth: props.width ?? 460,
-          maxHeight: "100%",
-          borderRadius: corner.dialog,
-          borderCurve: "continuous",
-          borderWidth: 0.5,
-          borderColor: alpha(colors.text, isDark() ? 0.14 : 0.08),
-          backgroundColor: colors.surface,
-          boxShadow: isDark() ? "0 24px 56px -12px rgba(0,0,0,0.6), 0 2px 8px rgba(0,0,0,0.3)" : "0 24px 56px -16px rgba(0,0,0,0.22), 0 2px 8px rgba(0,0,0,0.06)",
-          overflow: "hidden",
-        }}
-      >
-        <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, paddingLeft: 24, paddingRight: 14, paddingTop: 18 }}>
-          <View style={{ flex: 1, minWidth: 0, gap: 4, paddingTop: 2 }}>
-            <Text style={{ fontSize: font.lg, lineHeight: leading.lg, fontWeight: "600", color: colors.text }}>{props.title}</Text>
-            <If when={props.subtitle}>
-              <Text testID={`${props.testID}-subtitle`} style={{ fontSize: props.mono ? 12.5 : font.xs + 1, lineHeight: leading.xs + 2, color: colors.muted, numberOfLines: 2, ...(props.mono ? { fontFamily: MONO } : {}) }}>{props.subtitle}</Text>
-            </If>
-          </View>
-          <IconButton icon="close" size="sm" label={L("Close", "关闭")} shortcut="Esc" onPress={props.onClose} />
-        </View>
-        <If when={props.scroll} else={body}>
-          {/* The body fades out under the title and over the actions, which no hairline parts from it. */}
-          <View style={{ flexShrink: 1, minHeight: 0, maskImage: fadeTop() }}>
-            <Scroll style={{ flexShrink: 1, maskImage: fadeBottom() }}><View style={{ paddingBottom: EDGE_FADE }}>{body}</View></Scroll>
-          </View>
-        </If>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 24, paddingTop: 22, paddingBottom: 20 }}>{props.footer}</View>
-      </View>
-    </Dialog>
-  );
-}
-
-/** A form field's label: quieter than the dialog's title, so the fields read as one group under it. */
-function FieldLabel(props: { label: string }) {
-  return <Text style={{ fontSize: font.xs + 1, lineHeight: leading.xs, fontWeight: "500", color: colors.muted }}>{props.label}</Text>;
-}
-
-/** A field's hint under it. */
-function FieldHint(props: { text: string }) {
-  return <Text style={{ fontSize: font.xs, lineHeight: leading.xs + 1, color: colors.faint }}>{props.text}</Text>;
-}
-
-/**
- * The look every text field of a form shares (`Field`, a multi-line field): the field fill and hairline, a firmer edge
- * under the pointer, and on focus a stronger edge (`fieldFocus`) with no ring around it.
- */
-const fieldLook = (): InputStyle => ({
-  paddingHorizontal: 12,
-  borderRadius: corner.field,
-  borderCurve: "continuous",
-  borderWidth: 1,
-  borderColor: colors.fieldBorder,
-  backgroundColor: colors.field,
-  color: colors.text,
-  transitionProperty: "border-color, outline-color",
-  transitionDuration: 120,
-});
-const fieldHover = (): ViewStyle => ({ borderColor: alpha(colors.text, 0.24) });
-
-function Field(props: {
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-  onSubmit?: () => void;
-  placeholder?: string;
-  masked?: boolean;
-  testID?: string;
-  hint?: string;
-  autoFocus?: boolean;
-  keyboardType?: "email-address" | "number-pad" | "url";
-  autoComplete?: "email" | "one-time-code" | "url";
-  maxLength?: number;
-  big?: boolean;
-}) {
-  return (
-    <View style={{ gap: 6 }}>
-      <FieldLabel label={props.label} />
-      <Input
-        testID={props.testID}
-        value={props.value}
-        masked={props.masked}
-        autoFocus={props.autoFocus}
-        keyboardType={props.keyboardType}
-        autoComplete={props.autoComplete ?? "off"}
-        maxLength={props.maxLength}
-        autoCapitalize="none"
-        autoCorrect={false}
-        placeholder={props.placeholder}
-        class="placeholder:text-faint"
-        submitBehavior="submit"
-        onSubmit={() => props.onSubmit?.()}
-        onChange={({ value }) => props.onChange(value)}
-        hoverStyle={fieldHover()}
-        focusStyle={fieldFocus()}
-        style={{
-          ...fieldLook(),
-          height: props.big ? 56 : touch ? 44 : 36,
-          fontSize: controlFont,
-          ...(props.big ? { fontSize: 26, letterSpacing: 10, textAlign: "center", fontVariant: ["tabular-nums"] } : {}),
-        }}
-      />
-      <If when={props.hint}>
-        <FieldHint text={props.hint!} />
-      </If>
-    </View>
-  );
-}
 
 const RESEND = 60;
 
