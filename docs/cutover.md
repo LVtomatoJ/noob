@@ -226,8 +226,8 @@ GitHub 仓库已经改名为 `LVtomatoJ/noob`。GitHub 会转发旧地址，已�
 | 标识 | 在哪里 | 改了会怎样 |
 |---|---|---|
 | 客户端的 bundle ID | `nsh.json` 的 `id`；`scripts/prepare-client-release.py`，打包时以它写的为准，iPhone 的也在这里 | 系统会把它当成另一个 App。每台设备都要手动重装、重新登录，更新用的证书和 TestFlight 上的 App 也要重新做 |
-| 客户端显示的名字 `Noop` | `nsh.json` 的 `name`；`release.yml` 和安装脚本里写死了 `Noop.app` 等文件名 | 安装位置跟着变，每台设备都要手动重装。最好和 bundle ID 一起改，只重装一次 |
-| 域名和更新地址 | `nsh.json` 的 `updater.url`、`scripts/prepare-client-release.py`、`cloud/wrangler.toml` 的 `routes` | 更新地址写死在已装的 App 里，机器也用这个域名连 Worker。旧域名要保留到所有设备都重装完、所有机器都换了地址 |
+| 桌面客户端的名字 `Noop`（iPhone 上已经是 Noob） | `nsh.json` 的 `name`；`release.yml` 和安装脚本里写死了 `Noop.app` 等文件名 | 安装位置跟着变，每台设备都要手动重装。最好和 bundle ID 一起改，只重装一次 |
+| 更新地址 `noop.lvtomatoj.stream` | `nsh.json` 的 `updater.url`、`scripts/prepare-client-release.py`、`cloud/wrangler.toml` 的 `routes` | 平时打开的地址已经是 `noob.lvtomatoj.stream`，两个域名指向同一个 Worker。更新地址写死在已装的 App 里，旧域名要保留到所有设备都重装完 |
 | Worker 的名字 | `config.toml` 的 `[cloud] name` | 等于新建一个空的 Worker。要用 `scripts/cloud-copy.sh` 把数据搬过去，再让所有机器和 App 换地址 |
 | 系统服务的名字 | 每台机器的 systemd、launchd 或计划任务 | 要先 `noob stop`，再删掉旧的服务文件，然后运行 `noob install`：只要旧文件还在，它就沿用旧名。两个服务同时在，所有事情都会做两遍 |
 | 发布文件的名字 `noop-*` | `release.yml`、`src/webclient.ts`、安装脚本、`cloud/src/index.ts` | 还没更新的机器会按旧名字下载。改名后，两种名字要同时发布一段时间 |

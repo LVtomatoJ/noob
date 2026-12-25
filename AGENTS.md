@@ -48,7 +48,9 @@ One general agent does every task. A skill holds method, `memory/` and `knowledg
 
 The product is **Noob**, the command `noob`. Use that name in everything people read. Older spellings keep working: the commands `noop` and `hub`, `NOOP_*` variables (`src/env.ts`) and their services (tested in `test/names.test.ts`), and the homes `~/.noop` and `~/.agent-hub` (`HOME_DIR` in `src/core.ts`).
 
-These identifiers keep the old name until the owner decides; `docs/cutover.md` says what each change costs: the bundle IDs `dev.noop.app` and `com.lvtomatoj.noop`, `"name": "Noop"` in `nsh.json` and the package files named after it, the domain `noop.lvtomatoj.stream`, the Worker name `noop`, `noop.toml`, the release assets `noop-*` and the header `x-noop-host`.
+These identifiers keep the old name until the owner decides; `docs/cutover.md` says what each change costs: the bundle IDs `dev.noop.app` and `com.lvtomatoj.noop`, `"name": "Noop"` in `nsh.json` and the desktop package files named after it (the iPhone app is `Noob`: `scripts/prepare-client-release.py`), the Worker name `noop`, `noop.toml`, the release assets `noop-*` and the header `x-noop-host`.
+
+The owner's address is `noob.lvtomatoj.stream` since 2026-12-25. `noop.lvtomatoj.stream` is the same Worker and must stay: installed clients update from it.
 
 The repository was `LVtomatoJ/noop` until 2026-12-25. GitHub forwards the old address, which existing installs and links use, as long as nobody creates a repository with that name again.
 

@@ -235,8 +235,8 @@ jobs:
           python3 scripts/prepare-client-release.py --version "$version" --build "$build" --channel testflight
           out="$RUNNER_TEMP/out"
           nsh package --target ios --build "$build" --app-version "$version" -o "$out"
-          bash scripts/check-ios-sdk.sh "$out/Noop.app/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$out/Noop.app/Info.plist")"
-          mkdir "$out/Payload" && mv "$out/Noop.app" "$out/Payload/"
+          bash scripts/check-ios-sdk.sh "$out/Noob.app/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$out/Noob.app/Info.plist")"
+          mkdir "$out/Payload" && mv "$out/Noob.app" "$out/Payload/"
           (cd "$out" && zip -qry "$GITHUB_WORKSPACE/noop-ios-unsigned.ipa" Payload)
       - uses: actions/upload-artifact@v4
         with:

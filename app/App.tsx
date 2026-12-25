@@ -279,6 +279,9 @@ async function pageInfo(): Promise<Page> {
   }
 }
 
+/** The owner's server got a new address on 2026-12-25; the old one keeps answering. */
+const MOVED = { from: "https://noop.lvtomatoj.stream", to: "https://noob.lvtomatoj.stream" };
+
 type Boot = { config: Config | null; suggested: string; served: boolean; email: string; ref: string | null };
 
 async function loadConfig(): Promise<Boot> {
@@ -294,6 +297,12 @@ async function loadConfig(): Promise<Boot> {
   let url = (await Storage.getItem(KEYS.url)) ?? "";
   const token = (await Storage.getItem(KEYS.token)) ?? "";
   if (!url && page.origin) url = page.origin;
+  if (url === MOVED.from && !page.origin) { // the same server and session; a page in the browser stays where it was opened
+    url = MOVED.to;
+    await Storage.setItem(KEYS.url, url);
+    const read = await Storage.getItem(`hub.read:${MOVED.from}`);
+    if (read) await Storage.setItem(`hub.read:${url}`, read);
+  }
   const suggested = url || page.origin || "";
   const email = (await Storage.getItem(KEYS.email)) ?? "";
   return { config: url && token ? { url: normalizeUrl(url), token } : null, suggested, served: !!page.origin, email, ref: page.ref ?? null };

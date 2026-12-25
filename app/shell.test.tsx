@@ -39,6 +39,16 @@ describe("where the app starts", () => {
   });
 });
 
+test("an app signed in at the server's former address goes on at the new one, with what was read", async () => {
+  const to = "https://noob.lvtomatoj.stream", from = "https://noop.lvtomatoj.stream", read = JSON.stringify({ through: ts(1), ids: [], marked: [] });
+  const network = Object.fromEntries(Object.entries(server()).map(([k, v]) => [k.replace(URL, to), v]));
+  const app = await open("./App.tsx", { ...desk, storage: { ...FRESH, "hub.url": from, [`hub.read:${from}`]: read }, network });
+  await app.waitFor("id:workbench");
+  expect(app.storage()["hub.url"]).toBe(to);
+  expect(app.storage()["hub.token"]).toBe("tok");
+  expect(app.storage()[`hub.read:${to}`]).toBeTruthy();
+});
+
 describe("the way to every place", () => {
   test("wide: from the sidebar; a page opened in a place goes back to it", async () => {
     const app = await open("./App.tsx", { ...desk, storage: FRESH, network: server() });

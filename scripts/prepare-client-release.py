@@ -33,6 +33,8 @@ if args.channel == 'store':
 elif args.channel == 'testflight':
     # This fork's own iPhone app. TestFlight updates it, and the package certificate covers only dev.noop.app.
     config['id'] = 'com.lvtomatoj.noop'
+    # The name under its icon. Its data belongs to the ID, so this one can change; the desktops' is where they are installed.
+    config['name'] = 'Noob'
     del config['updater']
     # Answered in the package: the upload-only key of the release job may not answer it in App Store Connect.
     uses = config['store']['ios']['usesNonExemptEncryption']
