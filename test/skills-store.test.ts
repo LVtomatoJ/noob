@@ -127,6 +127,20 @@ test("a machine may undo a learned version, never one the owner published; remov
   expect((await list()).skills[0]).toMatchObject({ status: "active", version: 1 });
 });
 
+test("only a proposal can be approved; a version gone back to does not lead to the bad one again; a lock stops the automatic way back", async () => {
+  await post(owner, "save", { name: "a", files: files("a", "One."), note: "x" });
+  await post(owner, "mode", { mode: "auto" });
+  await learn("a", "One.\nTwo.");
+  expect((await post(owner, "publish", { id: "a", version: 1 })).status).toBe(409);
+  await post(owner, "rollback", { id: "a", version: 1 });
+  expect((await get("a")).versions.find((v: any) => v.version === 1).prev ?? null).toBe(null);
+  expect((await post(owner, "rollback", { id: "a" })).status).toBeGreaterThanOrEqual(400);
+  await learn("a", "One.\nThree.");
+  await post(owner, "lock", { id: "a" });
+  for (let i = 0; i < 6; i++) await machine("/api/files/commit", { method: "POST", body: { msg: "m", changes: [{ path: `tasks/failed/T-3${i}.md`, base_version: 0, content: btoa(`---\nid: T-3${i}\nskills_used: a@3\nclaimed_by: h1\n---\nbody\n`) }] } });
+  expect((await list()).skills[0]).toMatchObject({ version: 3, locked: true });
+});
+
 test("a project's skill lives beside the shared one; seeding fills an empty store once", async () => {
   const seed = [{ name: "review", files: files("review", "Read.") }, { name: "ship", files: files("ship", "Build.") }];
   expect((await post(machine, "seed", { skills: seed })).json.added).toBe(2);

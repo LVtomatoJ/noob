@@ -295,8 +295,8 @@ export function matches(meta: Record<string, string>, caps: string[]): boolean {
 }
 
 /** Hook set by the CLI so core stays free of policy imports. */
-export let approvalGate: (source: string) => boolean = () => false;
-export const setApprovalGate = (fn: (source: string) => boolean) => { approvalGate = fn; };
+export let approvalGate: (source: string, channels?: string) => boolean = () => false;
+export const setApprovalGate = (fn: typeof approvalGate) => { approvalGate = fn; };
 
 /** Like asText, for the option fields of a task made from model output: absent stays absent, and a list (an agent
  *  told "leave requires empty" sent `[]`) joins into the comma-separated form the card stores. */
@@ -310,7 +310,7 @@ export function newTask(title: string, body = "", o: TaskOpts = {}): string {
   const requires = normalizeRequires(optText(o.requires)), repo = optText(o.repo);
   const id = nextId("T", P("tasks"));
   // work the owner asked for (directly or via a delegated parent) never needs re-approval
-  const folder = o.extra?.origin !== "owner" && approvalGate(o.source ?? "owner") ? "proposed" : "inbox";
+  const folder = o.extra?.origin !== "owner" && approvalGate(o.source ?? "owner", optText(o.extra?.channels)) ? "proposed" : "inbox";
   writeDoc(P("tasks", folder, `${id}.md`), {
     id, title, agent: optText(o.agent) || AGENT, cli: o.cli ?? "auto", host: optText(o.host) ?? "any",
     // stored at creation so hosts without the repo checked out still know what it needs

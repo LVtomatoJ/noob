@@ -339,6 +339,12 @@ test("read-only routines skip approval at onboarding; others and followups stay 
   expect(A.needsApproval(cfg, "routine:learn")).toBe(false);
   expect(A.needsApproval(cfg, "routine:evolve-x")).toBe(true); // a prefix alone must not bypass approval
   expect(A.needsApproval(cfg, "routine:daily-report-drafts")).toBe(true);
+  // the owner's level for one automation or project decides over the general one, both ways; a former role's does not
+  const areas = { ...cfg, autonomy: { level: "onboarding", areas: { "pr-review": "autonomous", site: "autonomous" }, agents: { lead: "autonomous" } } };
+  expect(A.needsApproval(areas, "routine:pr-review")).toBe(false);
+  expect(A.needsApproval(areas, "followup:T-0001", "site")).toBe(false);
+  expect(A.needsApproval(areas, "followup:T-0001", "other")).toBe(true);
+  expect(A.needsApproval({ ...cfg, autonomy: { level: "autonomous", areas: { "pr-review": "onboarding" } } }, "routine:pr-review")).toBe(true);
 });
 
 test("ids: non-primary hosts are tagged, primary skips ids taken in any state", () => {

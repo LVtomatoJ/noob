@@ -19,8 +19,14 @@ export function areaOf(meta: Meta): string {
 const formerRole = (meta: Meta, cfg: Cfg): string | undefined =>
   (cfg.routine ?? []).find((r: any) => r.name === routineOf(meta.source))?.agent ?? (meta.agent === AGENT ? undefined : meta.agent);
 
-function setting<T>(table: any, meta: Meta, cfg: Cfg): T | undefined {
+/** What the owner set for this automation or project itself. */
+function own<T>(table: any, meta: Meta): T | undefined {
   for (const area of [routineOf(meta.source), ...projects(meta)]) if (area && table?.areas?.[area] != null) return table.areas[area]; // null: set back to the default
+}
+
+function setting<T>(table: any, meta: Meta, cfg: Cfg): T | undefined {
+  const mine = own<T>(table, meta);
+  if (mine !== undefined) return mine;
   const role = formerRole(meta, cfg);
   return role ? table?.agents?.[role] : undefined;
 }
@@ -37,3 +43,5 @@ export type Level = "onboarding" | "assisted" | "autonomous";
  *  still name it: a wider reach here would be a permission nobody gave. */
 export const level = (cfg: Cfg, meta?: Meta): Level =>
   (meta && setting<Level>(cfg.autonomy, meta, cfg)) || cfg.autonomy?.level || "onboarding";
+/** May this work start without the owner? A level a former role had never counted here, so it does not now. */
+export const startLevel = (cfg: Cfg, meta: Meta): Level => own<Level>(cfg.autonomy, meta) || cfg.autonomy?.level || "onboarding";

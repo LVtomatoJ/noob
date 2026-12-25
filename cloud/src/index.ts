@@ -1073,8 +1073,9 @@ export class Hub extends DurableObject<Env> {
       const { status, settings } = (await req.json()) as { status?: unknown; settings?: unknown };
       // over budget the dashboard refreshes at most every 10 minutes
       const shed = this.level() === "shed" && Date.now() - (this.flushed.get("status_at") ?? 0) < 10 * 60_000;
-      if (status && !shed) { this.flushed.set("status_at", Date.now()); this.set("status", status); this.mcp.onChanged(["noob://status"]); this.pushStatus(); }
       if (settings) this.set("settings", settings);
+      if (status && !shed) { this.flushed.set("status_at", Date.now()); this.set("status", status); this.mcp.onChanged(["noob://status"]); this.pushStatus(); }
+      else if (settings) this.pushStatus(); // the primary has taken over what the owner saved: open pages read it again
       this.touchHost();
       // watchers: owner clients connected right now. With none, the primary skips live-activity-only refreshes.
       return json({ ok: true, watchers: this.ctx.getWebSockets("owner").length, level: this.level() });

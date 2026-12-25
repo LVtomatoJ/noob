@@ -80,7 +80,7 @@ export function createDemoSkills(iso: (agoMin?: number) => string) {
     }
     if (!s) return no(404, "no such skill");
     const v = s.versions.find((x) => x.version === Number(b.version));
-    if (act === "publish" && v) { activate(s, v, v.state === "proposed" ? "approved" : "published"); return ok({ version: v.version }); }
+    if (act === "publish" && v?.state === "proposed") { activate(s, v, "approved"); return ok({ version: v.version }); }
     if (act === "reject" && v) { v.state = "rejected"; if (!s.version) s.status = "archived"; note(s, v.version, "rejected", "owner", String(b.note ?? "")); return ok(); }
     if (act === "rollback") {
       const to = v ?? s.versions.find((x) => x.version === current(s!)?.prev);

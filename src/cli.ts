@@ -1685,7 +1685,7 @@ async function main() {
   const [cmd, ...rest] = Bun.argv.slice(2);
   if (cmd === "guest") return guestCmd(rest, loadConfig); // a guest machine has no hub config at all
   const cfg = loadConfig();
-  setApprovalGate((src) => needsApproval(loadConfig(), src));
+  setApprovalGate((src, channels) => needsApproval(loadConfig(), src, channels));
   setBeforeSync(guardRules);
   // an agent's shell reaches this command too; what stands for the owner's word is not its to say
   if (process.env.NOOB_TASK && ["decide", "migrate", "2fa", "revoke-sessions"].includes(cmd ?? "")) { console.error(`noob ${cmd} is for the owner, not for a run (${process.env.NOOB_TASK}): return needs_decision instead`); process.exit(1); }

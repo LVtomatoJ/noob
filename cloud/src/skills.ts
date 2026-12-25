@@ -178,7 +178,7 @@ function addVersion(sql: FilesSql, id: string, h: Hashed, v: Pick<Version, "stat
 function activate(sql: FilesSql, id: string, version: number, by: string, action: string, note = "") {
   const cur = skillOf(sql, id)!;
   if (cur.version && cur.version !== version) sql.exec("UPDATE skill_versions SET state = ? WHERE skill = ? AND version = ?", action === "rolled back" ? "rolled_back" : "superseded", id, cur.version);
-  sql.exec("UPDATE skill_versions SET state = 'active', prev = COALESCE(prev, ?) WHERE skill = ? AND version = ?", cur.version || null, id, version);
+  sql.exec("UPDATE skill_versions SET state = 'active', prev = COALESCE(prev, ?) WHERE skill = ? AND version = ?", action === "rolled back" ? null : cur.version || null, id, version); // going back must not make the bad version the one before
   sql.exec("UPDATE skills SET version = ?, status = 'active', updated = ?, by = ? WHERE id = ?", version, new Date().toISOString(), by, id);
   log(sql, id, version, action, by, note);
   bump(sql);
@@ -227,11 +227,11 @@ const KEEP_USES_MS = 120 * 86_400_000;
 const bad = (o: Record<string, number> = {}) => (o.failed ?? 0) + (o.reopened ?? 0);
 const judged = (o: Record<string, number> = {}) => bad(o) + (o.done ?? 0);
 
-/** A learned version that clearly does worse than the one it replaced goes back on its own. Versions the owner wrote or
- *  approved word for word stay: only they take those back. */
+/** A learned version that clearly does worse than the one it replaced goes back on its own, also one the owner let
+ *  through. What the owner wrote or locked stays: only they take that back. */
 function checkRegression(sql: FilesSql, id: string): number | undefined {
   const s = skillOf(sql, id), v = s && versionOf(sql, id, s.version);
-  if (!s || !v || v.origin !== "learned" || !v.prev || !versionOf(sql, id, v.prev)) return;
+  if (!s || s.locked || !v || v.origin !== "learned" || !v.prev || !versionOf(sql, id, v.prev)) return;
   const o = outcomes(sql, id), now = o[v.version], before = o[v.prev];
   if (judged(now) < REGRESSION.minRuns || judged(before) < REGRESSION.minRuns) return;
   const rate = (x: Record<string, number>) => bad(x) / judged(x);
@@ -398,7 +398,7 @@ export async function handleSkills(sql: FilesSql, req: Request, url: URL, who: {
   if (act === "rollback") {
     const v = versionOf(sql, id, s.version);
     const to = who.owner && b.version ? Number(b.version) : v?.prev ?? 0;
-    if (!who.owner && (v?.origin !== "learned" || s.locked)) return json({ error: "only the owner takes back a version they published" }, 403);
+    if (!who.owner && (v?.origin !== "learned" || s.locked)) return json({ error: "only the owner takes back a version they wrote or locked" }, 403);
     const target = versionOf(sql, id, to);
     if (!target || target.manifest === "[]" || to === s.version) return json({ error: "no earlier version to go back to" }, 409);
     activate(sql, id, to, who.actor, "rolled back", str(b.reason, 1000) || note);
@@ -408,8 +408,8 @@ export async function handleSkills(sql: FilesSql, req: Request, url: URL, who: {
   if (act === "publish" || act === "reject") {
     const v = versionOf(sql, id, Number(b.version));
     if (!v) return json({ error: "no such version" }, 404);
+    if (v.state !== "proposed") return json({ error: `version ${v.version} is ${v.state}` }, 409); // a page that is behind
     if (act === "reject") {
-      if (v.state !== "proposed") return json({ error: `version ${v.version} is ${v.state}` }, 409);
       sql.exec("UPDATE skill_versions SET state = 'rejected' WHERE skill = ? AND version = ?", id, v.version);
       if (!s.version) sql.exec("UPDATE skills SET status = 'archived' WHERE id = ?", id);
       log(sql, id, v.version, "rejected", who.actor, note); bump(sql);
@@ -421,7 +421,7 @@ export async function handleSkills(sql: FilesSql, req: Request, url: URL, who: {
       log(sql, id, v.version, "archived", who.actor, v.note); bump(sql);
       return json({ ok: true, status: "archived" });
     }
-    activate(sql, id, v.version, who.actor, v.state === "proposed" ? "approved" : "published", note);
+    activate(sql, id, v.version, who.actor, "approved", note);
     return json({ ok: true, version: Number(v.version) });
   }
   if (act === "archive" || act === "restore") {

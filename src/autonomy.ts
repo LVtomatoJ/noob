@@ -3,14 +3,14 @@
 import { existsSync, unlinkSync } from "node:fs";
 import { type Cfg, L, P, fileId, journal, list, nextId, now, readDoc, writeDoc } from "./core";
 import { notify } from "./notify";
-import { type Level, areaOf, level } from "./work";
+import { type Level, areaOf, level, startLevel } from "./work";
 
 export { type Level, level };
 
 /** Should a task from this source wait for owner approval? Owner-created & approved work never does. */
-export function needsApproval(cfg: Cfg, source: string): boolean {
+export function needsApproval(cfg: Cfg, source: string, channels?: string): boolean {
   if (/^owner|^override|^approved|^decision/.test(source)) return false;
-  const l = level(cfg);
+  const l = startLevel(cfg, { source, channels });
   if (l === "autonomous") return false;
   if (l === "assisted") return /^followup/.test(source) && cfg.autonomy?.assisted_approve_followups === true;
   // read-only routines ([[routine]] readonly = true, or [autonomy] auto_routines) only observe; whatever they
@@ -92,7 +92,7 @@ export function routinesAwaitingApproval(cfg: Cfg): { name: string; copies: stri
     const m = readDoc(p).meta;
     const source = m.source ?? "";
     const name = source.match(/^routine:(.+)$/)?.[1];
-    if (!name || !needsApproval(cfg, source)) continue; // runs without approval, or not a routine copy
+    if (!name || !needsApproval(cfg, source, m.channels)) continue; // runs without approval, or not a routine copy
     // The routine itself may have been removed from config.toml (its copies then sit in tasks/proposed for good).
     // Nothing will ever mint or approve it again, so it is a leftover, not a routine waiting on the owner.
     if (!(cfg.routine ?? []).some((r: any) => r.name === name)) continue;
