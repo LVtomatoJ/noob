@@ -80,13 +80,18 @@ describe("what the server would change or drop without a word", () => {
   test("a name whose file exists, a goal or a list that is too long are refused before anything is sent", async () => {
     const posts: unknown[] = [];
     // the project once called 网站 keeps that name's file (slugify in cloud/src/tools.ts)
-    const app = await hub([project("ch-mbvs", { name: "Renamed" })], { [`POST ${URL}/api/channels`]: (r: Req) => { posts.push(JSON.parse(r.body!)); return { body: { ok: true, slug: "shop" } }; } });
+    const app = await hub([project("ch-mbvs", { name: "Renamed" })], { [`POST ${URL}/api/channels`]: (r: Req) => { posts.push(JSON.parse(r.body!)); return { body: { ok: true, slug: "shop" } }; },
+      [`GET ${URL}/api/settings`]: { body: { ...view, effective: { ...view.effective, routines: [{ name: "health", every: "daily 09:00", enabled: true }] } } } });
     await app.waitFor("id:side-project-ch-mbvs");
     await app.press("id:nav-projects");
     await app.press("id:new-project");
     await app.type("id:project-name", "网站");
     await app.press("id:project-save");
     await app.waitFor("text:/Too close to the project “Renamed”/");
+    await app.clear("id:project-name");
+    await app.type("id:project-name", "Health");
+    await app.press("id:project-save");
+    await app.waitFor("text:/An automation already has this name/");
     await app.clear("id:project-name");
     await app.type("id:project-name", "Shop");
     await app.type("id:project-goal", "x".repeat(501));

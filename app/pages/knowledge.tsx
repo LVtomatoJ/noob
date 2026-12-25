@@ -8,6 +8,7 @@ import { L } from "../i18n";
 import { ago, Block, Empty, failure, giveUp, Head, Line, Page, Problem, TextArea } from "../parts";
 import { alpha, Button, colors, corner, hovered, Icon, SearchField, size } from "../ui";
 
+const FOUND_MAX = 60; // the most a search answers with (searchFiles in cloud/src/files.ts)
 type Doc = { content: string; /** 0: there is no such file yet. */ version: number; updated?: string };
 type Draft = { text: string; /** The file as it was when the editing began. */ base: string; /** The version a save replaces. */ from: Doc };
 /** Text being edited, by path. It outlives its page, so leaving with unsaved text loses nothing. */
@@ -146,7 +147,8 @@ export function KnowledgePage(props: { desk: Desk }) {
           </If>
         </>
       }>
-        <Block testID="found" title={L(`Files with “${searched()}”`, `包含「${searched()}」的文件`)} count={found()?.length}>
+        <Block testID="found" title={L(`Files with “${searched()}”`, `包含「${searched()}」的文件`)} count={found()?.length}
+          hint={(found()?.length ?? 0) >= FOUND_MAX ? L(`Only the ${FOUND_MAX} with the most matches. Add a word to narrow it down.`, `只列出匹配最多的 ${FOUND_MAX} 个，再加一个词可以缩小范围。`) : undefined}>
           <If when={found()?.length} else={<Empty text={L("Nothing found. Precedents are not searched: look through them in the list.", "没有找到。决策先例不在搜索范围内，请到列表里看。")} />}>
             <View><Each of={found()!} key={(f) => f.path}>{(f) => <FoundFile file={f()} words={words()} onPress={() => open(f().path)} />}</Each></View>
           </If>

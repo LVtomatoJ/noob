@@ -45,6 +45,8 @@ function ProjectForm(props: { desk: Desk; form: Form | null; onChange: (form: Fo
     const same = f.slug ? undefined : d.projects.list().find((c) => c.name.toLowerCase() === name.toLowerCase() || c.slug === slugify(name));
     if (same) { error.set(same.name.toLowerCase() === name.toLowerCase() ? L(`There is already a project called “${same.name}”`, `已经有叫「${same.name}」的项目了`)
       : L(`Too close to the project “${same.name}”: pick a name with other letters or digits`, `和已有的项目「${same.name}」分不开：换个名字，其中的英文或数字要不一样`)); return; }
+    // a project and an automation of one name would share their runners and their autonomy
+    if (!f.slug && d.settings.view()?.effective.routines.some((a) => a.name === slugify(name))) { error.set(L("An automation already has this name: pick another one", "已经有自动化用了这个名字，换一个")); return; }
     busy.set(true);
     const slug = await d.projects.save(f.slug, { name, goal, repos });
     busy.set(false);
@@ -95,6 +97,7 @@ function ProjectLine(props: { desk: Desk; project: Channel }) {
 
 export function ProjectsPage(props: { desk: Desk }) {
   const d = props.desk;
+  d.settings.load(); // the names of the automations, for a new project
   const form = signal<Form | null>(null);
   const query = signal("");
   const showArchived = signal(false);
