@@ -61,10 +61,10 @@ If the policy in your prompt asks for a review, that settles it.
   look or interaction is disputed, show 2-3 working prototypes side by side instead of polishing one.
 
 ## CI and the end
-- Park on CI instead of sitting through it: `waiting`, `wait_kind` "ci" and `gh pr checks <n> -R <owner/repo>` as
-  `wait_check`, once it exits 8 (pending). The long-wait skill has the traps.
+- Park on CI instead of sitting through it: `waiting`, `wait_kind` "ci", and the `gh pr checks … --json bucket` line from
+  the long-wait skill as `wait_check`. That skill has the traps too.
 - Green means that the tests are in the list and passed. While they are held for approval, one labeller that passed makes
-  `gh pr checks` exit 0, and `noob pr merge` believes it. The github-ops skill shows how to tell.
+  `gh pr checks` exit 0; `noob pr merge` refuses such a PR. The github-ops skill shows how to tell.
 - If you depend on an unmerged PR, build on its branch and say so.
 - Once the PR is merged, return `done` with any unverified part named, without followups for extra checks. Go on only with
   work the task itself asks for; Noob closes a task that waits again on a merged PR.

@@ -79,6 +79,10 @@ export async function prMergeCmd(cfg: Cfg, ref: string, o: { repo?: string; meth
     pr = JSON.parse(r.out) as PrState;
   }
   const why = mergeRefusals(cfg, target.repo, pr);
+  if (pr) { // runs held for approval are missing from the checks: a labeller that passed looks green
+    const held = await gh(["api", `repos/${target.repo}/actions/runs?head_sha=${pr.headRefOid}&per_page=50`, "--jq", '[.workflow_runs[] | select(.status == "waiting" or .conclusion == "action_required") | .name] | unique | join(", ")']);
+    if (held.code === 0 && held.out.trim()) why.push(`workflow runs wait for approval: ${held.out.trim()}`);
+  }
   if (why.length) throw new Error(`refused to merge ${label}:\n- ${why.join("\n- ")}`);
   if (o.dryRun) return `would merge ${label} at ${pr!.headRefOid.slice(0, 9)} (--${method}): allowed`;
   const r = await gh(["pr", "merge", String(target.number), "-R", target.repo, `--${method}`, "--match-head-commit", pr!.headRefOid]);

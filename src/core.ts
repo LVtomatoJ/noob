@@ -59,7 +59,7 @@ export function loadConfig(): Cfg {
   for (const [name, r] of Object.entries<any>(ui.routines ?? {}))
     if (r?.every && r?.prompt && !r.removed && !cfg.routine.some((x: any) => x.name === name)) cfg.routine.push({ ...r, name, custom: true });
   cfg.notify ??= {};
-  // the owner's own Cloudflare hub (hub cloud deploy) is the fixed address for clients and workers,
+  // the owner's own Cloudflare hub (noob cloud deploy) is the fixed address for clients and workers,
   // overriding any legacy LAN [server].url left in config.toml from initial setup unless pinned in config.local.toml
   if (cfg.cloud?.url) {
     cfg.server ??= {};

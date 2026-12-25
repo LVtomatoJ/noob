@@ -67,7 +67,7 @@ export async function stayAwake(pid = process.pid, settleMs = 1500): Promise<Awa
 }
 
 /**
- * A voluntary restart (self-update, `hub restart`) leaves the host with no sleep block between this process exiting and
+ * A voluntary restart (self-update, `noob restart`) leaves the host with no sleep block between this process exiting and
  * the service manager starting the next one (launchd throttles KeepAlive by 10s, systemd waits RestartSec). An idle host
  * sleeps in that gap: jason-macmini-lb did at 2026-11-24 18:15, 5s after a self-update exit. The bridge is a timed block
  * started outside the service (its own session on macOS, its own transient unit on Linux, so neither launchd nor the

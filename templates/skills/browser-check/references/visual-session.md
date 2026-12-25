@@ -10,7 +10,6 @@ noob visual stop-record <task-id>             # prints the file to attach
 noob visual stop <task-id>
 ```
 
-- The tool's own hints say `hub visual`; the command is `noob visual`.
 - Name the session after the task. `start` with a name in use ends that session, and it may be another task's.
 - `run` returns at once and prints the app's log file. Wait for the window before the first shot; an empty picture
   usually means the app exited, and the log says why.

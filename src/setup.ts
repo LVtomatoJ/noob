@@ -1,4 +1,4 @@
-// hub init / install / update — out-of-the-box setup and self-update.
+// noob init / install / update — out-of-the-box setup and self-update.
 import { $ } from "bun";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -47,8 +47,8 @@ async function joinViaLogin(url: string, host: string): Promise<string | null> {
   return String(j.json.token);
 }
 
-/** `hub init [<hub-url>] [--token <machine-token>]` (the default): join an existing hub as a worker and mirror its data.
- *  `hub init --primary`: the fleet's one primary: deploy your own Worker, seed templates, push them.
+/** `noob init [<hub-url>] [--token <machine-token>]` (the default): join an existing hub as a worker and mirror its data.
+ *  `noob init --primary`: the fleet's one primary: deploy your own Worker, seed templates, push them.
  *  A host already set up as the primary (or already joined) keeps its role when init runs again. */
 export async function init(opts: { worker?: string; token?: string; primary?: boolean } = {}) {
   const { commitPush, pull, loadConfig, hostName } = await import("./core");
@@ -73,7 +73,7 @@ export async function init(opts: { worker?: string; token?: string; primary?: bo
     if (shown) process.stdout.write("\n");
     if (!synced) { console.error(`could not sync from ${url} (check the URL / token)`); process.exitCode = 1; return; }
     writeLocalConfig(me);
-    console.log(`✔ joined ${url}; data mirrored to ${DATA}\n  next: hub install   (runs the daemon as a service)`);
+    console.log(`✔ joined ${url}; data mirrored to ${DATA}\n  next: noob install   (runs the daemon as a service)`);
     return;
   }
   // `init --primary <url> --token <HUB_TOKEN>`: adopt a Worker deployed with the Deploy to Cloudflare button
@@ -107,10 +107,10 @@ export async function init(opts: { worker?: string; token?: string; primary?: bo
   if ((c.fleet?.primary ?? "") === hostName(c) && !c.cloud?.url && !process.env.HUB_SYNC && !process.env.HUB_SYNC_FAKE) {
     const { cloudDeploy } = await import("./cloud"); // the owner's own fixed endpoint on Cloudflare (free)
     await cloudDeploy(c);
-    if (!readHubToml().cloud?.url) console.log("Worker not deployed yet; data stays local until you run: hub cloud deploy");
+    if (!readHubToml().cloud?.url) console.log("Worker not deployed yet; data stays local until you run: noob cloud deploy");
   }
   if (await syncMode() === "remote" && !(await commitPush(`[${me}] init`))) console.error("could not push the initial data; it will sync on the next daemon tick");
-  console.log(`✔ data: ${DATA}\n  next: hub install   (runs the daemon as a service)`);
+  console.log(`✔ data: ${DATA}\n  next: noob install   (runs the daemon as a service)`);
 }
 
 /** The [cloud] settings for a Worker someone already deployed (the Deploy to Cloudflare button), or null with the
@@ -133,7 +133,7 @@ const REJECTED = () => join(HOME_DIR, "update-rejected"); // machine-local: a re
 const BLOCKED = () => join(HOME_DIR, "update-blocked"); // machine-local: the last reason an update could not be applied
 
 /** A release whose tests failed here is not tried again until origin moves on — otherwise every check
- *  re-installs the same bad code and wakes the medic again. An explicit `hub update` still retries.
+ *  re-installs the same bad code and wakes the medic again. An explicit `noob update` still retries.
  *  Timeouts are the exception: they measure the host's load, not the code (2026-11-27: a release was refused
  *  on two timeouts under load 176, and this host then sat 8 commits behind for 29 hours because nothing
  *  retries while origin stands still). Those are retried after TIMEOUT_RETRY_MS. */

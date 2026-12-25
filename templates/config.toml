@@ -86,7 +86,7 @@ quiet_hours = "23:30-08:30"           # no menus at night (tasks keep running)
 # cli = "codex"
 # name = "chatgpt-pro"   # isolated CODEX_HOME
 
-[medic]                               # AI self-repair (hub fix; auto on install/update/daemon failures)
+[medic]                               # AI self-repair (noob fix; auto on install/update/daemon failures)
 enabled = true
 push = true                           # framework fixes → branch + PR on the Noob repo
 timeout_minutes = 30
@@ -156,7 +156,7 @@ prompt = "Draft this week's report from the journal, finished tasks and reports/
 name = "focus-check"
 readonly = true                       # only observes: runs without approval; changes come back as gated followups
 every = "weekly MON 09:30"
-prompt = "Is memory/focus.md still true? Compare it with last week's journal and reports. Return needs_decision with a numbered list: what to keep, what looks finished, what is new, each with its evidence. After the owner answers, rewrite the file, dated."
+prompt = "Is memory/focus.md still true? Compare it with last week's journal and reports. Return needs_decision: one option \"A: rewrite it as below\" with what to keep, what looks finished and what is new, each with its evidence, and \"B: leave it\". After the owner answers, rewrite the file, dated."
 
 [[routine]]
 name = "learn-ceo"
@@ -182,7 +182,7 @@ Owner's time: which questions do they always answer the same way, which automati
 autonomy? Bring those as one card with the evidence. Do the first two yourself through proposals and edits."""
 
 [email]                               # Used for: owner login codes on the cloud client (`to` = who may log in,
-                                      # comma-separated) and the token-changed notice. `hub cloud deploy` copies this
+                                      # comma-separated) and the token-changed notice. `noob cloud deploy` copies this
                                       # section into Worker secrets — rerun it after edits.
                                       # No SMTP: set only `to` + `from` (an address on a Cloudflare domain with Email
                                       # Routing on; `to` must be a verified destination) → HUB_MAIL_FROM.

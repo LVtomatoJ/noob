@@ -1,4 +1,4 @@
-// hub fix — the AI medic. When install/update/daemon breaks, call an agent directly (not through the queue,
+// noob fix — the AI medic. When install/update/daemon breaks, call an agent directly (not through the queue,
 // which may be what is broken) with the error, logs and environment; it diagnoses, fixes, verifies, and
 // if framework code changed, pushes a branch + PR so every machine gets the fix. Inspired by Omarchy's
 // "something's wrong → ask AI to fix it" integration.
@@ -44,7 +44,7 @@ ${ctx}
 ## What you may do
 - Diagnose from the error, logs and code (framework at ${CODE}, data at ${DATA}). Run commands, read files.
 - Fix the root cause with the smallest change. Allowed: framework code/scripts in ${CODE}, per-machine config ${join(DATA, "config.local.toml")},
-  re-running \`bun install\`, \`hub init\`/\`hub install\`, restarting the noob service (named noop or agent-hub on older installs), clearing broken local state under ${HOME_DIR} (not its data/, sync.json or noop.toml).
+  re-running \`bun install\`, \`noob init\`/\`noob install\`, restarting the noob service (named noop or agent-hub on older installs), clearing broken local state under ${HOME_DIR} (not its data/, sync.json or noop.toml).
 - Environment problems you cannot fix without the owner (sudo, logging in, 2FA, network/VPN) → do not hack around them; say exactly which one command the owner should run.
 - Verify: \`cd ${CODE} && bun test\` must pass, then re-run the failing step and show it works.
 - If you changed framework code: make the change in a separate git worktree (\`git worktree add ${WORK_DIR}/medic-<slug>\`, never under /tmp or /private/tmp: a reboot or cleanup deletes it) on a new branch \`medic/<yyyymmdd>-<slug>\` — never switch the branch of ${CODE} itself, it is the running install and must stay on main — with a clear message and trailer \`Agent: medic\`${canPush ? `, push it, and open a PR (\`gh pr create --fill\`) so all machines get the fix after the owner merges; keep the fix applied locally meanwhile (the next self-update replaces it; it keeps a patch under ~/.noob/update-discarded).` : ". Do not push (push disabled on this host)."}

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeDoc } from "../src/core";
@@ -41,7 +41,8 @@ test("metrics attribute retained rejected tasks to their recorded disposition", 
       env: { ...process.env, NOOB_HOME: root, HUB_DATA: data, HUB_SYNC: "local" },
     });
     expect(run.exitCode).toBe(0);
-    const metrics = JSON.parse(readFileSync(join(data, "fleet", "metrics.json"), "utf8"));
+    const metrics = JSON.parse(run.stdout.toString()); // one day only: the shared weekly numbers stay as they are
+    expect(existsSync(join(data, "fleet", "metrics.json"))).toBe(false);
     expect(metrics.proposals_rejected_total).toBe(16);
     expect(metrics.rejected_task_reasons).toEqual({
       scope: "all_retained_records", system_superseded: 3, system_unrunnable: 1, cancelled: 1,

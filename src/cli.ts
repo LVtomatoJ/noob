@@ -32,7 +32,7 @@ import { githubStarved } from "./github";
 import { prMergeCmd, pushCmd } from "./merge";
 import { sharedSecrets } from "./secrets";
 import { doctor, visual } from "./visual";
-import { ackInbound, answerFromChat, appendEvent, cancelTask, feed, forwardEvent, handleOwnerMessage, mediaDays, wordsToAnsweredCard, pendingInbound, pruneMedia, recentChat, setApplyOp, setCancelTask, setUpdateFleet, setRunRoutine, onSettingsSaved, startServer, status as hubStatus } from "./server";
+import { ackInbound, answerFromChat, appendEvent, cancelTask, feed, forwardEvent, handleOwnerMessage, mediaDays, wordsToAnsweredCard, pendingInbound, pruneMedia, recentChat, setApplyOp, setCancelTask, setUpdateFleet, setRunRoutine, onSettingsSaved, startServer, status as hubStatus, uploadMedia } from "./server";
 import { addFollowUp, isAck, reopenTask, routeWithoutModel, type BrainOut, createChatModel, systemPrompt, dataActs, localStore, githubItem, logBrain, think } from "./brain";
 import { isWrite, runTool } from "../cloud/src/tools";
 import { cloudDeploy, startCloudBridge } from "./cloud";
@@ -405,6 +405,8 @@ async function processTask(path: string, cfg: Cfg, host: string) {
     }
     if (!sameWaitAgain(meta, res.waiting_on)) journal(host, w.kind === "human" ? L(`⏳ ${meta.id} waiting on you: ${res.waiting_on ?? ""} (no timer, continues on the event)`, `⏳ ${meta.id} 等你处理：${res.waiting_on ?? ""}（不定时唤醒，事件到达再继续）`) : w.kind === "event" ? L(`⏳ ${meta.id} waiting on ${res.waiting_on ?? ""} (wakes when its check changes, at the latest ${w.wake_at})`, `⏳ ${meta.id} 等待 ${res.waiting_on ?? ""}（检查命令变化即唤醒，最迟 ${w.wake_at}）`) : L(`⏳ ${meta.id} waiting on ${res.waiting_on ?? ""}, checking again in ${w.minutes} minutes`, `⏳ ${meta.id} 等待 ${res.waiting_on ?? ""}，${w.minutes} 分钟后再看`));
   } else if (res.status === "needs_decision") {
+    // the primary sends the card: pictures on another machine have to be with it first
+    if (!isPrimary(cfg)) res.attachments = await Promise.all((res.attachments ?? []).map(async (f) => (existsSync(f) && await uploadMedia(f, cfg)) || f));
     const did = openDecision(meta, res, host);
     writeDoc(P("tasks", "blocked", `${meta.id}.md`), { ...done, decision: did }, body + runNote);
     journal(host, `⏸ ${meta.id} → ${did}: ${res.question}`);
@@ -681,7 +683,7 @@ const RESTART_FLAG = () => P("..", "restart-requested");
 const inflight = new Set<Promise<unknown>>();
 const track = <T,>(p: Promise<T>) => { inflight.add(p); void p.finally(() => inflight.delete(p)).catch(() => {}); return p; };
 const LAST_RESTART = () => P("logs", "last-restart");
-/** At most one voluntary restart (self-update, `hub restart`) per hour unless forced; signals are never throttled. */
+/** At most one voluntary restart (self-update, `noob restart`) per hour unless forced; signals are never throttled. */
 export function restartAllowed(force = false, file = LAST_RESTART(), t = Date.now(), minGapMs = 60 * 60_000): boolean {
   if (force) return true;
   try { return t - Date.parse(readFileSync(file, "utf8").trim()) >= minGapMs; } catch { return true; }
@@ -1340,7 +1342,7 @@ async function daemon(cfg: Cfg) {
   const host = hostName(cfg);
   const every = (cfg.host?.tick_seconds ?? 60) * 1000;
   try { resetAgents(); } catch {} // the previous daemon's agents are gone; their pids may be anything now
-  console.log(`hub daemon on ${host} caps=${hostCaps(cfg).join(",")} tick=${every / 1000}s parallel≤${cfg.host?.max_parallel ?? "cores/3"}`);
+  console.log(`noob daemon on ${host} caps=${hostCaps(cfg).join(",")} tick=${every / 1000}s parallel≤${cfg.host?.max_parallel ?? "cores/3"}`);
   onSettingsSaved((summary) => locked(async () => {
     await _pull();
     journal(host, `⚙️ owner changed settings: ${summary}`);
@@ -1496,7 +1498,7 @@ async function daemon(cfg: Cfg) {
     if ("error" in awake && !("error" in was)) journal(host, L(`⚠️ lost the sleep block: ${awake.error}`, `⚠️ 阻止睡眠失效：${awake.error}`));
     if ("how" in awake && "error" in was) journal(host, `☕ awake again: ${awake.how}`);
     if (adoptCloudUrl(c.cloud?.url)) journal(host, `☁️ hub moved: now syncing with ${c.cloud.url}`);
-    if (existsSync(RESTART_FLAG())) { // `hub restart` (throttled) / `hub restart --force`
+    if (existsSync(RESTART_FLAG())) { // `noob restart` (throttled) / `noob restart --force`
       const force = readFileSync(RESTART_FLAG(), "utf8").includes("force");
       if (restartAllowed(force)) { unlinkSync(RESTART_FLAG()); void drainAndExit("restart", host); }
     }
@@ -1701,7 +1703,7 @@ async function main() {
     case "visual": return visual(rest);
     case "doctor": return doctor();
     case "fix": {
-      const what = rest.join(" ") || "Run a health check (hub doctor, hub status, service logs, bun test) and fix whatever is broken.";
+      const what = rest.join(" ") || "Run a health check (noob doctor, noob status, service logs, bun test) and fix whatever is broken.";
       const r = await medic(what, cfg, { kind: "manual" });
       if (!r?.fixed) process.exitCode = 1;
       return;
@@ -1771,7 +1773,7 @@ async function main() {
       return console.log(id);
     }
     case "usage": return void console.log(writeUsageReport().markdown);
-    case "metrics": return void console.log(JSON.stringify(computeMetrics(Number(rest[0] ?? 7)), null, 2));
+    case "metrics": return void console.log(JSON.stringify(computeMetrics(Number(rest[0] ?? 7), { persist: Number(rest[0] ?? 7) === 7 }), null, 2));
     case "login": { // show the pending sign-in code (used when email isn't configured)
       const url = String(cfg.cloud?.url ?? "").replace(/\/$/, "");
       const r = url ? await fetch(`${url}/api/host/login-code`, { headers: { Authorization: `Bearer ${cfg.server?.token}` } }).catch(() => null) : null;
@@ -1835,7 +1837,7 @@ async function main() {
       return void console.log(L(`✓ Revoked ${revoked} login(s) (phones, browsers, MCP connectors). Log in again with an email code.\n  If you suspect the mailbox is compromised, change its password first, then consider rotating the machine key.`, `✓ 已撤销 ${revoked} 个登录（手机、浏览器、MCP 连接器）。需要重新用邮箱验证码登录。\n  如果怀疑邮箱被盗，先改邮箱密码，再考虑轮换机器密钥。`));
     }
     case "cloud": {
-      if (rest[0] !== "deploy") return void console.log("usage: hub cloud deploy");
+      if (rest[0] !== "deploy") return void console.log("usage: noob cloud deploy");
       return void (await cloudDeploy(cfg));
     }
     case "slack": { // noob slack thread --channel C --thread T | noob slack reply --channel C --thread T --text … (--kind fact|precedent --evidence … | --decision D-…)

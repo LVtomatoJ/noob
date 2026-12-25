@@ -26,7 +26,6 @@ whose current head SHA is not in reviews/ (the ledger), oldest first, others' PR
 [[routine]]
 name = "own-prs-ci"
 signal = """gh api graphql -f query='query($q:String!){search(query:$q,type:ISSUE,first:100){nodes{... on PullRequest{url headRefOid reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}}' -f q='is:pr is:open author:@me' --jq '[.data.search.nodes[]|.url+" "+.headRefOid+" "+(.commits.nodes[0].commit.statusCheckRollup.state//"-")+" "+(.reviewDecision//"-")]|sort'"""   # head SHA + check conclusion + review state; updatedAt would fire on every CI tick
-readonly = true                       # only observes: runs without approval; changes come back as gated followups
 every = "30m"
 difficulty = "hard"
 prompt = """Keep the owner's own open PRs mergeable without asking them. List them with `gh search prs --author=@me --state=open --json repository,number,url` and, per PR, `gh pr view <n> -R <repo> --json mergeable,mergeStateStatus,statusCheckRollup,reviewDecision,headRefName`.

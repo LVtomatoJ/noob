@@ -124,10 +124,13 @@ const historyRow = (f: FileRow, folder: string) => {
     started: m.started, created: m.created, finished: m.finished ?? m.cancelled, updated: m.finished ?? m.cancelled ?? m.started ?? m.created ?? f.updated, attempt: m.attempt, cli: m.cli_used, model: m.model, summary, ...taskOrigin(m, state, summary) };
 };
 
+/** Clauses that say what did not happen, and words that say something did: "Merged #1; no schema changes" is news. */
+const DENIED = /(没有|未|无|\b(no|not|nothing|none|without)\b)[^。.;；,，]*/gi;
+const ACTED = /\b(merged|proposed|opened|pushed|published|created|fixed|updated|found|failed)\b|提案|提议|合并|推送|修复|新建|更新|发布|发现|失败/i;
 /** A routine run that changed nothing: journal it, do not send it to the owner's channel. */
 export const NO_CHANGE = /(本轮)?(没有|未|无)(做)?(任何)?(修改|改动|变化|推送|新)|无变化|nothing (new|changed|to do)|no changes?\b/i;
 export const isNoChangeRoutine = (source: string | undefined, summary: string) =>
-  /^routine:/.test(source ?? "") && NO_CHANGE.test(summary);
+  /^routine:/.test(source ?? "") && NO_CHANGE.test(summary) && !ACTED.test(summary.replace(DENIED, ""));
 
 /** The task's latest run summary, one line: what the history row reads under the title. */
 function lastRunSummary(text: string): string | undefined {

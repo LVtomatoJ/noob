@@ -8,7 +8,7 @@
 // deleting ~/.noob/skills only costs a download. A fleet without a Worker keeps its store in ~/.noob/skills/store.sqlite.
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
-import { type SkillFile, frontMatter, hashed, skillId, validateSkill } from "../cloud/src/skills";
+import { type SkillFile, assess, frontMatter, hashed, skillId, validateSkill } from "../cloud/src/skills";
 import { b64dec, sha256hex, validPath } from "../cloud/src/files";
 import { type Cfg, CODE, HOME_DIR, hostName } from "./core";
 import { channels } from "./channels";
@@ -298,14 +298,14 @@ export async function skillCmd(argv: string[]): Promise<number> {
     }
     if (act === "get" && pos.length === 2) {
       const d = await ask(skillStore(`/api/skills/get?id=${encodeURIComponent(pos[0])}`));
-      const [got] = (await ask(post("fetch", { want: [{ id: d.id, version: d.version }] }))).skills;
+      const [got] = (await ask(post("fetch", { want: [{ id: d.id, version: d.version || d.shown }] }))).skills;
       const to = join(pos[1], d.name);
       if (existsSync(to)) return fail(`${to} exists already`);
       for (const f of unpack(got.files)) { const p = join(to, f.path); mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, f.content); if (f.exec) chmodSync(p, 0o755); }
       say(to);
       return 0;
     }
-    if (act === "check" && pos[0]) { const s = skillFolder(pos[0]); say(`${s.name}: valid, ${s.files.length} file(s)`); return 0; }
+    if (act === "check" && pos[0]) { const s = skillFolder(pos[0]); const { reasons } = assess(null, s.files); say(`${s.name}: valid, ${s.files.length} file(s)${reasons.length ? `\nAs a new skill the owner has to look at this (for a new version only what changed counts):\n- ${reasons.join("\n- ")}` : ""}`); return 0; }
     if (act === "propose" && pos[0]) {
       const about = { note: opt.note, evidence: String(opt.evidence ?? "").split(",").map((x) => x.trim()).filter(Boolean) };
       say(opt.remove ? await ask(post("propose", { ...byId(pos[0]), remove: true, ...about, task: process.env.NOOB_TASK })) : await proposeFolder(pos[0], { scope: opt.project ?? "", ...about }));

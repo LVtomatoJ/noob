@@ -1,7 +1,7 @@
 // Cloud bridge: connects the fleet to the owner's own Cloudflare Worker (cloud/). Outbound HTTPS only.
 //   primary: mirrors every feed event up, pulls the owner's messages/settings down, pushes status + settings snapshots.
 //   workers: forward events/media straight to the Worker (cfg.server.url points there).
-// `hub cloud deploy` deploys the Worker into the owner's Cloudflare account (wrangler login once) and records the URL.
+// `noob cloud deploy` deploys the Worker into the owner's Cloudflare account (wrangler login once) and records the URL.
 import { $ } from "bun";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -269,9 +269,9 @@ export async function cloudDeploy(cfg: Cfg) {
   const env = { ...process.env, ...(account ? { CLOUDFLARE_ACCOUNT_ID: account } : {}) };
   const who = await $`${wr} whoami`.cwd(dir).env(env).quiet().nothrow();
   if (who.exitCode !== 0 || !/logged in/i.test(who.stdout.toString()) || /not logged in/i.test(who.stdout.toString())) {
-    return fail(L("Log in to your own Cloudflare account first (the free plan is enough):\n  bunx wrangler login\nThen run again: hub cloud deploy", "先登录你自己的 Cloudflare 账号（免费版即可）：\n  bunx wrangler login\n然后重新运行：hub cloud deploy"));
+    return fail(L("Log in to your own Cloudflare account first (the free plan is enough):\n  bunx wrangler login\nThen run again: noob cloud deploy", "先登录你自己的 Cloudflare 账号（免费版即可）：\n  bunx wrangler login\n然后重新运行：noob cloud deploy"));
   }
-  if (!cfg.server?.token) return fail(L("[server] token is missing, run hub init first", "缺少 [server] token，先运行 hub init"));
+  if (!cfg.server?.token) return fail(L("[server] token is missing, run noob init first", "缺少 [server] token，先运行 noob init"));
   if (!(await ensureWebClient())) return fail(L("Downloading the web client failed, the Worker was not deployed. Check the network and run again: noob cloud deploy", "客户端网页下载失败，Worker 没有部署。请检查网络后重新运行：noob cloud deploy"));
   const name = cfg.cloud?.name ?? "noop";
   // IP allow-list: refuse a list that doesn't parse, or that would shut out the very machine deploying it
@@ -295,10 +295,10 @@ export async function cloudDeploy(cfg: Cfg) {
   if (dep.exitCode !== 0 && !domain && /register a workers\.dev subdomain/i.test(out)) {
     const link = out.match(/https:\/\/dash\.cloudflare\.com\/\S+\/workers\/onboarding/)?.[0];
     if (!process.stdin.isTTY)
-      return fail(L(`This Cloudflare account has no workers.dev subdomain yet (every account registers one before its first Worker deploy).\nRegister at: ${link ?? "Cloudflare dashboard → Workers & Pages"}\nor run bunx wrangler deploy once interactively in cloud/ and follow the prompts.\nThen run again: hub cloud deploy`, `这个 Cloudflare 账号还没有 workers.dev 子域名（账号第一次部署 Worker 都要先注册一个）。\n注册入口：${link ?? "Cloudflare 控制台 → Workers & Pages"}\n或在 cloud/ 目录交互式运行一次 bunx wrangler deploy，按提示注册。\n然后重新运行：hub cloud deploy`));
+      return fail(L(`This Cloudflare account has no workers.dev subdomain yet (every account registers one before its first Worker deploy).\nRegister at: ${link ?? "Cloudflare dashboard → Workers & Pages"}\nor run bunx wrangler deploy once interactively in cloud/ and follow the prompts.\nThen run again: noob cloud deploy`, `这个 Cloudflare 账号还没有 workers.dev 子域名（账号第一次部署 Worker 都要先注册一个）。\n注册入口：${link ?? "Cloudflare 控制台 → Workers & Pages"}\n或在 cloud/ 目录交互式运行一次 bunx wrangler deploy，按提示注册。\n然后重新运行：noob cloud deploy`));
     console.log(L("This account has no workers.dev subdomain yet: register one at wrangler's next prompt (one time; every Worker on this account uses it as its prefix)…", "账号还没有 workers.dev 子域名：按 wrangler 接下来的提示注册一个（一次性，之后这个账号的 Worker 都用它做前缀）…"));
     const ask = Bun.spawn([...wr, "deploy", "--name", name], { cwd: dir, env, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
-    if ((await ask.exited) !== 0) return fail(L("The workers.dev subdomain was not registered. Register it, then run again: hub cloud deploy", "workers.dev 子域名没有注册成；注册好之后重新运行：hub cloud deploy"));
+    if ((await ask.exited) !== 0) return fail(L("The workers.dev subdomain was not registered. Register it, then run again: noob cloud deploy", "workers.dev 子域名没有注册成；注册好之后重新运行：noob cloud deploy"));
     dep = await deploy();
     out = dep.stdout.toString() + dep.stderr.toString();
   }

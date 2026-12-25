@@ -70,7 +70,7 @@ export async function sendPush(sub: PushSub, payload: unknown, v: Vapid, o: { tt
   return r.status;
 }
 
-/** New VAPID keypair: { publicKey (b64url raw), privateJwk }. Used by `hub cloud deploy` once. */
+/** New VAPID keypair: { publicKey (b64url raw), privateJwk }. Used by `noob cloud deploy` once. */
 export async function newVapidKeys() {
   const kp = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])) as CryptoKeyPair;
   const raw = u8((await crypto.subtle.exportKey("raw", kp.publicKey)) as ArrayBuffer);
