@@ -79,7 +79,7 @@ test("the chat assistant reads a project's results, those of other machines too"
   open("Shop");
   const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString().replace(/\.\d+Z$/, "Z");
   const done = (id: string, title: string, summary: string, min: number, more: object = {}) =>
-    writeDoc(P("tasks", "done", `${id}.md`), { id, title, claimed_by: "omarchy", finished: at(min), ...more }, `x\n\n## Run ${at(min)} · omarchy · claude\n**done** — ${summary}\n`);
+    writeDoc(P("tasks", "done", `${id}.md`), { id, title, claimed_by: "studio", finished: at(min), ...more }, `x\n\n## Run ${at(min)} · studio · claude\n**done** — ${summary}\n`);
   done("T-0001", "Button", "made it blue", 30, { channels: "shop", source: "owner@chat" });
   appendEvent({ from: "Noob@pc", kind: "notice", text: "made it blue", ref: "T-0001" });
   done("T-O0002", "Header", "made it green", 20, { channels: "shop", source: "owner@chat" }); // its result went straight to the Worker
@@ -87,7 +87,7 @@ test("the chat assistant reads a project's results, those of other machines too"
   done("T-O0004", "Elsewhere", "other work", 5, { source: "owner@chat" });
   appendEvent({ from: "owner", kind: "owner", text: "not this colour", channel: "shop" });
   const here = recentChat("not this colour", { channel: "shop" }).map((l) => l.slice(8));
-  expect(here).toEqual(["Noob@omarchy (T-O0002): Header ⏎ made it green", "Noob@omarchy (T-O0003): Links ⏎ found 3 dead links", "Noob@pc (T-0001): made it blue"]);
+  expect(here).toEqual(["Noob@studio (T-O0002): Header ⏎ made it green", "Noob@studio (T-O0003): Links ⏎ found 3 dead links", "Noob@pc (T-0001): made it blue"]);
   const main = recentChat("", { limit: 50 }).join("\n");
   expect(main).toContain("T-O0002");
   expect(main).toContain("T-O0004");

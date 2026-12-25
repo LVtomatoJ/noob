@@ -334,7 +334,7 @@ describe("a project's conversation", () => {
   const blog = project("blog", { name: "Blog", refs: ["T-0400", "D-0010"], last_activity: ago(90) });
   const card = (ref: string, text: string, min: number) => ({ id: `card-${ref}`, ts: ago(min), from: "Noob@studio", kind: "decision", ref, text, options: ["A: yes", "B: no"] });
   const cards = [card("D-0009", "Refund now?", 20), card("D-0010", "Delete the old posts?", 10)];
-  const result = { id: "r1", ts: ago(30), from: "Noob@omarchy", kind: "notice", ref: "T-O1234", text: "Shop result" };
+  const result = { id: "r1", ts: ago(30), from: "Noob@studio", kind: "notice", ref: "T-O1234", text: "Shop result" };
   type Post = { text: string; reply_to?: string; channel?: string };
   const talk = async (more: Record<string, unknown> = {}) => {
     const posts: Post[] = [], both = [{ ...shop, refs: [...shop.refs, "T-O1234"] }, blog], events = [result, ...cards];
