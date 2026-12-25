@@ -587,7 +587,7 @@ export function context(st: ToolStore, m: BrainIn): string {
   return [
     `Now: ${localStamp()}`,
     channelPrompt(),
-    "When calling create_task, set channels by these goals. Existing slugs or {name, goal} for a new work topic; [] for none.",
+    "When calling create_task, set channels by these goals. Existing slugs only; [] for none. The owner opens a new project on the Projects page.",
     `Routines: ${listRoutines(st).map((r) => `${r.name} (${r.every ?? r.at ?? "?"}${r.enabled ? "" : ", off"})`).join("; ") || "(none)"}`,
     `Machines online: ${(s.hosts ?? []).filter((h: any) => h.online !== false).map((h: any) => h.host).join(", ") || "unknown"}`,
     `Open tasks:\n${open.map((t) => `- ${t.id} [${t.state}${t.host ? ` on ${t.host}` : ""}${t.priority ? `, ${t.priority}` : ""}] ${t.title}${liveness(s, t.id)}`).join("\n") || "(none)"}`,

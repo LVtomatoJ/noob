@@ -38,14 +38,14 @@ import { isWrite, runTool } from "../cloud/src/tools";
 import { cloudDeploy, startCloudBridge } from "./cloud";
 import { adoptCloudUrl, clockSkewMs, readHubToml } from "./sync";
 import { judgeAccuracy, level, needsApproval, newerParkedCopy, newestParkedCopies, noteStuckRoutine, proposeBatch, resolveProposals, retireParkedCopy, retireUnrunnableCopy, retireUnrunnableProposed, routineParkedOnDecision, routineQueued, routinesAwaitingApproval, supersedeProposed } from "./autonomy";
-import { AGENT_CLIS, CODE, L, UPDATE_REQUEST, type UpdateState, setUpdateState, updateState, allowedClis, failoverAllowed, cliHintPatch, fleetClis, idTagFor, isAgentCli, isPrimary, isCloudDeployHost, knownHostCaps, unrunnableReason, runningRev, setApprovalGate, setBeforeSync, setIdTag, normalizeRequires, TAG_GLOSSARY } from "./core";
+import { AGENT_CLIS, CODE, L, isEnglish, UPDATE_REQUEST, type UpdateState, setUpdateState, updateState, allowedClis, failoverAllowed, cliHintPatch, fleetClis, idTagFor, isAgentCli, isPrimary, isCloudDeployHost, knownHostCaps, unrunnableReason, runningRev, setApprovalGate, setBeforeSync, setIdTag, normalizeRequires, TAG_GLOSSARY } from "./core";
 import { AGY_DEFAULT_MODEL, agyEligibilityEOF } from "./agy-output";
 import { accountEnv, accountsStatus, classify, failoverAccount, networkBlocked, pendingLoginIds, pickAccount, reportFailure, reportNetworkBlock, retryLogins, submitLoginCode, taskAccount } from "./accounts";
 import { channelPrompt, channels, resolveChannels, taskChannels, updateChannel } from "./channels";
 import { migrate } from "./migrate";
 import { recall, remember, trimExperience } from "./recall";
 import { due, validEvery } from "./schedule";
-import { AGENT, areaOf, clisFor } from "./work";
+import { AGENT, areaOf, clisFor, routineOf } from "./work";
 import { editRule, guardRules } from "./guard";
 import { learningDigest } from "./learning";
 import { offerShipped, skillCmd, skillSet, skillsUsed } from "./skills";
@@ -79,7 +79,8 @@ export { unrunnableReason } from "./core";
 /** The task of one run of an automation. `source` says who wanted it: the schedule, or the owner ("approved:"). */
 function routineTask(r: any, source = `routine:${r.name}`, pin?: string): string {
   const prompt = r.readonly ? `${r.prompt}\n\nRead-only routine: observe and report only. Do not change code, PRs, issues or settings; propose any change as a follow-up.` : r.prompt;
-  return newTask(`${r.name}${pin ? ` · ${pin}` : ""} · ${new Date().toLocaleString("sv-SE").slice(0, 16)}`, prompt, {
+  const called = (r.builtin && isEnglish() ? "" : r.desc) || r.name; // the shipped ones are described in Chinese only
+  return newTask(`${called}${pin ? ` · ${pin}` : ""} · ${new Date().toLocaleString("sv-SE").slice(0, 16)}`, prompt, {
     cli: r.cli, requires: r.requires, prefer: r.prefer, weight: r.weight, repo: r.repo, priority: r.priority, source,
     ...(pin ? { host: pin } : {}), extra: { ...(r.project ? { channels: String(r.project) } : {}), ...(r.difficulty === "hard" ? { difficulty: "hard" } : {}) },
   });
@@ -123,7 +124,7 @@ function runRoutines(cfg: Cfg, host: string, primary: boolean) {
       state[r.name] = new Date().toISOString();
       const d = collect(cfg);
       if (!d.file) { journal(host, `📚 learn: no new sessions`); continue; }
-      const id = newTask(`learn the owner · ${host} · ${d.sessions} sessions`, LEARN_PROMPT(d.file),
+      const id = newTask(L(`Learn the owner · ${host} · ${d.sessions} sessions`, `从本人的对话中学习 · ${host} · ${d.sessions} 个会话`), LEARN_PROMPT(d.file),
         { host, source: `routine:${r.name}`, priority: "normal" });
       journal(host, `📚 learn: ${d.turns} owner turns from ${d.sessions} sessions → ${id}`);
       continue;
@@ -345,12 +346,12 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   const added = latest.length > body.length && latest.startsWith(body) ? latest.slice(body.length) : "";
   const delegated = res.status === "delegated" && (res.followups?.length ?? 0) > 0;
   const children: string[] = [];
-  // followups are real work topics, so they still get the result's picks even when the task itself takes none
   const chans = taskChannels(meta, res.channels) || undefined;
-  const followChans = chans ?? (resolveChannels(res.channels).join(",") || undefined);
+  // an automation's own result stays in its project, its followups go where the run says they belong
+  const followChans = (routineOf(meta.source) && !delegated ? "" : chans) || resolveChannels(res.channels).join(",");
   // what it names itself; else its parent's, unless that covered several projects: then the planner files it by its own text
   const filed = (f: { channels?: unknown }) => {
-    const own = resolveChannels(f.channels), all = resolveChannels((followChans ?? "").split(","));
+    const own = resolveChannels(f.channels), all = resolveChannels(followChans.split(","));
     return (own.length ? own : delegated || all.length === 1 ? all : []).join(",");
   };
   // a rerun of the same task (woken from waiting, requeued) re-emits the followup it already spawned: reuse the open one
@@ -997,7 +998,7 @@ export function maybeProposeNext(cfg: Cfg, host: string, state: Record<string, s
   if (cfg.idle?.mode === "explore") {
     // Owner 2026-11-25 (T-11170): an idle fleet finds its own work: a run picks the next items from the team OKR
     // (memory/okr.md) and dispatches them as followups instead of asking the owner to choose from a menu.
-    const id = newTask("Plan and dispatch self-driven work (fleet idle)", `The fleet has been idle for ${Math.round(idleMin)} minutes.
+    const id = newTask(L("Plan and dispatch self-driven work (fleet idle)", "空闲时自己找活干"), `The fleet has been idle for ${Math.round(idleMin)} minutes.
 Read memory/okr.md, memory/focus.md and the open work of each project, and pick the 1-4 highest-value items
 that need no owner decision, and return them as followups (each with goal, acceptance criteria and evidence to bring back).
 Do not send a menu. If nothing qualifies, return done with one line saying why.`,
@@ -1010,7 +1011,7 @@ Do not send a menu. If nothing qualifies, return done with one line saying why.`
     journal(host, `💤 fleet idle ${Math.round(idleMin)}m → ${id} planning self-driven work`);
     return;
   }
-  const id = newTask("Propose next actions (fleet idle)", `The fleet has been idle for ${Math.round(idleMin)} minutes.
+  const id = newTask(L("Propose next actions (fleet idle)", "空闲时提出接下来可以做的事"), `The fleet has been idle for ${Math.round(idleMin)} minutes.
 Offer the owner up to 7 numbered next actions, each ready to start and worth their time now (the next-actions skill says how). Return needs_decision only for candidates with new evidence or a prepared result that changes the owner's decision. If none qualify, return done with a brief no-change summary and no question, options, or followups; leave pending decisions unanswered.${pendingMenu ? `\nAn earlier menu ${pendingMenu.id} is still unanswered — assess what changed before offering a refresh.` : ""}`,
     { priority: "high", source: "idle", extra: { kind: "menu" } });
   state.last_menu = new Date().toISOString();
@@ -1226,7 +1227,7 @@ async function planNow(cfg: Cfg, host: string): Promise<boolean> {
   const fixed = new Map(todo.flatMap((t) => { const set = clisFor(t.meta, cfg); return set ? [[t.meta.id, set] as const] : []; }));
   const r = await quickAsk(`You place tasks for an AI agent fleet running on several machines.
 For each task decide:
-- channels: zero to three slugs from the channel goals below, or {"name":"...","goal":"..."} for a new work topic.
+- channels: zero to three slugs from the channel goals below; [] when none fits.
 - requires: host capabilities it truly needs, comma-separated, from the hosts' caps below (e.g. "os:macos" for macOS builds
   or screenshots; "ios" for iOS simulators; "android" for an Android emulator; "os:windows|windows-vm" for Windows; "a|b" = either;
   "" when any host will do). Only require what the work cannot be done without, and only words some host below has.
@@ -1775,7 +1776,7 @@ async function main() {
       console.log(`${d.turns} owner turns from ${d.sessions} sessions → ${d.file}`);
       if (rest.includes("--dry")) return;
       await pull();
-      const id = newTask(`learn the owner · ${host} · ${d.sessions} sessions`, LEARN_PROMPT(d.file), { host, source: `owner@${host}`, priority: "high" });
+      const id = newTask(L(`Learn the owner · ${host} · ${d.sessions} sessions`, `从本人的对话中学习 · ${host} · ${d.sessions} 个会话`), LEARN_PROMPT(d.file), { host, source: `owner@${host}`, priority: "high" });
       journal(host, `📚 ${id} learn from ${d.sessions} local sessions (owner-triggered)`);
       await commitPush(`[${host}] learn ${id}`);
       return console.log(id);

@@ -317,7 +317,7 @@ export const TOOLS: Tool[] = [
   { name: "create_task", title: "Create a task", annotations: RW, write: true,
     inputSchema: obj({ title: str("Short imperative title"), details: str("Goal, context and acceptance criteria — everything the agent needs, in the owner's words"),
       repo: str("Optional repo, e.g. longbridge/nsh"),
-      channels: { type: "array", description: "Work topics matched by goal: existing slugs, or {name, goal} for a new channel; empty for none", items: { anyOf: [{ type: "string" }, { type: "object", properties: { name: { type: "string" }, goal: { type: "string" } }, required: ["name", "goal"], additionalProperties: false }] }, maxItems: 3 },
+      channels: { type: "array", description: "Projects matched by goal: existing slugs; empty for none", items: { type: "string" }, maxItems: 3 },
       follows: str("Optional: the task (T-…) this continues or corrects; the new task reads its result"),
       new_work: { type: "boolean", description: "Set only when an open task about the same project/PR exists and this is clearly separate work, not a step of it" } }, ["title"]),
     description: "Hand a piece of work to the fleet. An agent picks it up, does it and reports back in the feed. Use for anything that takes more than a quick answer (code, reviews, releases, research)." },

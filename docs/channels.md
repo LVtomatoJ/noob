@@ -28,9 +28,9 @@ archive or restore a project there. The slug comes from the name once and never 
   project.
 - An automation names it (`project = "<slug>"`).
 - Otherwise the chat and the planner choose by the goals, and the run chooses again when it returns its result. So a goal
-  should say in one sentence what belongs there. When none fits they may open a new project, but only with a goal: an
-  unknown name alone opens nothing.
-- Followups inherit the projects of their task. The standing Slack task ([slack.md](slack.md)) never gets one, since it
+  should say in one sentence what belongs there. Only you open a project: when none fits, the task has none.
+- The result of an automation that names a project shows in that project and nowhere else.
+- A followup goes to the project the run names for it, else to its task's when that has just one. The standing Slack task ([slack.md](slack.md)) never gets one, since it
   carries whatever messages arrived.
 
 An archived project keeps its history but is not offered for new work.

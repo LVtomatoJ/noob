@@ -15,13 +15,13 @@ test("slugs: ascii names become kebab-case, CJK-only names get a stable id", () 
   expect(slugify("社区发展")).toMatch(/^ch-[a-z0-9]+$/);
 });
 
-test("results: existing channels by slug or name, new ones need a goal, archived ones get nothing", () => {
+test("results: active channels by slug or name; a run opens none and an archived one gets nothing", () => {
   reset();
   createChannel("Omamail", "omamail PRs and issues");
   createChannel("NSH i18n", "translations");
   updateChannel("nsh-i18n", { archived: true });
-  expect(resolveChannels(["omamail", "NSH i18n", "Typo channel", { name: "NSH community", goal: "contributors and showcases" }])).toEqual(["omamail", "nsh-community"]);
-  expect(channels().map((c) => c.slug).sort()).toEqual(["nsh-community", "nsh-i18n", "omamail"]);
+  expect(resolveChannels(["omamail", "NSH i18n", "Typo channel", { name: "NSH community", goal: "contributors and showcases" }])).toEqual(["omamail"]);
+  expect(channels().map((c) => c.slug).sort()).toEqual(["nsh-i18n", "omamail"]);
   expect(resolveChannels("x")).toEqual([]);
   expect(channelPrompt()).toContain("`omamail` Omamail: omamail PRs and issues");
   expect(channelPrompt()).not.toContain("nsh-i18n");
@@ -105,4 +105,7 @@ test("the standing Slack task never gets a channel from the planner or its resul
   createChannel("NSH releases", "nsh releases");
   expect(taskChannels({ source: "routine:slack-watch", channels: "own-prs-ci" }, ["own-prs-ci", "nsh-releases"])).toBe("");
   expect(taskChannels({ source: "owner@chat", channels: "own-prs-ci" }, ["nsh-releases"])).toBe("own-prs-ci,nsh-releases");
+  // an automation with a project reports there alone, one without goes where the run says
+  expect(taskChannels({ source: "routine:sweep", channels: "own-prs-ci" }, ["nsh-releases"])).toBe("own-prs-ci");
+  expect(taskChannels({ source: "routine:sweep" }, ["nsh-releases"])).toBe("nsh-releases");
 });

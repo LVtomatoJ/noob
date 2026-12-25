@@ -371,7 +371,7 @@ export function overrideJudge(id: string, answer: string, src: string, host: str
   const fb = P("memory", "judge-feedback.md");
   if (!existsSync(fb)) writeFileSync(fb, "# Owner corrections to judge rulings\n\n");
   appendFileSync(fb, `- ${today()} ${id}: Q「${meta.question}」judge said「${meta.answer}」→ owner: **${answer}**\n`);
-  newTask(`Redo per owner override of ${id}`, `Judge answered "${meta.answer}" but the owner overrode it:\n\n**${answer}**\n\nOriginal question: ${meta.question}\nRelated task: ${meta.task}. Adjust/revert the earlier work accordingly.`,
+  newTask(L(`Redo per owner override of ${id}`, `按本人改过的答案重做 ${id}`), `Judge answered "${meta.answer}" but the owner overrode it:\n\n**${answer}**\n\nOriginal question: ${meta.question}\nRelated task: ${meta.task}. Adjust/revert the earlier work accordingly.`,
     { priority: "high", source: `override:${id}`, ...(meta.channels ? { gate: meta.gate_channels ?? meta.channels, extra: { channels: meta.channels } } : {}) });
   journal(host, `🔁 owner overrode judge on ${id}: ${answer}`);
   return true;

@@ -11,7 +11,7 @@
 //     an agent merges duplicates and moves superseded entries verbatim to memory/archive/, with a diff in reports/.
 import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { DATA, HOME_DIR, MEMORY_LOGS, P, isMemoryArchive, list, newTask, readDoc, writeDoc } from "./core";
+import { DATA, HOME_DIR, L, MEMORY_LOGS, P, isMemoryArchive, list, newTask, readDoc, writeDoc } from "./core";
 
 export const RULES_FILE = join(HOME_DIR, "rules.md");
 /** Characters of rules.md, kept well under Claude Code's 150k warning so a day of new rules does not tip it over. */
@@ -108,7 +108,7 @@ export function maybeCompactMemory(host: string, build = lastRules(), now = Date
   let at = 0;
   try { at = JSON.parse(readFileSync(COMPACT_STATE(), "utf8")).at ?? 0; } catch {}
   if (now - at < COOLDOWN) return null;
-  const id = newTask("Compact memory files over budget", COMPACT_PROMPT(build.oversized, build.omitted),
+  const id = newTask(L("Compact memory files over budget", "整理超出篇幅的记忆文件"), COMPACT_PROMPT(build.oversized, build.omitted),
     { priority: "normal", source: "memory-budget", extra: { kind: "memory-compact" } });
   mkdirSync(HOME_DIR, { recursive: true });
   writeFileSync(COMPACT_STATE(), JSON.stringify({ at: now, task: id, host }));
