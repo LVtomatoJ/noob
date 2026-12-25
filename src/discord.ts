@@ -200,7 +200,7 @@ export function flush(host: string): string | null {
   if (!events.length) { if (s.acked !== lines.length) { s.acked = lines.length; writeState(s); } return null; }
   let id: string;
   const cli = watchCli(loadConfig().discord?.cli);
-  if (!dir) id = newTask(title(events.length), batchBody(events), { agent: "lead", cli, source: DISCORD_SOURCE, priority: "normal", host }) // the spool is local to this (primary) machine;
+  if (!dir) id = newTask(title(events.length), batchBody(events), { cli, source: DISCORD_SOURCE, priority: "normal", host }) // the spool is local to this (primary) machine;
   else {
     id = s.task!;
     const f = P("tasks", dir, `${id}.md`);

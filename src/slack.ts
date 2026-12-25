@@ -30,11 +30,11 @@ const marked = (text: string) => text.includes(MARK) || text.includes(OLD_MARK);
 
 /** The signature under Noop's replies, the line Noop signs its GitHub comments with: "🤖 Noop (lead) · Opus 5.6 acting
  *  for @owner", the owner as a Slack mention. A signature set in Settings → Slack replaces it. */
-export function signature(cfg: Cfg, self: string, agent = "lead", model?: string): string {
+export function signature(cfg: Cfg, self: string, model?: string): string {
   const own = cfg.slack?.signature?.trim();
   if (own === "none") return ""; // Settings → Slack "none": the reply is the text alone
   if (own && own !== OLD_MARK) return own;
-  return `🤖 ${MARK} (${agent}) · ${modelLabel(model)} acting for ${self ? `<@${self}>` : "the owner"}`;
+  return `🤖 ${MARK} · ${modelLabel(model)} acting for ${self ? `<@${self}>` : "the owner"}`;
 }
 
 /** "claude-opus-5-6" → "Opus 5.6"; other models by their id; none known → "AI agent". */
@@ -156,7 +156,7 @@ export function flush(cfg: Cfg, host: string): string | null {
   let id: string;
   const cli = watchCli(cfg.slack?.cli);
   if (!dir) {
-    id = newTask(title(events.length), batchBody(events, cfg), { agent: "lead", cli, source: "routine:slack-watch", priority: "normal", extra: { origin: "owner" } });
+    id = newTask(title(events.length), batchBody(events, cfg), { cli, source: "routine:slack-watch", priority: "normal", extra: { origin: "owner" } });
   } else {
     id = s.task!;
     const f = P("tasks", dir, `${id}.md`);
@@ -377,7 +377,7 @@ export async function replyCmd(cfg: Cfg, r: ReplyReq, host: string): Promise<str
   const why = checkReply(r, s, cfg, today, decision);
   if (why) { journal(host, `🚫 Slack reply refused in ${r.channel}:${r.thread}: ${why}`); throw new Error(`refused: ${why}`); }
   // the run that calls this is told its agent and model (runAgent), so the signature names them as on GitHub
-  const ts = await c.send(r.channel, replyBlocks(r.text, signature(cfg, self, process.env.NOOP_AGENT || "lead", process.env.NOOP_MODEL)), r.thread);
+  const ts = await c.send(r.channel, replyBlocks(r.text, signature(cfg, self, process.env.NOOP_MODEL)), r.thread);
   s.ours = [...(s.ours ?? []), ts].slice(-500);
   s.threads[`${r.channel}:${r.thread}`] = { ...s.threads[`${r.channel}:${r.thread}`], replied: ts };
   if (!r.decision) s.sent[today] = (s.sent[today] ?? 0) + 1;
@@ -400,7 +400,7 @@ export async function sendCmd(cfg: Cfg, r: SendReq, host: string): Promise<strin
   const self = await c.self();
   // a user ID as the channel posts in the owner's DM with that person, opening it if needed (chat:write is enough;
   // conversations.open would need im:write, which tokens made from older manifests lack)
-  const ts = await c.send(id, replyBlocks(r.text, signature(cfg, self, process.env.NOOP_AGENT || "lead", process.env.NOOP_MODEL)));
+  const ts = await c.send(id, replyBlocks(r.text, signature(cfg, self, process.env.NOOP_MODEL)));
   s.ours = [...(s.ours ?? []), ts].slice(-500);
   s.sent[today] = (s.sent[today] ?? 0) + 1;
   s.replies = { [today]: (s.replies?.[today] ?? 0) + 1 };

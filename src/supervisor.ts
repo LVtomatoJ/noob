@@ -4,6 +4,7 @@
 // Gates are never touched: a supervisor card never sets gate_override, so merge/release/external messages stay gated.
 import { existsSync, unlinkSync } from "node:fs";
 import { type Cfg, type HostBeat, L, P, journal, list, nextId, now, onlineHosts, readDoc, writeDoc } from "./core";
+import { AGENT } from "./work";
 
 export type Meta = Record<string, string>;
 export type Task = { meta: Meta; folder: "waiting" | "blocked"; body?: string };
@@ -405,7 +406,7 @@ export function supervise(cfg: Cfg, host: string, t = Date.now(), readPrState = 
     const c = cardFor(cause, items);
     const did = nextId("D", P("decisions"));
     writeDoc(P("decisions", "open", `${did}.md`), {
-      id: did, task: fresh[0], tasks: fresh.join(","), agent: "lead", host, created: now(), supervisor_cause: cause,
+      id: did, task: fresh[0], tasks: fresh.join(","), agent: AGENT, host, created: now(), supervisor_cause: cause,
       question: c.question, recommendation: c.recommendation, options: c.options.join(" | "),
     }, `## Context\n${c.summary}\n\n## Options\n${c.options.map((o) => `- ${o}`).join("\n")}\n`);
     for (const id of fresh) { // parked under the card: the answer resumes every task (closeDecision reads `tasks`)

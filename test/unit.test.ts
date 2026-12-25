@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { classify } from "../src/accounts";
-import { checkpointFallback, checkpointRecoveryBody, due, recordRunLimit, validEvery, waitProgressIsNew } from "../src/cli";
+import { checkpointFallback, checkpointRecoveryBody, recordRunLimit, waitProgressIsNew } from "../src/cli";
+import { due, nextRun, validEvery } from "../src/schedule";
 import { matches, signature, type Cfg } from "../src/core";
 import { dirtyPaths } from "../src/setup";
 import { RUN_LIMIT, cliCommand, deadlinePrompt, parseResult, runAgent, runLimits, stripImages, planOf } from "../src/runner";
@@ -70,13 +71,13 @@ test("capability matching", () => {
 
 test("external signature links the Noop name to its site", () => {
   const cfg = { owner: { github: "huacnlee" } } as Cfg;
-  expect(signature("lead", "host", cfg)).toBe(
-    "🤖 [Noop](https://huacnlee.github.io/noop) (lead) · AI agent acting for @huacnlee",
+  expect(signature(cfg)).toBe(
+    "🤖 [Noop](https://huacnlee.github.io/noop) · AI agent acting for @huacnlee",
   );
 });
 
 test("external signature never mentions the template's placeholder login", () => {
-  const tail = (github?: string) => signature("lead", "host", { owner: { github } } as Cfg).split(" · ")[1];
+  const tail = (github?: string) => signature({ owner: { github } } as Cfg).split(" · ")[1];
   expect(tail("your-github")).toBe("AI agent acting for its owner");
   expect(tail(undefined)).toBe("AI agent acting for its owner");
   expect(tail("")).toBe("AI agent acting for its owner");
@@ -1051,73 +1052,6 @@ test("a followup whose requires is a list or another non-string cannot abort the
   expect(odd.priority).toBe('{"p":1}');
 });
 
-test("lessons sent as a bare string are kept, not fatal", async () => {
-  const { readIf, remember, P } = await import("../src/core");
-  const dir = P("agents", "crashguard-test", "memory.md");
-  rmSync(dir, { force: true });
-  expect(() => remember("crashguard-test", "one lesson" as any, "T-1")).not.toThrow();
-  expect(readIf(dir)).toContain("- one lesson _(T-1");
-  rmSync(dir, { force: true });
-  remember("crashguard-test", ["first", "", 5 as any], "T-2");
-  expect(readIf(dir)).toContain("- first _(T-2");
-  expect(readIf(dir)).toContain("- 5 _(T-2");
-  expect(readIf(dir)).not.toContain("-  _("); // blanks dropped
-  rmSync(dir, { force: true });
-  expect(() => remember("crashguard-test", undefined, "T-3")).not.toThrow();
-  expect(() => remember("crashguard-test", { length: 2 } as any, "T-4")).not.toThrow(); // no write, no crash
-});
-
-test("agent memory over budget moves its oldest entries verbatim to a dated archive", async () => {
-  const { remember, P, today, AGENT_MEMORY_BUDGET, AGENT_MEMORY_KEEP } = await import("../src/core");
-  const dir = P("agents", "archive-test");
-  rmSync(dir, { recursive: true, force: true });
-  mkdirSync(dir, { recursive: true });
-  const f = join(dir, "memory.md");
-  const entries = Array.from({ length: 400 }, (_, i) => `- 经验 ${i} ${"字".repeat(10)} _(T-${i}, 2026-11-01)_`);
-  writeFileSync(f, `# archive-test memory\n\n## standing rule\nkeep me\n- curated rule without a remember() tag (T-1)\n\n${entries.join("\n")}\n`);
-  remember("archive-test", ["newest lesson"], "T-9");
-  const kept = readFileSync(f, "utf8");
-  expect(kept.length).toBeLessThanOrEqual(AGENT_MEMORY_KEEP);
-  expect(kept).toContain("## standing rule\nkeep me"); // non-entry lines stay
-  expect(kept).toContain("- curated rule without a remember() tag (T-1)\n"); // a hand-written rule is not a lesson
-  expect(kept).toContain("- newest lesson _(T-9");
-  expect(kept).toContain(entries[399]);
-  expect(kept).not.toContain(entries[0]);
-  const archives = readdirSync(dir).filter((n) => n.startsWith(`memory-archive-${today()}`)).sort();
-  expect(archives.length).toBeGreaterThan(1); // more than 140 entries moved: split, each file < 150 lines
-  const moved = archives.map((n) => readFileSync(join(dir, n), "utf8"));
-  for (const m of moved) expect(m.split("\n").length).toBeLessThan(150);
-  const all = moved.join("\n");
-  for (const e of entries) expect(kept.includes(e) || all.includes(e)).toBe(true); // nothing is lost
-  // under budget: untouched
-  writeFileSync(f, "# small\n\n- one\n");
-  remember("archive-test", ["two"], "T-10");
-  expect(readFileSync(f, "utf8").length).toBeLessThan(AGENT_MEMORY_BUDGET);
-  expect(readFileSync(f, "utf8")).toContain("- one\n- two");
-  rmSync(dir, { recursive: true, force: true });
-});
-
-test("CJK memory is measured in characters, the unit of the prompt tail", async () => {
-  const { remember, P } = await import("../src/core");
-  const dir = P("agents", "archive-cjk-test");
-  rmSync(dir, { recursive: true, force: true });
-  mkdirSync(dir, { recursive: true });
-  const f = join(dir, "memory.md");
-  // 250 entries ≈ 6.5k characters but ≈ 11 KB of UTF-8: over a byte budget, under the 8000-character prompt tail
-  const entries = Array.from({ length: 250 }, (_, i) => `- 经验 ${i} ${"字".repeat(6)} _(T-${i})_`);
-  const text = `# archive-cjk-test memory\n\n${entries.join("\n")}\n`;
-  expect(text.length).toBeLessThan(7500);
-  expect(Buffer.byteLength(text)).toBeGreaterThan(9000);
-  writeFileSync(f, text);
-  remember("archive-cjk-test", ["newest"], "T-1");
-  const kept = readFileSync(f, "utf8");
-  expect(kept.length).toBeLessThanOrEqual(8000); // still fits readTail(…, 8000) whole
-  expect(kept).toContain(entries[0]); // nothing moved: the bytes are irrelevant to the prompt
-  expect(kept).toContain("- newest _(T-1");
-  expect(readdirSync(dir).filter((n) => n.startsWith("memory-archive-"))).toHaveLength(0);
-  rmSync(dir, { recursive: true, force: true });
-});
-
 test("runsCheckHere: the host that parked a wait runs its check; the primary runs the rest it can", async () => {
   const { runsCheckHere } = await import("../src/cli");
   const mac = { host_caps: "os:macos,host:mbp", wait_check: "test -f /Users/j/done" };
@@ -1485,4 +1419,15 @@ test("a TodoWrite list becomes the run's plan, the step in progress named by its
   ]);
   expect(planOf({})).toBeNull();
   expect(planOf({ todos: [{ content: "x".repeat(300), status: "pending" }] })![0].text.length).toBe(120);
+});
+
+test("nextRun: when the app says an automation runs next", () => {
+  const t = new Date("2026-11-18T10:00:00");
+  const next = (every: string, last?: string) => { const x = nextRun(every, last, t); return x && new Date(x).toLocaleString("sv-SE"); };
+  expect(next("30m", "2026-11-18T09:45:00")).toBe("2026-11-18 10:15:00");
+  expect(next("30m")).toBe("2026-11-18 10:00:00"); // never ran: due now
+  expect(next("daily 09:00", "2026-11-18T09:01:00")).toBe("2026-11-19 09:00:00");
+  expect(next("weekdays 09:00", "2026-11-18T09:01:00")).toBe("2026-11-19 09:00:00");
+  expect(next("weekly MON 09:00", "2026-11-16T09:01:00")).toBe("2026-11-23 09:00:00");
+  expect(next("1hr")).toBeUndefined();
 });

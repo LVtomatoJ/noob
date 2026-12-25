@@ -34,7 +34,7 @@ const HISTORY_DAYS = 90, HISTORY_ROWS = 20_000, HISTORY_PER_PATH = 30;
  *  written (row and index): a backlog of 100k at once would use up the free plan's day and stop every write. */
 export const REPORTS_PER_PRUNE = 2000;
 export { latestOnly };
-const LATEST_ONLY_SQL = `(path LIKE 'journal/%' OR path LIKE 'logs/%' OR path LIKE 'fleet/%' OR path IN ('memory/lessons.md', 'memory/judge-feedback.md'))`;
+const LATEST_ONLY_SQL = `(path LIKE 'journal/%' OR path LIKE 'logs/%' OR path LIKE 'fleet/%' OR path LIKE 'memory/experience/%' OR path IN ('memory/lessons.md', 'memory/judge-feedback.md'))`;
 
 import { TARGET, latestOnly } from "./budget";
 

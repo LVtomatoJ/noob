@@ -20,6 +20,7 @@
 // Never exposed: merge, release, settings, machine credentials.
 
 import { L } from "./i18n";
+import { handleSkills } from "./skills";
 import { type Ev, type FileRow, type ToolStore, type WriteOp, DECISION_ID, TASK_ID, feedView, getTask, listDecisions, listTasks, runTool, statusView, toolsFor } from "./tools";
 export { parseDoc, listTasks, getTask, listDecisions } from "./tools";
 
@@ -366,7 +367,7 @@ export class Mcp {
             // Same feature set in every supported version. Tools are fixed (listChanged false); the resource list follows open tasks/decisions.
             capabilities: { tools: { listChanged: false }, resources: { subscribe: true, listChanged: true }, logging: {} },
             instructions: "noop is the owner's AI agent fleet. Read state with get_status / list_tasks / list_decisions / get_feed. "
-              + "Talk to the fleet with send_message, hand it work with create_task, adjust work with amend_task / set_priority / reassign_task / cancel_task, "
+              + "Talk to the fleet with send_message, hand it work with create_task, adjust work with amend_task / set_priority / cancel_task, "
               + "answer decision cards with answer_decision, write durable memory with remember, correct or delete it with edit_memory (read it with read_memory). "
               + "Live events arrive as notifications/message on the GET stream (resumable with Last-Event-ID); without notifications, poll with wait_for_events." });
         }
@@ -431,6 +432,10 @@ export class Mcp {
     return {
       read: (p) => readFile(h.sql, p), list: (d) => listDir(h.sql, d), status: () => h.status(),
       events: (after, limit) => h.events(after, limit), lastSeq: () => this.lastSeq(),
+      skills: async (p) => {
+        const url = new URL(p, "http://hub");
+        return (await handleSkills(h.sql, new Request(url.href), url, { owner: false, actor: "mcp" }))?.json() ?? null;
+      },
       act: async (op) => {
         // owner-equivalent messages stay messages; everything else is performed by the daemon that owns the data
         if (op.tool === "send_message") { const ev = h.say(op.text, op.reply_to); return { ok: true, id: ev.id, ts: ev.ts }; }

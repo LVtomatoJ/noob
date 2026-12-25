@@ -8,7 +8,6 @@ const SECURITY_ROUTINE = {
   name: "security-check",
   every: "weekly MON 09:00",
   scheduler: "each",
-  agent: "ops-watcher",
   readonly: true,
   priority: "normal",
   desc: "每周一检查这台电脑的安全状况和 Noop 部署的安全配置，结果发给你",
@@ -42,7 +41,6 @@ const DIGEST_ROUTINE = {
   scheduler: "primary",
   // only while the Discord watch is on (Settings → Discord); src/cli.ts skips it otherwise
   only_if: "discord",
-  agent: "lead",
   priority: "normal",
   // the spool's size: unchanged since the last run (or Discord off) → no AI run
   signal: "noop discord size",

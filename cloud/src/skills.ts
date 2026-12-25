@@ -156,8 +156,8 @@ function filesOf(sql: FilesSql, v: Version | undefined): SkillFile[] {
 }
 
 /** Hashes are async; everything after them runs without an await, so the Durable Object cannot interleave requests. */
-type Hashed = { files: SkillFile[]; manifest: Entry[]; hash: string; description: string };
-async function hashed(files: SkillFile[]): Promise<Hashed> {
+export type Hashed = { files: SkillFile[]; manifest: Entry[]; hash: string; description: string };
+export async function hashed(files: SkillFile[]): Promise<Hashed> {
   const sorted = [...files].sort((a, b) => (a.path < b.path ? -1 : 1));
   const manifest: Entry[] = [];
   for (const f of sorted) manifest.push({ path: f.path, hash: await sha256hex(f.content), size: f.content.length, ...(f.exec ? { exec: true } : {}) });

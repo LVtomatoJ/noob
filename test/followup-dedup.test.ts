@@ -4,10 +4,10 @@ import { openFollowups, sameFollowup } from "../src/cli";
 import { newTask } from "../src/core";
 
 const open = [
-  { id: "T-1", agent: "reviewer", requires: "ios", title: "Check the app on iOS" },
-  { id: "T-2", agent: "maintainer", title: "Fix the app" },
+  { id: "T-1", requires: "ios", title: "Check the app on iOS" },
+  { id: "T-2", title: "Fix the app" },
 ];
-const retry = { agent: "reviewer", title: "Verify the iPhone app", requires: "ios" };
+const retry = { title: "Verify the iPhone app", requires: "ios" };
 
 test("the same device check asked again by a rerun reuses the open followup", () => {
   expect(sameFollowup(open, retry)?.id).toBe("T-1");
@@ -19,16 +19,14 @@ test("the same device check asked again by a rerun reuses the open followup", ()
   expect(sameFollowup(onPhoneHost, { ...retry, requires: "host:phone,os:ios" })?.id).toBe("T-1");
 });
 
-test("different agent, requirement, or a plain code followup is a new task", () => {
-  expect(sameFollowup(open, { ...retry, agent: "maintainer" })).toBeUndefined();
+test("another requirement, or a plain code followup, is a new task", () => {
   expect(sameFollowup(open, { ...retry, requires: "os:macos" })).toBeUndefined();
-  expect(sameFollowup(open, { ...retry, agent: "maintainer", requires: "" })).toBeUndefined();
+  expect(sameFollowup(open, { ...retry, requires: "" })).toBeUndefined();
 });
 
 test("a host pin does not conflate distinct engineering followups", () => {
   const parent = "T-900001";
   const request = {
-    agent: "maintainer",
     requires: "host:builder,docker",
     title: "Fix the dashboard\ntotals",
     repo: " acme/dashboard ",
@@ -47,7 +45,7 @@ test("a host pin does not conflate distinct engineering followups", () => {
 
 test("a new task with an explicit host matches an exact repeat on that host", () => {
   const parent = "T-900002";
-  const request = { title: "Verify the migration", body: "Check the import.", agent: "maintainer", host: "builder" };
+  const request = { title: "Verify the migration", body: "Check the import.", host: "builder" };
   const id = newTask(request.title, request.body, { ...request, source: `followup:${parent}` });
   const children = openFollowups(parent);
   expect(sameFollowup(children, request)?.id).toBe(id);

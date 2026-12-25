@@ -302,7 +302,7 @@ const text = (b: Uint8Array | null) => { if (!b) return null; try { return dec.d
  *  anything else: null (remote wins, local edit reported lost). Never emits conflict markers. */
 /** Append-only paths: lines are only ever added, so any two versions merge by union (never conflict markers). */
 export const appendOnly = (rel: string) =>
-  rel.startsWith("journal/") || rel.startsWith("logs/") || rel === "memory/lessons.md" || rel === "memory/judge-feedback.md";
+  rel.startsWith("journal/") || rel.startsWith("logs/") || rel === "memory/lessons.md" || rel === "memory/judge-feedback.md" || rel.startsWith("memory/experience/");
 
 const MARKER = /^(<{7}|={7}|>{7})( |$)/;
 export const hasConflictMarkers = (s: string) => s.split("\n").some((l) => MARKER.test(l));

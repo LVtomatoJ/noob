@@ -3,11 +3,9 @@
 import { existsSync, unlinkSync } from "node:fs";
 import { type Cfg, L, P, fileId, journal, list, nextId, now, readDoc, writeDoc } from "./core";
 import { notify } from "./notify";
+import { type Level, areaOf, level } from "./work";
 
-export type Level = "onboarding" | "assisted" | "autonomous";
-/** Global level, optionally overridden per agent ([autonomy.agents] reviewer = "assisted") as trust is earned. */
-export const level = (cfg: Cfg, agent?: string): Level =>
-  (agent && cfg.autonomy?.agents?.[agent]) || cfg.autonomy?.level || "onboarding";
+export { type Level, level };
 
 /** Should a task from this source wait for owner approval? Owner-created & approved work never does. */
 export function needsApproval(cfg: Cfg, source: string): boolean {
@@ -196,7 +194,7 @@ export function retireUnrunnableCopy(id: string, missing: (reqs: string[]) => st
 }
 
 /** Judge may only auto-decide outside onboarding. */
-export const judgeMayDecide = (cfg: Cfg, agent?: string) => level(cfg, agent) !== "onboarding";
+export const judgeMayDecide = (cfg: Cfg, card?: Record<string, string | undefined>) => level(cfg, card) !== "onboarding";
 
 /** Batch tasks/proposed into one numbered approval message. */
 export async function proposeBatch(cfg: Cfg, host: string) {
@@ -256,7 +254,7 @@ export async function proposeBatch(cfg: Cfg, host: string) {
   const id = nextId("P", P("decisions"));
   const lines = items.map((p, i) => {
     const m = readDoc(p).meta;
-    return `${i + 1}. ${m.title}（${m.agent}）`;
+    return `${i + 1}. ${m.title}`;
   });
   writeDoc(P("decisions", "open", `${id}.md`), {
     id, kind: "proposals", created: now(), notified: now(), host, items: itemIds.join(","),
@@ -328,8 +326,8 @@ export function resolveProposals(id: string, answer: string, by: string): boolea
 }
 
 /** Shadow-judge accuracy: how often the judge's would-be answer matched the owner's. */
-export function judgeAccuracy(agent?: string, closedCards = list(P("decisions", "closed")).map((p) => readDoc(p).meta)) {
-  const rows = closedCards.filter((m) => m.shadow_verdict && /^owner/.test(m.answered_by ?? "") && (!agent || m.agent === agent));
+export function judgeAccuracy(area?: string, closedCards = list(P("decisions", "closed")).map((p) => readDoc(p).meta)) {
+  const rows = closedCards.filter((m) => m.shadow_verdict && /^owner/.test(m.answered_by ?? "") && (!area || areaOf(m) === area));
   // every owner-answered decision the judge also answered counts (held ones too): shadow_agree is set by closeDecision
   const scored = rows.filter((m) => m.shadow_agree === "yes" || m.shadow_agree === "no");
   const agree = scored.filter((m) => m.shadow_agree === "yes");

@@ -1,7 +1,7 @@
 // Chat brain: the owner's main channel, ChatGPT-style. Every owner message that isn't a bare decision answer ("D-0012 A")
 // goes to a fast model (via a local CLI on the primary daemon) that runs a short agent loop over
 // noop's own tools (cloud/src/tools.ts — the same tools the MCP server offers): it can answer directly, look things up,
-// create/amend/cancel/reprioritise/reassign tasks, answer decisions and write memory. No canned replies: when it has
+// create/amend/cancel/reprioritise tasks, answer decisions and write memory. No canned replies: when it has
 // nothing useful to say it posts nothing.
 //
 // Credential locality: the model runs here, under the owner's own CLI login. The Cloudflare Worker never sees it:
@@ -13,6 +13,7 @@ import { AGY_FAST_FALLBACK_MODEL, AGY_FAST_MODEL, agyError, agyResult, agySettin
 import { codexExec, codexMessage, codexTurnError } from "./codex-output";
 import { sharedSecrets } from "./secrets";
 import { channelPrompt } from "./channels";
+import { skillStore } from "./skills";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
 import { type AgentCli, type Cfg, DATA, HOME_DIR, L, P, cliName, isAgentCli, loadConfig, _commitPush, _pull, journal, localTimeZone, locked, now, promptStdin, readDoc, today, unshim, writeDoc } from "./core";
@@ -38,6 +39,7 @@ export function localStore(o: { acts: Acts; status: () => any; feed: () => { ts:
     events: (after, limit) => o.feed().map((ev, i) => ({ seq: i + 1, ev: ev as Ev })).filter((r) => r.seq > after).slice(0, limit),
     lastSeq: () => o.feed().length,
     github: o.github,
+    skills: async (p) => (await skillStore(p))?.json ?? null,
     act: async (op) => {
       const fn = o.acts[op.tool] as ((op: WriteOp) => Promise<Record<string, unknown>>) | undefined;
       if (!fn) throw new Error(`${op.tool} is not available here`);
@@ -115,16 +117,6 @@ export function dataActs(host: string, io = { pull: _pull, push: _commitPush }):
       journal(host, `↕️ ${op.id} priority → ${op.priority} (owner chat)`);
       await push(`[${host}] priority ${op.id} ${op.priority}`);
       return { ok: true, id: op.id, priority: op.priority };
-    }),
-    reassign_task: (op) => locked(async () => {
-      await pull();
-      const f = findTask(op.id, ["inbox", "waiting", "blocked"]);
-      if (!f) return { ok: false, error: `${op.id} is not queued, waiting or blocked` };
-      const { meta, body } = readDoc(f);
-      writeDoc(f, { ...meta, agent: op.agent }, `${body}\n\n## Reassigned ${now()}\nThe owner gave this task to ${op.agent} (was ${meta.agent ?? "?"}).\n`);
-      journal(host, `🔀 ${op.id} reassigned ${meta.agent ?? "?"} → ${op.agent} (owner chat)`);
-      await push(`[${host}] reassign ${op.id} ${op.agent}`);
-      return { ok: true, id: op.id, agent: op.agent };
     }),
     remember: (op) => locked(async () => {
       await pull();
@@ -534,14 +526,16 @@ How to decide:
   clearly separate new work. Check Open tasks first: "release X", "merge X", "do the next step" while a task (or a
   routine run) about X is open is that task's next step — amend it. create_task refuses a likely duplicate and names it.
 - ${L(`"remember / always do this / note this"`, `"记住/以后都这样/记下来"`)} or a standing rule for how the fleet should work: remember it (pick the file that fits;
-  agents/<name>/memory.md when it only concerns one agent's kind of work). If it also asks for work, do both.
+  memory/experience/<channel>.md when it only concerns one project). If it also asks for work, do both.
+- A correction of how a kind of work is done ("reviews should always …"): remember it too; the weekly review of the
+  skills turns it into a change of the skill concerned.
 - A complaint or change request about a product (Noop, NSH, ...) is work, not a rule: create_task only, never remember it.
   Read it together with the owner's previous messages: one in a series of product changes belongs to that series. When
   you cannot tell, do not remember; say what you took it as, so the owner can correct you.
 - A memory is wrong, outdated or should go (${L(`"delete that one", "that is wrong"`, `"删掉那条", "记错了"`)}): find it with read_memory (query), then edit_memory; only when the
   owner asks. Without text it deletes the entry.
 - Answering or changing the answer to a decision card: answer_decision. Stop/drop a task only when clearly asked: cancel_task.
-  Priority / who does it: set_priority / reassign_task.
+  Priority: set_priority.
 - Merging, releases, deploys, settings, money, messages to people: you cannot; create_task and the agent asks the owner
   with a decision card.
 
@@ -594,9 +588,9 @@ export function context(st: ToolStore, m: BrainIn): string {
     `Now: ${localStamp()}`,
     channelPrompt(),
     "When calling create_task, set channels by these goals. Existing slugs or {name, goal} for a new work topic; [] for none.",
-    `Routines: ${listRoutines(st).map((r) => `${r.name} (${r.every ?? r.at ?? "?"}, ${r.agent}${r.enabled ? "" : ", off"})`).join("; ") || "(none)"}`,
+    `Routines: ${listRoutines(st).map((r) => `${r.name} (${r.every ?? r.at ?? "?"}${r.enabled ? "" : ", off"})`).join("; ") || "(none)"}`,
     `Machines online: ${(s.hosts ?? []).filter((h: any) => h.online !== false).map((h: any) => h.host).join(", ") || "unknown"}`,
-    `Open tasks:\n${open.map((t) => `- ${t.id} [${t.state}${t.agent ? `, ${t.agent}` : ""}${t.host ? ` on ${t.host}` : ""}${t.priority ? `, ${t.priority}` : ""}] ${t.title}${liveness(s, t.id)}`).join("\n") || "(none)"}`,
+    `Open tasks:\n${open.map((t) => `- ${t.id} [${t.state}${t.host ? ` on ${t.host}` : ""}${t.priority ? `, ${t.priority}` : ""}] ${t.title}${liveness(s, t.id)}`).join("\n") || "(none)"}`,
     `Recently finished:\n${done.map((t) => `- ${t.id} ${t.title}`).join("\n") || "(none)"}`,
     `Decision cards waiting for the owner:\n${dec.map((d) => `- ${d.id}: ${d.question} — ${d.options.join(" / ")}${d.recommendation ? ` (recommended ${d.recommendation})` : ""}`).join("\n") || "(none)"}`,
     m.answered ? `The owner answered ${m.answered} a few minutes ago; this message may change that answer.` : "",

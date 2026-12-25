@@ -3,6 +3,7 @@
 // reports/usage/<date>.md and posted to the main chat so everyone using this Noop sees it.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { P, list, readDoc } from "./core";
+import { areaOf } from "./work";
 
 const FOLDERS = ["done", "failed", "blocked", "rejected", "waiting", "active", "inbox", "proposed"] as const;
 const FINISHED = new Set(["done", "failed", "blocked"]);
@@ -35,7 +36,7 @@ export function usageWindow(from: number, to: number): Window {
       w.finished++;
       w[folder as "done" | "failed" | "blocked"]++;
       if (m.started && m.finished) w.hours += Math.max(0, Date.parse(m.finished) - Date.parse(m.started)) / 3600e3;
-      bump(w.agents, m.agent || "lead");
+      bump(w.agents, areaOf(m));
       bump(w.hosts, m.claimed_by);
       bump(w.models, m.model || m.cli_used);
       for (const c of (m.channels ?? "").split(",").map((s: string) => s.trim()).filter(Boolean)) bump(w.channels, c);
@@ -95,7 +96,7 @@ export function usageReport(end = Date.now()) {
     const t = top(o);
     if (t.length) lines.push("", `**${title}**: ${t.map(([k, v]) => `${k} ${v}`).join(" · ")}`);
   };
-  section("By agent", now.agents);
+  section("By area of work", now.agents);
   section("By machine", now.hosts);
   section("By model", now.models);
   section("By channel", now.channels);

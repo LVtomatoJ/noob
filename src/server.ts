@@ -4,7 +4,7 @@
 // API (Bearer token = [server].token in config.local.toml):
 //   GET  /api/feed?since=<iso>            → { events: Event[] }        chat timeline (newest last)
 //   GET  /api/stream                      → WebSocket, pushes Event JSON as it happens
-//   POST /api/messages {text, reply_to?, attachments?}  → owner message: answers D-/P-/L- ids, otherwise becomes a task for `lead`
+//   POST /api/messages {text, reply_to?, attachments?}  → owner message: answers D-/P-/L- ids, otherwise the chat brain answers it
 //   POST /api/uploads (multipart file)    → { url }   (the owner's images for a message: image/*, ≤ 10 MB)
 //   GET  /api/status                      → queue, decisions, hosts, accounts
 //   POST /api/slack/check                → Settings → Slack → Check: tokens, scopes and channels, asked of Slack
@@ -25,7 +25,10 @@ import { readable, validPath } from "../cloud/src/files";
 import { channelDigest, channelsView, parseTaskBody, taskHistory, taskInfo } from "../cloud/src/tools";
 import { channels, updateChannel } from "./channels";
 import { localStore } from "./brain";
-import { type Brief, briefFeedback } from "./briefing";
+import { AREA, type Brief, briefFeedback } from "./briefing";
+import { nextRun } from "./schedule";
+import { skillStore } from "./skills";
+import { level } from "./work";
 import { ensureWebClient } from "./webclient";
 import { localSecretList, localSecretPut, localSecretReveal } from "./secrets";
 import { checkSlack, OLD_MARK, SLACK_MANIFEST, slackOn, slackStatus } from "./slack";
@@ -285,57 +288,8 @@ export function status() {
 // ---------------------------------------------------------------- settings (UI-adjustable, shared via data repo)
 const SETTABLE = ["clis", "router", "autonomy", "routines", "host", "idle", "judge", "resources", "notify_prefs", "commands", "media_days", "mcp_servers", "fleet", "slack", "discord", "claude_accounts"]; // claude_accounts: { <account>: { label, priority, enabled } }; whitelisted (fleet: only host_priority and host_tags; slack: only its rules, never a token) top-level keys
 
-/** What an agent is for, from its profile's first line: "# Name (中文名) — what it does". */
-/** Chinese titles and one-liners for the built-in roles (a profile's own Chinese "(标题)" and text still win where present). */
-const ROLE_ZH: Record<string, { title: string; about: string }> = {
-  apprentice: { title: "学徒", about: "从你自己的 AI 会话里学习你怎么做事、怎么判断、偏好什么" },
-  architect: { title: "团队架构师", about: "持续调整这个团队的规则、提示词、记忆和角色，贴合你真实的工作" },
-  "chief-of-staff": { title: "幕僚长", about: "团队空闲时给你列出可以直接开干的下一步选项" },
-  planner: { title: "规划", about: "按团队 OKR 主动找事、派探索任务，带着验证过的方案来找你" },
-  dispatcher: { title: "分诊调度", about: "扫描所有进来的信号，拆成任务交给对应成员" },
-  lead: { title: "负责人", about: "任务的默认负责人，决定一件事需要走多少流程" },
-  "ops-watcher": { title: "线上值守", about: "盯线上告警和 CI 健康" },
-  "oss-triage": { title: "开源社区", about: "处理你的开源项目里的 issue" },
-  "release-manager": { title: "发布", about: "版本号、CHANGELOG、Homebrew 和软件包发布" },
-  reporter: { title: "日报 / 周报", about: "根据日志、提交和 GitHub 动态写日报、周报和 OKR 进展" },
-  reviewer: { title: "PR 审查", about: "仔细审查并实际验证你项目上的 PR，尤其是别人提的" },
-  "rust-maintainer": { title: "Rust / GPUI 维护", about: "维护 nsh、gpui-kit、gpui-fast 等 Rust 项目" },
-};
-const hasHan = (s?: string) => !!s && /\p{Script=Han}/u.test(s);
-
-export function agentRole(agent: string): { title?: string; about?: string } {
-  const p = P("agents", agent, "profile.md");
-  const head = existsSync(p) ? (readFileSync(p, "utf8").split("\n").find((l) => l.startsWith("# ")) ?? "") : "";
-  const m = head.match(/^#\s+(.+?)\s*(?:\(([^)]+)\))?\s*(?:[—–-]+\s*(.+))?$/);
-  const zh = ROLE_ZH[agent];
-  const title = m ? (m[2] ?? m[1]).trim() : undefined;
-  const about = m?.[3]?.trim();
-  if (isEnglish()) return { title: m?.[1]?.trim(), about };
-  return {
-    title: hasHan(title) ? title : (zh?.title ?? title),
-    about: hasHan(about) ? about : (zh?.about ?? about),
-  };
-}
-
-/** What each built-in routine does, for the settings page (a routine's own `desc` in config.toml wins). */
-const ROUTINE_DESC: Record<string, string> = {
-  "triage-inbound": "扫描 GitHub 通知、待你审的 PR、指派给你的 issue 和 CI 失败，拆成任务交给对应成员",
-  "uptime-watch": "查看线上可用性告警，按升级规则处理",
-  "pr-review": "审查 Core 仓库里还没审过的 PR，每次最多 3 个",
-  "own-prs-ci": "让你自己的 PR 保持可合并：解冲突、修 CI、改掉明显的评审意见",
-  "nightly-health": "在最新 main 上跑 cargo check / test，发现回归就建任务",
-  "macos-check": "在 macOS 上构建并测试 Core 仓库，报告平台相关的失败",
-  "daily-report": "根据日志、提交和 GitHub 动态写当天的日报",
-  "weekly-report": "按 OKR 起草本周周报，正式提交前先问你",
-  "focus-check": "核对你的关注点：哪些继续、哪些已完成、哪些该新增",
-  "learn-ceo": "每台机器从本机的 Claude / Codex 会话里学习你的做事方式和判断",
-  evolve: "回顾最近 7 天，调整团队的规则、提示词和记忆",
-  "evolve-deep": "回顾最近 30 天，重写各成员的设定，提议新角色",
-  "release-monday": "周一发布：按 runbook 发 gpui-fast / gpui-kit，每个关口找你确认",
-  "release-wednesday": "周三发布 NSH：准备好一切，发布前问你一次",
-};
 const routineDesc = (r: any) =>
-  String((isEnglish() ? (r.builtin ? undefined : r.desc) : r.desc ?? ROUTINE_DESC[r.name]) ?? String(r.prompt ?? "").split(/(?<=[.。])\s/)[0].slice(0, 120)).trim() || undefined;
+  String((isEnglish() ? (r.builtin ? undefined : r.desc) : r.desc) ?? String(r.prompt ?? "").split(/(?<=[.。])\s/)[0].slice(0, 120)).trim() || undefined;
 
 /** The Slack rules the app may set: tokens are shared keys (Settings → Slack), never settings that sync. `full` fills
  *  in the defaults for the view. */
@@ -356,13 +310,27 @@ function slackRules(v: any, full = false) {
 
 export function settingsView() {
   const cfg = loadConfig();
-  const agents = readdirSync(P("agents"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+  let last: Record<string, string> = {};
+  try { last = JSON.parse(readFileSync(P("logs", "routine-state.json"), "utf8")); } catch {}
+  const saved = existsSync(P("settings.json")) ? JSON.parse(readFileSync(P("settings.json"), "utf8")) : {};
+  const own = (table: any, area: string) => table?.areas?.[area] ?? null;
   return {
-    current: existsSync(P("settings.json")) ? JSON.parse(readFileSync(P("settings.json"), "utf8")) : {},
+    current: saved,
     effective: {
-      agents: agents.map((a) => ({ id: a, ...agentRole(a), clis: allowedClis({ agent: a }, cfg), autonomy: cfg.autonomy?.agents?.[a] ?? cfg.autonomy?.level ?? "onboarding" })),
+      agents: [], // apps from before skills list the fleet's roles from here
       autonomy: cfg.autonomy?.level ?? "onboarding",
-      routines: (cfg.routine ?? []).map((r: any) => ({ name: r.name, desc: routineDesc(r), every: r.every, agent: r.agent, enabled: r.enabled !== false })),
+      /** The CLIs of work nobody set a list for, in order. */
+      clis: allowedClis({}, cfg),
+      // `clis` and `autonomy` are what applies; `*_own` is what the owner set for this automation, null when it follows the default
+      routines: (cfg.routine ?? []).map((r: any) => {
+        const meta = { source: `routine:${r.name}`, channels: r.project ? String(r.project) : "" };
+        return {
+          name: r.name, desc: routineDesc(r), every: r.every, enabled: r.enabled !== false, builtin: !!r.builtin, custom: !!r.custom, readonly: !!r.readonly,
+          prompt: r.prompt, project: r.project, requires: r.requires, only_if: r.only_if, on_change: !!r.signal, each: (r.scheduler ?? (r.kind === "learn" ? "each" : "")) === "each", task: !r.kind || r.kind === "learn",
+          last: last[r.name], next: r.enabled === false ? undefined : nextRun(r.every, last[r.name]),
+          clis: r.cli ? [r.cli] : allowedClis(meta, cfg), clis_own: own(cfg.clis, r.name), autonomy: level(cfg, meta), autonomy_own: own(cfg.autonomy, r.name),
+        };
+      }),
       max_parallel: cfg.host?.max_parallel ?? null,
       media_days: mediaDays(cfg),
       slack: { ...slackStatus(), rules: slackRules(cfg.slack ?? {}, true), manifest: SLACK_MANIFEST },
@@ -695,9 +663,13 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
       }
       if (url.pathname === "/api/briefing/feedback" && req.method === "POST") {
         const { agent, useful } = (await req.json().catch(() => ({}))) as { agent?: unknown; useful?: unknown };
-        if (typeof agent !== "string" || typeof useful !== "boolean") return json({ error: "agent and useful required" }, 400);
-        await locked(async () => { briefFeedback(agent, useful); await _commitPush(`briefing feedback ${agent}`); });
+        if (!AREA.test(String(agent ?? "")) || typeof useful !== "boolean") return json({ error: "agent and useful required" }, 400);
+        await locked(async () => { briefFeedback(String(agent), useful); await _commitPush(`briefing feedback ${agent}`); });
         return json({ ok: true });
+      }
+      if (url.pathname === "/api/skills" || url.pathname.startsWith("/api/skills/")) {
+        const r = await skillStore(url.pathname + url.search, { method: req.method, ...(req.method === "POST" ? { body: await req.json().catch(() => null) } : {}) }, true);
+        return r ? json(r.json, r.status) : json({ error: "the skill store cannot be reached" }, 503);
       }
       if (url.pathname === "/api/fleet/update" && req.method === "POST") return json({ ok: true, result: await updateFleet() });
       if (url.pathname === "/api/slack/check" && req.method === "POST") return json({ ok: true, check: await checkSlack(loadConfig()) });

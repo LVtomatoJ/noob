@@ -8,7 +8,7 @@ import { existsSync, readFileSync, unlinkSync, writeFileSync, mkdirSync } from "
 import { parseArgs } from "node:util";
 import {
   type Cfg, type HostBeat, P, ROOT, _commitPush, _pull, agentName, asText, chooseCli, claim, commitPush, guardMemory, heartbeat, hostCaps, hostName, journal,
-  list, loadConfig, locked, lastSeen, matches, newTask, now, onlineHosts, onlineWorkers, optText, pickTask, exclusiveRunning, benchRunning, isBench, pull, readDoc, remember, workerDisabled, writeDoc,
+  list, loadConfig, locked, lastSeen, matches, newTask, now, onlineHosts, onlineWorkers, optText, pickTask, exclusiveRunning, benchRunning, isBench, pull, readDoc, workerDisabled, writeDoc,
 } from "./core";
 import { amendDecision, closeDecision, IGNORE, ignoreDecision, judge, openDecision, overrideJudge, ownerPickedMenu, recentJudgeIds, routeDecision } from "./decisions";
 import { notify, openDecisionIds, pollReplies } from "./notify";
@@ -41,6 +41,10 @@ import { AGENT_CLIS, CODE, L, UPDATE_REQUEST, type UpdateState, setUpdateState, 
 import { AGY_DEFAULT_MODEL, agyEligibilityEOF } from "./agy-output";
 import { accountEnv, accountsStatus, classify, failoverAccount, networkBlocked, pendingLoginIds, pickAccount, reportFailure, reportNetworkBlock, retryLogins, submitLoginCode, taskAccount } from "./accounts";
 import { channelPrompt, channels, resolveChannels, taskChannels, updateChannel } from "./channels";
+import { recall, remember, trimExperience } from "./recall";
+import { due, validEvery } from "./schedule";
+import { AGENT, areaOf, clisFor } from "./work";
+import { offerShipped, skillCmd, skillSet, skillsUsed } from "./skills";
 import { shellBash } from "./shell";
 import { replyCmd, sendCmd, superviseSlack, threadCmd } from "./slack";
 import * as discord from "./discord";
@@ -52,51 +56,6 @@ const STATE = P("logs", "routine-state.json");
 const CLOCK_WARN_MS = 5 * 60_000;
 const skewText = (ms: number) => { const m = Math.round(Math.abs(ms) / 60_000); return `${ms > 0 ? "behind" : "ahead"} by ${m >= 90 ? `${(m / 60).toFixed(1)}h` : `${m}min`}`; };
 let skewWarned = 0;
-
-/** Interval schedules in minutes: "15m", "2h", "1d", "hourly"; undefined for clock schedules. */
-function intervalMinutes(every: string): number | undefined {
-  const s = every.trim();
-  if (s === "hourly") return 60;
-  const m = s.match(/^(\d+)(m|h|d)$/);
-  return m ? parseInt(m[1]) * { m: 1, h: 60, d: 1440 }[m[2] as "m" | "h" | "d"] : undefined;
-}
-
-/** True when `due` understands the schedule. An unknown one (say "1hr") is never due, so the routine would stop
- *  silently; the scheduler reports it instead. "1h" and "1d" were set from settings on 2026-11-10 and were read
- *  as clock times, which stopped issue-triage, triage-inbound and focus-check for over two weeks. */
-export function validEvery(every: string | undefined): boolean {
-  if (!every) return false;
-  if (intervalMinutes(every) !== undefined) return true;
-  const parts = every.trim().split(/\s+/);
-  const clock = /^([01]?\d|2[0-3]):[0-5]\d$/.test(parts.at(-1)!);
-  if (parts.length === 2) return clock && (parts[0] === "daily" || parts[0] === "weekdays");
-  if (parts.length === 3) return clock && parts[0] === "weekly" && /^(SUN|MON|TUE|WED|THU|FRI|SAT)/i.test(parts[1]);
-  return false;
-}
-
-/** every: "15m" | "2h" | "1d" | "hourly" | "daily HH:MM" | "weekdays HH:MM" | "weekly MON HH:MM" */
-export function due(every: string, last: string | undefined, t = new Date()): boolean {
-  const parts = every.trim().split(/\s+/);
-  const lastT = last ? new Date(last) : null;
-  const mins = intervalMinutes(every);
-  if (mins !== undefined) return !lastT || +t - +lastT >= mins * 60_000;
-  if (!validEvery(every)) return false;
-  const [h, m] = parts.at(-1)!.split(":").map(Number);
-  // Most recent slot at or before t, stepping back over days the schedule excludes.
-  // A machine asleep at 19:00 used to skip that day's routine entirely: `target` was
-  // allowed to move forward with the clock, so the next tick (say 03:00) saw today's
-  // 19:00 still in the future and returned false for the whole day. Catch up instead.
-  let target = new Date(t); target.setHours(h, m, 0, 0);
-  if (t < target) target = new Date(+target - 24 * 60 * 60_000);
-  const onSchedule = (d: Date) => {
-    if (parts[0] === "weekdays") return d.getDay() !== 0 && d.getDay() !== 6;
-    if (parts[0] === "weekly") return ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"][d.getDay()] === parts[1].toUpperCase().slice(0, 3);
-    return true;
-  };
-  for (let i = 0; i < 7 && !onSchedule(target); i++) target = new Date(+target - 24 * 60 * 60_000);
-  if (!lastT) return +t - +target < 60 * 60_000; // first run ever: only fire near the scheduled time
-  return lastT < target;
-}
 
 /** Cheap pre-check: run the routine's `signal` shell command; only an output change wakes an agent.
  * A failing command counts as changed (the agent then looks). */
@@ -138,7 +97,7 @@ function runRoutines(cfg: Cfg, host: string, primary: boolean) {
       const d = collect(cfg);
       if (!d.file) { journal(host, `📚 learn: no new sessions`); continue; }
       const id = newTask(`learn the CEO · ${host} · ${d.sessions} sessions`, LEARN_PROMPT(d.file),
-        { agent: "apprentice", host, source: `routine:learn`, priority: "normal" });
+        { host, source: `routine:learn`, priority: "normal" });
       journal(host, `📚 learn: ${d.turns} owner turns from ${d.sessions} sessions → ${id}`);
       continue;
     }
@@ -194,13 +153,13 @@ function runRoutines(cfg: Cfg, host: string, primary: boolean) {
     if (r.signal && !signalChanged(r, state)) { state[r.name] = new Date().toISOString(); continue; } // nothing new → no AI run
     const prompt = r.readonly ? `${r.prompt}\n\nRead-only routine: observe and report only. Do not change code, PRs, issues or settings; propose any change as a follow-up.` : r.prompt;
     const id = newTask(`${r.name}${pin ? ` · ${pin}` : ""} · ${new Date().toLocaleString("sv-SE").slice(0, 16)}`, prompt, {
-      agent: r.agent, cli: r.cli, requires: r.requires, prefer: r.prefer, weight: r.weight, repo: r.repo, priority: r.priority, source: `routine:${r.name}`,
-      ...(pin ? { host: pin } : {}),
+      cli: r.cli, requires: r.requires, prefer: r.prefer, weight: r.weight, repo: r.repo, priority: r.priority, source: `routine:${r.name}`,
+      ...(pin ? { host: pin } : {}), ...(r.project ? { extra: { channels: String(r.project) } } : {}),
     });
     const old = supersedeProposed(r.name, id, pin); // a newer run replaces older unapproved copies
     if (old.length) journal(host, `⏰ routine \`${r.name}\`: ${id} supersedes ${old.join(", ")}`);
     state[r.name] = new Date().toISOString();
-    journal(host, `⏰ routine \`${r.name}\` → ${id} (${r.agent})`);
+    journal(host, `⏰ routine \`${r.name}\` → ${id}`);
   }
   mkdirSync(P("logs"), { recursive: true });
   writeFileSync(STATE, JSON.stringify(state, null, 2));
@@ -217,7 +176,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   const crossOk = failoverAllowed(meta, cfg);
   await sharedSecrets(cfg); // shared Claude keys decide which accounts exist
   const first = taskAccount(cfg, meta, installed); // the rule the picker checked before claiming
-  const agent = meta.agent || "lead";
+  const from = `${agentName(AGENT)}@${host}`;
   if (!first) { // an account parked between the pick and now → put it back, don't fail it
     await locked(async () => {
       writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, claimed_by: undefined }, body);
@@ -233,16 +192,17 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   const cwd = await taskWorkspace(meta, cfg, P(), (line) => journal(host, `⚠️ ${meta.id} ${line}`));
   const promptMeta = { ...meta, workspace: cwd };
   const recoveryNote = meta.requeue_note ? `\n\n> ${meta.requeue_note}\n` : "";
-  const metrics = agent === "architect" ? await locked(async () => evolutionMetrics(meta.source)) : undefined;
+  const metrics = await locked(async () => evolutionMetrics(meta.source));
   const metricsNote = metrics ? `\n\nFleet metrics for this run, computed at task start. Use this snapshot for the current analysis:\n\`\`\`json\n${JSON.stringify(metrics, null, 2)}\n\`\`\`` : "";
   const promptBody = `${body}${recoveryNote}${metricsNote}`;
+  const skills = await skillSet(meta);
   for (let hop = 0; ; hop++) { // quota / login trouble: switch account or CLI on this host instead of waiting it out
     cli = acct.cli;
     const model = cfg.clis?.[cli]?.model ?? (cli === "claude" ? "claude-opus-5-6" : cli === "agy" ? AGY_DEFAULT_MODEL : "default");
     meta.cli_used = cli; meta.model = model; meta.account = acct.name;
     await locked(async () => {
       if (existsSync(path)) writeDoc(path, meta, body); // the app shows which model runs it
-      journal(host, `▶ ${meta.id} ${agentName(agent)}/${cli}: ${meta.title}`);
+      journal(host, `▶ ${meta.id} ${cli}: ${meta.title}`);
       await _commitPush(`[${host}] start ${meta.id}`);
     });
 
@@ -258,8 +218,9 @@ async function processTask(path: string, cfg: Cfg, host: string) {
     const workCfg = limits.checkpointMinutes
       ? { ...cfg, clis: { ...cfg.clis, timeout_minutes: limits.workMinutes } }
       : cfg;
-    out = await runAgent(cli, buildPrompt(promptMeta, promptBody, cfg, b.note, limits), cwd, workCfg, log, !!meta.gate_override,
-      { ...b.env, ...accountEnv(acct), NOOP_AGENT: agent });
+    const env = { ...b.env, ...accountEnv(acct), NOOP_TASK: meta.id };
+    out = await runAgent(cli, buildPrompt(promptMeta, promptBody, cfg, b.note, limits, undefined, skills, cli), cwd, workCfg, log, !!meta.gate_override, env, true, skills);
+    meta.skills_used = skillsUsed(meta.skills_used, skills)!;
     if (cancelled.has(meta.id)) { cancelled.delete(meta.id); return; } // the owner cancelled it while it ran
     if (out.includes(RUN_LIMIT)) {
       const partial = parseResult(out.slice(0, out.indexOf(RUN_LIMIT)));
@@ -291,8 +252,8 @@ async function processTask(path: string, cfg: Cfg, host: string) {
           checkpointAt: limits.hardAt,
           hardAt: limits.hardAt,
         };
-        const checkpointOut = await runAgent(cli, buildPrompt(promptMeta, checkpointBody, checkpointCfg, b.note, checkpointLimits),
-          cwd, checkpointCfg, checkpointLog, !!meta.gate_override, { ...b.env, ...accountEnv(acct), NOOP_AGENT: agent });
+        const checkpointOut = await runAgent(cli, buildPrompt(promptMeta, checkpointBody, checkpointCfg, b.note, checkpointLimits, undefined, skills, cli),
+          cwd, checkpointCfg, checkpointLog, !!meta.gate_override, env, true, skills);
         if (cancelled.has(meta.id)) { cancelled.delete(meta.id); return; }
         const checkpoint = parseResult(checkpointOut);
         if (checkpoint.status !== "failed" && (checkpoint.status !== "waiting" || checkpoint.wait_check)) {
@@ -351,7 +312,6 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   await _pull();
 
   if (!holdsClaim(meta, host)) return void await _commitPush(`[${host}] ${meta.id}: result dropped`);
-  remember(agent, res.lessons, meta.id);
   const depth = Number(meta.depth ?? 0) + 1;
   const capped = atFollowupLimit(meta, cfg);
   const ownerWork = meta.origin === "owner" || /^owner/.test(meta.source ?? "") || ownerPickedMenu(meta);
@@ -365,20 +325,22 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   const followChans = chans ?? (resolveChannels(res.channels).join(",") || undefined);
   // a rerun of the same task (woken from waiting, requeued) re-emits the followup it already spawned: reuse the open one
   const openKids = openFollowups(meta.id);
+  remember({ ...meta, channels: chans }, res.lessons);
   const asked = followupsOf(res, Infinity);
   const spawn = asked.slice(0, capped ? 0 : 8);
   for (const f of spawn) {
-    const twin = sameFollowup(openKids, { ...f, agent: f.agent ?? agent });
+    const twin = sameFollowup(openKids, f);
     if (twin) {
+      openKids.splice(openKids.indexOf(twin), 1); // the next one asked for is another check, not this one again
       writeFileSync(twin.path, readFileSync(twin.path, "utf8") + `\n\n## Re-requested by ${meta.id} (${now()})\n${f.title}\n${f.body ?? ""}\n`);
       children.push(twin.id);
       journal(host, `  ↳ ${twin.id} (already open, not duplicated): ${f.title}`);
       continue;
     }
-    const id = newTask(f.title, f.body ?? "", { agent: f.agent ?? agent, priority: f.priority ?? meta.priority, repo: f.repo, requires: f.requires, host: f.host,
+    const id = newTask(f.title, f.body ?? "", { priority: f.priority ?? meta.priority, repo: f.repo, requires: f.requires, host: f.host,
       source: `followup:${meta.id}`, extra: { depth: String(depth), ...((f as any).difficulty === "hard" ? { difficulty: "hard" } : {}), ...(ownerWork ? { origin: "owner" } : {}), ...(delegated ? { parent: meta.id } : {}), ...(meta.origin_channel ? { origin_channel: meta.origin_channel } : {}), ...(followChans ? { channels: resolveChannels(followChans.split(",")).join(",") } : {}) } });
     children.push(id);
-    journal(host, `  ↳ ${id} → ${f.agent ?? agent}: ${f.title}`);
+    journal(host, `  ↳ ${id}: ${f.title}`);
   }
   const done = { ...meta, channels: chans, cli_used: cli, finished: now(), status: res.status, gate_override: undefined, requeue_note: undefined, stalls: undefined };
   // followups asked for but not created are recorded, never dropped silently; a rerun re-emitting them is not news
@@ -388,7 +350,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   const titles = (sep: string) => left.slice(0, 5).map((f) => f.title).join(sep) + (left.length > 5 ? `${sep}…` : "");
   if (!reported) journal(host, L(`⚠ ${meta.id}: ${left.length} followups not created (${capped ? "follow-up depth limit reached" : "over 8 per result"}): ${titles("; ")}`,
     `⚠ ${meta.id} 的 ${left.length} 条 followups 未建（${capped ? "已到跟进深度上限" : "超过每次 8 条"}）：${titles("；")}`));
-  const runNote = `\n\n## Run ${now()} · ${host} · ${cli}\n**${res.status}** — ${res.summary}\n${reported ? "" : dropped}`;
+  const runNote = `\n\n## Run ${now()} · ${host} · ${cli}\n**${res.status}** — ${res.summary}\n${skills.used.size ? `Skills: ${[...skills.used].join(", ")}\n` : ""}${reported ? "" : dropped}`;
   if (existsSync(path)) unlinkSync(path);
   if (added.includes(FOLLOW_UP) && !delegated) {
     writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, claimed_by: undefined }, body + runNote + added +
@@ -413,8 +375,8 @@ async function processTask(path: string, cfg: Cfg, host: string) {
     if (waitProgressIsNew(meta, res)) {
       const text = `${res.summary!.trim()}\n${L("Waiting on", "等待")}: ${res.waiting_on ?? "?"}`;
       void notify(ownerWork && !meta.parent && meta.source === "owner@chat" ? text : `${meta.title}\n${text}`, cfg,
-        ownerWork && !meta.parent ? { kind: "notice", ref: meta.id, attachments: res.attachments, from: `${agentName(agent)}@${host}` }
-          : { kind: "system", ref: meta.id, attachments: res.attachments, from: `${agentName(agent)}@${host}`, quiet: true });
+        ownerWork && !meta.parent ? { kind: "notice", ref: meta.id, attachments: res.attachments, from }
+          : { kind: "system", ref: meta.id, attachments: res.attachments, from, quiet: true });
     }
     if (!sameWaitAgain(meta, res.waiting_on)) journal(host, w.kind === "human" ? L(`⏳ ${meta.id} waiting on you: ${res.waiting_on ?? ""} (no timer, continues on the event)`, `⏳ ${meta.id} 等你处理：${res.waiting_on ?? ""}（不定时唤醒，事件到达再继续）`) : w.kind === "event" ? L(`⏳ ${meta.id} waiting on ${res.waiting_on ?? ""} (wakes when its check changes, at the latest ${w.wake_at})`, `⏳ ${meta.id} 等待 ${res.waiting_on ?? ""}（检查命令变化即唤醒，最迟 ${w.wake_at}）`) : L(`⏳ ${meta.id} waiting on ${res.waiting_on ?? ""}, checking again in ${w.minutes} minutes`, `⏳ ${meta.id} 等待 ${res.waiting_on ?? ""}，${w.minutes} 分钟后再看`));
   } else if (res.status === "needs_decision") {
@@ -424,17 +386,17 @@ async function processTask(path: string, cfg: Cfg, host: string) {
     pendingRoute.push(did);
   } else {
     const folder = res.status === "done" ? "done" : "failed";
-    const { brief, note } = briefFor(meta, res, agent);
+    const { brief, note } = briefFor(meta, res);
     if (note) journal(host, note);
     writeDoc(P("tasks", folder, `${meta.id}.md`), done, body + runNote);
     journal(host, `${res.status === "done" ? "✅" : "❌"} ${meta.id} ${res.summary}`);
     // the owner asked for this (and it is not an internal sub-step) → bring back the result
     if (res.status === "done" && !res.attachments?.length && !res.followups?.length && isNoChangeRoutine(meta.source, res.summary)) {} // journal only
     else if (res.status === "done" && ((ownerWork && !meta.parent) || brief))
-      void notify(meta.source === "owner@chat" ? res.summary : `${meta.title}\n${res.summary}`, cfg, { kind: "notice", ref: meta.id, attachments: res.attachments, from: `${agentName(agent)}@${host}`, brief });
+      void notify(meta.source === "owner@chat" ? res.summary : `${meta.title}\n${res.summary}`, cfg, { kind: "notice", ref: meta.id, attachments: res.attachments, from, brief });
     // every other finished task (routines, follow-ups, sub-steps) → a quiet result line in the team channel, no push
     else if (res.status === "done")
-      void notify(`${meta.title}\n${res.summary}`, cfg, { kind: "system", ref: meta.id, attachments: res.attachments, from: `${agentName(agent)}@${host}`, quiet: true });
+      void notify(`${meta.title}\n${res.summary}`, cfg, { kind: "system", ref: meta.id, attachments: res.attachments, from, quiet: true });
     if (res.status !== "done") void track(handleFailure(meta, body, res.summary, out, cfg, host, brief));
   }
   await _commitPush(`[${host}] ${res.status} ${meta.id}: ${meta.title}`);
@@ -475,15 +437,15 @@ export function openFollowups(parent: string) {
     const { meta: m, body } = readDoc(path);
     if (m.source !== `followup:${parent}`) return [];
     return [{
-      id: m.id ?? basename(path, ".md"), path, agent: m.agent ?? "", requires: m.requires ?? "",
+      id: m.id ?? basename(path, ".md"), path, requires: m.requires ?? "",
       host: m.host ?? "", title: m.title ?? "", repo: m.repo ?? "", body,
     }];
   });
 }
 
-type FollowupScope = { agent: string; title: string; requires?: string; host?: string; repo?: string; body?: string };
+type FollowupScope = { title: string; requires?: string; host?: string; repo?: string; body?: string };
 
-/** Reuse an open device check when a rerun asks the same agent to verify on the same device. */
+/** Reuse an open device check when a rerun asks for a check on the same device again, the one with its title first. */
 export const sameFollowup = <T extends FollowupScope>(open: T[], requested: FollowupScope): T | undefined => {
   // Compare aliases as stored by newTask, ignoring the cli:* tags it appends for a repo.
   const norm = (requires?: string) => normalizeRequires(optText(requires)).split(",")
@@ -499,14 +461,15 @@ export const sameFollowup = <T extends FollowupScope>(open: T[], requested: Foll
   const title = field(requested.title);
   const repo = field(requested.repo);
   const body = (asText(requested.body) || requested.title).trimEnd();
-  return open.find((child) => {
-    if (child.agent !== requested.agent || norm(child.requires) !== requirement || (field(child.host) || "any") !== host)
+  const same = open.filter((child) => {
+    if (norm(child.requires) !== requirement || (field(child.host) || "any") !== host)
       return false;
     if (!matchScope) return true;
     // An open task can already have run notes or re-requests appended to its original body.
     const originalBody = (child.body ?? "").split(/\n\n## (?:Run \d{4}-\d{2}-\d{2}T|Decision D-|Re-requested by T-|Owner follow-up)/, 1)[0]!.trimEnd();
     return child.title === title && child.repo === repo && originalBody === body;
   });
+  return same.find((child) => child.title === title) ?? same[0];
 };
 
 /** The followups this run may spawn: the array the result spec asks for, minus entries with no usable title.
@@ -525,7 +488,7 @@ export const followupsOf = (res: ReturnType<typeof parseResult>, limit: number):
  *  It sits in the run section after the summary, one line per item and indented body lines, never a blank line. */
 export const droppedFollowups = (dropped: NonNullable<Result["followups"]>, capped: boolean): string =>
   dropped.length ? `\n### Followups not created (${capped ? "follow-up depth limit reached" : "over 8 per result"})\n` +
-    dropped.map((f) => `- **${f.title.replace(/\n/g, " ")}** → ${f.agent ?? "(same agent)"}${f.body ? `\n  ${String(f.body).trim().replace(/\n/g, "\n  ")}` : ""}`).join("\n") + "\n" : "";
+    dropped.map((f) => `- **${f.title.replace(/\n/g, " ")}**${f.body ? `\n  ${String(f.body).trim().replace(/\n/g, "\n  ")}` : ""}`).join("\n") + "\n" : "";
 
 /** A run section without that record, so a long one cannot push the summary out of what consolidation reads;
  *  notes after it (waiting on, closed by the supervisor) stay. */
@@ -797,12 +760,13 @@ async function handleFailure(meta: Record<string, string>, body: string, summary
     return;
   }
   const ownerCares = meta.origin === "owner" || /^owner/.test(meta.source ?? "") || meta.priority === "urgent";
-  if ((!ownerCares && !brief) || cfg.notify?.on_failure === false) return; // routine/internal work: journal only; architect reviews failures
+  if ((!ownerCares && !brief) || cfg.notify?.on_failure === false) return; // routine/internal work: journal only; the evolve run reviews failures
   const reason = summary.split("\n")[0].replace(/\s+/g, " ").slice(0, 140);
   await notify(L(`Could not finish "${meta.title}": ${reason}. Tell me if you want a different approach.`, `没能完成「${meta.title}」：${reason}。我会在日报里跟进；需要换个做法可以直接告诉我。`), cfg,
-    { kind: "notice", ref: meta.id, from: `${agentName(meta.agent || "lead")}@${host}`, brief });
+    { kind: "notice", ref: meta.id, from: `${agentName(AGENT)}@${host}`, brief });
 }
-const GH_HEAVY = new Set(["dispatcher", "reviewer", "ops-watcher", "oss-triage", "release-manager"]);
+/** Work that is mostly GitHub calls, by what the task says; it waits when the shared quota runs low. */
+export const usesGitHub = (meta: Record<string, string>, body: string) => /\bgh (?:pr|issue|search|api|run|release|repo)\b|github\.com\/|\bGitHub\b/.test(`${meta.title}\n${body}`);
 
 /** Parent tasks waiting on delegated children: when every child is finished, requeue the parent to consolidate. */
 export function wakeParents(host: string, ready = new Set<string>()) {
@@ -856,7 +820,7 @@ export function wakeParents(host: string, ready = new Set<string>()) {
       if (!f) return `### ${id} — ${L("not run yet: report this check as still open", "仍未运行：按尚未验证报告")}`;
       const k = readDoc(P("tasks", f, `${id}.md`));
       const last = withoutDropped(k.body.split("## Run ").pop() ?? "");
-      return `### ${id} [${k.meta.agent}] ${k.meta.title} — ${f}\n${last.slice(-1500)}`;
+      return `### ${id} ${k.meta.title} — ${f}\n${last.slice(-1500)}`;
     }).join("\n\n");
     writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, children: undefined, held: undefined, status: undefined, claimed_by: undefined, consolidating: "yes", priority: "high" },
       `${body}\n\n## Results from delegated subtasks\n${results}\n\nConsolidate these into the final outcome for the owner: return "done" with a crisp result summary (+attachments), or "needs_decision" with options if the owner must choose. Do not delegate again unless something essential is missing.\n`);
@@ -998,29 +962,28 @@ export function maybeProposeNext(cfg: Cfg, host: string, state: Record<string, s
   const day = 24 * 60 * 60_000;
   if (empty && sinceLast < Math.min(cooldown * 2 ** streak, Math.max(cooldown, day))) return;
   if (cfg.idle?.mode === "explore") {
-    // Owner 2026-11-25 (T-11170): an idle fleet finds its own work. The planner picks the next items from the team OKR
+    // Owner 2026-11-25 (T-11170): an idle fleet finds its own work: a run picks the next items from the team OKR
     // (memory/okr.md) and dispatches them as followups instead of asking the owner to choose from a menu.
-    const agent = (cfg.idle?.agent as string | undefined) ?? "planner";
     const id = newTask("Plan and dispatch self-driven work (fleet idle)", `The fleet has been idle for ${Math.round(idleMin)} minutes.
-Follow your profile: read memory/okr.md, memory/focus.md and the open work of each channel, pick the 1-4 highest-value items
+Read memory/okr.md, memory/focus.md and the open work of each project, and pick the 1-4 highest-value items
 that need no owner decision, and return them as followups (each with goal, acceptance criteria and evidence to bring back).
 Do not send a menu. If nothing qualifies, return done with one line saying why.`,
-      { agent, priority: "normal", source: "idle", extra: { kind: "explore" } });
+      { priority: "normal", source: "idle", extra: { kind: "explore" } });
     state.last_menu = new Date().toISOString();
     state.last_idle_task = id;
     // An explore run hands out followups rather than raising a card, so "no card" is not "nothing found": keep its old
     // fixed cooldown instead of growing the back-off.
     state.idle_empty = "0";
-    journal(host, `💤 fleet idle ${Math.round(idleMin)}m → ${id} ${agent} planning self-driven work`);
+    journal(host, `💤 fleet idle ${Math.round(idleMin)}m → ${id} planning self-driven work`);
     return;
   }
   const id = newTask("Propose next actions (fleet idle)", `The fleet has been idle for ${Math.round(idleMin)} minutes.
-Build the owner's next-action menu per your profile. Return needs_decision only for candidates with new evidence or a prepared result that changes the owner's decision. If none qualify, return done with a brief no-change summary and no question, options, or followups; leave pending decisions unanswered.${pendingMenu ? `\nAn earlier menu ${pendingMenu.id} is still unanswered — assess what changed before offering a refresh.` : ""}`,
-    { agent: "chief-of-staff", priority: "high", source: "idle", extra: { kind: "menu" } });
+Offer the owner up to 7 numbered next actions, each ready to start and worth their time now (the next-actions skill says how). Return needs_decision only for candidates with new evidence or a prepared result that changes the owner's decision. If none qualify, return done with a brief no-change summary and no question, options, or followups; leave pending decisions unanswered.${pendingMenu ? `\nAn earlier menu ${pendingMenu.id} is still unanswered — assess what changed before offering a refresh.` : ""}`,
+    { priority: "high", source: "idle", extra: { kind: "menu" } });
   state.last_menu = new Date().toISOString();
   state.last_idle_task = id;
   state.idle_empty = String(empty ? streak + 1 : 0);
-  journal(host, `💤 fleet idle ${Math.round(idleMin)}m → ${id} chief-of-staff drafting a next-steps menu`);
+  journal(host, `💤 fleet idle ${Math.round(idleMin)}m → ${id} drafting a next-steps menu`);
 }
 
 /** This machine's copies of images (served media, downloaded attachments) go after `media_days`, checked hourly. */
@@ -1044,6 +1007,7 @@ function maybeSupervise(cfg: Cfg, host: string) {
   try { supervise(cfg, host); } catch (e) { journal(host, `💥 supervisor: ${e}`); }
 }
 
+let offerSkillsAt = 0;
 export async function tick(cfg: Cfg, background = false) {
   const host = hostName(cfg);
   // first thing: a measurement whose process died (or overran) must not leave the other agents paused (src/bench.ts)
@@ -1066,6 +1030,7 @@ export async function tick(cfg: Cfg, background = false) {
       reapStale(cfg, host, !synced); // without a sync every other host looks silent: judge only our own
       wakeParents(host, ready);
       maybeSupervise(cfg, host);
+      try { for (const m of trimExperience()) journal(host, `🗜 archived old lessons: ${m}`); } catch (e) { journal(host, `💥 lessons archive: ${e}`); }
       await proposeBatch(cfg, host);
       noteUnservable(cfg, host);
     } else {
@@ -1075,6 +1040,11 @@ export async function tick(cfg: Cfg, background = false) {
     await _commitPush(`[${host}] tick`, { force: back }); // with the heartbeat, or the primary requeues them again
   });
   pruneMediaHourly(cfg);
+  if (primary && Date.now() >= offerSkillsAt) { // at start, then hourly: a hub that is offline or not updated yet gets asked again
+    offerSkillsAt = Date.now() + 3600_000;
+    const said = await offerShipped().catch((e) => `skills: ${e}`);
+    if (said) await locked(() => journal(host, said));
+  }
   await retryLogins(cfg);
   if (primary || pendingLoginIds().size) await handleReplies(cfg, host);
   if (primary) {
@@ -1104,7 +1074,7 @@ export async function tick(cfg: Cfg, background = false) {
     const max = allowedParallel(s, cfg, running);
     if (running >= max) { stall = `${L("resources", "资源")}: ${running} running, ${max} allowed (mem free ${s.memFreePct}%, disk ${s.diskFreeGB}GB, load ${s.load1}/${s.cores})`; break; }
     if (!pickAccount(cfg, [...AGENT_CLIS].filter((c) => Bun.which(c)))) { stall = L("no usable AI account", "没有可用的 AI 账户"); break; }
-    if ((await githubStarved(cfg)).starved && list(P("tasks", "inbox"), /^T-.*\.md$/).every((p) => GH_HEAVY.has(readDoc(p).meta.agent))) { stall = L("GitHub quota too low for these agents", "GitHub 配额过低，跑不了这些 agent"); break; }
+    if ((await githubStarved(cfg)).starved && list(P("tasks", "inbox"), /^T-.*\.md$/).every((p) => { const d = readDoc(p); return usesGitHub(d.meta, d.body); })) { stall = L("GitHub quota too low for the queued tasks", "GitHub 配额过低，排队的任务都要用到"); break; }
     const excl = running > 0 ? exclusiveRunning(host, runningIds) : null;
     if (excl) { stall = L(`exclusive task ${excl} running`, `独占任务 ${excl} 运行中`); break; }
     const lease = leaseHeld();
@@ -1113,7 +1083,7 @@ export async function tick(cfg: Cfg, background = false) {
     // (on macOS a parked subscription's check starts a `security` process)
     const startable = new Map<string, boolean>();
     const canStart = (m: Record<string, string>) => {
-      const k = JSON.stringify([allowedClis(m, cfg), cfg.clis?.agents?.[m.agent || "lead"] ?? null]);
+      const k = JSON.stringify([allowedClis(m, cfg), clisFor(m, cfg) ?? null]);
       if (!startable.has(k)) startable.set(k, !!taskAccount(cfg, m));
       return startable.get(k)!;
     };
@@ -1219,12 +1189,8 @@ async function planNow(cfg: Cfg, host: string): Promise<boolean> {
   const workers = onlineWorkers(cfg);
   const hosts = workers.map((h) => `- ${h.host}: ${h.caps.join(",")}`).join("\n");
   const clis = fleetClis([...workers.map((h) => h.caps), ...(!workerDisabled(cfg) ? [hostCaps(cfg)] : [])]);
-  // the owner's per-member CLI policy (Settings → Members → clis.agents): the planner suggests, it may not override it
-  const fixed = new Map<string, string[]>();
-  for (const t of todo) {
-    const a = t.meta.agent || "lead", per = cfg.clis?.agents?.[a];
-    if (Array.isArray(per) && per.length) fixed.set(a, per);
-  }
+  // the owner's CLI list for an automation or project (work.ts clisFor): the planner suggests, it may not override it
+  const fixed = new Map(todo.flatMap((t) => { const set = clisFor(t.meta, cfg); return set ? [[t.meta.id, set] as const] : []; }));
   const r = await quickAsk(`You place tasks for an AI agent fleet running on several machines.
 For each task decide:
 - channels: zero to three slugs from the channel goals below, or {"name":"...","goal":"..."} for a new work topic.
@@ -1233,9 +1199,9 @@ For each task decide:
   "" when any host will do). Only require what the work cannot be done without, and only words some host below has.
   Tags: ${Object.entries(TAG_GLOSSARY).map(([k, d]) => `${k} = ${d}`).join("; ")}.
 - cli: "claude" or "agy" for engineering, debugging, design, UI or judgement; "codex" for routine triage, monitoring, reports, first-pass reviews.
-  A suggestion only — never pick against an agent's fixed CLI below. Installed in this fleet: ${clis.join(", ") || "(unknown)"}; never suggest another.
+  A suggestion only — never pick against a task's fixed CLI below. Installed in this fleet: ${clis.join(", ") || "(unknown)"}; never suggest another.
 - difficulty: "hard" or "normal".
-${fixed.size ? `\nAgent CLI (the owner's setting — not yours to change):\n${[...fixed].map(([a, c]) => `- ${a}: fixed to ${c.join(" → ")} (leave cli out)`).join("\n")}\n` : ""}
+${fixed.size ? `\nFixed CLI (the owner's setting — not yours to change):\n${[...fixed].map(([a, c]) => `- ${a}: fixed to ${c.join(" → ")} (leave cli out)`).join("\n")}\n` : ""}
 
 ${channelPrompt()}
 
@@ -1243,7 +1209,7 @@ Online hosts that can run tasks:
 ${hosts || "(none reported)"}
 
 Tasks:
-${todo.map((t) => `- ${t.meta.id} [agent ${t.meta.agent}${t.meta.requires ? `, already requires ${t.meta.requires}` : ""}]: ${t.meta.title} — ${t.body.slice(0, 500).replace(/\s+/g, " ")}`).join("\n")}
+${todo.map((t) => `- ${t.meta.id}${t.meta.requires ? ` [already requires ${t.meta.requires}]` : ""}: ${t.meta.title} — ${t.body.slice(0, 500).replace(/\s+/g, " ")}`).join("\n")}
 
 Reply with exactly one fenced json block: {"<task id>": {"requires": "", "cli": "claude" or omitted, "difficulty": "normal", "channels": []}, ...}`,
     cfg, P("logs", "runs", `plan-${Date.now()}.log`));
@@ -1264,7 +1230,7 @@ Reply with exactly one fenced json block: {"<task id>": {"requires": "", "cli": 
         req = req.split(",").filter((r) => !soft.includes(r)).join(",");
         soft = [];
       }
-      const per = fixed.get(meta.agent || "lead");
+      const per = clisFor(meta, cfg);
       const hint = isAgentCli(v.cli) ? v.cli : "";
       const channelSlugs = taskChannels(meta, v.channels);
       writeDoc(t.p, { ...meta, channels: channelSlugs, requires: req, ...(soft.length ? { soft_pins: soft.join(",") } : {}),
@@ -1392,11 +1358,11 @@ async function daemon(cfg: Cfg) {
       ? (m.reply ? `\nThe owner wrote this as a reply to the team's message about ${m.reply}.\n` : "") +
         `\n## The channel just before this message\nThe owner writes tersely: words like ${L(`"this", "no", "that detail", "always do this"`, `"this", "不行", "这个细节", "以后都这样"`)} refer to what was just said here.\n\n${m.chat.map((l) => `- ${l}`).join("\n")}\n`
       : "";
-    const cont = prevFile && prev ? `\nThis continues ${prev} (${prevFile.split("/").slice(-2, -1)[0]}): read tasks/${prevFile.split("/").slice(-2).join("/")} for what was done and how. If the owner is correcting that result, fix it; if they say to remember something (${L(`"note this", "always do this"`, `"记录下来", "以后都这样"`)}), write it as a durable rule/memory for the agent and kind of work it concerns, not just in this task.\n` : "";
+    const cont = prevFile && prev ? `\nThis continues ${prev} (${prevFile.split("/").slice(-2, -1)[0]}): read tasks/${prevFile.split("/").slice(-2).join("/")} for what was done and how. If the owner is correcting that result, fix it; if they say to remember something (${L(`"note this", "always do this"`, `"记录下来", "以后都这样"`)}), record it where later work will find it (memory/ for a preference or a fact, a skill proposal for a way of working), not just in this task.\n` : "";
     // said inside a channel: the task belongs to it and its results go back there
     const assignedChannels = [...new Set([...(m?.channel ? [m.channel] : []), ...resolveChannels(op.channels)])].join(",");
-    const id = newTask(op.title.slice(0, 80), `${asked}${op.details ? `\n## What the chat understood\n${op.details}\n` : ""}${op.repo ? `\nRepo: ${op.repo}\n` : ""}${context}${cont}\nHandle it like a capable chief of staff (see your profile: "Owner requests").`,
-      { agent: op.agent ?? "lead", source: m ? "owner@chat" : "owner@mcp", priority: "high", extra: { origin: "owner", ...(m?.channel ? { origin_channel: m.channel } : {}), ...(assignedChannels ? { channels: assignedChannels } : {}), ...(op.repo ? { repo: op.repo } : {}), ...(prevFile && prev ? { follows: prev } : {}) } });
+    const id = newTask(op.title.slice(0, 80), `${asked}${op.details ? `\n## What the chat understood\n${op.details}\n` : ""}${op.repo ? `\nRepo: ${op.repo}\n` : ""}${context}${cont}\nFind the intent behind the words, then come back with the result (what was done, links, screenshots) or, when it is theirs to decide, a choice with your recommendation. No status chatter and no "should I start?".`,
+      { source: m ? "owner@chat" : "owner@mcp", priority: "high", extra: { origin: "owner", ...(m?.channel ? { origin_channel: m.channel } : {}), ...(assignedChannels ? { channels: assignedChannels } : {}), ...(op.repo ? { repo: op.repo } : {}), ...(prevFile && prev ? { follows: prev } : {}) } });
     journal(host, `💬 ${id} from owner ${m ? "chat" : "MCP"}${prevFile ? ` (follows ${prev})` : ""}: ${op.title.slice(0, 80)}`);
     await _commitPush(`[${host}] chat ${id}`);
     // plan it now and wake the loop, so an idle machine starts it within seconds instead of after the next tick or two
@@ -1603,7 +1569,7 @@ function tasks(cfg: Cfg) {
     console.log(`${f === "proposed" ? "" : "\n"}${C.bold(f.padEnd(8))} ${(tint[f] ?? ((x) => String(x)))(items.length)}`);
     if (f !== "done") for (const p of items.slice(-12)) {
       const m = readDoc(p).meta;
-      console.log(`  ${C.dim(m.id)} ${C.dim(`[${m.agent}]`)} ${m.title}${m.claimed_by ? C.cyan(` @${m.claimed_by}`) : ""}${m.requires ? C.dim(` (needs ${m.requires})`) : ""}`);
+      console.log(`  ${C.dim(m.id)} ${C.dim(`[${areaOf(m)}]`)} ${m.title}${m.claimed_by ? C.cyan(` @${m.claimed_by}`) : ""}${m.requires ? C.dim(` (needs ${m.requires})`) : ""}`);
     }
   }
   const starved = routinesAwaitingApproval(cfg);
@@ -1622,7 +1588,7 @@ function tasks(cfg: Cfg) {
       console.log(`  ${C.yellow(m.id)} proposals: ${n} item${n === 1 ? "" : "s"}${age}  ${m.question}  → noop decide ${m.id} "<1,3|all|none>"`);
       continue;
     }
-    console.log(`  ${C.yellow(m.id)} ${C.dim(`(${m.task}, ${m.agent})`)} ${m.question}  rec=${m.recommendation}${m.held ? C.yellow(`  [waiting on you${age}]`) : age}`);
+    console.log(`  ${C.yellow(m.id)} ${C.dim(`(${m.task})`)} ${m.question}  rec=${m.recommendation}${m.held ? C.yellow(`  [waiting on you${age}]`) : age}`);
   }
 }
 
@@ -1651,14 +1617,13 @@ const HELP = `Noop — your own AI team
 
   noop tasks                  the work queue, routines waiting for approval and open decisions
   noop tick                   one cycle: pull → routines → replies → judge → run tasks → push
-  noop add "title" [-b body] [-a agent] [-r os:linux (hard)] [--prefer os:macos (soft)] [-w heavy|exclusive] [--host name] [--repo ~/work/x] [-p high] [--cli claude|codex|agy]
+  noop add "title" [-b body] [-r os:linux (hard)] [--prefer os:macos (soft)] [-w heavy|exclusive] [--host name] [--repo ~/work/x] [-p high] [--cli claude|codex|agy]
   (-w exclusive: starts only on an idle host and nothing else starts there while it runs; -r bench: one per host, beside other tasks)
   noop bench [--max 20] -- <cmd>  run one measurement with the other agents on this host paused (resumed after)
   noop decide D-0001 "A"      answer a decision from the terminal
   noop learn [--full] [--dry]  learn the CEO from local Claude/Codex sessions (digest stays local; principles go to memory)
-  noop metrics [days]         per-agent success, judge vs owner decisions (feeds self-evolution)
+  noop metrics [days]         success per area of work, judge vs owner decisions (feeds the weekly review)
   noop usage                  weekly usage report (also posted every Monday by the built-in routine)
-  noop agents                 list fleet members
   noop workspaces             where task worktrees live (~/.noop/work) and any left outside it, e.g. next to your repos (lists only)
   noop pr merge <PR url> [--dry-run]  merge a green PR in a repo listed in [gates] agent_merge (gh pr merge stays denied to agents)
   noop push [--dry-run]               push this checkout's HEAD to the default branch of a repo listed in [gates] direct_push
@@ -1709,6 +1674,12 @@ async function main() {
     case "stop": if (!(await stopService())) process.exitCode = 1; return;
     case "tasks": return tasks(cfg);
     case "tick": return tick(cfg);
+    case "recall": {
+      const n = rest.indexOf("--n"), max = n >= 0 ? Number(rest.splice(n, 2)[1]) || 20 : 20;
+      for (const h of recall(rest.join(" "), { max, chars: 20_000 })) console.log(`${h.text}\n    [${h.src}]`);
+      return;
+    }
+    case "skill": case "skills": { process.exitCode = await skillCmd(rest); return; }
     case "bench": { process.exitCode = await benchCmd(rest); return; } // noop bench [--max <min>] -- <cmd…>: one isolated measurement
     case "add": {
       const { values, positionals } = parseArgs({
@@ -1718,7 +1689,8 @@ async function main() {
         },
       });
       await pull();
-      const id = newTask(positionals.join(" "), values.body ?? "", { ...values, source: `owner@${host}` });
+      const { agent: _, body, ...opts } = values; // -a named a role; notes and scripts from before skills still pass it
+      const id = newTask(positionals.join(" "), body ?? "", { ...opts, source: `owner@${host}` });
       journal(host, `＋ ${id} by owner: ${positionals.join(" ")}`);
       await commitPush(`[${host}] add ${id}`);
       return console.log(id);
@@ -1745,19 +1717,13 @@ async function main() {
       console.log(`${d.turns} owner turns from ${d.sessions} sessions → ${d.file}`);
       if (rest.includes("--dry")) return;
       await pull();
-      const id = newTask(`learn the CEO · ${host} · ${d.sessions} sessions`, LEARN_PROMPT(d.file), { agent: "apprentice", host, source: `owner@${host}`, priority: "high" });
+      const id = newTask(`learn the CEO · ${host} · ${d.sessions} sessions`, LEARN_PROMPT(d.file), { host, source: `owner@${host}`, priority: "high" });
       journal(host, `📚 ${id} learn from ${d.sessions} local sessions (owner-triggered)`);
       await commitPush(`[${host}] learn ${id}`);
       return console.log(id);
     }
     case "usage": return void console.log(writeUsageReport().markdown);
     case "metrics": return void console.log(JSON.stringify(computeMetrics(Number(rest[0] ?? 7)), null, 2));
-    case "agents":
-      for (const p of list(P("agents"), /.*/)) {
-        const prof = P("agents", p.split("/").pop()!, "profile.md");
-        if (existsSync(prof)) console.log(`${p.split("/").pop()!.padEnd(16)} ${readFileSync(prof, "utf8").split("\n")[0].replace(/^# /, "")}`);
-      }
-      return;
     case "login": { // show the pending sign-in code (used when email isn't configured)
       const url = String(cfg.cloud?.url ?? "").replace(/\/$/, "");
       const r = url ? await fetch(`${url}/api/host/login-code`, { headers: { Authorization: `Bearer ${cfg.server?.token}` } }).catch(() => null) : null;

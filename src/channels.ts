@@ -54,7 +54,19 @@ export function taskChannels(meta: { source?: string; channels?: string }, picke
   return [...new Set([...(meta.channels ?? "").split(",").filter(Boolean), ...resolveChannels(picked)])].join(",");
 }
 
-/** The prompt section: the active channels and how to pick. */
+/** What a run is told about projects: its own in full, the others by name, which is enough to file the result. */
+export function projectPrompt(slugs = ""): string {
+  const act = channels().filter((c) => c.status === "active"), mine = slugs.split(",").map((s) => s.trim());
+  const own = act.filter((c) => mine.includes(c.slug)).map((c) => {
+    const notes = readDoc(file(c.slug)).body.trim();
+    return `${c.name} (\`${c.slug}\`): ${c.goal}${notes ? `\n${notes.slice(0, 3000)}` : ""}`;
+  });
+  const rest = act.filter((c) => !mine.includes(c.slug)).map((c) => `\`${c.slug}\` (${c.name})`);
+  return `# Projects
+${own.length ? `This task belongs to:\n${own.join("\n\n")}\n` : ""}${rest.length ? `${own.length ? "Others" : "Known projects"}: ${rest.join(", ")}.\n` : ""}In the result, "channels" names the projects this work belongs to: slugs from here, or {"name", "goal"} for a new one when none fits. A project is a topic of work, not a repo. Zero to three; none for the fleet's own chores. A run that covers several projects writes one short summary line for each, starting with its name.`;
+}
+
+/** For the planner and the chat, which file work: every active channel with its goal. */
 export function channelPrompt(): string {
   const act = channels().filter((c) => c.status === "active");
   const lines = act.map((c) => `- \`${c.slug}\` ${c.name}: ${c.goal}`).join("\n");

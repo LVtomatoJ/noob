@@ -6,6 +6,7 @@ import {
 import { notify } from "./notify";
 import { ask, codexSkillNames, unmentionSkills, type Result } from "./runner";
 import { judgeMayDecide, retireParkedCopy } from "./autonomy";
+import { AGENT, areaOf } from "./work";
 import { isMergeCard, mergeHeadline } from "./waits";
 
 /** A refreshed next-steps menu replaces the older unanswered one: the old card no longer says what the fleet
@@ -57,7 +58,7 @@ export function openDecision(task: Record<string, string>, res: Result, host: st
     // D-0001 and D-0004. Refresh that card and list both runs, so one answer resumes both. The routine source must
     // match: two one-off tasks that both ask a generic "Merge?" about different work still get a card each.
     ?? (task.kind || !(task.source ?? "").startsWith("routine:") ? undefined : open.find((m) =>
-      !m.kind && m.agent === task.agent && questionKey(m.question) !== "" && questionKey(m.question) === questionKey(res.question)
+      !m.kind && questionKey(m.question) !== "" && questionKey(m.question) === questionKey(res.question)
       && (m.source || taskSource(m.task)) === task.source));
   const id = prior?.id ?? nextId("D", P("decisions"));
   // A menu asks from a new idle task each round, so the per-task refresh above never fires: on 2026-11-19 five
@@ -65,8 +66,8 @@ export function openDecision(task: Record<string, string>, res: Result, host: st
   if (task.kind === "menu") supersedeOlderMenus(task.id, id);
   const tasks = prior ? [...new Set([...cardTasks(prior), task.id])] : [];
   writeDoc(P("decisions", "open", `${id}.md`), {
-    id, task: task.id, tasks: tasks.length > 1 ? tasks.join(",") : undefined, agent: task.agent, host,
-    created: prior?.created ?? now(), source: task.source,
+    id, task: task.id, tasks: tasks.length > 1 ? tasks.join(",") : undefined, agent: task.agent || AGENT, host,
+    created: prior?.created ?? now(), source: task.source, channels: task.channels || undefined,
     question: res.question ?? "", recommendation: res.recommendation ?? "", options: opts.join(" | "),
     owner_approval_required: res.owner_approval_required === true || prior?.owner_approval_required === "yes" ? "yes" : undefined,
     attachments: (res.attachments ?? []).join(" | ") || undefined,
@@ -104,7 +105,7 @@ ${readTail(P("memory", "judge-feedback.md"), 6000) || "(none)"}
 ${precedents(60) || "(none)"}
 
 `;
-  const prompt = `${unmentionSkills(shared, codexSkillNames(P()))}# Question ${id} from agent ${meta.agent} (task ${meta.task})
+  const prompt = `${unmentionSkills(shared, codexSkillNames(P()))}# Question ${id} (task ${meta.task}${meta.source ? `, ${meta.source}` : ""})
 ${meta.question}
 Recommendation: ${meta.recommendation}
 ${body}
@@ -130,7 +131,7 @@ function learn(meta: Record<string, string>, answer: string, by: string): Record
     extra.overrode_recommendation = "yes";
     const f = P("memory", "lessons.md");
     if (!existsSync(f)) writeFileSync(f, "# Lessons learned (auto-appended by agents)\n\n");
-    appendFileSync(f, `- ${today()} ${meta.id} [${meta.agent}] Q「${meta.question}」: agent recommended「${meta.recommendation}」, owner chose **${answer}**` +
+    appendFileSync(f, `- ${today()} ${meta.id} [${areaOf(meta)}] Q「${meta.question}」: agent recommended「${meta.recommendation}」, owner chose **${answer}**` +
       `${meta.shadow_answer ? ` (judge would have said「${meta.shadow_answer}」)` : ""}\n`);
   }
   return extra;
@@ -316,7 +317,7 @@ export async function routeDecision(id: string, cfg: Cfg, host: string, verdict?
     meta = { ...meta, shadow_verdict: v?.verdict ?? "error", shadow_answer: v?.answer ?? (v?.verdict === "sent_back" ? `SENT BACK: ${v.reason}` : "") };
     writeDoc(f, meta, body); // persisted before any close below reads it back
   }
-  if (v && !judgeMayDecide(cfg, meta.agent) && v.verdict !== "hold") { // shadow mode: record, but ask the owner
+  if (v && !judgeMayDecide(cfg, meta) && v.verdict !== "hold") { // shadow mode: record, but ask the owner
     journal(host, `👤 shadow-judge on ${id}: would ${v.verdict} "${v.answer ?? v.reason}"`);
     v = { verdict: "hold", reason: L(`Onboarding period, the judge thinks: ${v.verdict === "decided" ? v.answer : "send back: " + v.reason}`, `学习期，judge 认为：${v.verdict === "decided" ? v.answer : "应退回: " + v.reason}`) };
   }
@@ -378,7 +379,7 @@ export function overrideJudge(id: string, answer: string, src: string, host: str
   if (!existsSync(fb)) writeFileSync(fb, "# Owner corrections to judge rulings\n\n");
   appendFileSync(fb, `- ${today()} ${id}: Q「${meta.question}」judge said「${meta.answer}」→ owner: **${answer}**\n`);
   newTask(`Redo per owner override of ${id}`, `Judge answered "${meta.answer}" but the owner overrode it:\n\n**${answer}**\n\nOriginal question: ${meta.question}\nRelated task: ${meta.task}. Adjust/revert the earlier work accordingly.`,
-    { agent: meta.agent, priority: "high", source: `override:${id}` });
+    { priority: "high", source: `override:${id}`, ...(meta.channels ? { extra: { channels: meta.channels } } : {}) });
   journal(host, `🔁 owner overrode judge on ${id}: ${answer}`);
   return true;
 }

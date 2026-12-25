@@ -1,9 +1,10 @@
-// Fleet metrics → fleet/metrics.json; the architect uses them to evolve prompts, rules and memory.
-import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+// Fleet metrics → fleet/metrics.json, per area of work (work.ts areaOf); the evolve routines read them.
+import { mkdirSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { type Cfg, CODE, P, list, loadConfig, readDoc, hostCaps, knownHostCaps, unrunnableReason } from "./core";
 import { judgeAccuracy, proposalPicks, routinesAwaitingApproval } from "./autonomy";
 import { choice } from "./decisions";
+import { areaOf } from "./work";
 
 // Which code produced these numbers. Twice now a host reported a healthy fleet while the daemon was still running a
 // checkout pinned 20+ commits back by local edits, so every fix merged upstream was inert there and every figure below
@@ -89,7 +90,7 @@ export function computeMetrics(days = 7, { persist = true } = {}) {
       // Check the final note too: a later run can finish real work on a task with the old decision in its history.
       const replacement = menuReplacements.get(m.decision);
       if (folder === "done" && replacement && body.trimEnd().endsWith(`: menu ${m.decision} superseded by ${replacement}; closed without running.`)) continue;
-      const a = (per[m.agent || "generalist"] ??= { done: 0, failed: 0, blocked: 0, minutes: [] });
+      const a = (per[areaOf(m)] ??= { done: 0, failed: 0, blocked: 0, minutes: [] });
       a[folder]++;
       if (m.started && m.finished) a.minutes.push((Date.parse(m.finished) - Date.parse(m.started)) / 60e3);
     }
@@ -99,15 +100,15 @@ export function computeMetrics(days = 7, { persist = true } = {}) {
   const openCards = list(P("decisions", "open"), /^D-.*\.md$/).map((p) => readDoc(p).meta);
   const openAges = openCards.map((m) => Date.parse(m.created ?? "")).filter((t) => !Number.isNaN(t));
   const byWho = (re: RegExp) => decisions.filter((m) => re.test(m.answered_by ?? "")).length;
-  // owner answering the same agent's questions with the recommended option → candidate for auto-approval
+  // owner answering the same area's questions with the recommended option → candidate for auto-approval
   const rubberStamp: Record<string, number> = {};
   for (const m of decisions) if (/^owner/.test(m.answered_by) && m.recommendation && m.answer && choice(m.answer) === choice(m.recommendation))
-    rubberStamp[m.agent] = (rubberStamp[m.agent] ?? 0) + 1;
-  const agents = Object.fromEntries(Object.entries(per).map(([k, v]) => {
+    rubberStamp[areaOf(m)] = (rubberStamp[areaOf(m)] ?? 0) + 1;
+  const areas = Object.fromEntries(Object.entries(per).map(([k, v]) => {
     const n = v.done + v.failed + v.blocked;
     const med = v.minutes.sort((a, b) => a - b)[Math.floor(v.minutes.length / 2)] ?? 0;
-    // blocked/ holds tasks parked on the owner's decision (needs_decision), not agent failures: a menu that ends in a
-    // question is doing its job, so counting those as failures reads as 0.00 success for the agents that ask the most.
+    // blocked/ holds tasks parked on the owner's decision (needs_decision), not failures: a menu that ends in a
+    // question is doing its job, so counting those as failures reads as 0.00 success for the work that asks the most.
     const judged = v.done + v.failed;
     return [k, { runs: n, success: judged ? +(v.done / judged).toFixed(2) : null, failed: v.failed, blocked: v.blocked, median_minutes: Math.round(med) }];
   }));
@@ -117,20 +118,17 @@ export function computeMetrics(days = 7, { persist = true } = {}) {
   const reasons = { scope: "all_retained_records", system_superseded: 0, system_unrunnable: 0, cancelled: 0,
     owner_batch_none: 0, owner_batch_unselected: 0, unclassified: 0 };
   for (const path of rejected) reasons[rejectedTaskReason(readDoc(path).meta, batches)]++;
-  // Shadow scores are cumulative. Keep installed agents visible when their last task ages out of the window.
-  const shadowAgents = new Set(Object.keys(per));
-  for (const dir of list(P("agents"), /.*/)) {
-    if (existsSync(join(dir, "profile.md"))) shadowAgents.add(basename(dir));
-  }
+  // Shadow scores are cumulative: an area stays visible after its last task ages out of the window.
+  const shadowAreas = new Set([...Object.keys(per), ...closedCards.filter((m) => m.shadow_verdict).map(areaOf)]);
   const cfg = loadConfig();
   const out = {
     shadow_judge: judgeAccuracy(undefined, closedCards),
-    shadow_judge_by_agent: Object.fromEntries(Array.from(shadowAgents, (a) => [a, judgeAccuracy(a, closedCards)])),
+    shadow_judge_by_area: Object.fromEntries(Array.from(shadowAreas, (a) => [a, judgeAccuracy(a, closedCards)])),
     proposal_batches: approvals.length, proposals_rejected_total: rejected.length, rejected_task_reasons: reasons,
     // A routine that fires on schedule but whose copies wait for approval produces nothing; nothing else reports it.
     routines_starved: routinesAwaitingApproval(cfg),
     routines_missing_capabilities: missingRoutineCapabilities(cfg),
-    window_days: days, generated: new Date().toISOString(), code: codeState(), agents,
+    window_days: days, generated: new Date().toISOString(), code: codeState(), areas,
     decisions: { total: decisions.length, open: openCards.length,
       oldest_open_days: openAges.length ? Math.round((Date.now() - Math.min(...openAges)) / 86400e3) : 0, by_judge: byWho(/^judge/), by_owner: byWho(/^owner\(/), owner_overrides_of_judge: byWho(/override/),
       owner_accepted_recommendation: rubberStamp },
@@ -142,8 +140,9 @@ export function computeMetrics(days = 7, { persist = true } = {}) {
   return out;
 }
 
+/** The numbers an evolve run starts from; undefined for any other task. */
 export function evolutionMetrics(source?: string) {
-  if (!source?.startsWith("routine:")) return;
+  if (!source?.startsWith("routine:evolve")) return;
   const days = source === "routine:evolve-deep" ? 30 : 7;
   return computeMetrics(days, { persist: days === 7 });
 }

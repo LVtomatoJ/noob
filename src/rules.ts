@@ -109,7 +109,7 @@ export function maybeCompactMemory(host: string, build = lastRules(), now = Date
   try { at = JSON.parse(readFileSync(COMPACT_STATE(), "utf8")).at ?? 0; } catch {}
   if (now - at < COOLDOWN) return null;
   const id = newTask("Compact memory files over budget", COMPACT_PROMPT(build.oversized, build.omitted),
-    { agent: existsSync(P("agents", "architect")) ? "architect" : "lead", priority: "normal", source: "memory-budget", extra: { kind: "memory-compact" } });
+    { priority: "normal", source: "memory-budget", extra: { kind: "memory-compact" } });
   mkdirSync(HOME_DIR, { recursive: true });
   writeFileSync(COMPACT_STATE(), JSON.stringify({ at: now, task: id, host }));
   return id;

@@ -1,7 +1,6 @@
 // Past the follow-up depth limit a result's followups are not created: the run is told so up front, and what it still
 // asked for is recorded instead of vanishing (the finish path itself is covered by test/e2e.sh).
 import { expect, test } from "bun:test";
-import { mkdirSync } from "node:fs";
 import { P, readDoc, writeDoc } from "../src/core";
 import { atFollowupLimit, buildPrompt } from "../src/runner";
 import { droppedFollowups, withoutDropped } from "../src/cli";
@@ -17,8 +16,7 @@ test("the limit starts where the followups of a result stop being created", () =
 });
 
 test("only a task at the limit is told its followups will not be created", () => {
-  mkdirSync(P("agents", "lead"), { recursive: true });
-  const prompt = (depth: string) => buildPrompt({ id: "T-5", title: "x", agent: "lead", depth }, "body", cfg);
+  const prompt = (depth: string) => buildPrompt({ id: "T-5", title: "x", depth }, "body", cfg);
   expect(prompt("3")).not.toContain("# Follow-up limit");
   expect(prompt("4")).toContain("# Follow-up limit");
   expect(prompt("4")).toContain("Name anything left that needs its own task in the summary");
@@ -26,10 +24,10 @@ test("only a task at the limit is told its followups will not be created", () =>
 
 test("followups not created are kept with their full text", () => {
   expect(droppedFollowups([], true)).toBe("");
-  const note = droppedFollowups([{ title: "Retry the import", body: "Line one\nline two\n", agent: "maintainer" }, { title: "Recheck tonight" }], true);
+  const note = droppedFollowups([{ title: "Retry the import", body: "Line one\nline two\n" }, { title: "Recheck tonight" }], true);
   expect(note).toStartWith("\n### Followups not created (follow-up depth limit reached)\n");
-  expect(note).toContain("- **Retry the import** → maintainer\n  Line one\n  line two");
-  expect(note).toEndWith("line two\n- **Recheck tonight** → (same agent)\n");
+  expect(note).toContain("- **Retry the import**\n  Line one\n  line two");
+  expect(note).toEndWith("line two\n- **Recheck tonight**\n");
   expect(droppedFollowups([{ title: "ninth" }], false)).toContain("(over 8 per result)");
 });
 

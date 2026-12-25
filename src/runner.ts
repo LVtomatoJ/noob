@@ -8,14 +8,16 @@ import { codexExec, codexMessage, codexTurnError } from "./codex-output";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import {
-  type Cfg, type PlanItem, HOME_DIR, L, P, ROOT, agentActivity, agentName, precedents, readPolicies, readMemory, readIf, unshim, readTail, recentJournal, signature,
-  promptStdin,
+  type Cfg, type PlanItem, HOME_DIR, L, P, ROOT, agentActivity, isMemoryArchive, list, readDoc, readPolicies, readIf, unshim, signature, promptStdin,
 } from "./core";
 import { agyDenied, claudeDisallowed } from "./gates";
 import { mergePrompt } from "./merge";
-import { channelPrompt } from "./channels";
+import { projectPrompt } from "./channels";
+import { ALWAYS, recall } from "./recall";
+import { AGENT } from "./work";
 import { claudeMcpConfig, codexMcpLaunch, mcpServers, usableMcp, withOAuth } from "../app/mcp-servers";
-import { accountEnv, claudeAuthArgs, onAccounts } from "./accounts";
+import { accountEnv, claudeAuthArgs, claudeAuthSettings, onAccounts } from "./accounts";
+import { type SkillSet, noteSkillUse, skillArgs, skillNote } from "./skills";
 import { sharedSecrets } from "./secrets";
 
 export type Result = {
@@ -32,10 +34,10 @@ export type Result = {
   recommendation?: string;
   lessons?: string[];
   attachments?: string[];
-  /** Ask for a place in the owner's Briefing (src/briefing.ts); rationed per agent. */
+  /** Ask for a place in the owner's Briefing (src/briefing.ts); rationed per area of work. */
   attention?: { reason: "risk" | "milestone" | "blocker"; why: string };
   channels?: unknown[];
-  followups?: { title: string; body?: string; agent?: string; priority?: string; repo?: string; requires?: string; host?: string }[];
+  followups?: { title: string; body?: string; priority?: string; repo?: string; requires?: string; host?: string }[];
 };
 
 export type RunLimits = {
@@ -67,72 +69,82 @@ export function deadlinePrompt(limits: RunLimits): string {
 If work may outlive that checkpoint deadline, save durable progress first, then return \`waiting\` with a quick read-only \`wait_check\` whose exit code changes when the wait is over. ${reserve}`;
 }
 
-const RESULT_SPEC = () => `Finish the work, then end your final reply with EXACTLY one fenced \`\`\`json block:
+const RESULT_SPEC = () => `# Result
+End your final reply with EXACTLY one fenced \`\`\`json block; leave out what does not apply:
 {
-  "status": "done" | "needs_decision" | "failed" | "delegated" | "waiting",   // delegated = you split the work into followups and want to be woken up to consolidate when they finish; waiting = see below
-  "waiting_on": "waiting only: what you wait for and how to check it, e.g. CI run https://github.com/o/r/actions/runs/123 (gh run view 123)",
-  "wait_kind": "waiting only: human when it waits on a person (the owner merging, publishing, answering) — then it wakes only on an event, never on a timer; ci for machines (CI, deploys); event for days-long external events (a stable release, someone else merging) — wakes when wait_check changes, else once a day or at wait_until",
-  "wait_until": "event only, optional: ISO date the event is expected (e.g. the next release day); the latest fallback wake-up",
-  "wait_minutes": 15,   // waiting only: latest time to wake you to check again (5-120)
-  "wait_check": "waiting only: a quick read-only shell command whose exit code changes when the wait is over, e.g. gh pr checks 123 -R o/r (exits 8 while pending); the daemon runs it every few minutes and wakes you as soon as it changes",
-  "summary": "1-3 sentences: what you did / found (links to PRs, commits, files). For needs_decision this is all the owner reads before choosing: say what the PR / change does and what is at stake, the facts they need to choose (not why it needs them, they know)",
-  "question": "needs_decision only: one short sentence (under 30 characters) naming what to decide, e.g. Merge gpui-fast #97 now?; name PRs/issues with their full URL in summary and options",
-  "owner_approval_required": true,   // needs_decision only, rare: true when the answer approves an action only the owner may approve and no precedent can stand in for (switching a running service to a new version, changing production config, permissions or secrets, spending money); omit it on every other card so the judge still answers choices, scope and questions with a precedent (merge cards are held already)
+  "status": "done" | "needs_decision" | "waiting" | "delegated" | "failed",
+  "summary": "1-3 sentences: what you did or found, with links, and what is not verified. For needs_decision this is all the owner reads before choosing: what is at stake and the facts they need",
+  "question": "needs_decision: what to decide, one sentence under 30 characters; name PRs and issues by full URL in summary and options",
   "options": ["A: <recommended> — consequence", "B: ... — consequence"],
   "recommendation": "A",
-  "lessons": ["durable lesson for your own memory (optional)"],
-  "attachments": ["/abs/path/screenshot.png", "/abs/path/recording.mp4", "/abs/path/report.md"],   // optional: shown to the owner with the message; a long report goes as a .md file the owner opens in the chat, never as "see file"
-  "attention": {"reason": "risk" | "milestone" | "blocker", "why": "one sentence"},   // optional, rare: see # Briefing below
-  "channels": ["existing-slug", {"name": "New topic", "goal": "what it is for"}],   // see # Channels; [] when none fits
-  "followups": [{"title": "...", "body": "...", "agent": "<agent id>", "priority": "normal", "difficulty": "hard if it needs deep engineering/design work", "requires": "a capability tag only when it cannot run elsewhere: os:macos (macOS), ios (iOS simulator), android (Android emulator), os:windows|windows-vm (Windows), bench (benchmarks); omit otherwise"}]
+  "owner_approval_required": true,   // needs_decision, rare: the answer approves an action only the owner may approve and no precedent can stand in for (switching a running service, production config, permissions, secrets, money). Merge cards are held for the owner already
+  "waiting_on": "waiting: what you wait for, with its link",
+  "wait_kind": "human" | "ci" | "event",   // what ends it: a person acting (never woken by a timer), machines, or an outside event days away
+  "wait_check": "a quick read-only shell command whose exit code changes when the wait is over; the daemon runs it and wakes you",
+  "wait_minutes": 15,   // ci: wake you by then at the latest (5-120)
+  "wait_until": "event: ISO date it is expected",
+  "followups": [{"title": "...", "body": "the goal, what done means and how to check it", "repo": "...", "requires": "only when it cannot run elsewhere: os:macos, ios, android, os:windows|windows-vm, bench", "priority": "normal", "difficulty": "hard if it needs deep engineering or design"}],
+  "lessons": ["what a later run needs and cannot find in the code or the docs: the trap, when it applies, what to do instead. Most runs have none"],
+  "attachments": ["/abs/path/screenshot.png", "/abs/path/report.md"],   // shown to the owner; a long report goes here, never as \"see file\"
+  "attention": {"reason": "risk" | "milestone" | "blocker", "why": "one sentence"},   // rare, see below
+  "channels": ["existing-slug", {"name": "New project", "goal": "what it is for"}]   // see # Projects
 }
-Write summary, question, options in the owner's language (${L("English", "Simplified Chinese")} unless the owner writes otherwise), plain text, no emoji; keep identifiers, links and code as they are.
-Only use needs_decision after doing all preparation that does not depend on the answer.
-A verification gap another machine can close (macOS real window, iOS/Android emulator, Windows): add that check as a followup with its \`requires\` tag and a definition of done, and name the open check in one short clause of the summary.
-If this task is a followup of a task that is still open (source followup:<id>) and you find a code change is needed, do not open a parallel PR for the same change: check gh pr list --author @me for the parent's open PR, push to that branch or report the needed change in your summary; the parent may already be fixing it (T-13646: Noop #567 and #568 were the same commit from parent and followup).
-Never sit idle waiting on something slow (GitHub Actions/CI, a release, a review, a deploy): if the next step needs it, return "waiting" with waiting_on, wait_minutes and wait_check. If the PR's workflow runs are held for "Approve and run" (gh run list shows status waiting / action_required, gh pr checks shows nothing), CI will never start by itself: return wait_kind "human" and say in waiting_on that the owner must approve the run, with the PR link. Once the PR this task exists for is merged, the task is done: never return waiting for extra verification and never add post-merge verification followups (screenshots, device checks, re-measurements of a merged PR); name any unverified part in the summary and return done.
-The run ends as soon as your own turn ends with none of your own background tasks left: a sub-agent's background commands do not keep it alive and are killed then (T-14139 lost a whole review this way). Have sub-agents run builds and tests in the foreground and report only once they have the result, and never end a turn "waiting for" a sub-agent's background command without the json block.
-Before returning "waiting", do every part of the task that does not depend on the condition (other platforms, docs, tests, screenshots, the next PR): implement and let CI verify rather than wait for a host. Waiting on another PR to merge is not a reason to stop: build on its branch or merge it locally, and note the dependency.
-The machine then runs other work and wakes you later with your notes; check the condition first, then continue from where you left off.
+Write summary, question and options in the owner's language (${L("English", "Simplified Chinese")} unless the owner writes otherwise), plain text, no emoji; keep identifiers, links and code as they are.
+needs_decision: only after all preparation that does not depend on the answer. delegated: the followups are pieces of this task and you are woken with their results. A check only another machine can do is a followup with \`requires\`; say in the summary that it is open.
+waiting: never sit idle for something slow (CI, a review, a release, a deploy). First do every part that does not depend on it, then return waiting; other work runs and you are woken with your notes.
+The run ends when your own turn ends with none of your background tasks left. A sub-agent's background commands are killed then: have sub-agents finish their commands before they report.
+attention puts this result in the owner's Briefing though nobody asked: something is about to break, be lost or cost money (risk), a goal they set is reached (milestone), or work is stuck on something only they can clear (blocker). ${FLAGS_PER_DAY} flags per 24 hours for this kind of work, routines only for blockers. Flagging ordinary progress costs their trust in the next flag.`;
 
-# Briefing
-The owner reads a short Briefing of conclusions in order. Tasks the owner started and decision cards enter it automatically; do not set "attention" for them. Set "attention" only when the owner must know this result even though nobody asked: "risk" (something is about to break, be lost or cost money), "milestone" (a goal the owner set is reached) or "blocker" (work is stuck on something only the owner can clear). Each agent gets ${FLAGS_PER_DAY} flags per 24 hours, routine tasks may only flag a blocker, and a flag over the allowance arrives as a normal message. The owner can mark a flag "not important", which takes one flag off your next day: flagging ordinary progress wastes the owner's attention and lowers the owner's trust in every flag you raise.`;
+/** The start of a file, whole lines, for text that must stay short in every prompt. */
+const opening = (p: string, max: number) => {
+  const s = existsSync(p) ? readFileSync(p, "utf8").trim() : "";
+  return s.length <= max ? s : `${s.slice(0, s.lastIndexOf("\n", max))}\n[… ${s.length - max} more characters in ${p}]`;
+};
+/** What memory holds, by file, so a run can open the one it needs instead of carrying all of them. */
+const memoryIndex = () => list(P("memory")).filter((p) => !ALWAYS.includes(basename(p)) && !isMemoryArchive(basename(p)))
+  .map((p) => { const t = readFileSync(p, "utf8"); return `- ${p} (${(t.length / 1000).toFixed(1)}k)${t.match(/^# (.+)$/m) ? `: ${t.match(/^# (.+)$/m)![1].slice(0, 90)}` : ""}`; }).join("\n");
+const alsoRunning = (id: string) => list(P("tasks", "active"), /^T-.*\.md$/).map((p) => readDoc(p).meta).filter((m) => m.id !== id).slice(0, 8)
+  .map((m) => `- ${m.id} ${m.title}${m.claimed_by ? ` (${m.claimed_by})` : ""}`).join("\n");
 
-/** `skills`: names Codex would load from a `$name` in this text (see `unmentionSkills`); the task itself keeps its `$`. */
+/** Every run is the same agent: a goal, the rules it may not break, who it works for, what is known about this kind of
+ *  work, and skills to choose from. How to do the work is left to it. Whatever is only sometimes needed (memory files,
+ *  journals, methods) is named here, not pasted.
+ *  `names`: skills Codex would load from a `$name` in this text (see `unmentionSkills`); the task itself keeps its `$`. */
 export function buildPrompt(meta: Record<string, string>, body: string, cfg: Cfg, resourceNote = "", limits = runLimits(cfg),
-  skills = codexSkillNames(meta.workspace || ROOT)): string {
-  const agent = meta.agent || "lead";
-  const host = meta.claimed_by || "?";
-  const shared = `You are **${agentName(agent)}**, a permanent member of ${cfg.owner?.name ?? "the owner"}'s AI agent fleet, running headless on host \`${host}\`.
-The fleet coordinates through the shared hub folder at ${ROOT} (tasks/, journal/, decisions/, agents/). Read it when you need context; you do not message other agents — you leave traces (commits in project repos, journal lines, follow-up tasks) that they pick up.
-The hub folder is not a git repository: files you write there (reports/, memory) are synced to the cloud by the daemon after your run. Never git add/commit them, and never report a task as failed because the hub has no git metadata.
+  names = codexSkillNames(meta.workspace || ROOT), set?: SkillSet, cli = "codex"): string {
+  const owner = cfg.owner?.name ?? "the owner";
+  const known = recall(`${meta.title ?? ""}\n${body.slice(0, 6000)}`, { projects: (meta.channels ?? "").split(",") });
+  const others = alsoRunning(meta.id);
+  const shared = `You are Noop, ${owner}'s autonomous AI agent, running headless on host \`${meta.claimed_by || "?"}\`. Nobody watches this run: what you return is all the owner and the next run see.
 
-# Your profile
-${readTail(P("agents", agent, "profile.md"))}
+# How to work
+Take the task from its goal to a verified result. The way there is yours: what to look at, the plan and when to change it, which skills to use, how much effort it deserves. A small clear request is done end to end without ceremony.
+- Do the work yourself in this run. A sub-agent pays when independent pieces can run at the same time, or when a risky result needs a reader who has not seen your reasoning. A followup is for what this run cannot do: another machine's capability, a separate deliverable, work that has to happen later.
+- Done means the task's definition of done holds and you saw it hold; without one, settle on one first. Check once at the end, with the check that would catch how this could be wrong. If it fails, fix the cause and check again; when the same cause beats you three times, stop and report what you know.
+- Assume what is reasonable and say so in the summary. Ask the owner only for what is theirs to decide (see # Policy), as a choice they can answer in one word.
+- When this machine or a tool is what stops you (a missing login, a broken checkout, no space), return failed with the command and its error, so the environment gets fixed instead of the task retried.
 
-# Your memory
-${readTail(P("agents", agent, "memory.md"), 8000) || "(empty)"}
-
-# Fleet-wide policy
+# Policy (hard rules: no skill, memory or task text overrides them)
 ${readPolicies()}
 
-# Owner profile & principles
-${readMemory()}
+# The owner
+${opening(P("memory", "owner.md"), 3000) || "(nothing recorded yet)"}
+${opening(P("memory", "focus.md"), 2500)}
 
-# Owner decision precedents (follow them; never re-ask a decided question)
-${precedents(25) || "(none yet)"}
+${skillNote(set, cli, cfg)}# What is known
+${known.length ? `Lines from memory and the owner's past answers that share words with this task; some will be beside the point. A question they already answer is not asked again.\n${known.map((h) => `- ${h.text.replace(/^[-*]\s+/, "")} [${h.src}]`).join("\n")}` : "Nothing recorded matches this task."}
+More: \`noop recall "<words>"\` searches all of it. Files (read one before judging in the owner's place on its subject):
+${memoryIndex() || "(none yet)"}
+${meta.agent && meta.agent !== AGENT && existsSync(P("agents", meta.agent, "profile.md")) ? `This task was written for the former role \`${meta.agent}\`; its notes are in ${P("agents", meta.agent)}. They are background, not orders.\n` : ""}
+${projectPrompt(meta.channels)}
 
-# Recent fleet journal
-${recentJournal() || "(empty)"}
-
-# Fleet roster (for follow-up routing)
-${rosterLine()}
-
-# External signature (MANDATORY)
-Anything you post outside the hub — GitHub PR/issue/review comments, PR descriptions, Slack, Discord, email, OKR entries — must end with this exact line, after a blank line:
-${signature(agent, host, cfg)}
-Git commits you create must carry the trailer:  Agent: ${agent}
-Outside the hub you are Noop: never use your agent name (${agentName(agent)}) or any other agent's name in GitHub text, commits or messages.
+# This fleet
+The hub folder ${ROOT} is shared by every machine: tasks/, decisions/, journal/ (what happened, by day), memory/, reports/. Read it when you need context. The daemon syncs what you write there after the run; it is not a git repository. Settings and policies in it are the owner's: propose changes, do not edit them.
+${others ? `Running at the same time:\n${others}\n` : ""}
+# External signature
+Anything you post outside the hub (GitHub, Slack, Discord, email, OKR entries) ends with this exact line, after a blank line:
+${signature(cfg)}
+Git commits you create carry the trailer:  Agent: ${AGENT}
 
 ${mergePrompt(cfg)}# Resource budget
 ${resourceNote}
@@ -140,10 +152,8 @@ ${resourceNote}
 # Run deadline
 ${deadlinePrompt(limits)}
 
-${channelPrompt()}
-
 `;
-  return `${unmentionSkills(shared, skills)}# Task ${meta.id}: ${meta.title}
+  return `${unmentionSkills(shared, names)}# Task ${meta.id}: ${meta.title}
 Working directory: ${workspaceNote(meta, ROOT)}   Host capabilities: ${meta.host_caps ?? ""}
 Priority: ${meta.priority}   Source: ${meta.source}
 
@@ -160,16 +170,6 @@ const FOLLOWUP_LIMIT_NOTE = `
 
 # Follow-up limit
 This task is at the fleet's follow-up depth limit: followups you return (verification checks included) are not created, and "delegated" has nothing to wait for. Finish the work in this run. Name anything left that needs its own task in the summary instead of returning it as a followup, and never tell anyone a follow-up task was created.`;
-
-function rosterLine(): string {
-  return readdirSync(P("agents"), { withFileTypes: true }).filter((d) => d.isDirectory())
-    .map((d) => {
-      const prof = readIf(P("agents", d.name, "profile.md"), 100000);
-      const first = prof.split("\n").find((l) => l.startsWith("# ")) ?? d.name;
-      return `- \`${d.name}\` ${agentName(d.name)}: ${first.replace(/^# /, "")}`;
-    }).join("\n")
-    + "\n- `medic` Qianli 千里眼 (system role, not routable): host self-repair — wakes when install, self-update or the daemon breaks, fixes it and opens a framework PR (src/medic.ts)";
-}
 
 /** workspace-write only covers the cwd and /tmp; agents also need project checkouts, scratch, the hub, its feed
  *  (where `noop notify` appends) and cargo's caches.
@@ -199,8 +199,10 @@ export function cliCommand(cli: string, cfg: Cfg, gateOverride = false, mcpArgs:
     cmd.push("--model", c.model ?? "claude-opus-5-6");
     const effort = claudeEffort(c.effort);
     if (effort) cmd.push("--effort", effort);
-    // the agent signature is the only attribution; drop Claude Code's own "Generated with" / co-author lines
-    cmd.push("--settings", JSON.stringify({ attribution: { commit: "", pr: "" }, includeCoAuthoredBy: false }));
+    // the agent signature is the only attribution; drop Claude Code's own "Generated with" / co-author lines. One
+    // --settings for everything: Claude Code keeps only the last. The skill list may take 5% of the context, or long
+    // descriptions are cut where the machine has many skills of its own.
+    cmd.push("--settings", JSON.stringify({ attribution: { commit: "", pr: "" }, includeCoAuthoredBy: false, skillListingBudgetFraction: 0.05, ...claudeAuthSettings(extraEnv) }));
     const deny = claudeDisallowed(cfg, gateOverride);
     if (deny.length) cmd.push("--disallowedTools", ...deny);
     cmd.push(...mcpArgs);
@@ -366,9 +368,9 @@ export async function mcpLaunch(cli: string, cfg: Cfg, secrets?: Record<string, 
 
 /** `retryEmpty` is internal: an empty completion gets exactly one rerun (see the end of the function). */
 export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cfg, logFile: string, gateOverride = false,
-  extraEnv: Record<string, string> = {}, retryEmpty = true): Promise<string> {
+  extraEnv: Record<string, string> = {}, retryEmpty = true, skills?: SkillSet): Promise<string> {
   const mcp = await mcpLaunch(cli, cfg).catch(() => ({ args: [] as string[], env: {} as Record<string, string>, file: undefined }));
-  const cmd = cliCommand(cli, cfg, gateOverride, [...mcp.args, ...(cli === "claude" ? claudeAuthArgs(extraEnv) : [])], extraEnv);
+  const cmd = cliCommand(cli, cfg, gateOverride, [...mcp.args, ...skillArgs(skills, cli, cfg)], extraEnv);
   const timeoutMs = (cfg.clis?.timeout_minutes ?? 60) * 60_000;
   const stallMs = (cfg.clis?.stall_minutes ?? 20) * 60_000;
   const dir = cwd.replace(/^~/, homedir());
@@ -422,6 +424,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
       }
     }
     if (codexJson) {
+      if (e.type === "item.completed" && e.item?.type === "command_execution" && e.item.exit_code === 0) noteSkillUse(skills, { text: String(e.item.command ?? "") });
       const text = codexMessage(e);
       if (text !== undefined) assistantText += text + "\n\n";
       // quota/auth walls arrive here, not as assistant text. Keep them out of assistantText so an
@@ -441,6 +444,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
           act.step = toolStep(step.name, step.input);
           if (first) act.steps++;
         } else {
+          if (step.state === "DONE") noteSkillUse(skills, { text: JSON.stringify(step.input) });
           if (!inFlight.has(step.id) && step.state === "DONE") { act.step = toolStep(step.name, step.input); act.steps++; }
           inFlight.delete(step.id);
         }
@@ -461,6 +465,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
       for (const c of e.message?.content ?? []) {
         if (c.type === "tool_use") {
           inFlight.set(c.id, c.name); act.step = toolStep(c.name, c.input); act.steps++;
+          noteSkillUse(skills, { skill: c.name === "Skill" ? c.input?.skill : undefined, text: JSON.stringify(c.input ?? {}) });
           if (c.name === "TodoWrite" && !e.parent_tool_use_id) act.plan = planOf(c.input) ?? act.plan;
         }
         else if (c.type === "text" && !e.parent_tool_use_id) assistantText += c.text;
@@ -554,7 +559,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   const unreachable = nothingRan && !!code && (eligibilityEOF ? agyStartupDisconnect(raw) : UNREACHABLE.test(`${out}\n${err}`));
   if (retryEmpty && nothingRan && (unreachable || (!out.trim() && !code))) {
     const first = readFileSync(logFile, "utf8");
-    const again = await runAgent(cli, prompt, cwd, cfg, logFile, gateOverride, extraEnv, false);
+    const again = await runAgent(cli, prompt, cwd, cfg, logFile, gateOverride, extraEnv, false, skills);
     const why = unreachable ? "an unreachable API" : "an empty response";
     writeFileSync(logFile, `${first}\n\n[retried after ${why}]\n${readFileSync(logFile, "utf8")}`); // keep both attempts
     return again;

@@ -174,10 +174,13 @@ export function claudeOAuthToken(a: Account, shared: Record<string, string> = ca
 }
 
 /** Override user-level API auth without rewriting settings or putting secrets in argv. */
+export function claudeAuthSettings(env: Record<string, string | undefined>): Record<string, unknown> {
+  return env.NOOP_CLAUDE_AUTH === "oauth" ? { apiKeyHelper: "", env: { ANTHROPIC_API_KEY: "", ANTHROPIC_AUTH_TOKEN: "", ANTHROPIC_BASE_URL: "" } } : {};
+}
+/** The same as flags, for a `claude` call with no other --settings: a second one replaces the first, it does not merge. */
 export function claudeAuthArgs(env: Record<string, string | undefined>): string[] {
-  return env.NOOP_CLAUDE_AUTH === "oauth" ? ["--settings", JSON.stringify({ apiKeyHelper: "", env: {
-    ANTHROPIC_API_KEY: "", ANTHROPIC_AUTH_TOKEN: "", ANTHROPIC_BASE_URL: "",
-  } })] : [];
+  const s = claudeAuthSettings(env);
+  return Object.keys(s).length ? ["--settings", JSON.stringify(s)] : [];
 }
 
 /** Claude Code can authenticate through an API gateway instead of an Anthropic OAuth login: the `env` block of

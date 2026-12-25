@@ -133,8 +133,8 @@ test("initialize, tools/list, resources", async () => {
   expect(init.body.result.capabilities.resources.subscribe).toBe(true);
   expect((await rpc(mcp, "notifications/initialized", {}, init.sid, null)).status).toBe(202);
   const names = (await rpc(mcp, "tools/list", {}, init.sid)).body.result.tools.map((t: any) => t.name);
-  expect(names).toEqual(["get_status", "list_tasks", "get_task", "list_decisions", "get_feed", "wait_for_events", "list_agents", "list_routines", "read_memory",
-    "search_journal", "search", "fetch", "send_message", "create_task", "amend_task", "cancel_task", "set_priority", "reassign_task", "remember", "edit_memory", "answer_decision"]);
+  expect(names).toEqual(["get_status", "list_tasks", "get_task", "list_decisions", "get_feed", "wait_for_events", "list_skills", "read_skill", "list_routines", "read_memory",
+    "search_journal", "search", "fetch", "send_message", "create_task", "amend_task", "cancel_task", "set_priority", "remember", "edit_memory", "answer_decision"]);
   expect(names.some((n: string) => /merge|release|setting/.test(n))).toBe(false);
   const res = (await rpc(mcp, "resources/list")).body.result.resources.map((r: any) => r.uri);
   expect(res).toContain("noop://tasks/T-0184");
@@ -163,7 +163,7 @@ test("tools: read and owner-level writes", async () => {
   expect((await tool(mcp, "create_task", { title: "Add dark mode", details: "Make it balanced.", repo: "huacnlee/noop" })).data.queued).toBe(true);
   expect((await tool(mcp, "cancel_task", { id: "T-0100" })).isError).toBe(true); // finished: not open
   expect(said).toEqual([{ text: "hi team", ref: "T-0184" }, { text: "D-0099 A", ref: "D-0099" }]);
-  expect(queued).toEqual([{ tool: "create_task", title: "Add dark mode", details: "Make it balanced.", repo: "huacnlee/noop", agent: undefined, follows: undefined }]);
+  expect(queued).toEqual([{ tool: "create_task", title: "Add dark mode", details: "Make it balanced.", repo: "huacnlee/noop", follows: undefined }]);
 
   const feed = (await tool(mcp, "get_feed")).data;
   expect(feed.events.map((e: any) => e.text)).toContain("D-0099 A");

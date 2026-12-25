@@ -12,11 +12,10 @@ export type FileRow = { path: string; text: string; updated: string };
 /** A write. `tool` is the tool name; the rest are its validated arguments. */
 export type WriteOp =
   | { tool: "send_message"; text: string; reply_to?: string }
-  | { tool: "create_task"; title: string; details?: string; repo?: string; agent?: string; follows?: string; channels?: unknown[]; new_work?: boolean }
+  | { tool: "create_task"; title: string; details?: string; repo?: string; follows?: string; channels?: unknown[]; new_work?: boolean }
   | { tool: "amend_task"; id: string; text: string }
   | { tool: "cancel_task"; id: string }
   | { tool: "set_priority"; id: string; priority: Priority }
-  | { tool: "reassign_task"; id: string; agent: string }
   | { tool: "remember"; text: string; file: string }
   | { tool: "edit_memory"; file: string; match: string; text: string }
   | { tool: "answer_decision"; id: string; answer: string };
@@ -33,6 +32,8 @@ export interface ToolStore {
   lastSeq(): number;
   /** Performs (local) or forwards (cloud) a write; returns what happened. */
   act(op: WriteOp): Promise<Record<string, unknown>>;
+  /** A GET on the skill store ("/api/skills…"): its JSON, or null when it has no answer. */
+  skills?(path: string): Promise<any>;
   /** Live state of a GitHub PR or issue (only where `gh` runs: the daemon). */
   github?(repo: string, number: number): Promise<Record<string, unknown>>;
 }
@@ -41,8 +42,8 @@ export const TASK_STATES = ["inbox", "active", "waiting", "blocked", "failed", "
 export const TASK_ID = /^T-[\w-]*\d{4}$/, DECISION_ID = /^[DP]-[\w]*\d{4}$/;
 export const PRIORITIES = ["urgent", "high", "normal", "low"] as const;
 type Priority = (typeof PRIORITIES)[number];
-/** Where `remember` and `edit_memory` may write: the shared memory files, or one agent's memory. */
-export const MEMORY_FILE = /^(memory\/[\w.-]+\.md|agents\/[\w-]+\/memory\.md)$/;
+/** Where `remember` and `edit_memory` may write: shared memory, a project's lessons, or a former role's memory. */
+export const MEMORY_FILE = /^(memory\/(?:experience\/)?[\p{L}\p{N}._-]+\.md|agents\/[\w-]+\/memory\.md)$/u;
 
 /** Replaces the one memory entry containing `match` with `text` (empty: deletes it). An entry is a line plus its indented
  * continuation lines. The new file text and the entry it changed, or the problem when `match` does not pick exactly one. */
@@ -173,20 +174,10 @@ export function listDecisions(st: ToolStore, which: "open" | "closed" = "open", 
     const { meta, body } = parseDoc(f.text);
     // a proposals card has no options field: its numbered lines are what the owner picks from
     return { id: meta.id, question: meta.question, options: meta.kind === "proposals" ? body.match(/^\d+\. .+$/gm) ?? [] : options(meta.options), recommendation: meta.recommendation, task: meta.task,
-      agent: meta.agent, created: meta.created, answer: meta.answer, context: body.match(/## Context\n([\s\S]*?)(\n## |$)/)?.[1]?.trim().slice(0, 4000) };
+      created: meta.created, answer: meta.answer, context: body.match(/## Context\n([\s\S]*?)(\n## |$)/)?.[1]?.trim().slice(0, 4000) };
   });
 }
-/** The roster: every agent's one-line purpose (first line of agents/<name>/profile.md) and how much memory it keeps. */
-export function listAgents(st: ToolStore) {
-  const files = st.list("agents/");
-  const names = [...new Set(files.map((f) => f.path.split("/")[1]).filter(Boolean))].sort();
-  return names.map((name) => {
-    const prof = files.find((f) => f.path === `agents/${name}/profile.md`)?.text ?? "";
-    const mem = files.find((f) => f.path === `agents/${name}/memory.md`)?.text ?? "";
-    return { name, about: prof.split("\n").find((l) => l.trim())?.replace(/^#\s*/, "").slice(0, 200) ?? "", memory_lines: mem.split("\n").filter((l) => l.trim()).length };
-  });
-}
-/** Routines from config.toml ([[routine]] blocks): name, schedule, agent, enabled, and the first line of the prompt. */
+/** Routines from config.toml ([[routine]] blocks): name, schedule, enabled, and the first line of the prompt. */
 export function listRoutines(st: ToolStore) {
   const toml = st.read("config.toml")?.text ?? "";
   // changes made from the UI live in settings.json and win over config.toml, as they do for the scheduler (loadConfig)
@@ -197,7 +188,7 @@ export function listRoutines(st: ToolStore) {
     const v = (k: string) => block.match(new RegExp(`^${k}\\s*=\\s*"""([\\s\\S]*?)"""|^${k}\\s*=\\s*"([^"]*)"|^${k}\\s*=\\s*(\\w+)`, "m"));
     const g = (k: string) => { const m = v(k); return m ? (m[1] ?? m[2] ?? m[3]) : undefined; };
     const change = ui[g("name") ?? ""] ?? {};
-    return { name: g("name"), every: change.every ?? g("every"), at: g("at"), agent: g("agent"), enabled: change.enabled ?? g("enabled") !== "false", about: (g("desc") ?? g("prompt") ?? "").split("\n")[0].slice(0, 200) };
+    return { name: g("name"), every: change.every ?? g("every"), at: g("at"), enabled: change.enabled ?? g("enabled") !== "false", about: (g("desc") ?? g("prompt") ?? "").split("\n")[0].slice(0, 200) };
   }).filter((r) => r.name);
 }
 /** Lines of the journal (journal/YYYY-MM-DD.md) that contain every word of the query, newest day first. */
@@ -213,7 +204,7 @@ export function searchJournal(st: ToolStore, query: string, days = 14, limit = 4
   }
   return out;
 }
-/** Memory: one file in full, or the index of memory files (shared memory/*.md and agents/<name>/memory.md). */
+/** Memory: one file in full, or the index of memory files. */
 export function readMemory(st: ToolStore, file?: string, query?: string) {
   if (file) {
     if (!MEMORY_FILE.test(file) && !/^agents\/[\w-]+\/profile\.md$/.test(file) && !/^policies\/[\w.-]+\.md$/.test(file)) return null;
@@ -234,8 +225,8 @@ export function statusView(st: ToolStore) {
   const s = st.status() ?? {};
   return { hub: s.hub, tasks: s.tasks, decisions: s.decisions,
     hosts: (s.hosts ?? []).map((h: any) => ({ host: h.host, online: h.online, state: h.state, caps: h.caps, running: h.running ?? h.tasks })),
-    active: (s.active ?? []).map((t: any) => ({ id: t.id, title: t.title, agent: t.agent, host: t.host, started: t.started, activity: t.activity })),
-    open: (s.recent ?? []).filter((t: any) => ["inbox", "nohost", "waiting", "parked", "blocked"].includes(t.state)).map((t: any) => ({ id: t.id, title: t.title, state: t.state, agent: t.agent })) };
+    active: (s.active ?? []).map((t: any) => ({ id: t.id, title: t.title, host: t.host, started: t.started, activity: t.activity })),
+    open: (s.recent ?? []).filter((t: any) => ["inbox", "nohost", "waiting", "parked", "blocked"].includes(t.state)).map((t: any) => ({ id: t.id, title: t.title, state: t.state })) };
 }
 export function feedView(st: ToolStore, cursor: number | undefined, limit: number) {
   const n = Math.max(1, Math.min(limit || 50, 300));
@@ -265,9 +256,9 @@ export const TOOLS: Tool[] = [
     description: "Current state of the Noop fleet: online machines, running tasks with their latest activity, task counts per state, and decisions waiting for the owner." },
   { name: "list_tasks", title: "List tasks", annotations: RO,
     inputSchema: obj({ state: str("Which tasks: open (default: queued, running, waiting, blocked), all, or one state", { enum: ["open", "all", ...TASK_STATES] }),
-      query: str("Case-insensitive filter on id, title, repo, agent"), limit: int("Max rows (default 50, max 200)", { minimum: 1, maximum: 200 }),
+      query: str("Case-insensitive filter on id, title, repo"), limit: int("Max rows (default 50, max 200)", { minimum: 1, maximum: 200 }),
       offset: int("Rows to skip, to read further pages", { minimum: 0 }) }),
-    description: "List the fleet's tasks (id, title, state, agent, host, repo), newest first." },
+    description: "List the fleet's tasks (id, title, state, host, repo), newest first." },
   { name: "get_task", title: "Get task", annotations: RO, inputSchema: obj({ id: str("Task id, e.g. T-0184") }, ["id"]),
     description: "One task in full: its metadata, its description/result notes, the recent feed events about it and, while it runs, its agent's latest activity (when and what step)." },
   { name: "list_decisions", title: "Open decisions", annotations: RO,
@@ -279,14 +270,17 @@ export const TOOLS: Tool[] = [
   { name: "wait_for_events", title: "Wait for new events", annotations: RO, only: "mcp",
     inputSchema: obj({ cursor: int("Cursor from get_feed / a previous wait"), timeout_seconds: int("How long to wait (default 30, max 50)", { minimum: 1, maximum: 50 }) }, ["cursor"]),
     description: "Blocks until the fleet emits new events after `cursor` (or the timeout passes) and returns them. For clients that do not receive MCP notifications." },
-  { name: "list_agents", title: "List agents", annotations: RO, inputSchema: obj({}),
-    description: "The agent roster: each agent's name, what it is for, and how much memory it keeps. Use the names with create_task/reassign_task." },
+  { name: "list_skills", title: "List skills", annotations: RO, inputSchema: obj({}),
+    description: "The methods the fleet's agents can use: id, version, what each is for, how often it was used, and versions proposed but not approved yet." },
+  { name: "read_skill", title: "Read a skill", annotations: RO,
+    inputSchema: obj({ id: str("From list_skills"), version: int("Optional: an older or a proposed version", { minimum: 1 }) }, ["id"]),
+    description: "One skill in full: its text, its versions with their results, and its change history." },
   { name: "list_routines", title: "List routines", annotations: RO, inputSchema: obj({}),
-    description: "The fleet's recurring routines (name, schedule, agent, enabled, what it does)." },
+    description: "The fleet's recurring routines (name, schedule, enabled, what it does)." },
   { name: "read_memory", title: "Read memory", annotations: RO,
-    inputSchema: obj({ file: str("Optional: memory/<name>.md, agents/<name>/memory.md, agents/<name>/profile.md or policies/<name>.md; omit to list memory files"),
+    inputSchema: obj({ file: str("Optional: a path from the list, or policies/<name>.md; omit to list memory files"),
       query: str("Optional: only lines containing this text (case-insensitive)") }),
-    description: "The fleet's durable memory: the owner's preferences, principles, taste, projects (memory/*.md) and each agent's own memory. Without `file`, lists the files (with matching lines when `query` is given)." },
+    description: "The fleet's durable memory: the owner's preferences, principles, taste and projects (memory/*.md) and the lessons of earlier runs (memory/experience/<project>.md). Without `file`, lists the files (with matching lines when `query` is given)." },
   { name: "search_journal", title: "Search the journal", annotations: RO,
     inputSchema: obj({ query: str("Words that must all appear in the line"), days: int("How many recent days (default 14, max 60)", { minimum: 1, maximum: 60 }) }, ["query"]),
     description: "Search the fleet's daily journal (what every machine did: tasks started/finished, decisions, deploys), newest first." },
@@ -303,7 +297,7 @@ export const TOOLS: Tool[] = [
     description: "Send a chat message to the fleet as the owner (same as typing in the Noop app). The chat brain answers it and acts on it." },
   { name: "create_task", title: "Create a task", annotations: RW, write: true,
     inputSchema: obj({ title: str("Short imperative title"), details: str("Goal, context and acceptance criteria — everything the agent needs, in the owner's words"),
-      repo: str("Optional repo, e.g. longbridge/nsh"), agent: str("Optional agent name from list_agents (default: lead, who plans and delegates)"),
+      repo: str("Optional repo, e.g. longbridge/nsh"),
       channels: { type: "array", description: "Work topics matched by goal: existing slugs, or {name, goal} for a new channel; empty for none", items: { anyOf: [{ type: "string" }, { type: "object", properties: { name: { type: "string" }, goal: { type: "string" } }, required: ["name", "goal"], additionalProperties: false }] }, maxItems: 3 },
       follows: str("Optional: the task (T-…) this continues or corrects; the new task reads its result"),
       new_work: { type: "boolean", description: "Set only when an open task about the same project/PR exists and this is clearly separate work, not a step of it" } }, ["title"]),
@@ -317,12 +311,9 @@ export const TOOLS: Tool[] = [
   { name: "set_priority", title: "Reprioritise a task", annotations: RW_IDEM, write: true,
     inputSchema: obj({ id: str("Task id"), priority: str("New priority", { enum: [...PRIORITIES] }) }, ["id", "priority"]),
     description: "Change an open task's priority (urgent, high, normal, low); the scheduler picks higher priority first." },
-  { name: "reassign_task", title: "Reassign a task", annotations: RW_IDEM, write: true,
-    inputSchema: obj({ id: str("A queued, waiting or blocked task"), agent: str("Agent name from list_agents") }, ["id", "agent"]),
-    description: "Give a task that has not started yet (or is parked) to a different agent." },
   { name: "remember", title: "Remember", annotations: RW, write: true,
     inputSchema: obj({ text: str("The rule or fact, one or two sentences, phrased so it is useful later (who/what it applies to, and why)"),
-      file: str("memory/owner.md (who the owner is), memory/principles.md (how to work), memory/taste.md (UI/code taste), memory/projects.md, or agents/<name>/memory.md for one agent's know-how") }, ["text", "file"]),
+      file: str("memory/owner.md (who the owner is), memory/principles.md (how to work), memory/taste.md (UI/code taste), memory/projects.md, or memory/experience/<channel>.md for what was learned in one project") }, ["text", "file"]),
     description: "Write a durable memory the whole fleet reads from now on: the owner's preference, a rule ('always do this'), a fact about a project." },
   { name: "edit_memory", title: "Edit or delete a memory", annotations: DESTRUCTIVE, write: true,
     inputSchema: obj({ file: str("The memory file, as listed by read_memory"),
@@ -349,10 +340,8 @@ export function writeOp(name: string, a: any, st: ToolStore): WriteOp | string {
     case "send_message": return s(a.text) ? { tool: name, text: s(a.text).slice(0, 20_000), ...(s(a.reply_to) ? { reply_to: s(a.reply_to) } : {}) } : "text required";
     case "create_task": {
       if (!s(a.title)) return "title required";
-      const agent = s(a.agent);
-      if (agent && !st.read(`agents/${agent}/profile.md`)) return `unknown agent ${agent} (see list_agents)`;
       return { tool: name, title: s(a.title).slice(0, 120), details: s(a.details).slice(0, 20_000) || undefined, repo: s(a.repo) || undefined,
-        agent: agent || undefined, follows: TASK_ID.test(s(a.follows)) ? s(a.follows) : undefined, ...(Array.isArray(a.channels) ? { channels: a.channels.slice(0, 3) } : {}), ...(a.new_work === true ? { new_work: true } : {}) };
+        follows: TASK_ID.test(s(a.follows)) ? s(a.follows) : undefined, ...(Array.isArray(a.channels) ? { channels: a.channels.slice(0, 3) } : {}), ...(a.new_work === true ? { new_work: true } : {}) };
     }
     case "amend_task": {
       const id = s(a.id);
@@ -372,24 +361,16 @@ export function writeOp(name: string, a: any, st: ToolStore): WriteOp | string {
       if (!open(id)) return `${id} is not open`;
       return { tool: name, id, priority };
     }
-    case "reassign_task": {
-      const id = s(a.id), agent = s(a.agent);
-      if (!TASK_ID.test(id) || !agent) return "id and agent required";
-      if (!st.read(`agents/${agent}/profile.md`)) return `unknown agent ${agent} (see list_agents)`;
-      if (!open(id, ["inbox", "waiting", "blocked"])) return `${id} is not queued, waiting or blocked (a running task keeps its agent; amend it instead)`;
-      return { tool: name, id, agent };
-    }
     case "remember": {
       const text = s(a.text), file = s(a.file);
       if (!text) return "text required";
-      if (!MEMORY_FILE.test(file)) return "file must be memory/<name>.md or agents/<name>/memory.md";
-      if (file.startsWith("agents/") && !st.read(`agents/${file.split("/")[1]}/profile.md`)) return `unknown agent in ${file}`;
+      if (!MEMORY_FILE.test(file) || (file.startsWith("agents/") && !st.read(file))) return "file must be memory/<name>.md or memory/experience/<channel>.md";
       return { tool: name, text: text.slice(0, 2000), file };
     }
     case "edit_memory": {
       const file = s(a.file), match = s(a.match), text = s(a.text).replace(/\s*\n\s*/g, " ").slice(0, 2000);
       if (!match) return "match required";
-      if (!MEMORY_FILE.test(file)) return "file must be memory/<name>.md or agents/<name>/memory.md";
+      if (!MEMORY_FILE.test(file)) return "file must be one read_memory lists";
       const row = st.read(file);
       if (!row) return `${file} not found`;
       const edit = editMemoryEntry(row.text, match, text);
@@ -445,7 +426,14 @@ export async function runTool(st: ToolStore, name: string, a: any, base = ""): P
     }
     case "list_decisions": return ok({ decisions: listDecisions(st, a.which === "closed" ? "closed" : "open", Number(a.limit) || 30) });
     case "get_feed": return ok(feedView(st, a.cursor === undefined || a.cursor === null ? undefined : Number(a.cursor), Number(a.limit) || 50));
-    case "list_agents": return ok({ agents: listAgents(st) });
+    case "list_skills": case "read_skill": {
+      const id = s(a.id), one = name === "read_skill";
+      if (one && !id) return bad("id required");
+      const r = await st.skills?.(one ? `/api/skills/get?id=${encodeURIComponent(id)}${Number(a.version) ? `&version=${Number(a.version)}` : ""}` : "/api/skills").catch(() => null);
+      if (!r || r.error) return bad(r?.error ?? "the skill store cannot be reached");
+      if (one) return ok(r);
+      return ok({ skills: r.skills.map((k: any) => ({ id: k.id, version: k.version, status: k.status, description: k.description, uses: k.uses, ...(k.pending ? { proposed: k.pending } : {}) })) });
+    }
     case "list_routines": return ok({ routines: listRoutines(st) });
     case "read_memory": {
       const r = readMemory(st, s(a.file) || undefined, s(a.query) || undefined);
