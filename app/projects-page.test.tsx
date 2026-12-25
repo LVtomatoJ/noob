@@ -336,14 +336,14 @@ describe("a project's conversation", () => {
   const cards = [card("D-0009", "Refund now?", 20), card("D-0010", "Delete the old posts?", 10)];
   const result = { id: "r1", ts: ago(30), from: "Noob@studio", kind: "notice", ref: "T-O1234", text: "Shop result" };
   type Post = { text: string; reply_to?: string; channel?: string };
-  const talk = async (more: Record<string, unknown> = {}) => {
+  const talk = async (more: Record<string, unknown> = {}, how: object = {}) => {
     const posts: Post[] = [], both = [{ ...shop, refs: [...shop.refs, "T-O1234"] }, blog], events = [result, ...cards];
     const app = await open("./App.tsx", { storage: { "hub.url": URL, "hub.token": "tok", "hub.notifyAsked": "1" }, width: 1280, height: 820, platform: "macos", clock: {}, network: {
       [`GET ${URL}/api/feed`]: { body: { events } }, [`GET ${URL}/api/feed?*`]: { body: { events: [] } }, [`GET ${URL}/api/status`]: { body: status }, [`GET ${URL}/api/settings`]: { body: view },
       [`GET ${URL}/api/channels`]: { body: { channels: both } }, [`GET ${URL}/api/channels/feed?*`]: { body: { events: [] } }, [`GET ${URL}/api/files/list?*`]: { body: { files: [] } }, [`GET ${URL}/api/tasks?*`]: { body: { tasks: [], total: 0 } },
       [`POST ${URL}/api/messages`]: (r: Req) => { const m = JSON.parse(r.body!); posts.push({ text: m.text, reply_to: m.reply_to, channel: m.channel }); return { body: { id: `o${posts.length}`, ts: new Date().toISOString(), from: "owner", kind: "owner", text: m.text, ref: m.reply_to, client_id: m.client_id, channel: m.channel } }; },
       ...more,
-    } as never });
+    } as never, ...how });
     await app.clock!.runFor(500);
     await app.waitFor("id:side-project-shop");
     return { app, posts, go: async (slug: string) => { await app.press(`id:side-project-${slug}`); await app.clock!.runFor(500); }, sent: () => app.clock!.runFor(6000) };
@@ -370,6 +370,25 @@ describe("a project's conversation", () => {
     await app.keyboard.press("2");
     await sent();
     expect(posts.map((p) => p.text)).toEqual(["D-0009 B"]);
+  });
+
+  test("an old card this device holds no answer of takes one only while the hub lists it as open", async () => {
+    const long = [card("D-0009", "Refund now?", 9000), card("D-0500", "Close the shop?", 8000)]; // the second was answered in the main chat
+    const known = { [`GET ${URL}/api/feed`]: { body: { events: [] } }, [`GET ${URL}/api/channels`]: { body: { channels: [{ ...shop, refs: [...shop.refs, "D-0500"] }, blog] } } };
+    const { app, posts, go, sent } = await talk({ ...known, [`GET ${URL}/api/channels/feed?*`]: { body: { events: long.slice(1) } } });
+    await go("shop");
+    await app.waitFor("text:/Close the shop/");
+    await app.keyboard.press("1");
+    await app.type("id:composer", "A");
+    await app.press("id:send");
+    await sent();
+    expect(posts).toEqual([{ text: "A", reply_to: undefined, channel: "shop" }]);
+    const still = await talk({ ...known, [`GET ${URL}/api/channels/feed?*`]: { body: { events: long } } });
+    await still.go("shop");
+    await still.app.waitFor("text:/Refund now/");
+    await still.app.keyboard.press("2");
+    await still.sent();
+    expect(still.posts.map((p) => p.text)).toEqual(["D-0009 B"]);
   });
 
   test("each project keeps its own words and reply; a recalled message returns to where it was said", async () => {
@@ -434,6 +453,67 @@ describe("a project's conversation", () => {
     await app.waitFor("text:Message 0");
     expect(app.shows("id:timeline-more")).toBe(false);
   });
+
+  test("earlier messages are not counted as new, and stay while new ones come in", async () => {
+    const said = Array.from({ length: 300 }, (_, i) => ({ id: `m${i}`, ts: ago(2000 - i), from: "Noob@studio", kind: "system", text: `Message ${i}.`, channel: "shop" }));
+    let last = ago(60);
+    const { app, go } = await talk({
+      [`GET ${URL}/api/feed`]: { body: { events: [] } }, [`GET ${URL}/api/status`]: () => ({ body: { ...status, tasks: { ...status.tasks, done: said.length } } }), [`GET ${URL}/api/channels`]: () => ({ body: { channels: [{ ...shop, last_activity: last }, blog] } }),
+      [`GET ${URL}/api/channels/feed?*`]: (r: Req) => { const n = Number(r.url.match(/limit=(\d+)/)![1]); return { body: { events: said.slice(-n), more: said.length > n } }; },
+    });
+    await go("shop");
+    await app.waitFor("text:Message 299.");
+    await app.scroll("id:timeline", -200000);
+    await app.press("id:timeline-more");
+    await app.clock!.runFor(500);
+    await app.waitFor("label:Back to bottom");
+    expect(app.shows("text:/new messages/")).toBe(false);
+    await app.waitFor("text:Message 0.");
+    // a hundred more: the server's newest 400 no longer reach the first one
+    for (let i = 300; i < 420; i++) said.push({ id: `m${i}`, ts: ago(2000 - i), from: "Noob@studio", kind: "system", text: `Message ${i}.`, channel: "shop" });
+    last = ago(1);
+    await app.clock!.runFor(120000);
+    await app.waitFor("text:/1 new messages/");
+    await app.waitFor("text:Message 0.");
+  });
+
+  test("the bar has room for a project's whole name when the window has", async () => {
+    const name = "Website relaunch for wholesale customers", widths: number[] = [];
+    for (const goal of ["", "Ship"]) {
+      const said = Array.from({ length: 60 }, (_, i) => ({ id: `m${i}`, ts: ago(100 - i), from: "Noob@studio", kind: "system", text: `Message ${i}.`, channel: "shop" }));
+      const { app, go } = await talk({ [`GET ${URL}/api/channels`]: { body: { channels: [{ ...shop, name, goal }] } }, [`GET ${URL}/api/channels/feed?*`]: { body: { events: said } } });
+      await go("shop");
+      await app.waitFor("id:page-title-folded");
+      widths.push(app.layout(`id:page-title-folded >> text:${name}`)!.width);
+    }
+    expect(widths[1]).toBe(widths[0]);
+  });
+
+  test("an update brings back what stands in each composer, and nothing that was sent or deleted", async () => {
+    let kept: string | undefined;
+    const run = (storage: object) => talk({}, { storage: { "hub.url": URL, "hub.token": "tok", "hub.notifyAsked": "1", ...storage }, modules: { "nsh/updater": {
+      shellInfo: { version: "0.3.18", build: 18, nshVersion: "0.5.0", packages: true }, runningPackage: null, checkForPackage: () => ({ version: "0.3.19", build: 19 }), downloadPackage: () => {}, checkForUpdate: () => null,
+      restartToPackage: () => { kept = app.storage()["hub.drafts"]; },
+    } } });
+    let { app, go, sent } = await run({});
+    await go("shop");
+    await app.type("id:composer", "ship it today");
+    await go("blog");
+    await app.type("id:composer", '{"a": 1}');
+    await go("shop");
+    await app.press("id:send");
+    await sent();
+    await app.waitFor("id:app-update");
+    await app.press("id:app-update");
+    await app.clock!.runFor(1000);
+    expect(JSON.parse(kept!)).toEqual([["blog", '{"a": 1}']]);
+    ({ app, go } = await run({ "hub.drafts": kept!, "hub.draft": '{"b": 2}' })); // the second as the version before left it
+    expect(app.value("id:composer")).toBe('{"b": 2}');
+    await go("shop");
+    expect(app.value("id:composer")).toBe("");
+    await go("blog");
+    expect(app.value("id:composer")).toBe('{"a": 1}');
+  });
 });
 
 describe("a project's dialog asks before what was typed is thrown away", () => {
@@ -468,6 +548,21 @@ describe("a project's dialog asks before what was typed is thrown away", () => {
       await app.type("id:project-name", "Again");
     }
   });
+});
+
+test("a project's dialog closes while its save hangs, and an answer that comes later does not open the project", async () => {
+  const app = await hub([shop], { [`POST ${URL}/api/channels`]: { body: { ok: true, slug: "mobile" }, delay: 3000 } });
+  await app.waitFor("id:side-project-shop");
+  await app.press("id:nav-projects");
+  await app.press("id:new-project");
+  await app.type("id:project-name", "Mobile");
+  await app.press("id:project-save");
+  app.onDialog(() => "Discard");
+  await app.press("Cancel");
+  await app.waitUntil(() => !app.shows("id:project-name"));
+  await app.wait(3200);
+  expect(app.shows("id:new-project")).toBe(true);
+  expect(app.shows("id:project-head")).toBe(false);
 });
 
 test("a runner or autonomy choice that was not saved says so", async () => {

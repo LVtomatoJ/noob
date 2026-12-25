@@ -34,12 +34,13 @@ function ProjectForm(props: { desk: Desk; form: Form | null; onChange: (form: Fo
   effect(() => { before = open() ? untracked(() => props.form) : null; });
   const fresh = () => !props.form?.slug;
   const edit = (patch: Partial<Form>) => { error.set(""); props.onChange({ ...props.form!, ...patch }); };
-  const close = () => { error.set(""); props.onChange(null); };
+  let saves = 0;
+  const close = () => { saves++; busy.set(false); error.set(""); props.onChange(null); };
   // Esc and a tap beside the dialog come here too
   let asking = false;
   const leave = async () => {
     const f = props.form, typed = !!f && !!before && (f.name !== before.name || f.goal !== before.goal || f.repos !== before.repos);
-    if (asking || busy()) return;
+    if (asking) return;
     asking = true;
     const go = !typed || (await giveUp());
     asking = false;
@@ -60,7 +61,9 @@ function ProjectForm(props: { desk: Desk; form: Form | null; onChange: (form: Fo
     // a project and an automation of one name would share their runners and their autonomy
     if (!f.slug && d.settings.view()?.effective.routines.some((a) => a.name === slugify(name))) { error.set(L("An automation already has this name: pick another one", "已经有自动化用了这个名字，换一个")); return; }
     busy.set(true);
+    const mine = ++saves;
     const slug = await d.projects.save(f.slug, { name, goal, repos });
+    if (mine !== saves) return; // the owner did not wait for the answer
     busy.set(false);
     if (!slug) { error.set(notSaved()); return; }
     close();

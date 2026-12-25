@@ -250,7 +250,7 @@ const CODE_LEN = 8;
 
 type Config = { url: string; token: string };
 /** `token` holds the login session (sent as `Bearer`, and `?token=` on the WebSocket and media URLs). */
-const KEYS = { url: "hub.url", token: "hub.token", email: "hub.email", theme: "hub.theme", seen: "hub.lastSeen", notifyOff: "hub.notifyOff", draft: "hub.draft", home: "hub.home" };
+const KEYS = { url: "hub.url", token: "hub.token", email: "hub.email", theme: "hub.theme", seen: "hub.lastSeen", notifyOff: "hub.notifyOff", draft: "hub.draft", drafts: "hub.drafts", home: "hub.home" };
 /** iOS and Android draw the pages' headers (title, back, swipe back); the desktops and the web show the app's. */
 const systemHeader = platform.os === "ios" || platform.os === "android";
 
@@ -6011,7 +6011,12 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     if (!slug) return;
     const r = await hub.api("GET", `/api/channels/feed?slug=${encodeURIComponent(slug)}&limit=${size}`).catch(() => null);
     if (mine !== feedReads) return;
-    if (r?.ok && Array.isArray(r.data.events)) channelFeed.set({ slug, events: r.data.events as HubEvent[], more: r.data.more === true, state: "ready" });
+    if (r?.ok && Array.isArray(r.data.events)) {
+      const read = r.data.events as HubEvent[], had = untracked(channelFeed);
+      // added to what is there: the newest page alone would take the oldest messages from under the reader, one for each new one
+      const further = !!had.events.length && !!read.length && had.events[0].ts < read[0].ts;
+      channelFeed.set({ slug, events: merge(had.events, read), more: further ? had.more : r.data.more === true, state: "ready" });
+    }
     else channelFeed.update((f) => ({ ...f, state: r?.status === 404 ? "ready" : "failed" })); // 404: the server has no such project yet, so nothing was said there
   };
   /** Shows a page over the channel, in place of the one shown (the sidebar's pages are siblings). */
@@ -6046,6 +6051,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     const w = written.get(slug ?? "");
     scope.set(slug);
     draft.set(w?.text ?? "");
+    caret = null; // it was the other conversation's
     replyTo.set(w?.ref ?? null);
     replyNote.set(w?.note ?? null);
     attachments.set(w?.files ?? []);
@@ -6085,7 +6091,12 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     return merge(hub.events().filter((e) => !e.thread && !e.channel && !(e.kind === "system" && e.text.startsWith("⚙️ 设置已更新"))), outgoing);
   });
   // one answer state for every view: the owner may answer a card in the main chat that a channel also shows
-  const answered = computed(() => answeredIds(merge(hub.events(), shown())));
+  const answered = computed(() => {
+    const here = shown(), held = hub.events(), done = answeredIds(merge(held, here)), open = hub.status()?.decisions, from = held[0]?.ts;
+    // of a card older than what this device holds the answer may be missing, one given in the main chat: the hub lists every open card
+    if (open && scope()) for (const e of here) if (isAsk(e) && (!from || e.ts < from) && !open.some((d) => d.id === e.ref)) done.add(e.ref!);
+    return done;
+  });
   // every view's pending replies, not just this one's: the sidebar lists cards from all channels
   const answeredAll = computed(() => answeredIds([...hub.events(), ...[...outbox(), ...delivered()].map((o) => ({ id: o.id, ts: o.ts, from: "owner", kind: "owner" as const, text: o.text, ref: o.ref ?? undefined }))]));
   /** The newest Markdown report in this conversation, and when its message was sent. */
@@ -6240,11 +6251,12 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   const AT_END = 24;
   // Only others' messages count: the owner's own send is followed by the status above the composer, and its
   // local copy and the hub's echo would otherwise count twice.
-  const incoming = () => shown().reduce((n, e) => n + (e.kind === "owner" ? 0 : 1), 0);
+  const incoming = (since = "") => shown().reduce((n, e) => n + (e.kind === "owner" || e.ts < since ? 0 : 1), 0);
+  let oldest = "";
   effect(() => {
-    const n = incoming();
-    const grew = n > count;
-    count = n;
+    const grew = incoming(oldest) > count; // earlier ones the reader asked for are not new
+    oldest = shown()[0]?.ts ?? "";
+    count = incoming();
     if (grew && !untracked(atEnd)) unseen.update((u) => u + 1);
   });
   /** What the floating composer covers at the bottom of the timeline. */
@@ -6316,7 +6328,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     built = new Map();
     limit.set(PAGE);
     headPassed.set(false);
-    atEnd.set(true); unseen.set(0); count = untracked(incoming); toEnd();
+    atEnd.set(true); unseen.set(0); count = untracked(() => incoming()); toEnd();
   });
   // Pages whose head has scrolled under the bar, which then carries a compact title instead; back at the head it unfolds.
   const taskFolds = signal<Record<string, Folded | null>>({});
@@ -6398,21 +6410,22 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   // An update restarts the app: what looks sent leaves first, and what is being typed comes back.
   async function restartToUpdate() {
     await Promise.allSettled(deliverHeld());
-    const kept = Object.fromEntries([...[...written].map(([slug, w]) => [slug, w.text]), [untracked(scope) ?? "", draft()]].filter(([, text]) => text));
-    if (Object.keys(kept).length) await Storage.setItem(KEYS.draft, JSON.stringify(kept));
+    const all = new Map([...written].map(([slug, w]) => [slug, w.text] as const)).set(untracked(scope) ?? "", draft()); // what stands here now, also when it is nothing
+    const kept = [...all].filter(([, text]) => text);
+    if (kept.length) await Storage.setItem(KEYS.drafts, JSON.stringify(kept));
     await updates.install();
-    await Storage.removeItem(KEYS.draft); // the install failed: this run still holds the draft
+    await Storage.removeItem(KEYS.drafts); // the install failed: this run still holds the draft
   }
-  Storage.getItem(KEYS.draft).then((v) => {
+  const restore = (slug: string, text: string) => {
+    if (slug !== (untracked(scope) ?? "")) { if (!written.get(slug)?.text) written.set(slug, { ref: null, note: null, files: [], ...written.get(slug), text }); }
+    else if (!untracked(draft)) draft.set(text);
+  };
+  void Storage.getItem(KEYS.drafts).then((v) => {
     if (!v) return;
-    let kept: Record<string, string> = { "": v }; // before 1.2.1605 the words alone
-    try { const all = JSON.parse(v); if (all && typeof all === "object") kept = all; } catch { /* the words alone */ }
-    for (const [slug, text] of Object.entries(kept)) {
-      if (slug !== (untracked(scope) ?? "")) { if (!written.get(slug)?.text) written.set(slug, { ref: null, note: null, files: [], ...written.get(slug), text: String(text) }); }
-      else if (!untracked(draft)) draft.set(String(text));
-    }
-    void Storage.removeItem(KEYS.draft);
+    for (const [slug, text] of JSON.parse(v) as [string, string][]) restore(slug, text);
+    void Storage.removeItem(KEYS.drafts);
   });
+  void Storage.getItem(KEYS.draft).then((v) => { if (v) { restore("", v); void Storage.removeItem(KEYS.draft); } }); // left by a version before 1.2.1605
   function undo(id?: string) {
     const o = id ? outbox().find((x) => x.id === id) : [...outbox()].reverse().find((x) => x.state === "held");
     if (!o || !holds.has(o.id)) return false;
@@ -7375,7 +7388,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
         ? { width: Math.max(0, chatRoom() - 160), minWidth: 0, alignItems: platform.os === "ios" ? "center" : "flex-start", overflow: "hidden" }
         : { flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8 }}
     >
-      <Text style={{ ...(p.stacked ? { flexShrink: 1, maxWidth: "100%" } : { flexShrink: 0, maxWidth: p.folded.detail ? "65%" : "100%" }), minWidth: 0, fontSize: macHead() ? 14 : 16, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{p.folded.title}</Text>
+      <Text style={{ ...(p.stacked ? { flexShrink: 1, maxWidth: "100%" } : { flexShrink: 0, maxWidth: "100%" }), minWidth: 0, fontSize: macHead() ? 14 : 16, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{p.folded.title}</Text>
       <If when={p.folded.detail}>
         <Text testID="page-title-detail" style={{ flexShrink: 4, minWidth: 0, maxWidth: "100%", fontSize: p.stacked || macHead() ? 12.5 : 13.5, color: colors.muted, numberOfLines: 1 }}>{p.folded.detail}</Text>
       </If>
