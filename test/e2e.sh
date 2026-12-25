@@ -19,7 +19,7 @@ if grep -q "You are the owner.s JUDGE" <<<"$p"; then echo '```json
 {"verdict":"hold","reason":"new taste call"}
 ```'; exit; fi
 if grep -q "You place tasks for an AI agent fleet" <<<"$p"; then
-  echo '```json'; grep -oE '^- T-[0-9]+' <<<"$p" | sed 's/^- //' | awk 'BEGIN{printf "{"} {printf "%s\"%s\": {\"requires\": \"\", \"cli\": \"claude\", \"difficulty\": \"normal\"}", (NR>1?",":""), $0} END{print "}"}'; echo '```'; exit
+  echo '```json'; grep -oE '^- T-[0-9]+' <<<"$p" | sed 's/^- //' | awk 'BEGIN{printf "{"} {printf "%s\"%s\": {\"requires\": \"\", \"cli\": \"claude\", \"difficulty\": \"normal\", \"channels\": [\"website\"]}", (NR>1?",":""), $0} END{print "}"}'; echo '```'; exit
 fi
 if grep -q "Decision D-" <<<"$p"; then echo '```json
 {"status":"done","summary":"followed owner decision"}
@@ -29,6 +29,9 @@ elif grep -q "^# Task T-[0-9]*: SPLIT" <<<"$p" && ! grep -q "Results from delega
 ```'
 elif grep -q "^# Task T-[0-9]*: part" <<<"$p"; then echo '```json
 {"status":"done","summary":"part finished"}
+```'
+elif grep -q "^# Task T-[0-9]*: sweep" <<<"$p"; then echo '```json
+{"status":"done","summary":"no changes","channels":["docs"]}
 ```'
 elif grep -q "^# Task T-[0-9]*: ASKME" <<<"$p"; then echo '```json
 {"status":"needs_decision","summary":"prepared","question":"Ship it?","options":["A: yes","B: no"],"recommendation":"A","lessons":["owner likes options"]}
@@ -102,6 +105,25 @@ tick_until "test -f tasks/done/$DT.md"
 grep -q "⚠ $DT.*followups.*child task" journal/*.md
 grep -q "Followups not created" tasks/done/$DT.md
 grep -qs "source: followup:$DT" tasks/*/*.md && { echo "FAIL: a followup was created past the depth limit"; exit 1; }
+# projects: the planner's guess (website) files what nobody filed, never an automation's run, which goes where its result says
+bun -e "import {createChannel} from '$SRC/src/channels.ts'; createChannel('Website', 'the site'); createChannel('Docs', 'the docs')"
+OT=$(hub add "plain work" | tail -1)
+SW=$(bun -e "import {newTask} from '$SRC/src/core.ts'; console.log(newTask('sweep','x',{source:'approved:routine:sweep'}))")
+sed -i.bak 's/^source: .*/source: routine:sweep/' tasks/inbox/$SW.md && rm tasks/inbox/$SW.md.bak
+AT=$(hub add "ASKME in a project" | tail -1)
+tick_until "test -f tasks/done/$OT.md && test -f tasks/done/$SW.md && test -f tasks/blocked/$AT.md"
+grep -qx "channels: website" tasks/done/$OT.md
+grep -qx "channels: docs" tasks/done/$SW.md
+grep -q "\"ref\":\"$SW\"" "$W"/feed/*.jsonl && { echo "FAIL: a run that changed nothing was reported"; exit 1; }
+# the owner asks about that run: the answer comes back, also when it is that nothing changed
+bun -e "import {P,_commitPush,_pull,readDoc,writeDoc} from '$SRC/src/core.ts'; await _pull(); import {renameSync} from 'node:fs'; const t=P('tasks','done','$SW.md'), {meta,body}=readDoc(t); writeDoc(t,{...meta,finished:undefined},body+'\n\n## Owner follow-up\n> anything new?\n'); renameSync(t,P('tasks','inbox','$SW.md')); await _commitPush('asked')"
+tick_until "test -f tasks/done/$SW.md"
+grep "\"ref\":\"$SW\"" "$W"/feed/*.jsonl | grep -q '"kind":"notice"'
+# a card answered inside a project: the receipt is said there
+AD=$(sed -n 's/^decision: //p' tasks/blocked/$AT.md)
+bun -e "import {handleOwnerMessage} from '$SRC/src/server.ts'; await handleOwnerMessage('$AD A', undefined, false, {channel:'website'})"
+tick_until "test -f decisions/closed/$AD.md"
+grep "$AD" "$W"/feed/*.jsonl | grep -q '"channel":"website"'
 # a second host joins and mirrors the same data
 NOOB_HOME="$W/w2" HUB_DATA="$W/w2/data" HUB_HOST=w2 bun "$SRC/src/cli.ts" init --worker http://unused --token x >/dev/null
 cmp tasks/done/T-0001.md "$W/w2/data/tasks/done/T-0001.md"

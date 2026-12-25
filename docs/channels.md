@@ -27,11 +27,13 @@ archive or restore a project there. The slug comes from the name once and never 
 - You write inside the project: the chat answers there, and the tasks it makes from that conversation belong to the
   project.
 - An automation names it (`project = "<slug>"`).
-- Otherwise the chat and the planner choose by the goals, and the run chooses again when it returns its result. So a goal
-  should say in one sentence what belongs there. Only you open a project: when none fits, the task has none.
-- The result of an automation that names a project shows in that project and nowhere else.
-- A followup goes to the project the run names for it, else to its task's when that has just one. The standing Slack task ([slack.md](slack.md)) never gets one, since it
-  carries whatever messages arrived.
+- Otherwise the chat chooses by the goals; the planner does for a task nobody filed; and a run names the projects its result
+  is about. So a goal should say in one sentence what belongs there. Only you open a project: when none fits, the task has none.
+- An automation that names a project reports to that project and the main chat, whatever else its run looked at. One
+  without a project goes where its result says, never where the planner guesses.
+- A followup goes to the project the run names for it, else to its task's when that has just one. What an automation finds
+  is filed by its own text first, and with the automation only when no project fits. The standing Slack task
+  ([slack.md](slack.md)) never gets one, since it carries whatever messages arrived.
 
 An archived project keeps its history but is not offered for new work.
 
@@ -63,13 +65,15 @@ starts, and the judge may answer cards; never a merge card, a Slack reply or a c
 The app writes the same keys to `settings.json`, which wins over `config.toml`. When the automation that started a task has
 its own setting, that one counts; then the task's projects, in their order; then `clis.areas.general` and
 `autonomy.level`, which cover everything else. A run can file its task under another project, but that does not raise its
-autonomy: only the projects the task had before count there, for its followups too.
+autonomy: only the projects the task had before count there, for its followups too. It can lower it: where you are
+stricter with the project it names, that level counts.
 
 ## In the app
 
 A project has three views:
 
-- **Activity**: what was said inside it, plus the results and cards of its tasks, which also stay in the main chat.
+- **Activity**: what was said inside it, plus the results and cards of its tasks and automations, which also stay in the
+  main chat. The newest 200 messages load first, earlier ones on request; what was said inside a project is never tidied away.
 - **Tasks**: those in progress first, then the history.
 - **About**: goal, repositories, notes, who runs its tasks and how freely, its knowledge files, skills and automations.
   You archive and restore it here.
@@ -84,4 +88,9 @@ project files changed; a heartbeat that only reports activity does not. Changes 
 response is discarded. With three owner clients and 120 tasks a day (the fleet day of `test/budget.test.ts`) that is at
 most 723 snapshot requests, and none while no client is open. A client that has a project open also fetches its messages
 or its tasks again when they change. Projects and the projects of a task travel in the normal file sync,
-with no writes of their own; the Worker answers from the file mirror by directory range.
+with no writes of their own.
+
+The Worker answers from one line per task and card (`listLines` in `cloud/src/mcp.ts`), so a project's list is complete
+however many tasks the fleet has ended. It holds the lines in memory and saves them, 400 to a row, each time more than 200
+files have changed: with 10,000 tasks that is about 60 rows written a save, a few hundred a day. A Worker that wakes up reads
+those rows and the files changed since, instead of up to 2,000 whole files per folder.

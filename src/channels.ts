@@ -38,11 +38,14 @@ export function updateChannel(slug: string, patch: Partial<Record<keyof ChannelE
 export function resolveChannels(picks: unknown): string[] {
   if (!Array.isArray(picks)) return [];
   const all = channels();
+  // a name with other than Latin letters loses them in its slug: "App 文档" must not land in "App 翻译" (both `app`)
+  const find = (name: string) => all.find((c) => c.slug === name) ?? all.find((c) => c.name.toLowerCase() === name.toLowerCase())
+    ?? (/^[\x20-\x7e]+$/.test(name) ? all.find((c) => c.slug === slugify(name)) : undefined);
   const out = new Set<string>();
   for (const p of picks.slice(0, 4)) {
     const name = typeof p === "string" ? p : p && typeof p === "object" && typeof (p as any).name === "string" ? (p as any).name : "";
     if (!name.trim()) continue;
-    const hit = all.find((c) => c.slug === name.trim() || c.slug === slugify(name) || c.name.toLowerCase() === name.trim().toLowerCase());
+    const hit = find(name.trim());
     if (hit?.status === "active") out.add(hit.slug);
   }
   return [...out];
@@ -51,12 +54,20 @@ export function resolveChannels(picks: unknown): string[] {
 /** The standing Slack task (T-12667) carries whatever messages arrived, so its content says nothing about a work topic:
  *  neither the planner nor its result may tag it (T-12666 landed in own-prs-ci and nsh-releases and was cancelled). */
 export const SLACK_SOURCE = "routine:slack-watch";
-export function taskChannels(meta: { source?: string; channels?: string }, picked: unknown): string {
+export function taskChannels(meta: { source?: string; channels?: string; gate_channels?: string }, picked: unknown): string {
   if (meta.source === SLACK_SOURCE) return "";
   const own = (meta.channels ?? "").split(",").filter(Boolean);
-  // an automation reports to its project alone: a sweep over five projects is not news in each of them
-  if (own.length && routineOf(meta.source)) return own.join(",");
+  // an automation reports to the project the owner gave it alone: a sweep over five projects is not news in each of them.
+  // `gate_channels` is what the task had before its own runs named any (cli.ts), so one without a project can still choose
+  if (routineOf(meta.source) && (meta.gate_channels ?? meta.channels)) return own.join(",");
   return [...new Set([...own, ...resolveChannels(picked)])].join(",");
+}
+/** What the planner's pick adds: only a task nobody filed yet gets one. An automation's is filed by what its run reports, and
+ *  a follow-up the planner knows no place for stays with the task it came from. */
+export function plannedChannels(meta: { source?: string; channels?: string; gate_channels?: string }, picked: unknown): string {
+  if (meta.channels || routineOf(meta.source)) return meta.channels ?? "";
+  const from = resolveChannels((meta.gate_channels ?? "").split(","));
+  return taskChannels(meta, picked) || (from.length === 1 && meta.source !== SLACK_SOURCE ? from[0] : "");
 }
 
 /** What a run is told about projects: its own in full, the others by name, which is enough to file the result. */

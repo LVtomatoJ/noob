@@ -4,6 +4,7 @@ import "./env";
 import { plannerPins, relaxablePins } from "./pins";
 import { guestCmd } from "./guest";
 import { $ } from "bun";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, readFileSync, symlinkSync, unlinkSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -41,7 +42,7 @@ import { judgeAccuracy, level, needsApproval, newerParkedCopy, newestParkedCopie
 import { AGENT_CLIS, CODE, L, isEnglish, UPDATE_REQUEST, type UpdateState, setUpdateState, updateState, allowedClis, failoverAllowed, cliHintPatch, fleetClis, idTagFor, isAgentCli, isPrimary, isCloudDeployHost, knownHostCaps, unrunnableReason, runningRev, setApprovalGate, setBeforeSync, setIdTag, normalizeRequires, TAG_GLOSSARY } from "./core";
 import { AGY_DEFAULT_MODEL, agyEligibilityEOF } from "./agy-output";
 import { accountEnv, accountsStatus, classify, failoverAccount, networkBlocked, pendingLoginIds, pickAccount, reportFailure, reportNetworkBlock, retryLogins, submitLoginCode, taskAccount } from "./accounts";
-import { channelPrompt, channels, resolveChannels, taskChannels, updateChannel } from "./channels";
+import { channelPrompt, channels, plannedChannels, resolveChannels, taskChannels, updateChannel } from "./channels";
 import { migrate } from "./migrate";
 import { recall, remember, trimExperience } from "./recall";
 import { due, validEvery } from "./schedule";
@@ -125,7 +126,7 @@ function runRoutines(cfg: Cfg, host: string, primary: boolean) {
       const d = collect(cfg);
       if (!d.file) { journal(host, `📚 learn: no new sessions`); continue; }
       const id = newTask(L(`Learn the owner · ${host} · ${d.sessions} sessions`, `从本人的对话中学习 · ${host} · ${d.sessions} 个会话`), LEARN_PROMPT(d.file),
-        { host, source: `routine:${r.name}`, priority: "normal" });
+        { host, source: `routine:${r.name}`, priority: "normal", ...(r.project ? { extra: { channels: String(r.project) } } : {}) });
       journal(host, `📚 learn: ${d.turns} owner turns from ${d.sessions} sessions → ${id}`);
       continue;
     }
@@ -341,13 +342,16 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   const depth = Number(meta.depth ?? 0) + 1;
   const capped = atFollowupLimit(meta, cfg);
   const ownerWork = meta.origin === "owner" || /^owner/.test(meta.source ?? "") || ownerPickedMenu(meta);
+  // the owner wrote on this task since it last ended: its result is their answer. It says nothing about approval, so not `ownerWork`
+  const wrote = body.split(/\n## Run [^\n]*\n\*\*(?:done|failed)\*\*/).at(-1)!.includes(FOLLOW_UP);
   // the owner added to the request while it ran: run again with the additions instead of reporting a stale result
   const latest = existsSync(path) ? readDoc(path).body : body;
   const added = latest.length > body.length && latest.startsWith(body) ? latest.slice(body.length) : "";
   const delegated = res.status === "delegated" && (res.followups?.length ?? 0) > 0;
   const children: string[] = [];
   const chans = taskChannels(meta, res.channels) || undefined;
-  // an automation's own result stays in its project, its followups go where the run says they belong
+  // an automation's own result stays in its project; its followups go where the run says they belong, and one it says nothing
+  // about is filed by its own text: a sweep's project is for the sweep, not for what it found (channels.ts plannedChannels)
   const followChans = (routineOf(meta.source) && !delegated ? "" : chans) || resolveChannels(res.channels).join(",");
   // what it names itself; else its parent's, unless that covered several projects: then the planner files it by its own text
   const filed = (f: { channels?: unknown }) => {
@@ -425,8 +429,8 @@ async function processTask(path: string, cfg: Cfg, host: string) {
     writeDoc(P("tasks", folder, `${meta.id}.md`), done, body + runNote);
     journal(host, `${res.status === "done" ? "✅" : "❌"} ${meta.id} ${res.summary}`);
     // the owner asked for this (and it is not an internal sub-step) → bring back the result
-    if (res.status === "done" && !res.attachments?.length && !res.followups?.length && isNoChangeRoutine(meta.source, res.summary)) {} // journal only
-    else if (res.status === "done" && ((ownerWork && !meta.parent) || brief))
+    if (res.status === "done" && !wrote && !res.attachments?.length && !res.followups?.length && isNoChangeRoutine(meta.source, res.summary)) {} // journal only
+    else if (res.status === "done" && ((ownerWork && !meta.parent) || wrote || brief))
       void notify(meta.source === "owner@chat" ? res.summary : `${meta.title}\n${res.summary}`, cfg, { kind: "notice", ref: meta.id, attachments: res.attachments, from, brief });
     // every other finished task (routines, follow-ups, sub-steps) → a quiet result line in the team channel, no push
     else if (res.status === "done")
@@ -542,11 +546,12 @@ async function answerReplies(cfg: Cfg, host: string, queued: ReturnType<typeof p
   const judged = recentJudgeIds();
   const replies = [...queued, ...await pollReplies(cfg, new Set([...open, ...judged, ...pendingLoginIds()]))];
   for (const r of replies) {
+    const room = "channel" in r && typeof r.channel === "string" ? { channel: r.channel } : {}; // answered inside a project: the receipt goes there
     if (r.id.startsWith("P-")) {
       if (resolveProposals(r.id, r.answer, `owner(${r.source})`)) {
         journal(host, `${r.id} owner approved: ${r.answer}`);
-        await notify(L(`${r.id} queued as you chose`, `${r.id} 已按你的选择排队`), cfg);
-      } else if (open.has(r.id)) await notify(L(`${r.id} is still open: reply with item numbers (\`${r.id} 1,3\`), all or none`, `${r.id} 还没定：请回复编号（\`${r.id} 1,3\`）、all 或 none`), cfg);
+        await notify(L(`${r.id} queued as you chose`, `${r.id} 已按你的选择排队`), cfg, room);
+      } else if (open.has(r.id)) await notify(L(`${r.id} is still open: reply with item numbers (\`${r.id} 1,3\`), all or none`, `${r.id} 还没定：请回复编号（\`${r.id} 1,3\`）、all 或 none`), cfg, room);
       continue;
     }
     if (r.id.startsWith("L-")) {
@@ -557,27 +562,27 @@ async function answerReplies(cfg: Cfg, host: string, queued: ReturnType<typeof p
       const tid = amendDecision(r.id, r.answer, "owner(chat)");
       if (tid) {
         journal(host, `${r.id} owner correction: ${r.answer}`);
-        await notify(L(`Updated ${r.id} (${tid}) with your correction, the earlier choice no longer applies`, `已按你的纠正更新 ${r.id}（${tid}），之前的选择作废`), cfg);
-      } else await handleOwnerMessage(r.answer, undefined, true);
+        await notify(L(`Updated ${r.id} (${tid}) with your correction, the earlier choice no longer applies`, `已按你的纠正更新 ${r.id}（${tid}），之前的选择作废`), cfg, room);
+      } else await handleOwnerMessage(r.answer, undefined, true, room);
       continue;
     }
     if (open.has(r.id) && r.answer.trim() === IGNORE) {
       ignoreDecision(r.id, `owner(${r.source})`);
       journal(host, `🙈 ${r.id} owner ignored it`);
-      await notify(L(`Ignored ${r.id}: the task continues, the agent decides and will not ask again`, `已忽略 ${r.id}：任务继续，由 agent 自己判断，不再追问`), cfg);
+      await notify(L(`Ignored ${r.id}: the task continues, the agent decides and will not ask again`, `已忽略 ${r.id}：任务继续，由 agent 自己判断，不再追问`), cfg, room);
     } else if (open.has(r.id)) {
       closeDecision(r.id, r.answer, `owner(${r.source})`);
       journal(host, `✔ ${r.id} owner answered via ${r.source}: ${r.answer}`);
-      await notify(L(`Got ${r.id}: ${r.answer} — task requeued`, `收到 ${r.id}：${r.answer} — 任务已重新排队`), cfg);
+      await notify(L(`Got ${r.id}: ${r.answer} — task requeued`, `收到 ${r.id}：${r.answer} — 任务已重新排队`), cfg, room);
     } else if (wordsToAnsweredCard(r.id, r.answer) && !/^override\b/i.test(r.answer)) {
       // words to a card answered in the meantime (or from another channel): a new message about it, not a duplicate answer
       journal(host, L(`↩️ ${r.id} was already answered; the owner's words went to the chat assistant`, `↩️ ${r.id} 已经答过；这段话交给聊天助手处理`));
-      await handleOwnerMessage(`${r.id} ${r.answer}`, undefined, true);
+      await handleOwnerMessage(`${r.id} ${r.answer}`, undefined, true, room);
     } else if (r.id.startsWith("D-") && existsSync(P("decisions", "closed", `${r.id}.md`)) && !/^override\b/i.test(r.answer)) {
       // the same answer again (a second tap): nothing new to do
       journal(host, L(`↩️ ${r.id} was already answered, this duplicate reply is ignored`, `↩️ ${r.id} 已经答过，这次的重复回复被忽略`));
     } else if (/^override\b/i.test(r.answer) && overrideJudge(r.id, r.answer.replace(/^override[\s:：]*/i, ""), r.source, host)) {
-      await notify(L(`Recorded your correction of ${r.id}, the judge will use it from now on; a redo task was created`, `已记录你对 ${r.id} 的纠正，judge 以后会参考；已创建重做任务`), cfg);
+      await notify(L(`Recorded your correction of ${r.id}, the judge will use it from now on; a redo task was created`, `已记录你对 ${r.id} 的纠正，judge 以后会参考；已创建重做任务`), cfg, room);
     }
   }
 }
@@ -1266,7 +1271,7 @@ Reply with exactly one fenced json block: {"<task id>": {"requires": "", "cli": 
       }
       const per = clisFor(meta, cfg);
       const hint = isAgentCli(v.cli) ? v.cli : "";
-      const channelSlugs = taskChannels(meta, v.channels);
+      const channelSlugs = plannedChannels(meta, v.channels);
       writeDoc(t.p, { ...meta, channels: channelSlugs, requires: req, ...(soft.length ? { soft_pins: soft.join(",") } : {}),
         ...cliHintPatch(meta, per, v.cli, clis),
         ...(v.difficulty === "hard" ? { difficulty: "hard" } : {}), planned: now() }, body);
@@ -1388,10 +1393,11 @@ async function daemon(cfg: Cfg) {
   setCancelTask((tid, done) => closeTask(host, tid, done));
   // A new task from the owner's chat (created by the chat brain, or by create_task over MCP). It carries the channel's
   // recent conversation and the task it continues, so terse follow-ups ("不行，…", "这个细节记下来") keep their meaning.
-  let chatNow: { text: string; chat: string[]; reply?: string; thread?: boolean; channel?: string } | null = null; // the owner message the brain is handling
+  // the owner message the brain is handling, per message: the app's own connection can bring a second one while the first is thought about
+  const chatNow = new AsyncLocalStorage<{ text: string; chat: string[]; reply?: string; thread?: boolean; channel?: string }>();
   const createOwnerTask = (op: { title: string; details?: string; repo?: string; agent?: string; follows?: string; channels?: unknown[] }) => locked(async () => {
     await _pull();
-    const m = chatNow;
+    const m = chatNow.getStore();
     const prev = op.follows ?? (m?.reply && !["inbox", "active", "waiting"].some((d) => existsSync(P("tasks", d, `${m.reply}.md`))) ? m.reply : undefined);
     const prevFile = prev ? ["done", "failed", "rejected", "blocked", "inbox", "active", "waiting"].map((d) => P("tasks", d, `${prev}.md`)).find(existsSync) : undefined;
     const asked = m ? `The owner said in chat:\n\n> ${m.text.replace(/\n/g, "\n> ")}\n` : "The owner asked for this through Noob's MCP connector.\n";
@@ -1416,7 +1422,7 @@ async function daemon(cfg: Cfg) {
       ...dataActs(host),
       // said on a task's page: it stays in that conversation, however the model read it
       create_task: async (op) => {
-        const m = chatNow;
+        const m = chatNow.getStore();
         const title = m?.thread && m.reply ? await appendFollowUp(m.reply, m.text) : "";
         return title ? { ok: true, id: m!.reply, title } : createOwnerTask(op);
       },
@@ -1440,11 +1446,11 @@ async function daemon(cfg: Cfg) {
     const got = Date.now();
     const room = channel ? channels().find((c) => c.slug === channel) : undefined;
     const m = { text, replyTo: reply, answered, chat: recentChat(text, { channel }), sentAt, ...(room ? { channel: { slug: room.slug, name: room.name, goal: room.goal } } : {}) };
-    chatNow = { text, chat: m.chat, reply, thread, channel: room?.slug };
     const post = (r: string, ref?: string) => appendEvent({ from: "hub", kind: "system", text: r.slice(0, 2000), ...(ref ? { ref } : {}), ...(thread ? { thread } : {}), ...(room ? { channel: room.slug } : {}) });
+    const here = { text, chat: m.chat, reply, thread, channel: room?.slug };
     let out: BrainOut;
     try {
-      out = await think(m, store, model, post);
+      out = await chatNow.run(here, () => think(m, store, model, post));
       // out of rounds with no reply and nothing done (only lookups): the message would vanish, so it becomes work
       // or no reply, nothing done and more than an acknowledgement ("ok", "好的"): silence would lose the request
       if (!out.reply && !out.calls.some((c) => isWrite(c.tool) && c.ok) && (out.rounds >= 4 || !isAck(text))) throw new Error("no answer");
@@ -1452,7 +1458,7 @@ async function daemon(cfg: Cfg) {
       // no model (CLI missing, logged out, quota, timeout): the message still becomes work, never lost, never guessed onto some
       // other task. The owner is told where it went; the reason goes to the journal and brain.jsonl (stderr is not visible)
       console.error(`chat brain: ${err}`);
-      const routed = await routeWithoutModel(store, { text, reply, why: err });
+      const routed = await chatNow.run(here, () => routeWithoutModel(store, { text, reply, why: err }));
       post(routed.note, routed.id);
       await locked(async () => {
         await _pull();
@@ -1460,7 +1466,7 @@ async function daemon(cfg: Cfg) {
         await _commitPush(`[${host}] chat assistant unavailable`);
       });
       out = { reply: routed.note, calls: [{ tool: "fallback", args: {}, ok: routed.ok, error: routed.why, result: { id: routed.id, amended: routed.amended } }], rounds: 0, ms: { model: [], total: Date.now() - got }, fallback: true };
-    } finally { chatNow = null; }
+    }
     logBrain(m, out, got);
   });
   await locked(async () => { // recover tasks this host was running when it died/restarted

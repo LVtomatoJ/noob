@@ -22,7 +22,7 @@
 
 import { L } from "./i18n";
 import { handleSkills } from "./skills";
-import { type Ev, type FileRow, type ToolStore, type WriteOp, DECISION_ID, TASK_ID, feedView, getTask, isWrite, listDecisions, listTasks, runTool, statusView, toolsFor } from "./tools";
+import { type CardLine, type Ev, type FileRow, type TaskLine, type ToolStore, type WriteOp, DECISION_ID, LINES_VERSION, cardLine, taskLine, TASK_ID, feedView, getTask, isWrite, listDecisions, listTasks, runTool, statusView, toolsFor } from "./tools";
 export { parseDoc, listTasks, getTask, listDecisions } from "./tools";
 
 export interface McpSql { exec(query: string, ...bindings: any[]): { toArray(): any[] } }
@@ -73,6 +73,7 @@ export function initMcpSchema(sql: McpSql) {
     CREATE TABLE IF NOT EXISTS oauth_codes (hash TEXT PRIMARY KEY, client_id TEXT, redirect_uri TEXT, challenge TEXT, email TEXT, expires INTEGER);
     CREATE TABLE IF NOT EXISTS oauth_refresh (hash TEXT PRIMARY KEY, client_id TEXT, email TEXT, session TEXT, created INTEGER);
     CREATE TABLE IF NOT EXISTS mcp_sessions (id TEXT PRIMARY KEY, level TEXT, subs TEXT, created INTEGER, last INTEGER);
+    CREATE TABLE IF NOT EXISTS file_lines (dir TEXT, part INTEGER, json TEXT, PRIMARY KEY (dir, part));
     CREATE TABLE IF NOT EXISTS mcp_events (session TEXT, stream TEXT, seq INTEGER, data TEXT, ts INTEGER, PRIMARY KEY (session, stream, seq));`);
   for (const col of ["version TEXT", "g_seen INTEGER DEFAULT 0"]) { // added after the first deploy
     try { sql.exec(`ALTER TABLE mcp_sessions ADD COLUMN ${col}`); } catch { /* exists */ }
@@ -116,6 +117,48 @@ function listDir(sql: McpSql, dir: string): FileRow[] {
     dir, dir.slice(0, -1) + "0").toArray().map((r) => ({ path: r.path as string, text: textOf(r.content), updated: r.updated as string }));
   cache.set(dir, { rev, rows });
   return rows;
+}
+
+// One line per task or card (ToolStore.lines), for the lists that go over all of them. Kept in memory and, a few hundred to
+// a row, in file_lines: an object that wakes up reads those rows and what changed since, not every file's text again.
+const LINES_PER_PART = 400, LINES_STALE = 200, READ_AT_ONCE = 200;
+type Lines = { rev: number; /** Files changed since the last save, in any folder: what a waking object looks at. */ since: Set<string>; by: Map<string, TaskLine | CardLine> };
+const linesCache = new WeakMap<McpSql, Map<string, Lines>>();
+function listLines(sql: McpSql, dir: "tasks/" | "decisions/"): (TaskLine | CardLine)[] {
+  const parse = dir === "tasks/" ? taskLine : cardLine;
+  let cache = linesCache.get(sql);
+  if (!cache) linesCache.set(sql, cache = new Map());
+  let hit = cache.get(dir);
+  const top = Number(sql.exec("SELECT MAX(rev) AS n FROM files").toArray()[0]?.n ?? 0);
+  if (!hit) {
+    const [head, ...parts] = sql.exec("SELECT json FROM file_lines WHERE dir = ? ORDER BY part", dir).toArray().map((r) => JSON.parse(r.json as string));
+    hit = { rev: 0, since: new Set(), by: new Map() };
+    if (head?.v === LINES_VERSION && head.parts === parts.length && head.rev <= top) { hit.rev = head.rev; for (const l of parts.flat()) hit.by.set(l.path, l); }
+  }
+  const put = (f: FileRow) => { const l = parse(f); if (l) hit.by.set(f.path, l); else hit.by.delete(f.path); };
+  const fresh = !hit.rev;
+  if (fresh) {
+    for (let from = dir as string; ;) { // by key and in steps: the texts together are more than the object's memory
+      const rows = sql.exec("SELECT path, content, updated FROM files WHERE path > ? AND path < ? AND deleted = 0 ORDER BY path LIMIT ?", from, dir.slice(0, -1) + "0", READ_AT_ONCE).toArray();
+      for (const r of rows) put({ path: r.path as string, text: textOf(r.content), updated: r.updated as string });
+      if (rows.length < READ_AT_ONCE) break;
+      from = rows.at(-1)!.path as string;
+    }
+  } else if (top > hit.rev) for (const { path } of sql.exec("SELECT path FROM files WHERE rev > ?", hit.rev).toArray() as { path: string }[]) {
+    hit.since.add(path);
+    if (!path.startsWith(dir)) continue;
+    const f = readFile(sql, path);
+    if (f) put(f); else hit.by.delete(path);
+  }
+  hit.rev = top;
+  cache.set(dir, hit);
+  if (hit.by.size > LINES_STALE && (fresh || hit.since.size > LINES_STALE)) {
+    const all = [...hit.by.values()], parts = Array.from({ length: Math.ceil(all.length / LINES_PER_PART) }, (_, i) => all.slice(i * LINES_PER_PART, (i + 1) * LINES_PER_PART));
+    sql.exec("DELETE FROM file_lines WHERE dir = ?", dir);
+    for (const [i, json] of [{ v: LINES_VERSION, rev: hit.rev, parts: parts.length }, ...parts].entries()) sql.exec("INSERT INTO file_lines (dir, part, json) VALUES (?, ?, ?)", dir, i, JSON.stringify(json));
+    hit.since.clear();
+  }
+  return [...hit.by.values()];
 }
 
 const MCP_TOOLS = toolsFor("mcp");
@@ -433,7 +476,7 @@ export class Mcp {
   store(): ToolStore {
     const h = this.h;
     return {
-      read: (p) => readFile(h.sql, p), list: (d) => listDir(h.sql, d), status: () => h.status(),
+      read: (p) => readFile(h.sql, p), list: (d) => listDir(h.sql, d), lines: ((d: "tasks/" | "decisions/") => listLines(h.sql, d)) as ToolStore["lines"], status: () => h.status(),
       events: (after, limit) => h.events(after, limit), lastSeq: () => this.lastSeq(),
       skills: async (p) => {
         const url = new URL(p, "http://hub");
