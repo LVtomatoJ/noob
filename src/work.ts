@@ -26,9 +26,9 @@ function setting<T>(table: any, meta: Meta, cfg: Cfg): T | undefined {
 }
 
 /** The owner's CLI list for this work, in order; undefined when they set none. It also limits quota and login failover.
- *  `lead` was who took a task nobody else had, so its list still covers work that names no role. */
+ *  The list of `general` covers all work without its own. Before skills that was `lead`, who took what nobody else had. */
 export function clisFor(meta: Meta, cfg: Cfg): string[] | undefined {
-  const list = setting<unknown>(cfg.clis, meta, cfg) ?? (formerRole(meta, cfg) ? undefined : cfg.clis?.agents?.lead);
+  const list = setting<unknown>(cfg.clis, meta, cfg) ?? cfg.clis?.areas?.general ?? (formerRole(meta, cfg) ? undefined : cfg.clis?.agents?.lead);
   return Array.isArray(list) && list.length ? list : undefined;
 }
 

@@ -245,6 +245,29 @@ noop skill log                                     latest changes to the library
 <id> is <name>, or <channel>/<name> for a project's own. A proposal goes live when the owner approves it, or at once for
 harmless wording when the owner turned that on; wording about approvals, permissions, credentials or code always waits.`;
 
+const ask = async (r: Promise<Reply>) => {
+  const x = await r;
+  if (!x) throw new Error("the hub cannot be reached");
+  if (x.status !== 200) throw new Error(x.status === 404 && !x.json?.error ? "this hub does not store skills yet (deploy the current Worker)" : String(x.json?.error ?? `HTTP ${x.status}`));
+  return x.json;
+};
+/** A skill folder, checked: its problems are the error. */
+function skillFolder(dir: string) {
+  const md = join(dir, "SKILL.md");
+  if (!existsSync(md)) throw new Error(`${md} not found`);
+  const files = readSkill(dir), name = frontMatter(readFileSync(md, "utf8"))?.name ?? "";
+  const problems = validateSkill(name, files);
+  if (problems.length) throw new Error(problems.join("\n"));
+  return { name, files };
+}
+/** Offer a folder as a skill's next version; says what became of it. */
+export async function proposeFolder(dir: string, o: { scope: string; note?: string; evidence: string[] }): Promise<string> {
+  const { name, files } = skillFolder(dir);
+  if (o.scope && !channels().some((c) => c.slug === o.scope)) throw new Error(`no channel "${o.scope}": a project's skills belong to its channel`);
+  const r = await ask(post("propose", { ...o, name, files: JSON.parse(pack(files)), task: process.env.NOOP_TASK }));
+  return r.duplicate ? `${skillId(o.scope, name)}: v${r.version} already says this (${r.state})` : r.state === "active" ? `${r.id}@${r.version} is live` : `${r.id}@${r.version} waits for the owner${r.risk?.reasons?.length ? `: ${r.risk.reasons.join("; ")}` : ""}`;
+}
+
 export async function skillCmd(argv: string[]): Promise<number> {
   const [act, ...rest] = argv;
   const pos: string[] = [], opt: Record<string, string> = {};
@@ -256,12 +279,6 @@ export async function skillCmd(argv: string[]): Promise<number> {
   const say = (x: unknown) => console.log(typeof x === "string" ? x : JSON.stringify(x, null, 2));
   const fail = (m: string) => { console.error(m); return 1; };
   if (!act || opt.help || act === "help" || act === "--help") { say(HELP); return 0; }
-  const ask = async (r: Promise<Reply>) => {
-    const x = await r;
-    if (!x) throw new Error("the hub cannot be reached");
-    if (x.status !== 200) throw new Error(x.status === 404 && !x.json?.error ? "this hub does not store skills yet (deploy the current Worker)" : String(x.json?.error ?? `HTTP ${x.status}`));
-    return x.json;
-  };
   const byId = (id: string) => { const i = id.lastIndexOf("/"); return i < 0 ? { scope: "", name: id } : { scope: id.slice(0, i), name: id.slice(i + 1) }; };
   try {
     if (act === "list") {
@@ -288,19 +305,10 @@ export async function skillCmd(argv: string[]): Promise<number> {
       say(to);
       return 0;
     }
-    if ((act === "check" || act === "propose") && pos[0]) {
-      const evidence = String(opt.evidence ?? "").split(",").map((x) => x.trim()).filter(Boolean), task = process.env.NOOP_TASK;
-      if (opt.remove) { say(await ask(post("propose", { ...byId(pos[0]), remove: true, note: opt.note, evidence, task }))); return 0; }
-      const md = join(pos[0], "SKILL.md");
-      if (!existsSync(md)) return fail(`${md} not found`);
-      const files = readSkill(pos[0]), name = frontMatter(readFileSync(md, "utf8"))?.name ?? "";
-      const problems = validateSkill(name, files);
-      if (problems.length) return fail(problems.join("\n"));
-      if (act === "check") { say(`${name}: valid, ${files.length} file(s)`); return 0; }
-      const scope = opt.project ?? "";
-      if (scope && !channels().some((c) => c.slug === scope)) return fail(`no channel "${scope}": a project's skills belong to its channel`);
-      const r = await ask(post("propose", { scope, name, files: JSON.parse(pack(files)), note: opt.note, evidence, task }));
-      say(r.duplicate ? `${skillId(scope, name)}: v${r.version} already says this (${r.state})` : r.state === "active" ? `${r.id}@${r.version} is live` : `${r.id}@${r.version} waits for the owner${r.risk?.reasons?.length ? `: ${r.risk.reasons.join("; ")}` : ""}`);
+    if (act === "check" && pos[0]) { const s = skillFolder(pos[0]); say(`${s.name}: valid, ${s.files.length} file(s)`); return 0; }
+    if (act === "propose" && pos[0]) {
+      const about = { note: opt.note, evidence: String(opt.evidence ?? "").split(",").map((x) => x.trim()).filter(Boolean) };
+      say(opt.remove ? await ask(post("propose", { ...byId(pos[0]), remove: true, ...about, task: process.env.NOOP_TASK })) : await proposeFolder(pos[0], { scope: opt.project ?? "", ...about }));
       return 0;
     }
     if (act === "rollback" && pos[0]) { const r = await ask(post("rollback", { id: pos[0], reason: opt.reason })); say(`${pos[0]} is back on v${r.version}`); return 0; }

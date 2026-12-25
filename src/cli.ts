@@ -41,6 +41,7 @@ import { AGENT_CLIS, CODE, L, UPDATE_REQUEST, type UpdateState, setUpdateState, 
 import { AGY_DEFAULT_MODEL, agyEligibilityEOF } from "./agy-output";
 import { accountEnv, accountsStatus, classify, failoverAccount, networkBlocked, pendingLoginIds, pickAccount, reportFailure, reportNetworkBlock, retryLogins, submitLoginCode, taskAccount } from "./accounts";
 import { channelPrompt, channels, resolveChannels, taskChannels, updateChannel } from "./channels";
+import { migrate } from "./migrate";
 import { recall, remember, trimExperience } from "./recall";
 import { due, validEvery } from "./schedule";
 import { AGENT, areaOf, clisFor } from "./work";
@@ -1636,6 +1637,9 @@ const HELP = `Noop — your own AI team
   noop bench [--max 20] -- <cmd>  run one measurement with the other agents on this host paused (resumed after)
   noop decide D-0001 "A"      answer a decision from the terminal
   noop learn [--full] [--dry]  learn the CEO from local Claude/Codex sessions (digest stays local; principles go to memory)
+  noop skill …                the fleet's shared skills: list · show · propose · rollback (noop skill --help)
+  noop recall "words"         what memory, past lessons and your answers say about something
+  noop migrate [<folder>] [--apply]   move a hub set up around roles to skills; shows the change first, keeps what it replaces
   noop metrics [days]         success per area of work, judge vs owner decisions (feeds the weekly review)
   noop usage                  weekly usage report (also posted every Monday by the built-in routine)
   noop workspaces             where task worktrees live (~/.noop/work) and any left outside it, e.g. next to your repos (lists only)
@@ -1696,6 +1700,7 @@ async function main() {
       for (const h of recall(rest.join(" "), { max, chars: 20_000 })) console.log(`${h.text}\n    [${h.src}]`);
       return;
     }
+    case "migrate": { process.exitCode = await migrate(rest); return; }
     case "skill": case "skills": { process.exitCode = await skillCmd(rest); return; }
     case "bench": { process.exitCode = await benchCmd(rest); return; } // noop bench [--max <min>] -- <cmd…>: one isolated measurement
     case "add": {
