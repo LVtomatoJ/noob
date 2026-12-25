@@ -8,7 +8,7 @@ An AI agent that does the work on your own machines and asks you for the decisio
 
 Noob is a background service on one or more of your computers, plus a small server in your own Cloudflare account. It runs the AI command-line tools you already have (Claude Code, Codex, Antigravity). You tell it what you need from a browser, a phone or the desktop app, and it comes back with a result or a question.
 
-- **One agent does every task.** It plans, does the work and checks it. It calls in a second agent only for an independent review, for parts that can run side by side, or to keep permissions apart.
+- **One agent does every task.** It plans, does the work and checks it. It calls in a second agent only for an independent review or for parts that can run side by side. Work that must not have your rights goes to a [guest worker](docs/guest-workers.md).
 - **Skills say how.** A skill is a folder with a `SKILL.md`: how to review a pull request, write a report, judge a screen. The agent picks the ones that fit the task. Seventeen come with Noob, and you can add your own, for all work or for one project. More in [docs/skills.md](docs/skills.md).
 - **Skills improve.** Noob learns from failed work and from your corrections, and proposes a new version with its evidence. You publish it or turn it down, or let low-risk changes go live by themselves. Every version is kept, and a learned one that clearly does worse than the one before is taken back automatically.
 - **You decide what matters.** A merge, a release or a choice only you can make arrives as a card with options and a recommendation. Answer it in one tap.
