@@ -42,9 +42,18 @@ export function clisFor(meta: Meta, cfg: Cfg): string[] | undefined {
 }
 
 export type Level = "onboarding" | "assisted" | "autonomous";
+const STRICT: Level[] = ["onboarding", "assisted", "autonomous"];
+/** `from`, or less where a run filed this under a project the owner is stricter with: naming a project neither raises the
+ *  level (`gated`) nor gets round that setting. An automation's own setting comes first. */
+function stricter(cfg: Cfg, meta: Meta, from: Level): Level {
+  if (meta.gate_channels === undefined || cfg.autonomy?.areas?.[routineOf(meta.source)] != null) return from;
+  const given = projects(gated(meta)), named = projects(meta).filter((p) => !given.includes(p)).map((p) => cfg.autonomy?.areas?.[p]);
+  return STRICT.find((l) => l === from || named.includes(l)) ?? from;
+}
 /** How much this work may decide without the owner. Unlike the CLI list, a level given to `lead` covers only tasks that
  *  still name it: a wider reach here would be a permission nobody gave. */
 export const level = (cfg: Cfg, meta?: Meta): Level =>
-  (meta && setting<Level>(cfg.autonomy, gated(meta), cfg)) || cfg.autonomy?.level || "onboarding";
+  stricter(cfg, meta ?? {}, (meta && setting<Level>(cfg.autonomy, gated(meta), cfg)) || cfg.autonomy?.level || "onboarding");
 /** May this work start without the owner? A level a former role had never counted here, so it does not now. */
-export const startLevel = (cfg: Cfg, meta: Meta): Level => own<Level>(cfg.autonomy, gated(meta)) || cfg.autonomy?.level || "onboarding";
+export const startLevel = (cfg: Cfg, meta: Meta): Level =>
+  stricter(cfg, meta, own<Level>(cfg.autonomy, gated(meta)) || cfg.autonomy?.level || "onboarding");

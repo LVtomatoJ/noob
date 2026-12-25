@@ -1690,7 +1690,7 @@ async function main() {
   // that cannot be read. After the exit above, which would cut off the message to the owner
   guardRules();
   const cfg = loadConfig();
-  setApprovalGate((src, channels) => needsApproval(loadConfig(), src, channels));
+  setApprovalGate((src, channels, filed) => needsApproval(loadConfig(), src, channels, filed));
   setBeforeSync(guardRules);
   setIdTag(idTagFor(cfg, hostName(cfg))); // every id minted on a non-primary host carries its tag (T-M0001)
   const host = hostName(cfg);

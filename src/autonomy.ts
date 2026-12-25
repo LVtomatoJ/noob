@@ -8,9 +8,10 @@ import { type Level, areaOf, level, startLevel } from "./work";
 export { type Level, level };
 
 /** Should a task from this source wait for owner approval? Owner-created & approved work never does. */
-export function needsApproval(cfg: Cfg, source: string, channels?: string): boolean {
+/** `filed`: the projects a run put its follow-up in, where they are not `channels`, the ones its level comes from. */
+export function needsApproval(cfg: Cfg, source: string, channels?: string, filed?: string): boolean {
   if (/^owner|^override|^approved|^decision/.test(source)) return false;
-  const l = startLevel(cfg, { source, channels });
+  const l = startLevel(cfg, filed === undefined ? { source, channels } : { source, channels: filed, gate_channels: channels ?? "" });
   if (l === "autonomous") return false;
   if (l === "assisted") return /^followup/.test(source) && cfg.autonomy?.assisted_approve_followups === true;
   // read-only routines ([[routine]] readonly = true, or [autonomy] auto_routines) only observe; whatever they
