@@ -1,12 +1,11 @@
 // 知识库: the files Noob works by (what it knows about the owner, project facts, experience, rules, precedents): found, read
 // and, where the owner may, edited (cloud/src/files.ts).
 import { cleanup, computed, effect, keyboardFrame, safeArea, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
-import { AlertDialog } from "nsh/base";
 import { type Desk, keepsWriting } from "../desk";
 import { docTitle } from "../files";
 import { type DataFile, dateTimeOf, dayLabel, groupRules, RULE_PREFIXES, stripFrontMatter } from "../hub";
 import { L } from "../i18n";
-import { ago, Block, Empty, failure, Head, Line, Page, TextArea } from "../parts";
+import { ago, Block, Empty, failure, giveUp, Head, Line, Page, Problem, TextArea } from "../parts";
 import { alpha, Button, colors, corner, hovered, Icon, SearchField, size } from "../ui";
 
 type Doc = { content: string; /** 0: there is no such file yet. */ version: number; updated?: string };
@@ -111,12 +110,12 @@ export function KnowledgePage(props: { desk: Desk }) {
   const open = (path: string) => d.open({ name: "doc", path });
   return (
     <Page testID="knowledge" wide={d.wide()}>
-      <Head title={L("Knowledge", "知识库")} detail={L("What Noob goes by when it works. It adds to this as it learns, and you can edit it too.", "Noob 做事的依据。它会边做边补充，你也可以直接改。")} />
+      <Head detail={L("What Noob goes by when it works. It adds to this as it learns, and you can edit it too.", "Noob 做事的依据。它会边做边补充，你也可以直接改。")} />
       <View style={{ gap: 8 }}>
         <SearchField testID="knowledge-search" value={query()} onChange={query.set} onSubmit={() => void search(query().trim())}
           onClear={() => { query.set(""); void search(""); }} placeholder={L("Search memory, projects and rules", "搜索记忆、项目知识和规则")} clearLabel={L("Clear search", "清除搜索")}
           loading={searching()} hint={query().trim() !== searched()} />
-        <If when={searchError()}><Text testID="search-error" style={{ fontSize: 14, lineHeight: 20, color: colors.danger }}>{searchError()}</Text></If>
+        <Problem testID="search-error" text={searchError()} />
       </View>
       <If when={found()} else={
         <>
@@ -125,17 +124,11 @@ export function KnowledgePage(props: { desk: Desk }) {
               <View><Each of={unsaved()} key={(p) => p}>{(p) => <Line testID={`unsaved-${p()}`} title={placeOf(p()).title} detail={p()} mark={<Icon name="pencil" size={15} tint={colors.warn} />} onPress={() => open(p())} />}</Each></View>
             </Block>
           </If>
-          <If when={error()}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-              <Text testID="knowledge-error" style={{ flexShrink: 1, fontSize: 14, lineHeight: 20, color: colors.danger }}>{L(`Not everything could be read: ${error()}`, `有内容没读到：${error()}`)}</Text>
-              <Button size="sm" label={L("Try again", "重试")} onPress={() => void load()} />
-            </View>
-          </If>
+          <Problem testID="knowledge-error" text={error() && L(`Not everything could be read: ${error()}`, `有内容没读出来：${error()}`)} again={load} />
           <If when={lists()} else={<Empty text={L("Loading…", "读取中…")} />}>
             <Each of={groups()} key={(g) => g.key}>
               {(g) => (
-                <Block testID={`group-${g().key}`} title={g().title}
-                  hint={g().key === "policies" ? L("What Noob may do alone and what waits for you. Noob can’t change these files by itself; only you can.", "哪些事 Noob 可以自己做，哪些要等你。Noob 自己改不了这些文件，只有你能改。") : g().hint}
+                <Block testID={`group-${g().key}`} title={g().title} hint={g().hint}
                   aside={<If when={g().older.length}>
                     <Button size="sm" variant="ghost" testID={`older-${g().key}`} label={isOpen(g().key) ? L("Hide", "收起") : g().items.length ? L(`${g().older.length} older`, `更早的 ${g().older.length} 项`) : L(`Show ${g().older.length}`, `展开 ${g().older.length} 项`)}
                       onPress={() => unfolded.update((u) => (u.includes(g().key) ? u.filter((k) => k !== g().key) : [...u, g().key]))} />
@@ -153,7 +146,7 @@ export function KnowledgePage(props: { desk: Desk }) {
           </If>
         </>
       }>
-        <Block testID="found" title={L(`Files with “${searched()}”`, `包含“${searched()}”的文件`)} count={found()?.length}>
+        <Block testID="found" title={L(`Files with “${searched()}”`, `包含「${searched()}」的文件`)} count={found()?.length}>
           <If when={found()?.length} else={<Empty text={L("Nothing found. Precedents are not searched: look through them in the list.", "没有找到。决策先例不在搜索范围内，请到列表里看。")} />}>
             <View><Each of={found()!} key={(f) => f.path}>{(f) => <FoundFile file={f()} words={words()} onPress={() => open(f().path)} />}</Each></View>
           </If>
@@ -258,14 +251,7 @@ export function DocPage(props: { desk: Desk; path: string }) {
     else problem.set(why(r));
   };
   const cancel = async () => {
-    if (dirty()) {
-      const r = await AlertDialog.show({
-        title: L("Discard what you typed?", "放弃你写的内容？"),
-        description: L("The file stays as it is.", "文件保持原样。"),
-        actions: [{ id: "keep", label: L("Keep editing", "继续编辑"), role: "cancel" }, { id: "discard", label: L("Discard", "放弃"), role: "destructive" }],
-      });
-      if (r.action !== "discard") return;
-    }
+    if (dirty() && !(await giveUp())) return;
     stale.set(false);
     problem.set("");
     setDraft(props.path, null);
@@ -298,12 +284,7 @@ export function DocPage(props: { desk: Desk; path: string }) {
         </View>
         <If when={!!draft()} else={
           <If when={doc()} else={
-            <If when={error()} else={<Empty text={L("Loading…", "读取中…")} />}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-                <Text testID="doc-error" style={{ flexShrink: 1, fontSize: 14, lineHeight: 20, color: colors.danger }}>{error()}</Text>
-                <Button size="sm" label={L("Try again", "重试")} onPress={() => void load()} />
-              </View>
-            </If>
+            <If when={error()} else={<Empty text={L("Loading…", "读取中…")} />}><Problem testID="doc-error" text={error()} again={load} /></If>
           }>
             <If when={card()} else={
               <If when={text().trim()} else={<Empty text={L("This file is empty.", "这个文件是空的。")} />}><View testID="doc-text">{d.rich(text())}</View></If>

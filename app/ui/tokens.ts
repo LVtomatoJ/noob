@@ -21,7 +21,7 @@ export const size = {
   tiny: 13,
   field: touch ? 44 : 32,
   control: touch ? 44 : 32,
-  controlSm: touch ? 36 : 24,
+  controlSm: touch ? 40 : 24,
   row: touch ? 44 : 34,
   bar: touch ? 56 : 52,
   sidebar: 288,

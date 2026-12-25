@@ -1,4 +1,4 @@
-// Skills: the methods Noob works by. First the changes that wait for the owner, then the library; a skill's own page has
+// Skills: the methods Noob works by. First the changes that wait for the owner, then the library, what changed in it lately and how it learns; a skill's own page has
 // its method, how the runs that used it went, and every version it had.
 import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
 import { AlertDialog } from "nsh/base";
@@ -6,7 +6,7 @@ import { type Desk, keepsWriting } from "../desk";
 import { type FileChange, fileChanges, type Part } from "../diff";
 import { cliName } from "../hub";
 import { L } from "../i18n";
-import { ago, Block, clock, Dropdown, Empty, failure, Field, FieldHint, Head, Line, MONO, Page, TextArea } from "../parts";
+import { ago, Block, clock, Dropdown, Empty, failure, Field, FieldHint, giveUp, Head, Line, MONO, Page, Problem, TextArea } from "../parts";
 import type { Skill, SkillDetail, SkillFile, SkillLog, SkillVersion } from "../skills";
 import { alpha, Badge, Button, colors, hovered, Icon, Indicator, type IndicatorStatus, radius, SearchField, Segmented, touch } from "../ui";
 
@@ -96,19 +96,8 @@ const reader = (d: Desk, id: string, kept: Kept = new Map()): Read => (v) => {
   return asked;
 };
 
-function Problem(props: { text: string; again?: () => void; testID?: string }) {
-  return (
-    <If when={props.text}>
-      <View testID={props.testID} role="alert" style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-        <Text style={{ flexShrink: 1, fontSize: 14, lineHeight: 20, color: colors.danger, userSelect: "text" }}>{props.text}</Text>
-        <If when={props.again}><Button size="sm" label={L("Try again", "重试")} onPress={() => props.again!()} /></If>
-      </View>
-    </If>
-  );
-}
-
-const ask = async (title: string, description: string, action: string, destructive = false) =>
-  (await AlertDialog.show({ title, description, actions: [{ id: "cancel", label: L("Cancel", "取消"), role: "cancel" }, { id: "go", label: action, ...(destructive ? { role: "destructive" as const } : {}) }] })).action === "go";
+const ask = async (title: string, description: string, action: string) =>
+  (await AlertDialog.show({ title, description, actions: [{ id: "cancel", label: L("Cancel", "取消"), role: "cancel" }, { id: "go", label: action }] })).action === "go";
 
 // ---------------------------------------------------------------- what changed
 const signColor = (op: string) => (op === "+" ? colors.up : op === "-" ? colors.danger : colors.faint);
@@ -285,6 +274,7 @@ function Change(props: { desk: Desk; skill: Skill; version: number; read: Read; 
 function Recent(props: { desk: Desk }) {
   const d = props.desk, SHORT = 5;
   const log = signal<SkillLog[]>([]), all = signal(false);
+  const did = (l: SkillLog) => ACTION()[l.action] ?? l.action;
   let turn = 0;
   const load = async () => {
     const mine = ++turn, r = await d.skills.log();
@@ -295,15 +285,15 @@ function Recent(props: { desk: Desk }) {
   cleanup(() => { turn++; });
   return (
     <If when={log().length}>
-      <Block testID="recent-changes" title={L("Recent changes", "最近的变更")}>
+      <Block testID="recent-changes" title={L("Recent changes", "最近的变更")}
+        aside={<If when={log().length > SHORT}><Button testID="recent-all" size="sm" variant="ghost" label={all() ? L("Hide", "收起") : L(`Show all ${log().length}`, `全部 ${log().length} 条`)} onPress={() => all.set(!all())} /></If>}>
         <View>
           <Each of={all() ? log() : log().slice(0, SHORT)}>
             {(l) => (
-              <Line title={[l().skill, ACTION()[l().action] ?? l().action].filter(Boolean).join(" · ")} end={ago(l().ts)}
-                detail={[l().version ? `v${l().version}` : "", who(l().by), noteWords(l().note)].filter(Boolean).join(" · ")} onPress={l().skill ? () => d.open({ name: "skill", id: l().skill! }) : undefined} />
+              <Line title={l().skill || did(l())} end={ago(l().ts)} label={`${l().skill} · ${did(l())}`}
+                detail={[l().skill ? did(l()) : "", l().version ? `v${l().version}` : "", who(l().by), noteWords(l().note)].filter(Boolean).join(" · ")} onPress={l().skill ? () => d.open({ name: "skill", id: l().skill! }) : undefined} />
             )}
           </Each>
-          <If when={log().length > SHORT}><View style={{ flexDirection: "row", marginLeft: -8 }}><Button testID="recent-all" size="sm" variant="ghost" icon={all() ? "chevron-down" : "chevron"} label={all() ? L("Show fewer", "收起") : L(`Show all ${log().length}`, `全部 ${log().length} 条`)} onPress={() => all.set(!all())} /></View></If>
         </View>
       </Block>
     </If>
@@ -340,7 +330,7 @@ export function SkillsPage(props: { desk: Desk }) {
   );
   return (
     <Page testID="skills-page" wide={d.wide()}>
-      <Head title="Skills" detail={L("The methods Noob works by. It picks one by its description, and proposes changes from what it learns.", "Noob 做事的方法。它按描述挑合适的来用，也会从经验里提出改进。")}
+      <Head detail={L("The methods Noob works by. It proposes changes from what it learns.", "Noob 做事的方法，会从经验里提出改进。")}
         aside={<Button testID="new-skill" icon="plus" label={L("New skill", "新建 Skill")} onPress={() => d.open({ name: "skill", id: "" })} />} />
       <Problem testID="skills-problem" text={problem()} again={() => void d.skills.load()} />
       <If when={d.skills.list()} else={<If when={!problem()}><Empty text={L("Loading…", "读取中…")} /></If>}>
@@ -355,6 +345,28 @@ export function SkillsPage(props: { desk: Desk }) {
           </Block>
         </If>
 
+        <If when={all().length}>
+          <SearchField testID="skill-search" value={q()} onChange={(x) => q.set(x)} onSubmit={() => {}} onClear={() => q.set("")} placeholder={L("Search names or descriptions", "搜索名称或描述")} clearLabel={L("Clear search", "清除搜索")} />
+        </If>
+        <Each of={scopes()}>
+          {(scope) => (
+            <Block testID={`group-${scope() || "shared"}`} title={scope() ? projectName(d, scope()) : L("For every project", "所有项目通用")} count={live().filter((s) => s.scope === scope()).length}>
+              <View><Each of={live().filter((s) => s.scope === scope())} key={(s) => s.id}>{(s) => line(s)}</Each></View>
+            </Block>
+          )}
+        </Each>
+        <If when={!live().length}>
+          <Empty text={q().trim() ? L("Nothing matches.", "没有匹配的 Skill。") : L("No skills yet. Noob proposes them from its work, and you can write one yourself.", "还没有 Skill。Noob 会从工作中总结并提议，你也可以自己写一个。")} />
+        </If>
+        <If when={archived().length}>
+          <Block title={L("Archived", "已归档")} count={archived().length}
+            aside={<If when={!q().trim()}><Button testID="archived" size="sm" variant="ghost" label={archive() ? L("Hide", "收起") : L("Show", "展开")} onPress={() => archive.set(!archive())} /></If>}>
+            <If when={archive() || q().trim()}><View><Each of={archived()} key={(s) => s.id}>{(s) => line(s)}</Each></View></If>
+          </Block>
+        </If>
+
+        <Recent desk={d} />
+
         <Block testID="learning" title={L("When Noob learns a better way", "Noob 学到更好的做法时")}>
           <View style={{ gap: 8 }}>
             <Segmented value={mode()} onChange={(m) => void setMode(m)} options={[{ value: "review", label: L("Ask me first", "先问我") }, { value: "auto", label: L("Low risk goes live", "低风险自动生效") }]} />
@@ -364,28 +376,6 @@ export function SkillsPage(props: { desk: Desk }) {
             <Problem text={modeError()} />
           </View>
         </Block>
-
-        <Recent desk={d} />
-
-        <View style={{ gap: 20 }}>
-          <SearchField testID="skill-search" value={q()} onChange={(x) => q.set(x)} onSubmit={() => {}} onClear={() => q.set("")} placeholder={L("Search by name or description", "按名称或描述搜索")} clearLabel={L("Clear", "清空")} />
-          <Each of={scopes()}>
-            {(scope) => (
-              <Block testID={`group-${scope() || "shared"}`} title={scope() ? projectName(d, scope()) : L("For every project", "所有项目通用")} count={live().filter((s) => s.scope === scope()).length}>
-                <View><Each of={live().filter((s) => s.scope === scope())} key={(s) => s.id}>{(s) => line(s)}</Each></View>
-              </Block>
-            )}
-          </Each>
-          <If when={!live().length}>
-            <Empty text={q().trim() ? L("Nothing matches.", "没有匹配的 Skill。") : L("No skills yet. Noob proposes them from its work, and you can write one yourself.", "还没有 Skill。Noob 会从工作中总结并提议，你也可以自己写一个。")} />
-          </If>
-          <If when={archived().length}>
-            <View style={{ gap: 6, alignItems: "stretch" }}>
-              <View style={{ flexDirection: "row", marginLeft: -8 }}><Button testID="archived" size="sm" variant="ghost" icon={archive() ? "chevron-down" : "chevron"} label={L(`Archived (${archived().length})`, `已归档（${archived().length}）`)} onPress={() => archive.set(!archive())} /></View>
-              <If when={archive()}><View><Each of={archived()} key={(s) => s.id}>{(s) => line(s)}</Each></View></If>
-            </View>
-          </If>
-        </View>
       </If>
     </Page>
   );
@@ -402,8 +392,6 @@ const DESCRIPTION_MAX = 1024;
 const describeProblem = (text: string) => (!text.trim() ? L("Say when to use it: Noob picks a skill by its description.", "写一句什么时候用它：Noob 靠描述来挑选。") : text.trim().length > DESCRIPTION_MAX ? L(`The description is too long (${text.trim().length} of ${DESCRIPTION_MAX} characters).`, `描述太长了（${text.trim().length} 字，最多 ${DESCRIPTION_MAX}）。`) : "");
 const DESCRIPTION_HINT = () => L("Noob decides from this line alone whether to open the skill.", "Noob 只看这一句来决定要不要打开它。");
 
-/** What a cancel would throw away is asked about first. */
-const giveUp = () => ask(L("Discard what you typed?", "放弃你写的内容？"), L("Nothing of it is saved.", "这些内容都还没有保存。"), L("Discard", "放弃"), true);
 /** The new skill being written: leaving the page does not lose it. */
 const fresh = { name: signal(""), scope: signal(""), description: signal(""), body: signal("") };
 const startOver = () => { for (const field of Object.values(fresh)) field.set(""); };
@@ -437,7 +425,7 @@ function NewSkill(props: { desk: Desk }) {
   };
   return (
     <Page testID="new-skill-page" wide={d.wide()}>
-      <Head title={L("New skill", "新建 Skill")} detail={L("Write down once how something is done. It is in use as soon as you save it.", "把一件事的做法写一次，保存后马上可用。")} />
+      <Head detail={L("Write down once how something is done. Noob can use it right away.", "把一件事的做法写一次，Noob 马上就能用。")} />
       <View style={{ gap: 18 }}>
         <Field testID="skill-name" label={L("Name", "名称")} value={name()} onChange={(x) => name.set(x.trim())} placeholder="release-notes" maxLength={64} hint={L("Lowercase letters, digits and dashes. It cannot be changed later.", "小写字母、数字和短横线，以后不能改。")} />
         <View style={{ flexDirection: "row" }}>
@@ -447,9 +435,9 @@ function NewSkill(props: { desk: Desk }) {
         <TextArea testID="skill-description" label={L("When to use it", "什么时候用")} value={description()} onChange={(x) => description.set(x)} minHeight={64} hint={DESCRIPTION_HINT()} placeholder={L("Use when writing the release notes of a version.", "写某个版本的更新说明时用。")} />
         <TextArea testID="skill-body" mono label={L("How it is done (Markdown)", "做法（Markdown）")} value={body()} onChange={(x) => body.set(x)} minHeight={260} placeholder={L("Steps, how to tell it is right, what to avoid.", "步骤、怎样算做对、要避开什么。")} />
         <Problem testID="skill-error" text={error()} />
-        <View style={{ flexDirection: "row", gap: 8 }}>
-          <Button testID="skill-create" variant="primary" loading={busy()} label={L("Save", "保存")} onPress={() => void save()} />
+        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
           <Button testID="new-skill-cancel" variant="ghost" label={L("Cancel", "取消")} disabled={busy()} onPress={() => void cancel()} />
+          <Button testID="skill-create" variant="primary" loading={busy()} label={L("Create", "新建")} onPress={() => void save()} />
         </View>
       </View>
     </Page>
@@ -501,7 +489,7 @@ function EditSkill(props: { desk: Desk; skill: SkillDetail; done: () => void }) 
   return (
     <View testID="skill-edit" style={{ gap: 18 }}>
       <TextArea testID="skill-description" label={L("When to use it", "什么时候用")} value={description()} onChange={(x) => description.set(x)} minHeight={64} hint={DESCRIPTION_HINT()} />
-      <TextArea testID="skill-body" mono label={L("How it is done (SKILL.md)", "做法（SKILL.md）")} value={body()} onChange={(x) => body.set(x)} minHeight={280} />
+      <TextArea testID="skill-body" mono label={L("How it is done (Markdown)", "做法（Markdown）")} value={body()} onChange={(x) => body.set(x)} minHeight={280} />
       <If when={others.length}>
         <View>
           <Each of={others} key={(f) => f.path}>
@@ -525,9 +513,9 @@ function EditSkill(props: { desk: Desk; skill: SkillDetail; done: () => void }) 
           <FieldHint text={L("The other version stays in the history.", "另一版会留在历史里。")} />
         </View>
       </If>
-      <View style={{ flexDirection: "row", gap: 8 }}>
-        <Button testID="skill-save" variant="primary" loading={busy()} disabled={!dirty() || !!newer()} label={L("Save", "保存")} onPress={() => void save()} />
+      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
         <Button testID="skill-cancel" variant="ghost" label={L("Cancel", "取消")} disabled={busy()} onPress={() => void cancel()} />
+        <Button testID="skill-save" variant="primary" loading={busy()} disabled={!dirty() || !!newer()} label={L("Save", "保存")} onPress={() => void save()} />
       </View>
     </View>
   );
@@ -675,7 +663,7 @@ function OneSkill(props: { desk: Desk; id: string }) {
     busy.set("");
   };
   const lost = () => (detail()?.pending ? L(" The change that waits for you is closed with it.", "等你确认的那条改动也会作废。") : "");
-  const archive = async () => { if (await ask(L(`Archive ${detail()!.name}?`, `归档 ${detail()!.name}？`), L("Noob stops using it. Its content and history stay, and you can restore it.", "Noob 不再使用它，内容和历史都保留，以后可以恢复。") + lost(), L("Archive", "归档"), true)) await act("archive"); };
+  const archive = async () => { if (await ask(L(`Archive ${detail()!.name}?`, `归档 ${detail()!.name}？`), L("Noob stops using it. Its content and history stay, and you can restore it.", "Noob 不再使用它，内容和历史都保留，以后可以恢复。") + lost(), L("Archive", "归档"))) await act("archive"); };
   const restore = async () => { if (await ask(L(`Restore ${detail()!.name}?`, `恢复 ${detail()!.name}？`), L(`Noob uses it again, as it was in v${detail()!.version}.`, `Noob 重新使用它，内容是 v${detail()!.version}。`) + lost(), L("Restore", "恢复"))) await act("restore"); };
   const back = async (v: number) => { if (await ask(L(`Go back to v${v}?`, `回到 v${v}？`), L(`From now on Noob works by v${v} again. v${detail()!.version} stays in the history.`, `Noob 以后按 v${v} 来做，v${detail()!.version} 会留在历史里。`), L("Go back", "回到这一版"))) await act("rollback", { version: v }); };
   const current = (s: SkillDetail) => s.versions.find((v) => v.version === s.version);
@@ -687,11 +675,8 @@ function OneSkill(props: { desk: Desk; id: string }) {
           <>
             <View style={{ gap: 10 }}>
               <Head title={s().name} detail={s().description} badge={s().status === "archived" ? <Badge label={L("Archived", "已归档")} /> : s().version ? undefined : <Badge label={L("Not published", "未发布")} />}
-                aside={!s().version || editing() ? undefined : s().status === "archived" ? <Button testID="skill-restore" icon="restore" loading={busy() === "restore"} label={L("Restore", "恢复")} onPress={() => void restore()} /> : <>
-                  <Button testID="skill-edit-open" icon="pencil" label={L("Edit", "编辑")} onPress={() => editing.set(true)} />
-                  <Button testID="skill-lock" variant="ghost" icon="lock" loading={busy() === "lock"} label={s().locked ? L("Unlock", "解锁") : L("Lock", "锁定")} onPress={() => void act("lock", { locked: !s().locked })} />
-                  <Button testID="skill-archive" variant="ghost" icon="archive" loading={busy() === "archive"} label={L("Archive", "归档")} onPress={() => void archive()} />
-                </>} />
+                aside={!s().version || editing() ? undefined : s().status === "archived" ? <Button testID="skill-restore" variant="primary" loading={busy() === "restore"} label={L("Restore", "恢复")} onPress={() => void restore()} />
+                  : <Button testID="skill-edit-open" icon="pencil" label={L("Edit", "编辑")} onPress={() => editing.set(true)} />} />
               <View style={{ gap: 4 }}>
                 <Text testID="skill-facts" style={{ fontSize: 13.5, lineHeight: 20, color: colors.muted }}>{[s().version ? `v${s().version}` : "", ORIGIN()[s().origin], projectName(d, s().scope), s().version ? used(s()) : ""].filter(Boolean).join(" · ")}</Text>
                 <If when={current(s()) && results(current(s())!.outcomes)}><Text testID="skill-results" style={{ fontSize: 13.5, lineHeight: 20, color: colors.muted }}>{L(`Runs on this version: ${results(current(s())!.outcomes)}`, `这一版的结果：${results(current(s())!.outcomes)}`)}</Text></If>
@@ -709,6 +694,12 @@ function OneSkill(props: { desk: Desk; id: string }) {
                 <If when={tab() === "uses"}><Uses desk={d} skill={s()} /></If>
                 <If when={tab() === "versions"}><Versions desk={d} skill={s()} read={read} back={(v) => void back(v)} busy={!!busy()} /></If>
               </View>
+              <If when={s().version && s().status !== "archived"}>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                  <Button testID="skill-lock" loading={busy() === "lock"} label={s().locked ? L("Unlock", "解锁") : L("Lock", "锁定")} onPress={() => void act("lock", { locked: !s().locked })} />
+                  <Button testID="skill-archive" loading={busy() === "archive"} label={L("Archive", "归档")} onPress={() => void archive()} />
+                </View>
+              </If>
             </>}>
               <EditSkill desk={d} skill={s()} done={() => editing.set(false)} />
             </If>

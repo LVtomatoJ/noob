@@ -567,11 +567,11 @@ export function SearchField(props: {
               onMouseEnter={() => over.set(true)}
               onMouseLeave={() => over.set(false)}
               style={{
-                width: touch ? 32 : 24,
-                height: touch ? 32 : 24,
+                width: touch ? 40 : 24,
+                height: touch ? 40 : 24,
                 alignItems: "center",
                 justifyContent: "center",
-                borderRadius: (touch ? 32 : 24) / 2,
+                borderRadius: (touch ? 40 : 24) / 2,
                 backgroundColor: over() ? alpha(colors.text, fill.hover) : "transparent",
               }}
             >

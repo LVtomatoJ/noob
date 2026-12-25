@@ -158,6 +158,7 @@ describe("one automation", () => {
     await app.back();
     await app.press("id:new-automation");
     expect([app.value("id:automation-desc"), app.value("id:automation-prompt")]).toEqual(["Prices", "Compare them."]);
+    app.onDialog((d) => (d.title === "Discard what you typed?" ? "Discard" : null));
     await app.press("id:automation-discard");
     await app.waitFor("id:automations-on");
     await app.press("id:new-automation");

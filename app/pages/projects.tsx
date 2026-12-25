@@ -4,19 +4,15 @@ import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
 import { AlertDialog } from "nsh/base";
 import { type Channel, slugify } from "../channels";
 import { type Desk, keepsWriting } from "../desk";
-import { activityLine, areaAutonomy, areaClis, everyLabel, needsLabel, type TaskInfo } from "../hub";
+import { activityLine, areaAutonomy, areaClis, dayKey, dayLabel, everyLabel, needsLabel, type TaskInfo } from "../hub";
 import { L } from "../i18n";
-import { ago, AutonomyPick, Block, clock, Empty, failure, Field, FieldHint, FormDialog, Head, Line, MONO, Page, RunnerPick, TaskLine, TextArea } from "../parts";
-import { Badge, Button, colors, Icon, Indicator, SearchField } from "../ui";
+import { ago, AutonomyPick, Block, Empty, failure, Field, FieldHint, FormDialog, Head, Line, MONO, Page, Problem, RunnerPick, TaskLine, TextArea } from "../parts";
+import { Badge, Button, colors, Indicator, SearchField } from "../ui";
 
-const Failed = (props: { text: string; testID?: string }) => <Text testID={props.testID} accessibilityLiveRegion="polite" style={{ fontSize: 14, lineHeight: 21, color: colors.danger }}>{props.text}</Text>;
 /** What stands in a block's place while it has nothing to list: why it could not be read, that it is on its way, or what will appear. */
 const Nothing = (props: { loaded: boolean; error: string; none: string; again?: () => unknown }) => (
   <If when={!props.loaded && props.error} else={<Empty text={props.loaded ? props.none : L("Loading…", "读取中…")} />}>
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
-      <Failed text={L(`Couldn’t load: ${props.error}`, `没读出来：${props.error}`)} />
-      <If when={props.again}><Button size="sm" label={L("Try again", "重试")} onPress={() => void props.again!()} /></If>
-    </View>
+    <Problem text={props.error} again={props.again} />
   </If>
 );
 const notSaved = () => L("Not saved. Check the connection and try again, or update Noob on the primary and the Worker.", "没有保存成功。检查网络后再试一次；还不行就先更新主控机和 Worker。");
@@ -67,7 +63,7 @@ function ProjectForm(props: { desk: Desk; form: Form | null; onChange: (form: Fo
       <TextArea testID="project-goal" label={L("Goal", "目标")} value={props.form?.goal ?? ""} minHeight={68} onChange={(goal) => edit({ goal })}
         placeholder={L("What should be true when this is done", "做成之后是什么样")} />
       <TextArea testID="project-repos" label={L("Repositories, one per line", "仓库，每行一个")} value={props.form?.repos ?? ""} mono minHeight={68} onChange={(repos) => edit({ repos })} placeholder="owner/name" />
-      <If when={error()}><Failed testID="project-form-error" text={error()} /></If>
+      <Problem testID="project-form-error" text={error()} />
     </FormDialog>
   );
 }
@@ -107,8 +103,8 @@ export function ProjectsPage(props: { desk: Desk }) {
   const active = computed(() => found("active")), archived = computed(() => found("archived"));
   return (
     <Page testID="projects" wide={d.wide()}>
-      <Head title={L("Projects", "项目")} detail={L("One for each long-running piece of work: its goal, notes and tasks.", "长期的事分开管：各有目标、说明和任务。")}
-        aside={<Button testID="new-project" variant="primary" icon="plus" label={L("New project", "新建项目")} onPress={() => form.set({ slug: null, name: "", goal: "", repos: "" })} />} />
+      <Head detail={L("One for each long-running piece of work: its goal, notes and tasks.", "长期的事分开管：各有目标、说明和任务。")}
+        aside={<Button testID="new-project" icon="plus" label={L("New project", "新建项目")} onPress={() => form.set({ slug: null, name: "", goal: "", repos: "" })} />} />
       <If when={d.projects.list().length > SEARCH_FROM}>
         <SearchField testID="project-search" value={query()} onChange={query.set} onSubmit={() => {}} onClear={() => query.set("")} placeholder={L("Search by name or goal", "搜索名称或目标")} clearLabel={L("Clear search", "清除搜索")} />
       </If>
@@ -185,10 +181,7 @@ function Tasks(props: { desk: Desk; slug: string }) {
         </Block>
       </If>
       <If when={error()}>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
-          <Failed testID="project-tasks-error" text={L(`Couldn’t load the tasks: ${error()}`, `任务没读出来：${error()}`)} />
-          <Button size="sm" label={L("Try again", "重试")} loading={loading()} onPress={() => void load(false)} />
-        </View>
+        <Problem testID="project-tasks-error" text={L(`Couldn’t load the tasks: ${error()}`, `任务没读出来：${error()}`)} again={() => load(false)} busy={loading()} />
       </If>
       <If when={past().length} else={
         <If when={!error() && !open().length}><Empty text={total() === null ? L("Loading…", "读取中…") : L("No tasks yet. Say what you need under Activity: the work and what came of it show here.", "还没有任务。在「动态」里交代一件事，任务和结果会出现在这里。")} /></If>
@@ -284,10 +277,10 @@ function Details(props: { desk: Desk; project: Channel }) {
       <Head testID="project-head" title={c().name} detail={c().goal || L("No goal yet. Runs do better work when they know what it is for.", "还没有目标。知道是为了什么，运行才做得更准。")}
         badge={<If when={archived()}><Badge label={L("Archived", "已归档")} /></If>}
         aside={<>
+          <Button testID="edit-project" icon="pencil" label={L("Edit", "编辑")} onPress={() => form.set({ slug, name: c().name, goal: c().goal, repos: (c().repos ?? []).join("\n") })} />
           <If when={archived()}><Button testID="restore-project" variant="primary" label={L("Restore", "恢复")} onPress={() => void archive(false)} /></If>
-          <Button testID="edit-project" label={L("Edit", "编辑")} onPress={() => form.set({ slug, name: c().name, goal: c().goal, repos: (c().repos ?? []).join("\n") })} />
         </>} />
-      <If when={archiveFailed()}><Failed text={notSaved()} /></If>
+      <Problem text={archiveFailed() ? notSaved() : ""} />
 
       <Block testID="project-repositories" title={L("Repositories", "仓库")}>
         <If when={c().repos?.length} else={<Empty text={L("None. Add the ones its work touches under Edit.", "没有。做它会动到哪些仓库，在「编辑」里加上。")} />}>
@@ -295,16 +288,16 @@ function Details(props: { desk: Desk; project: Channel }) {
         </If>
       </Block>
 
-      <Block testID="project-notes" title={L("Notes", "说明")}>
+      <Block testID="project-notes" title={L("Notes", "说明")} hint={L("How to work on it and what to watch out for. Every run is given this.", "怎么做、要注意什么。每次运行都会看到。")}>
         <View style={{ gap: 10 }}>
-          <TextArea testID="notes" label={L("How to work on it and what to watch out for. Every run is given this.", "怎么做、要注意什么。每次运行都会看到。")} value={notes()} minHeight={96} onChange={(v) => { notesState.set(""); drafts.update((all) => ({ ...all, [slug]: v })); }}
+          <TextArea testID="notes" name={L("Notes", "说明")} value={notes()} minHeight={96} onChange={(v) => { notesState.set(""); drafts.update((all) => ({ ...all, [slug]: v })); }}
             placeholder={L("e.g. Run npm test before a pull request. Never touch the billing pages.", "例如：提 PR 前先跑 npm test；不要动计费页面。")} />
           <If when={notes().length > NOTES_READ}>
             <Text testID="notes-length" style={{ fontSize: 13, lineHeight: 18, color: colors.warn }}>{notes().length > NOTES_MAX
               ? L(`${notes().length} characters: at most ${NOTES_MAX} can be kept`, `现在 ${notes().length} 字，最多能存 ${NOTES_MAX} 字`)
               : L(`${notes().length} characters: a run reads the first ${NOTES_READ}. Put the rest in a knowledge file.`, `现在 ${notes().length} 字，运行只读前 ${NOTES_READ} 字，其余的放进知识文件。`)}</Text>
           </If>
-          <If when={notesState() === "failed"}><Failed testID="notes-error" text={notSaved()} /></If>
+          <Problem testID="notes-error" text={notesState() === "failed" ? notSaved() : ""} />
           <If when={changed()} else={<If when={notesState() === "saved"}><FieldHint text={d.hub.status()?.hub?.online === false ? L("Saved. The primary is offline and takes it over when it is back.", "已保存。主控机离线，等它回来才会生效。") : L("Saved. The next run gets it.", "已保存，下一次运行就会带上。")} /></If>}>
             <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
               <Button testID="notes-discard" variant="ghost" label={L("Discard", "放弃")} disabled={notesState() === "saving"} onPress={() => { notesState.set(""); forget(); }} />
@@ -329,7 +322,7 @@ function Details(props: { desk: Desk; project: Channel }) {
         aside={<If when={files() && !files()!.some((f) => f.path === main)}><Button testID="write-knowledge" size="sm" variant="ghost" label={L("Write one", "写一条")} onPress={() => d.open({ name: "doc", path: main })} /></If>}>
         <If when={files()?.length} else={<Nothing loaded={!!files()} error={filesError()} none={L("None yet. Facts worth keeping go here; a run is given the ones that fit its task.", "还没有。值得记住的事实写在这里，运行时会带上和任务有关的部分。")} />}>
           <View><Each of={files() ?? []} key={(f) => f.path}>{(f) => (
-            <Line title={f().path.replace(/^knowledge\/|\.md$/g, "")} end={clock(f().updated)} mark={<Icon name="document" size={16} tint={colors.muted} />} onPress={() => d.open({ name: "doc", path: f().path })} />
+            <Line title={f().path.replace(/^knowledge\/|\.md$/g, "")} end={dayLabel(dayKey(f().updated))} onPress={() => d.open({ name: "doc", path: f().path })} />
           )}</Each></View>
         </If>
       </Block>
@@ -337,7 +330,7 @@ function Details(props: { desk: Desk; project: Channel }) {
       <Block testID="project-skills" title="Skills" count={skills()?.length}>
         <If when={skills()?.length} else={<Nothing loaded={!!skills()} error={skillsError()} none={L("None of its own. What is learned from this project’s work shows here; the general ones are under Skills.", "还没有专属的。从这个项目的工作里学到的做法会出现在这里，通用的在「Skills」里。")} />}>
           <View><Each of={skills() ?? []} key={(k) => k.id}>{(k) => (
-            <Line title={k().name} detail={k().description} mark={<Icon name="skill" size={16} tint={colors.muted} />}
+            <Line title={k().name} detail={k().description}
               aside={<If when={k().pending}><Badge label={L("Change to review", "有改动待确认")} variant="info" /></If>} onPress={() => d.open({ name: "skill", id: k().id })} />
           )}</Each></View>
         </If>
@@ -346,7 +339,7 @@ function Details(props: { desk: Desk; project: Channel }) {
       <Block testID="project-automations" title={L("Automations", "自动化")} count={automations()?.length}>
         <If when={automations()?.length} else={<Nothing loaded={!!automations()} error={d.settings.error()} none={L("None. One made under Automations for this project shows here.", "还没有。在「自动化」里为这个项目新建的会出现在这里。")} />}>
           <View><Each of={automations() ?? []} key={(r) => r.name}>{(r) => (
-            <Line title={r().desc || r().name} detail={everyLabel(r().every) + (r().enabled ? "" : L(" · Off", " · 已停用"))} dim={!r().enabled} mark={<Icon name="automation" size={16} tint={colors.muted} />} onPress={() => d.open({ name: "automation", id: r().name })} />
+            <Line title={r().desc || r().name} detail={(r().enabled ? "" : L("Off · ", "已关闭 · ")) + everyLabel(r().every)} dim={!r().enabled} onPress={() => d.open({ name: "automation", id: r().name })} />
           )}</Each></View>
         </If>
       </Block>

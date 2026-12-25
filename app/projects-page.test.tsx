@@ -128,7 +128,7 @@ describe("what the server would change or drop without a word", () => {
     const app = await hub([], { [`GET ${URL}/api/channels`]: () => (down ? { status: 503, body: { error: "busy" } } : { body: { channels: [shop] } }) });
     await app.waitFor("id:nav-projects");
     await app.press("id:nav-projects");
-    await app.waitFor("text:/Couldn’t load: busy/");
+    await app.waitFor("text:busy");
     expect(app.shows("text:/No projects yet/")).toBe(false);
     down = false;
     await app.press("Try again");

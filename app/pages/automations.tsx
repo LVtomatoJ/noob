@@ -1,10 +1,10 @@
 // 自动化: the prompts Noob runs on a schedule or when something changes, and one of them with its runs.
-import { computed, effect, signal, Text, untracked, View } from "nsh";
+import { computed, effect, signal, untracked, View } from "nsh";
 import { AlertDialog } from "nsh/base";
 import { type Desk, keepsWriting } from "../desk";
 import { areaAutonomy, type Automation, automationOf, autonomyLabel, cliKey, cliLabel, dayKey, dayLabel, everyLabel, needsLabel, patches, type TaskInfo, timeOf } from "../hub";
 import { L } from "../i18n";
-import { ago, AutonomyPick, Block, clock, Dropdown, Empty, failure, Field, FieldHint, Head, Line, Page, RunnerPick, TaskLine, TextArea } from "../parts";
+import { ago, AutonomyPick, Block, clock, Dropdown, Empty, failure, Field, FieldHint, giveUp, Head, Line, Page, Problem, RunnerPick, TaskLine, TextArea } from "../parts";
 import { Button, colors, Icon, Input as TextField, NumberField, size, Switch, TaskMark } from "../ui";
 
 // ---------------------------------------------------------------- schedules
@@ -44,7 +44,7 @@ const nextOf = (a: Automation) => {
   if (!a.enabled || !a.next) return "";
   const day = dayKey(a.next);
   return Date.parse(a.next) <= Date.now() ? L("Runs any moment", "即将运行")
-    : L("Next: ", "下次 ") + `${day === dayKey(new Date(Date.now() + 86_400_000).toISOString()) ? L("Tomorrow", "明天") : dayLabel(day)} ${timeOf(a.next)}`;
+    : L("Next: ", "下次：") + `${day === dayKey(new Date(Date.now() + 86_400_000).toISOString()) ? L("Tomorrow", "明天") : dayLabel(day)} ${timeOf(a.next)}`;
 };
 const lastOf = (a: Automation) => a.last ? (a.on_change ? L(`Last looked ${ago(a.last)}`, `上次查看 ${ago(a.last)}`) : L(`Last run ${ago(a.last)}`, `上次运行 ${ago(a.last)}`)) : "";
 const whenOf = (a: Automation) => {
@@ -90,8 +90,6 @@ keepsWriting(() => drafts.set({}));
 const drop = (id: string) => drafts.update(({ [id]: _, ...rest }) => rest);
 const written = <K extends keyof Written>(id: string, key: K) => Object.assign((): Written[K] => drafts()[id]?.[key], { set: (v: Written[K]) => drafts.update((all) => ({ ...all, [id]: { ...all[id], [key]: v } })) });
 
-const Problem = (props: { text: string }) => <Text testID="problem" role="alert" style={{ fontSize: 13.5, lineHeight: 20, color: colors.danger }}>{props.text}</Text>;
-
 const OnOff = (props: { a: Automation; save: Save }) => (
   <Switch testID={`switch-${props.a.name}`} label={L(`Run “${titleOf(props.a)}”`, `运行「${titleOf(props.a)}」`)} checked={props.a.enabled} onChange={(enabled) => void props.save(patches.routine(props.a.name, { enabled }))} />
 );
@@ -120,7 +118,7 @@ export function AutomationsPage(props: { desk: Desk }) {
           <View style={{ flexDirection: "row", alignItems: "center", gap: 22 }}>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Line testID={`automation-${a().name}`} title={titleOf(a())} dim={quiet} mark={a().enabled && planOf(a().every).kind === "other" ? <Icon name="warning" size={16} tint={colors.warn} /> : undefined} end={d.wide() ? nextOf(a()) : undefined} onPress={() => d.open({ name: "automation", id: a().name })}
-                detail={[whenOf(a()), d.wide() ? "" : nextOf(a()), project(a().project), lastOf(a())].filter(Boolean).join(" · ")} />
+                detail={[whenOf(a()), d.wide() ? "" : nextOf(a()), project(a().project), d.wide() || !nextOf(a()) ? lastOf(a()) : ""].filter(Boolean).join(" · ")} />
             </View>
             <OnOff a={a()} save={save} />
           </View>
@@ -131,19 +129,18 @@ export function AutomationsPage(props: { desk: Desk }) {
   const LINK = () => ({ off: L("Off", "未开启"), setup: L("Not set up", "还没连好"), connecting: L("Connecting", "连接中"), connected: L("Connected", "已连接"), error: L("Can’t connect", "连不上") });
   return (
     <Page testID="automations" wide={d.wide()}>
-      <Head title={L("Automations", "自动化")} detail={L("Work Noob starts by itself, at a set time or when something happens.", "到了时间或有事发生时，Noob 自己开始做的事。")}
-        aside={<Button testID="new-automation" variant="primary" icon="plus" label={L("New automation", "新建自动化")} onPress={() => d.open({ name: "automation", id: "" })} />} />
-      <If when={d.settings.error()}><Problem text={d.settings.error()} /></If>
-      <If when={d.settings.view()} else={<If when={d.settings.error()} else={<Empty text={L("Loading…", "读取中…")} />}><View style={{ flexDirection: "row" }}><Button testID="reload" label={L("Try again", "重试")} onPress={() => void d.settings.load()} /></View></If>}>
+      <Head detail={L("Work Noob starts by itself, at a set time or when something happens.", "到了时间或有事发生时，Noob 自己开始做的事。")}
+        aside={<Button testID="new-automation" icon="plus" label={L("New automation", "新建自动化")} onPress={() => d.open({ name: "automation", id: "" })} />} />
+      <Problem testID="problem" text={d.settings.error()} again={d.settings.view() ? undefined : d.settings.load} />
+      <If when={d.settings.view()} else={<If when={!d.settings.error()}><Empty text={L("Loading…", "读取中…")} /></If>}>
         <Block testID="automations-on" title={L("On", "已开启")} count={on().length}>
           <If when={on().length} else={<Empty text={L("Nothing runs by itself yet. Describe something that comes back regularly and Noob does it on time.", "还没有会自己运行的事。把定期要做的事写下来，Noob 到点就做。")} />}>{rows(on)}</If>
         </Block>
         <If when={work().some((a) => !a.enabled)}>
-          <Block testID="automations-off" title={L("Off", "已关闭")}>{rows(() => work().filter((a) => !a.enabled), true)}</Block>
+          <Block testID="automations-off" title={L("Off", "已关闭")} count={work().filter((a) => !a.enabled).length}>{rows(() => work().filter((a) => !a.enabled), true)}</Block>
         </If>
-        <If when={sources().length || work().some((a) => a.on_change)}>
-          <Block testID="automation-events" title={L("Started by events", "有事发生时开始")}
-            hint={work().some((a) => a.on_change) ? L("An automation marked “only when something changed” takes a quick look at its time and runs only if there is something new.", "标着「只在有变化时运行」的自动化，到点先快速看一眼，有新情况才运行。") : undefined}>
+        <If when={sources().length}>
+          <Block testID="automation-events" title={L("Started by events", "有事发生时开始")}>
             <View>
               <Each of={sources()} key={(e) => e.id}>
                 {(e) => <Line testID={`event-${e().id}`} title={e().title} detail={e().detail} dim={e().state !== "connected"} end={LINK()[e().state]} onPress={() => d.openSettings(e().id)}
@@ -188,8 +185,8 @@ function Schedule(props: { plan: Plan; onChange: (p: Plan) => void; note?: strin
       </View>
       <FieldHint text={(p().kind === "other" ? L("The primary does not know this schedule, so it will not run. Pick one here.", "主控机看不懂这个时间，所以它不会运行。在这里重新选一个。")
         : !everyOf(p()) ? L("Write the time like 09:00.", "时间请写成 09:00 这样。")
-        : p().kind === "every" ? L(`${everyLabel(everyOf(p()))}, counted from the last run.`, `${everyLabel(everyOf(p()))}一次，从上次运行算起。`)
-        : L(`${everyLabel(everyOf(p()))}, by the primary machine’s clock.`, `${everyLabel(everyOf(p()))}，按主控机的时间。`)) + (props.note ? L(" ", "") + props.note : "")} />
+        : p().kind === "every" ? L("Counted from the last run.", "从上次运行算起。")
+        : L("By the primary machine’s clock.", "按主控机的时间。")) + (props.note ? L(" ", "") + props.note : "")} />
     </View>
   );
 }
@@ -197,12 +194,12 @@ function Schedule(props: { plan: Plan; onChange: (p: Plan) => void; note?: strin
 /** The project whose notes and repositories every run is given; its results show there. */
 function ProjectPick(props: { desk: Desk; slug: string; onPick: (slug: string) => void }) {
   const projects = () => props.desk.projects.list().filter((p) => p.status !== "archived" || p.slug === props.slug);
-  const none = () => L("None", "不属于项目");
+  const none = () => L("None", "无");
   return <Dropdown testID="automation-project" label={L("Project", "项目")} value={props.slug ? projects().find((p) => p.slug === props.slug)?.name ?? props.slug : none()} selected={props.slug} onPick={props.onPick}
     options={[{ id: "", label: none(), testID: "project-none" }, ...projects().map((p) => ({ id: p.slug, label: p.name, detail: p.goal || undefined, testID: `project-${p.slug}` }))]} />;
 }
 
-const PROMPT_LABEL = () => L("What Noob does each time", "每次运行时要做什么");
+const NAME_LABEL = () => L("Name", "名称"), PROMPT_LABEL = () => L("What Noob does each time", "每次运行时要做什么");
 
 function NewAutomation(props: { desk: Desk }) {
   const d = props.desk;
@@ -221,21 +218,28 @@ function NewAutomation(props: { desk: Desk }) {
     busy.set(false);
     if (saved) { drop(""); d.back(); d.open({ name: "automation", id }); }
   };
+  const cancel = async () => {
+    if ((desc().trim() || prompt().trim()) && !(await giveUp())) return;
+    drop("");
+    d.back();
+  };
   return (
     <Page testID="automation-new" wide={d.wide()}>
-      <Head title={L("New automation", "新建自动化")} detail={L("Noob does this by itself at the time you set, and tells you when there is something to know.", "到了设定的时间 Noob 自己去做，有值得知道的结果会告诉你。")} />
-      <Field testID="automation-desc" label={L("In a few words", "一句话说明")} placeholder={L("e.g. Check the website for broken links", "例如：检查网站死链")} value={desc()} onChange={draft.desc.set} maxLength={80} />
-      <TextArea testID="automation-prompt" label={PROMPT_LABEL()} minHeight={140} value={prompt()} onChange={draft.prompt.set}
-        placeholder={L("Write it as you would ask in the chat: what to look at, what to do, and when to ask you.", "像在对话里交代一样写：看什么、做什么、什么情况要来问你。")} />
-      <Block title={L("Schedule", "运行时间")}><Schedule plan={plan()} onChange={draft.plan.set} /></Block>
-      <View style={{ gap: 8, alignItems: "flex-start" }}>
-        <ProjectPick desk={d} slug={project()} onPick={draft.project.set} />
-        <FieldHint text={L("With a project, every run knows its repositories and notes, and results show in it.", "选了项目，每次运行都会带上它的仓库和说明，结果也出现在项目里。")} />
-      </View>
-      <If when={d.settings.error()}><Problem text={d.settings.error()} /></If>
-      <View style={{ flexDirection: "row", gap: 8 }}>
-        <Button testID="automation-create" variant="primary" label={L("Create", "创建")} disabled={!ready()} loading={busy()} onPress={() => void create()} />
-        <If when={desc() || prompt()}><Button testID="automation-discard" variant="ghost" label={L("Discard", "放弃")} disabled={busy()} onPress={() => { drop(""); d.back(); }} /></If>
+      <Head detail={L("Noob does this by itself at the time you set, and tells you when there is something to know.", "到了设定的时间 Noob 自己去做，有值得知道的结果会告诉你。")} />
+      <View style={{ gap: 18 }}>
+        <Field testID="automation-desc" label={NAME_LABEL()} placeholder={L("e.g. Check the website for broken links", "例如：检查网站死链")} value={desc()} onChange={draft.desc.set} maxLength={80} />
+        <TextArea testID="automation-prompt" label={PROMPT_LABEL()} minHeight={140} value={prompt()} onChange={draft.prompt.set}
+          placeholder={L("Write it as you would ask in the chat: what to look at, what to do, and when to ask you.", "像在对话里交代一样写：看什么、做什么、什么情况要来问你。")} />
+        <Schedule plan={plan()} onChange={draft.plan.set} />
+        <View style={{ gap: 8, alignItems: "flex-start" }}>
+          <ProjectPick desk={d} slug={project()} onPick={draft.project.set} />
+          <FieldHint text={L("With a project, every run knows its repositories and notes, and results show in it.", "选了项目，每次运行都会带上它的仓库和说明，结果也出现在项目里。")} />
+        </View>
+        <Problem testID="problem" text={d.settings.error()} />
+        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+          <Button testID="automation-discard" variant="ghost" label={L("Cancel", "取消")} disabled={busy()} onPress={() => void cancel()} />
+          <Button testID="automation-create" variant="primary" label={L("Create", "新建")} disabled={!ready()} loading={busy()} onPress={() => void create()} />
+        </View>
       </View>
     </Page>
   );
@@ -292,10 +296,12 @@ function OneAutomation(props: { desk: Desk; id: string }) {
     if (desc() === called) desc.set(undefined);
   };
   const Draft = (p: { what: string; ok: boolean; save: () => unknown; discard: () => void }) => (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-      <Button testID={`save-${p.what}`} variant="primary" label={L("Save", "保存")} disabled={!p.ok} onPress={() => void p.save()} />
-      <Button testID={`discard-${p.what}`} variant="ghost" label={L("Discard", "放弃")} onPress={p.discard} />
-      <If when={d.settings.error()}><Problem text={d.settings.error()} /></If>
+    <View style={{ gap: 8 }}>
+      <Problem testID="problem" text={d.settings.error()} />
+      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+        <Button testID={`discard-${p.what}`} variant="ghost" label={L("Discard", "放弃")} onPress={p.discard} />
+        <Button testID={`save-${p.what}`} variant="primary" label={L("Save", "保存")} disabled={!p.ok} onPress={() => void p.save()} />
+      </View>
     </View>
   );
 
@@ -343,7 +349,7 @@ function OneAutomation(props: { desk: Desk; id: string }) {
 
   return (
     <Page testID="automation" wide={d.wide()}>
-      <If when={a()} else={<Empty text={d.settings.error() ? d.settings.error() : d.settings.view() ? L("There is no such automation. It may have been deleted.", "没有这个自动化，可能已经删除了。") : L("Loading…", "读取中…")} />}>
+      <If when={a()} else={<If when={!d.settings.error()} else={<Problem testID="problem" text={d.settings.error()} again={d.settings.load} />}><Empty text={d.settings.view() ? L("There is no such automation. It may have been deleted.", "没有这个自动化，可能已经删除了。") : L("Loading…", "读取中…")} /></If>}>
         {(x) => (
           <>
             <View style={{ gap: 10 }}>
@@ -356,14 +362,14 @@ function OneAutomation(props: { desk: Desk; id: string }) {
                   </If>
                 </>} />
               <If when={starting()}><FieldHint text={d.hub.status()?.hub?.online === false ? L("The primary is offline. It starts when the primary is back.", "主控机离线，等它回来就开始。") : L("Asked the primary to start it. The run shows below.", "已经交给主控机，开始后会出现在下面。")} /></If>
-              <If when={whyNot()}><Problem text={L(`Not started: ${whyNot()}`, `没有启动：${whyNot()}`)} /></If>
-              <If when={d.settings.error() && !planned() && !edited()}><Problem text={d.settings.error()} /></If>
+              <Problem testID="problem" text={whyNot() && L(`Not started: ${whyNot()}`, `没有启动：${whyNot()}`)} />
+              <Problem testID="problem" text={planned() || edited() ? "" : d.settings.error()} />
             </View>
 
             <If when={works(x())}>
               <Block testID="runs" title={L("Runs", "运行记录")} count={total() || undefined}
                 aside={<If when={quiet()}><Button size="sm" variant="ghost" testID="toggle-quiet" label={hide() ? L(`Show ${quiet()} with nothing to do`, `显示 ${quiet()} 次没事可做的`) : L("Hide runs with nothing to do", "隐藏没事可做的")} onPress={() => hide.set(!hide())} /></If>}>
-                <If when={runsError()}><Problem text={runsError()} /></If>
+                <Problem testID="problem" text={runsError()} />
                 <View>
                   <Each of={(runs() ?? []).filter((t) => !hide() || !t.quiet)} key={(t) => t.id}>
                     {(t) => (
@@ -375,7 +381,7 @@ function OneAutomation(props: { desk: Desk; id: string }) {
                   </Each>
                   <If when={runs() && !runsError() && !runs()!.length}><Empty text={L("It has not run yet. Each run and what came out of it shows here.", "还没有运行过。以后每次运行和结果都会出现在这里。")} /></If>
                 </View>
-                <If when={runs() && runs()!.length < Math.min(200, total())}><View style={{ flexDirection: "row" }}><Button size="sm" variant="ghost" testID="more-runs" label={L("Earlier runs", "更早的运行")} onPress={() => void load(Math.min(200, runs()!.length + 20))} /></View></If>
+                <If when={runs() && runs()!.length < Math.min(200, total())}><View style={{ flexDirection: "row" }}><Button testID="more-runs" label={L("Earlier runs", "更早的运行")} onPress={() => void load(Math.min(200, runs()!.length + 20))} /></View></If>
               </Block>
             </If>
 
@@ -389,7 +395,7 @@ function OneAutomation(props: { desk: Desk; id: string }) {
               <If when={x().prompt !== undefined} else={<Empty text={x().task === undefined ? L("The primary does not say what this one does. Update Noob there to see and change it.", "主控机没有报告它的内容。更新主控机上的 Noob 后就能查看和修改。")
                 : works(x()) ? L("Noob writes what to do itself, from what has happened. It cannot be changed here.", "要做什么由 Noob 按最近发生的事自己写，不能在这里改。") : L("A program does this, no AI runs. There is nothing to write here.", "由程序完成，不用 AI，这里没有要写的内容。")} />}>
                 <View style={{ gap: 14 }}>
-                  <If when={!x().builtin}><Field testID="automation-desc" label={L("In a few words", "一句话说明")} value={desc() ?? x().desc ?? ""} onChange={desc.set} maxLength={200} /></If>
+                  <If when={!x().builtin}><Field testID="automation-desc" label={NAME_LABEL()} value={desc() ?? x().desc ?? ""} onChange={desc.set} maxLength={200} /></If>
                   <TextArea testID="automation-prompt" label={PROMPT_LABEL()} minHeight={140} value={prompt() ?? x().prompt!} onChange={prompt.set} />
                   <If when={edited()}><Draft what="content" ok={!!(prompt() ?? x().prompt!).trim()} save={saveText} discard={() => { prompt.set(undefined); desc.set(undefined); }} /></If>
                 </View>
@@ -406,7 +412,7 @@ function OneAutomation(props: { desk: Desk; id: string }) {
               </Block>
             </If>
 
-            <If when={x().custom}><View style={{ flexDirection: "row" }}><Button testID="remove" variant="ghost" tone="danger" icon="trash" label={L("Delete automation", "删除自动化")} onPress={() => void remove()} /></View></If>
+            <If when={x().custom}><View style={{ flexDirection: "row" }}><Button testID="remove" tone="danger" label={L("Delete automation", "删除自动化")} onPress={() => void remove()} /></View></If>
           </>
         )}
       </If>

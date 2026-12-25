@@ -2,7 +2,7 @@
 // the gallery's UI layer (./ui), and what a page of the workbench is made of (Page, Head, Block, TaskLine).
 import { effect, cleanup, platform, safeArea, Scroll, Text, token, untracked, View } from "nsh";
 import type { InputStyle, JSX, ViewStyle } from "nsh";
-import { Dialog, Input, Menu } from "nsh/base";
+import { AlertDialog, Dialog, Input, Menu } from "nsh/base";
 import { L } from "./i18n";
 import { autonomyLabel, cliKey, cliLabel, cliName, patches, type SettingsView, type TaskInfo } from "./hub";
 import {
@@ -393,15 +393,17 @@ export function Page(props: { testID: string; wide: boolean; /** The height some
   );
 }
 
-/** What the page is about: its name, one line under it, and its actions at the end. */
-export function Head(props: { title: string; detail?: string; badge?: JSX.Element; aside?: JSX.Element; testID?: string }) {
+/** What the page is about: its name, one line under it, and its actions at the end. Without a `title` where the bar above already says all of it. */
+export function Head(props: { title?: string; detail?: string; badge?: JSX.Element; aside?: JSX.Element; testID?: string }) {
   return (
-    <View testID={props.testID} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", columnGap: 16, rowGap: 12 }}>
-      <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 260, minWidth: 0, gap: 4 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Text role="header" style={{ flexShrink: 1, minWidth: 0, fontSize: 21, lineHeight: 28, fontWeight: "600", color: colors.text, letterSpacing: -0.2, userSelect: "text" }}>{props.title}</Text>
-          {props.badge}
-        </View>
+    <View testID={props.testID} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: props.title ? "flex-start" : "center", columnGap: 16, rowGap: 12 }}>
+      <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: props.title ? 200 : 160, minWidth: 0, gap: 4 }}>
+        <If when={props.title}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <Text role="header" style={{ flexShrink: 1, minWidth: 0, fontSize: 21, lineHeight: 28, fontWeight: "600", color: colors.text, letterSpacing: -0.2, userSelect: "text" }}>{props.title}</Text>
+            {props.badge}
+          </View>
+        </If>
         <If when={props.detail}>
           <Text style={{ fontSize: 14.5, lineHeight: 21, color: colors.muted, userSelect: "text" }}>{props.detail}</Text>
         </If>
@@ -411,18 +413,21 @@ export function Head(props: { title: string; detail?: string; badge?: JSX.Elemen
   );
 }
 
-/** A titled part of a page. `aside` sits at the title's end: a count, a filter, a quiet action. */
+/** A titled part of a page, with what it is for under the title. `aside` sits at the title's end: a filter, a quiet action. */
 export function Block(props: { title: string; count?: number; hint?: string; aside?: JSX.Element; testID?: string; children: JSX.Element }) {
   return (
     <View testID={props.testID} style={{ gap: 10 }}>
-      <View style={{ minHeight: 28, flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Text role="header" style={{ fontSize: 15, fontWeight: "600", color: colors.text }}>{props.title}</Text>
-        <If when={props.count}><Text style={{ fontSize: 13.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{String(props.count)}</Text></If>
-        <View style={{ flex: 1 }} />
-        {props.aside}
+      <View>
+        <View style={{ minHeight: 28, flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Text role="header" style={{ flexShrink: 1, minWidth: 0, fontSize: 15, lineHeight: 21, fontWeight: "600", color: colors.text }}>{props.title}</Text>
+          <If when={props.count}><Text style={{ fontSize: 13.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{String(props.count)}</Text></If>
+          <View style={{ flex: 1 }} />
+          {/* a quiet button's words end where the lines below end */}
+          <View style={{ marginRight: -10 }}>{props.aside}</View>
+        </View>
+        <If when={props.hint}><Text style={{ fontSize: 13, lineHeight: 18, color: colors.muted }}>{props.hint}</Text></If>
       </View>
       {props.children}
-      <If when={props.hint}><Text style={{ fontSize: 12.5, lineHeight: 18, color: colors.muted }}>{props.hint}</Text></If>
     </View>
   );
 }
@@ -431,6 +436,24 @@ export function Block(props: { title: string; count?: number; hint?: string; asi
 export function Empty(props: { text: string; testID?: string }) {
   return <Text testID={props.testID} style={{ fontSize: 14, lineHeight: 21, color: colors.faint }}>{props.text}</Text>;
 }
+
+/** What went wrong, next to what it is about, with a way to try again. Nothing while `text` is empty. */
+export function Problem(props: { text: string; again?: () => unknown; busy?: boolean; testID?: string }) {
+  return (
+    <If when={props.text}>
+      <View testID={props.testID} role="alert" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
+        <Text style={{ flexShrink: 1, fontSize: 14, lineHeight: 20, color: colors.danger, userSelect: "text" }}>{props.text}</Text>
+        <If when={props.again}><Button size="sm" label={L("Try again", "重试")} loading={props.busy} onPress={() => void props.again!()} /></If>
+      </View>
+    </If>
+  );
+}
+
+/** Asked before a cancel throws away what was typed. */
+export const giveUp = async () => (await AlertDialog.show({
+  title: L("Discard what you typed?", "放弃你写的内容？"), description: L("Nothing of it is saved.", "这些内容都还没有保存。"),
+  actions: [{ id: "keep", label: L("Keep editing", "继续编辑"), role: "cancel" }, { id: "discard", label: L("Discard", "放弃"), role: "destructive" }],
+})).action === "discard";
 
 /** One line of a list that opens something: a mark, a title, a quiet second line, and what stands at its end. */
 export function Line(props: { title: string; detail?: string; mark?: JSX.Element; end?: string; aside?: JSX.Element; dim?: boolean; onPress?: () => void; testID?: string; label?: string }) {
@@ -441,7 +464,7 @@ export function Line(props: { title: string; detail?: string; mark?: JSX.Element
       accessibilityLabel={props.onPress ? props.label ?? props.title : undefined}
       onPress={props.onPress}
       hoverStyle={props.onPress ? hovered() : undefined}
-      style={{ minHeight: touch ? 48 : 40, flexDirection: "row", alignItems: "flex-start", gap: 12, paddingHorizontal: 10, paddingVertical: 9, marginHorizontal: -10, borderRadius: 10, borderCurve: "continuous" }}
+      style={{ minHeight: touch ? 48 : 40, flexDirection: "row", alignItems: "flex-start", gap: 12, paddingHorizontal: 10, paddingVertical: props.detail || !touch ? 9 : 13, marginHorizontal: -10, borderRadius: 10, borderCurve: "continuous" }}
     >
       <If when={props.mark}><View style={{ height: 21, justifyContent: "center" }}>{props.mark}</View></If>
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>

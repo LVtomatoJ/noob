@@ -5,8 +5,8 @@ import { Input } from "nsh/base";
 import { type Desk, keepsWriting } from "../desk";
 import { cliName, type HostInfo, loadOf, osOf, patches, updateLine } from "../hub";
 import { L } from "../i18n";
-import { ago, Block, clock, Empty, fieldHover, fieldLook, Head, Line, linkColor, Page, PrimaryBadge, RunnerPick, since } from "../parts";
-import { Badge, Button, colors, controlFont, fieldFocus, Icon, Indicator, NumberField, SettingsGroup, SettingsItem, size, Spinner, touch } from "../ui";
+import { ago, Block, clock, Empty, fieldHover, fieldLook, Head, Line, linkColor, Page, PrimaryBadge, Problem, RunnerPick, since } from "../parts";
+import { Badge, Button, colors, controlFont, fieldFocus, Indicator, NumberField, SettingsGroup, SettingsItem, size, Spinner, touch } from "../ui";
 
 /** The programs that do the work, in the order they are listed everywhere. */
 const RUNNERS = ["claude", "codex", "agy"];
@@ -64,7 +64,7 @@ function Fact(props: { label: string; testID?: string; say?: Words[]; children?:
   return (
     <View testID={props.testID} style={{ flexDirection: "row", gap: 12 }}>
       <Text style={{ width: 76, flexShrink: 0, fontSize: 13, lineHeight: 20, color: colors.faint }}>{props.label}</Text>
-      <View style={{ flex: 1, minWidth: 0, gap: touch ? 12 : 0 }}>
+      <View style={{ flex: 1, minWidth: 0, gap: touch ? 20 : 0 }}>
         <If when={props.say}>
           <Text style={{ fontSize: 13, lineHeight: 20, color: colors.faint }}>
             <Each of={props.say ?? []}>{(w, i) => <Text style={{ color: w().color ?? colors.muted }}>{(i() ? " · " : "") + w().text}</Text>}</Each>
@@ -90,8 +90,8 @@ function MachineEntry(props: { desk: Desk; host: Machine; now: number; usual?: s
   return (
     <View testID={`machine-${h().host}`} style={{ gap: 2 }}>
       <Line testID={`machine-open-${h().host}`} title={h().host} mark={<Indicator status="online" />} onPress={() => d.open({ name: "host", host: h().host })}
-        detail={[osName(h()), L(`load ${loadOf(h())}%`, `负载 ${loadOf(h())}%`), disk() != null ? L(`${disk()} GB free`, `磁盘剩 ${disk()} GB`) : "", h().rev ? L(`version ${h().rev!.slice(0, 7)}`, `版本 ${h().rev!.slice(0, 7)}`) : ""].filter(Boolean).join(" · ")}
-        aside={<View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><If when={h().primary}><PrimaryBadge host={h().host} /></If><Icon name="chevron" size={15} tint={colors.faint} /></View>} />
+        detail={[osName(h()), L(`load ${loadOf(h())}%`, `负载 ${loadOf(h())}%`), disk() != null ? L(`${disk()} GB free`, `磁盘剩 ${disk()} GB`) : ""].filter(Boolean).join(" · ")}
+        aside={<If when={h().primary}><PrimaryBadge host={h().host} /></If>} />
       <View style={{ gap: 4, paddingLeft: 20 }}>
         <If when={tight().length}><Fact label={L("Resources", "资源")} testID={`machine-tight-${h().host}`} say={[{ text: tight().join(" · "), color: colors.warn }]} /></If>
         <If when={update()} else={
@@ -104,7 +104,7 @@ function MachineEntry(props: { desk: Desk; host: Machine; now: number; usual?: s
         <Fact label={L("Now", "正在做")} say={h().running?.length ? undefined : [{ text: h().worker_disabled ? L("Schedules and judges only, takes no tasks", "只负责调度和判断，不接任务") : L("Idle", "空闲") }]}>
           <Each of={h().running ?? []} key={(t) => t.id}>
             {(t) => (
-              <View role="link" testID={`machine-task-${t().id}`} accessibilityLabel={`${t().id} ${t().title}`} hitSlop={touch ? 6 : 2} onPress={() => d.open({ name: "task", id: t().id })}
+              <View role="link" testID={`machine-task-${t().id}`} accessibilityLabel={`${t().id} ${t().title}`} hitSlop={touch ? 10 : 2} onPress={() => d.open({ name: "task", id: t().id })}
                 hoverStyle={{ opacity: 0.8 }} style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
                 <Text style={{ flexShrink: 1, minWidth: 0, fontSize: 13, lineHeight: 20, color: linkColor(), numberOfLines: 1 }}>{t().title}</Text>
                 <Text style={{ flexShrink: 0, fontSize: 12.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{since(t().started)}</Text>
@@ -147,10 +147,12 @@ function hostDraft<T>(d: Desk, field: "host_priority" | "host_tags", draft: Sign
 function DraftBar(props: { id: string; problem?: string; draft: { changed: () => boolean; busy: () => boolean; failed: () => boolean; save: () => unknown; reset: () => void } }) {
   return (
     <If when={props.draft.changed() || props.problem}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, paddingVertical: 11 }}>
-        <Text style={{ flex: 1, minWidth: 0, fontSize: 13, lineHeight: 18, color: colors.danger }}>{props.problem || (props.draft.failed() ? L("Not saved, try again", "没有保存，请重试") : "")}</Text>
-        <Button testID={`${props.id}-reset`} label={L("Discard", "放弃")} variant="ghost" disabled={props.draft.busy()} onPress={props.draft.reset} />
-        <Button testID={`${props.id}-save`} label={L("Save", "保存")} variant="primary" disabled={props.draft.busy() || !!props.problem} onPress={props.draft.save} />
+      <View style={{ gap: 8, paddingHorizontal: 14, paddingVertical: 11 }}>
+        <Problem text={props.problem || (props.draft.failed() ? L("Not saved, try again", "没有保存，请重试") : "")} />
+        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+          <Button testID={`${props.id}-reset`} label={L("Discard", "放弃")} variant="ghost" disabled={props.draft.busy()} onPress={props.draft.reset} />
+          <Button testID={`${props.id}-save`} label={L("Save", "保存")} variant="primary" disabled={props.draft.busy() || !!props.problem} onPress={props.draft.save} />
+        </View>
       </View>
     </If>
   );
@@ -223,8 +225,8 @@ function HostTagRows(props: { desk: Desk; hosts: HostRow[] }) {
   );
 }
 const TAGS_HINT = () => L(
-  "The marks are what each machine reported. Add what it can't detect, separated by commas; \"-tag\" hides a wrong one. Work that needs a tag only goes to machines that have it.",
-  "名字旁边是机器上报的能力。探测不到的在这里补，用逗号分隔；写 \"-标签\" 去掉误判的。需要某个标签的任务，只派给有它的机器。",
+  "Next to the name is what the machine reported it can do. Add what it missed, separated by commas; “-tag” takes out a wrong one. Tasks that need a tag only go to machines that have it.",
+  "名字旁边是机器自己报告的能力。没认出来的在这里补，用逗号分隔；认错的写「-标签」去掉。需要某个标签的任务，只派给有它的机器。",
 );
 const PRIORITY_HINT = () => L(
   "The higher number takes work first; the others wait up to 10 minutes for it while it is online and has room. Work that names a machine goes there regardless.",
@@ -235,7 +237,7 @@ const PRIORITY_HINT = () => L(
 function Choice(props: { first?: boolean; label: string; detail?: string; children: JSX.Element }) {
   return (
     <SettingsItem first={props.first} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center" }}>
-      <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 220, minWidth: 0, gap: 2 }}>
+      <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 160, minWidth: 0, gap: 2 }}>
         <Text style={{ fontSize: 14.5, color: colors.text }}>{props.label}</Text>
         <If when={props.detail}><Text style={{ fontSize: 13, lineHeight: 18, color: colors.muted }}>{props.detail}</Text></If>
       </View>
@@ -265,8 +267,7 @@ export function MachinesPage(props: { desk: Desk }) {
   return (
     <Page testID="machines" wide={d.wide()}>
       <View style={{ gap: 12 }}>
-        <Head title={L("Machines", "执行节点")}
-          detail={s() ? [L(`${online().length} online`, `${online().length} 台在线`), offline().length ? L(`${offline().length} offline`, `${offline().length} 台离线`) : "", running() ? L(`${running()} ${running() === 1 ? "task" : "tasks"} running`, `${running()} 个任务在跑`) : ""].filter(Boolean).join(" · ") : L("Loading…", "读取中…")}
+        <Head detail={s() ? [L(`${online().length} online`, `${online().length} 台在线`), offline().length ? L(`${offline().length} offline`, `${offline().length} 台离线`) : "", running() ? L(`${running()} ${running() === 1 ? "task" : "tasks"} running`, `${running()} 个任务进行中`) : ""].filter(Boolean).join(" · ") : L("Loading…", "读取中…")}
           aside={<Button testID="machines-update" label={update()?.busy ? L("Updating…", "正在更新…") : L("Update all machines", "更新所有机器")} loading={update()?.busy} disabled={update()?.busy || !s()} onPress={d.fleetUpdate.run} />} />
         <If when={update()}>
           {(u) => (
@@ -277,7 +278,7 @@ export function MachinesPage(props: { desk: Desk }) {
           )}
         </If>
         <If when={lost()}>
-          <Text testID="machines-lost" style={{ fontSize: 13.5, lineHeight: 20, color: colors.danger }}>{L(`The primary is offline${s()!.hub!.seen ? ` (last seen ${ago(new Date(s()!.hub!.seen!).toISOString())})` : ""}. This is what it last reported; automations and new work wait until it is back.`, `主控机离线${s()!.hub!.seen ? `（最后在线：${ago(new Date(s()!.hub!.seen!).toISOString())}）` : ""}。下面是它最后一次上报的情况，自动化和新任务要等它回来。`)}</Text>
+          <Problem testID="machines-lost" text={L(`The primary is offline${s()!.hub!.seen ? ` (last seen ${ago(new Date(s()!.hub!.seen!).toISOString())})` : ""}. This is what it last reported; automations and new work wait until it is back.`, `主控机离线${s()!.hub!.seen ? `（最后在线：${ago(new Date(s()!.hub!.seen!).toISOString())}）` : ""}。下面是它最后一次上报的情况，自动化和新任务要等它回来。`)} />
         </If>
       </View>
 
@@ -294,40 +295,35 @@ export function MachinesPage(props: { desk: Desk }) {
           <If when={!online().length && !offline().length}><Empty text={L("No machine has reported yet. One shows here once its service is running.", "还没有机器上报。机器装好并启动服务后会出现在这里。")} /></If>
         </View>
 
-        <Block testID="quota" title={L("Accounts and quota", "账号与额度")} aside={<Button size="sm" variant="ghost" testID="manage-accounts" label={L("Manage accounts", "管理账号")} onPress={() => d.openSettings("claude")} />}>
-          <View style={{ gap: 6 }}><Each of={RUNNERS}>{(c) => <Fact label={cliName(c())} testID={`quota-${c()}`} say={quota(online(), c(), now())} />}</Each></View>
-        </Block>
+        <If when={online().length}>
+          <Block testID="quota" title={L("Accounts and quota", "账号与额度")} aside={<Button size="sm" variant="ghost" testID="manage-accounts" label={L("Manage accounts", "管理账号")} onPress={() => d.openSettings("claude")} />}>
+            <View style={{ gap: 6 }}><Each of={RUNNERS}>{(c) => <Fact label={cliName(c())} testID={`quota-${c()}`} say={quota(online(), c(), now())} />}</Each></View>
+          </Block>
+        </If>
       </If>
 
       <Block testID="spread" title={L("How work is spread", "分配任务")}>
-        <If when={d.settings.error()}>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-            <Text testID="spread-error" style={{ flexShrink: 1, fontSize: 13, lineHeight: 18, color: colors.danger }}>{d.settings.error()}</Text>
-            <If when={!e()}><Button size="sm" label={L("Try again", "重试")} onPress={() => d.settings.load()} /></If>
-          </View>
-        </If>
+        <Problem testID="spread-error" text={d.settings.error()} again={e() ? undefined : d.settings.load} />
         <If when={d.settings.view()} else={<If when={!d.settings.error()}><Empty text={L("Loading…", "读取中…")} /></If>}>
           {(v) => (
-            <View style={{ gap: 22 }}>
-              <SettingsGroup title="">
-                <Choice first label={L("Runner for all work", "所有工作用的运行器")} detail={L("A project or an automation can have an order of its own.", "项目和自动化可以另设自己的顺序。")}>
-                  <RunnerPick view={v()} area="general" own={v().effective.clis ?? null} save={d.settings.save} />
-                </Choice>
-                <Choice label={L("Tasks each machine runs at once", "每台机器同时运行的任务数")} detail={v().effective.max_parallel == null ? L("Not set: each machine goes by its processor cores.", "还没设置：各机器按自己的 CPU 核数决定。") : undefined}>
-                  <NumberField testID="parallel" accessibilityLabel={L("Tasks each machine runs at once", "每台机器同时运行的任务数")} value={v().effective.max_parallel ?? 2} min={1} max={32}
-                    onChange={(n) => { if (n >= 1 && n <= 32 && n !== v().effective.max_parallel) d.settings.save(patches.maxParallel(n)); }} />
-                </Choice>
-              </SettingsGroup>
-              <If when={(v().effective.hosts ?? []).length > 1}>
-                <SettingsGroup title={L("Machine priority", "机器优先级")} hint={PRIORITY_HINT()}><HostPriorityRows desk={d} hosts={v().effective.hosts!} /></SettingsGroup>
-              </If>
-              <If when={(v().effective.hosts ?? []).length}>
-                <SettingsGroup title={L("Machine tags", "机器标签")} hint={TAGS_HINT()}><HostTagRows desk={d} hosts={v().effective.hosts!} /></SettingsGroup>
-              </If>
-            </View>
+            <SettingsGroup title="">
+              <Choice first label={L("Default runners", "默认运行器")} detail={L("A project or an automation can have an order of its own.", "项目和自动化可以另设自己的顺序。")}>
+                <RunnerPick view={v()} area="general" own={v().effective.clis ?? null} save={d.settings.save} />
+              </Choice>
+              <Choice label={L("Tasks each machine runs at once", "每台机器同时运行的任务数")} detail={v().effective.max_parallel == null ? L("Not set: each machine goes by its processor cores.", "还没设置：各机器按自己的 CPU 核数决定。") : undefined}>
+                <NumberField testID="parallel" accessibilityLabel={L("Tasks each machine runs at once", "每台机器同时运行的任务数")} value={v().effective.max_parallel ?? 2} min={1} max={32}
+                  onChange={(n) => { if (n >= 1 && n <= 32 && n !== v().effective.max_parallel) d.settings.save(patches.maxParallel(n)); }} />
+              </Choice>
+            </SettingsGroup>
           )}
         </If>
       </Block>
+      <If when={(e()?.hosts ?? []).length > 1}>
+        <Block title={L("Machine priority", "机器优先级")} hint={PRIORITY_HINT()}><SettingsGroup title=""><HostPriorityRows desk={d} hosts={e()!.hosts!} /></SettingsGroup></Block>
+      </If>
+      <If when={(e()?.hosts ?? []).length}>
+        <Block title={L("Machine tags", "机器标签")} hint={TAGS_HINT()}><SettingsGroup title=""><HostTagRows desk={d} hosts={e()!.hosts!} /></SettingsGroup></Block>
+      </If>
     </Page>
   );
 }

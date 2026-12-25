@@ -442,7 +442,7 @@ function createHub(cfg: Config) {
   }
 
   async function settings(patch?: Record<string, unknown>): Promise<SettingsView> {
-    const r = await hubFetch(`${cfg.url}/api/settings`, patch ? { method: "PUT", headers, body: JSON.stringify(patch) } : { headers });
+    const r = await hubFetch(`${cfg.url}/api/settings`, patch ? { method: "PUT", headers, body: JSON.stringify(patch) } : { headers }).catch(() => { throw new Error(failure({ status: 0 })); });
     if (r.status === 401) conn.set("unauthorized");
     if (!r.ok) throw new Error(L(`Couldn’t ${patch ? "save" : "load"} settings (${r.status})`, `设置${patch ? "保存" : "读取"}失败（${r.status}）`));
     return (await r.json()) as SettingsView;
@@ -7387,7 +7387,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       </If>
       <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 }}>
         <If when={folded(p.route)} else={
-          <If when={wide() || p.route !== CHANNEL || scope()}><Text testID="page-title" style={{ flexShrink: 1, minWidth: 0, fontSize: macHead() ? 14 : 16, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{titleOf(p.route)}</Text></If>
+          <If when={wide() || p.route !== CHANNEL || scope()}><Text testID="page-title" role="header" style={{ flexShrink: 1, minWidth: 0, fontSize: macHead() ? 14 : 16, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{titleOf(p.route)}</Text></If>
         }>
           {(f) => <FoldedTitle folded={f()} />}
         </If>

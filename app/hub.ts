@@ -649,10 +649,10 @@ export function groupRules(lists: Record<string, DataFile[]>): RuleGroup[] {
   return [
     { key: "owner", title: L("About you", "关于你"), hint: L("Your preferences, principles and current focus. Every task gets the start of owner and focus, and looks up the rest when it fits.", "你的偏好、原则和当前重点。每个任务都会看到 owner 和 focus 的开头，其余的用得上时会查。"), items: about, older: [] },
     { key: "knowledge", title: L("Projects", "项目知识"), hint: L("Facts about one project. Work on it finds them first.", "某个项目的事实，做这个项目时优先查到。"), items: md("knowledge/").map(item("knowledge/")), older: [] },
-    { key: "experience", title: L("Experience", "经验"), hint: L("Lessons from finished work. Archives hold entries later ones replaced.", "做过的工作留下的教训。归档里是已被取代的旧条目。"), items: live.filter((it) => !about.includes(it)), older: memory.filter((it) => isArchived(it.path)) },
+    { key: "experience", title: L("Experience", "经验"), hint: L("Lessons from finished work. Newer ones have replaced the older ones.", "做过的工作留下的教训。更早的已经被后来的取代。"), items: live.filter((it) => !about.includes(it)), older: memory.filter((it) => isArchived(it.path)) },
     { key: "policies", title: L("Rules", "规则"), hint: L("What is allowed and what waits for you. Only you change these.", "哪些可以做、哪些要等你。只有你能改。"), items: md("policies/").map(item("policies/")), older: [] },
     { key: "decisions", title: L("Precedents", "决策先例"), hint: L("Settled decisions, newest first; similar questions follow them.", "已经拍板的决策，最新的在前，之后同类问题照此处理。"), items: decisions.slice(0, RECENT_PRECEDENTS), older: decisions.slice(RECENT_PRECEDENTS) },
-    { key: "roles", title: L("Notes of former roles", "以前各角色的笔记"), hint: L("Kept from when work was split between fixed roles. Looked up when a task needs it.", "以前按固定角色分工时留下的，任务需要时才会查。"), items: [], older: md("agents/").map(item("agents/")) },
+    { key: "roles", title: L("Old notes", "以前的笔记"), hint: L("Kept from an earlier version. Looked up when a task needs them.", "旧版本留下的，任务需要时才会查。"), items: [], older: md("agents/").map(item("agents/")) },
   ].filter((g) => g.key !== "roles" || g.older.length);
 }
 

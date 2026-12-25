@@ -104,7 +104,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
     files.set("memory/lessons.md", { updated: iso(60 * 20), content: L("# Lessons\n\n- The login test races the session cookie: wait for it (T-0116).\n", "# 经验\n\n- 登录测试和 session cookie 有竞争，要先等 cookie（T-0116）。\n") });
     files.set("memory/archive/lessons-2025.md", { updated: iso(60 * 24 * 90), content: L("# Lessons, 2025\n\n- Replaced by later entries.\n", "# 2025 年的经验\n\n- 已被后来的条目取代。\n") });
     files.set("knowledge/website.md", { updated: iso(60 * 6), content: L("# Website\n\n- Deploys go out from main within five minutes.\n- Images live in `public/`, at most 300 KB each.\n", "# 网站\n\n- main 上的改动五分钟内自动上线。\n- 图片放在 `public/`，每张不超过 300 KB。\n") });
-    files.set("agents/dev/memory.md", { updated: iso(60 * 24 * 30), content: L("# Notes of the former developer role\n\n- CI needs Node 22.\n", "# 原「开发」角色的笔记\n\n- CI 需要 Node 22。\n") });
+    files.set("agents/dev/memory.md", { updated: iso(60 * 24 * 30), content: L("# Old notes on development\n\n- CI needs Node 22.\n", "# 以前的开发笔记\n\n- CI 需要 Node 22。\n") });
     files.set("decisions/closed/D-0038.md", { updated: iso(60 * 24 * 4), content: L( // as closeDecision in src/decisions.ts files it
       `---\nid: D-0038\nquestion: Merge the fix of the flaky checkout test?\noptions: A: Merge it | B: Close it and look for the cause\nrecommendation: A\nanswer: B\nanswered_by: owner(app)\nanswered: ${iso(60 * 24 * 4)}\n---\n## Context\nThe test passes with the fix, but it also fails on main without it.\n\n## Options\n- A: Merge it\n- B: Close it and look for the cause\n\n## Answer (owner(app))\nB\n`,
       `---\nid: D-0038\nquestion: 合并结账测试的修复吗？\noptions: A: 合并 | B: 关掉，先找原因\nrecommendation: A\nanswer: B\nanswered_by: owner(app)\nanswered: ${iso(60 * 24 * 4)}\n---\n## Context\n加上修复后测试能过，但 main 上不改也会失败。\n\n## Options\n- A: 合并\n- B: 关掉，先找原因\n\n## Answer (owner(app))\nB\n`) });
@@ -246,7 +246,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       return later(1200, () => say({ from: "noob@studio", kind: "notice", ref: owner.ref, thread: true, text: L("Noted, I'll take that into account for this task.", "好的，这个任务里我会照这个来。") }));
     }
     if (/^(hi|hello|hey|你好|嗨|在吗)/i.test(text)) {
-      return later(900, () => say({ from: "hub", kind: "notice", ...(owner.channel ? { channel: owner.channel } : {}), text: L("Hi! This is the Noob demo. Ask the team for anything, for example \"check the website for broken links\", and watch it work.", "你好！这是 Noob 演示。随便交代一件事，比如「检查一下网站有没有死链」，看看团队怎么干活。") }));
+      return later(900, () => say({ from: "hub", kind: "notice", ...(owner.channel ? { channel: owner.channel } : {}), text: L("Hi! This is the Noob demo. Ask for anything, for example \"check the website for broken links\", and watch it work.", "你好！这是 Noob 演示。随便交代一件事，比如「检查一下网站有没有死链」，看看它怎么干活。") }));
     }
     const title = text.split("\n")[0].replace(/[。.!！?？]+$/, "").slice(0, 60);
     later(1000, () => {

@@ -107,7 +107,7 @@ describe("skills in the demo", () => {
   test("the page lists what changed lately, and a line opens the skill", async () => {
     const app = await library();
     await app.waitFor("id:recent-changes");
-    await says(app, "deliver-change · 提出改动");
+    await says(app, "提出改动 · v3 · studio");
     expect(app.texts().some((t) => t.includes("随 Noob 提供"))).toBe(false); // what an install brings is no news
     await app.press("id:recent-changes >> label:deliver-change · 提出改动");
     await app.waitFor("id:skill-page");
@@ -227,7 +227,7 @@ describe("skills on a server", () => {
     await app.press("id:skill-ship");
     await app.waitFor("id:skill-edit");
     expect(app.value("id:skill-body")).toContain("Then rest.");
-    app.onDialog(() => "取消");
+    app.onDialog(() => "继续编辑");
     await app.press("id:skill-cancel");
     await app.waitUntil(() => app.dialogs().length === 1);
     expect(app.shows("id:skill-edit")).toBe(true);

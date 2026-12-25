@@ -26,7 +26,7 @@ export function Segmented<T extends string>(props: {
   const spread = !pointer || !!props.fill;
   // The track's padding: the thumb sits inside it.
   const inset = 2;
-  const height = pointer ? (props.size === "small" ? 26 : 30) : props.size === "small" ? 32 : 36;
+  const height = pointer ? (props.size === "small" ? 26 : 30) : 40;
   const corner = pointer ? 6 : 7;
   const thumb = () => (isDark() ? colors.raised : colors.surface);
   return (
