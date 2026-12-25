@@ -673,6 +673,17 @@ describe("channel", () => {
     expect(cancels[2]).toEqual({ id: "T-0003" });
   });
 
+  test("a task that could not be cancelled says so and keeps its buttons", async () => {
+    const task = { ...status.active[0], state: "active" };
+    const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 800, platform: "macos", network: { ...hub([]), [`GET ${URL}/api/status`]: { body: { ...status, active: [task] } }, [`GET ${URL}/api/tasks/get?*`]: { body: { ...task, runs: [] } }, [`POST ${URL}/api/tasks/cancel`]: { status: 503, body: { error: "down" } } } });
+    await app.press("text:截图检查 gallery");
+    await app.waitFor("id:cancel-task");
+    app.onDialog(() => "Cancel task");
+    await app.press("id:cancel-task");
+    await app.waitFor("text:down");
+    expect(app.shows("id:cancel-task")).toBe(true);
+  });
+
   test("Other instructions replies to the item from the composer", async () => {
     const posts: { text: string; reply_to?: string }[] = [];
     const app = await open("./App.tsx", { storage: STORAGE, network: hub(posts), width: 1200, height: 800, platform: "macos" });

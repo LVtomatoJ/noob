@@ -1,7 +1,7 @@
 // 自动化: the prompts Noob runs on a schedule or when something changes, and one of them with its runs.
 import { computed, effect, signal, Text, untracked, View } from "nsh";
 import { AlertDialog } from "nsh/base";
-import type { Desk } from "../desk";
+import { type Desk, keepsWriting } from "../desk";
 import { areaAutonomy, type Automation, automationOf, autonomyLabel, cliKey, cliLabel, dayKey, dayLabel, everyLabel, needsLabel, patches, type TaskInfo, timeOf } from "../hub";
 import { L } from "../i18n";
 import { ago, AutonomyPick, Block, clock, Dropdown, Empty, failure, Field, FieldHint, Head, Line, Page, RunnerPick, TaskLine, TextArea } from "../parts";
@@ -61,6 +61,8 @@ export function automationName(desc: string, used: (name: string) => boolean): s
   const base = TAKEN.test(words) ? `my-${words}` : words;
   for (let i = 1; ; i++) { const name = i === 1 ? base : `${base}-${i}`; if (!used(name)) return name; }
 }
+/** Runs that never wait for approval, whatever the level (src/autonomy.ts needsApproval). One that works without a prompt learns from the machine’s own history. */
+const neverWaits = (a: Automation) => !!a.readonly || /^(?:evolve|evolve-deep|triage-inbound|daily-report|learn)$/.test(a.name) || (!!a.task && !a.prompt);
 /** Why the primary did not start a run it was asked for: it answers in the chat (src/server.ts `runRoutineNow`). */
 const refusal = (text: string, name: string) => [`Automation ${name} was not started: `, `自动化 ${name} 没有启动：`].filter((s) => text.startsWith(s)).map((s) => text.slice(s.length))[0];
 
@@ -80,6 +82,13 @@ function useSettings(d: Desk) {
   };
 }
 type Save = ReturnType<typeof useSettings>;
+
+/** What is being written, by automation ("" a new one): leaving the page does not lose it. */
+type Written = { desc?: string; prompt?: string; plan?: Plan; project?: string };
+const drafts = signal<Record<string, Written>>({});
+keepsWriting(() => drafts.set({}));
+const drop = (id: string) => drafts.update(({ [id]: _, ...rest }) => rest);
+const written = <K extends keyof Written>(id: string, key: K) => Object.assign((): Written[K] => drafts()[id]?.[key], { set: (v: Written[K]) => drafts.update((all) => ({ ...all, [id]: { ...all[id], [key]: v } })) });
 
 const Problem = (props: { text: string }) => <Text testID="problem" role="alert" style={{ fontSize: 13.5, lineHeight: 20, color: colors.danger }}>{props.text}</Text>;
 
@@ -198,7 +207,8 @@ const PROMPT_LABEL = () => L("What Noob does each time", "每次运行时要做�
 function NewAutomation(props: { desk: Desk }) {
   const d = props.desk;
   const save = useSettings(d);
-  const desc = signal(""), prompt = signal(""), plan = signal(planOf("daily 09:00")), project = signal(""), busy = signal(false);
+  const draft = { desc: written("", "desc"), prompt: written("", "prompt"), plan: written("", "plan"), project: written("", "project") }, busy = signal(false);
+  const desc = () => draft.desc() ?? "", prompt = () => draft.prompt() ?? "", plan = () => draft.plan() ?? planOf("daily 09:00"), project = () => draft.project() ?? "";
   const ready = () => !!d.settings.view() && !!desc().trim() && !!prompt().trim() && !!everyOf(plan()) && !busy();
   const create = async () => {
     if (!ready()) return;
@@ -209,21 +219,24 @@ function NewAutomation(props: { desk: Desk }) {
     busy.set(true);
     const saved = await save(patches.routine(id, { desc: desc().trim(), prompt: prompt().trim(), every: everyOf(plan()), enabled: true, ...(project() ? { project: project() } : {}) }));
     busy.set(false);
-    if (saved) { d.back(); d.open({ name: "automation", id }); }
+    if (saved) { drop(""); d.back(); d.open({ name: "automation", id }); }
   };
   return (
     <Page testID="automation-new" wide={d.wide()}>
       <Head title={L("New automation", "新建自动化")} detail={L("Noob does this by itself at the time you set, and tells you when there is something to know.", "到了设定的时间 Noob 自己去做，有值得知道的结果会告诉你。")} />
-      <Field testID="automation-desc" label={L("In a few words", "一句话说明")} placeholder={L("e.g. Check the website for broken links", "例如：检查网站死链")} value={desc()} onChange={desc.set} maxLength={80} />
-      <TextArea testID="automation-prompt" label={PROMPT_LABEL()} minHeight={140} value={prompt()} onChange={prompt.set}
+      <Field testID="automation-desc" label={L("In a few words", "一句话说明")} placeholder={L("e.g. Check the website for broken links", "例如：检查网站死链")} value={desc()} onChange={draft.desc.set} maxLength={80} />
+      <TextArea testID="automation-prompt" label={PROMPT_LABEL()} minHeight={140} value={prompt()} onChange={draft.prompt.set}
         placeholder={L("Write it as you would ask in the chat: what to look at, what to do, and when to ask you.", "像在对话里交代一样写：看什么、做什么、什么情况要来问你。")} />
-      <Block title={L("Schedule", "运行时间")}><Schedule plan={plan()} onChange={plan.set} /></Block>
+      <Block title={L("Schedule", "运行时间")}><Schedule plan={plan()} onChange={draft.plan.set} /></Block>
       <View style={{ gap: 8, alignItems: "flex-start" }}>
-        <ProjectPick desk={d} slug={project()} onPick={project.set} />
+        <ProjectPick desk={d} slug={project()} onPick={draft.project.set} />
         <FieldHint text={L("With a project, every run knows its repositories and notes, and results show in it.", "选了项目，每次运行都会带上它的仓库和说明，结果也出现在项目里。")} />
       </View>
       <If when={d.settings.error()}><Problem text={d.settings.error()} /></If>
-      <View style={{ flexDirection: "row" }}><Button testID="automation-create" variant="primary" label={L("Create", "创建")} disabled={!ready()} loading={busy()} onPress={() => void create()} /></View>
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <Button testID="automation-create" variant="primary" label={L("Create", "创建")} disabled={!ready()} loading={busy()} onPress={() => void create()} />
+        <If when={desc() || prompt()}><Button testID="automation-discard" variant="ghost" label={L("Discard", "放弃")} disabled={busy()} onPress={() => { drop(""); d.back(); }} /></If>
+      </View>
     </Page>
   );
 }
@@ -267,10 +280,10 @@ function OneAutomation(props: { desk: Desk; id: string }) {
   };
 
   // edits stay a draft until Save; one that failed to save stays too
-  const desc = signal<string | undefined>(undefined), prompt = signal<string | undefined>(undefined), plan = signal<Plan | undefined>(undefined);
+  const desc = written(id, "desc"), prompt = written(id, "prompt"), plan = written(id, "plan");
   const planNow = () => plan() ?? planOf(a()?.every ?? "");
   const planned = () => !!plan() && everyOf(plan()!) !== everyOf(planOf(a()?.every ?? ""));
-  const written = () => (prompt() !== undefined && prompt() !== a()?.prompt) || (desc() !== undefined && desc() !== (a()?.desc ?? ""));
+  const edited = () => (prompt() !== undefined && prompt() !== a()?.prompt) || (desc() !== undefined && desc() !== (a()?.desc ?? ""));
   const savePlan = async () => { const p = plan()!; if (await save(patches.routine(id, { every: everyOf(p) })) && plan() === p) plan.set(undefined); };
   const saveText = async () => {
     const said = prompt(), called = desc();
@@ -297,7 +310,7 @@ function OneAutomation(props: { desk: Desk; id: string }) {
     });
     if (r.action !== "reset") return;
     const enabled = a()?.enabled !== false, was = asIs();
-    prompt.set(undefined); desc.set(undefined); plan.set(undefined);
+    drop(id);
     // null drops everything set here, the switch too: put that back, so nothing starts that was off
     if (await save({ routines: { [id]: null } })) { left.set(was); await save(patches.routine(id, { enabled })); }
   };
@@ -307,6 +320,7 @@ function OneAutomation(props: { desk: Desk; id: string }) {
       actions: [{ id: "cancel", label: L("Cancel", "取消"), role: "cancel" }, { id: "delete", label: L("Delete", "删除"), role: "destructive" }],
     });
     if (r.action !== "delete") return;
+    drop(id);
     void save(patches.routine(id, { removed: true }));
     d.back(); // the list shows it gone, or back again with why
   };
@@ -319,8 +333,8 @@ function OneAutomation(props: { desk: Desk; id: string }) {
   const rules = (x: Automation) => [
     x.readonly ? L("It only looks and reports. It changes no code, pull request, issue or setting; it asks before anything else.", "它只看和汇报，不改代码、PR、issue 和设置，想改什么会先来问你。") : "",
     inherited(x) ? L(`Its project or the primary’s files set: ${inherited(x)}.`, `按项目或主控机上的设置，实际用：${inherited(x)}。`) : "",
-    // as the primary decides it (src/work.ts startLevel): its own level, else its project's, else that of all work
-    (x.autonomy_own ?? (x.project && areaAutonomy(d.settings.view()!, x.project)) ?? d.settings.view()!.effective.autonomy) === "onboarding" && !x.readonly ? L("While it is onboarding, each scheduled run waits for your approval. “Run now” does not.", "还在学习期：按时间开始的每次运行要你先批准，「现在运行」不用。") : "",
+    // as the primary decides it (src/autonomy.ts needsApproval): its own level, else its project's, else that of all work
+    (x.autonomy_own ?? (x.project ? areaAutonomy(d.settings.view()!, x.project) : null) ?? d.settings.view()!.effective.autonomy) === "onboarding" && !neverWaits(x) ? L("While it is onboarding, each scheduled run waits for your approval. “Run now” does not.", "还在学习期：按时间开始的每次运行要你先批准，「现在运行」不用。") : "",
   ].filter(Boolean).join(L(" ", ""));
   const limits = (x: Automation) => [
     x.each ? L("Every machine runs its own copy, on schedule only.", "每台机器各运行一份，只按时间运行。") : "",
@@ -343,7 +357,7 @@ function OneAutomation(props: { desk: Desk; id: string }) {
                 </>} />
               <If when={starting()}><FieldHint text={d.hub.status()?.hub?.online === false ? L("The primary is offline. It starts when the primary is back.", "主控机离线，等它回来就开始。") : L("Asked the primary to start it. The run shows below.", "已经交给主控机，开始后会出现在下面。")} /></If>
               <If when={whyNot()}><Problem text={L(`Not started: ${whyNot()}`, `没有启动：${whyNot()}`)} /></If>
-              <If when={d.settings.error() && !planned() && !written()}><Problem text={d.settings.error()} /></If>
+              <If when={d.settings.error() && !planned() && !edited()}><Problem text={d.settings.error()} /></If>
             </View>
 
             <If when={works(x())}>
@@ -377,7 +391,7 @@ function OneAutomation(props: { desk: Desk; id: string }) {
                 <View style={{ gap: 14 }}>
                   <If when={!x().builtin}><Field testID="automation-desc" label={L("In a few words", "一句话说明")} value={desc() ?? x().desc ?? ""} onChange={desc.set} maxLength={200} /></If>
                   <TextArea testID="automation-prompt" label={PROMPT_LABEL()} minHeight={140} value={prompt() ?? x().prompt!} onChange={prompt.set} />
-                  <If when={written()}><Draft what="content" ok={!!(prompt() ?? x().prompt!).trim()} save={saveText} discard={() => { prompt.set(undefined); desc.set(undefined); }} /></If>
+                  <If when={edited()}><Draft what="content" ok={!!(prompt() ?? x().prompt!).trim()} save={saveText} discard={() => { prompt.set(undefined); desc.set(undefined); }} /></If>
                 </View>
               </If>
             </Block>

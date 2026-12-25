@@ -140,6 +140,47 @@ describe("one automation", () => {
     expect(app.enabled("id:save-content")).toBe(false);
   });
 
+  test("what is being written outlasts leaving the page, in a new one too", async () => {
+    const { s, network } = server({ routines: [routine({ name: "links" })] });
+    const app = await start(network, "id:automation-links");
+    await app.waitFor("id:automation-prompt");
+    await app.type("id:automation-prompt", " And images.");
+    await app.back();
+    await app.press("id:automation-links");
+    await app.waitFor("id:save-content");
+    expect(app.value("id:automation-prompt")).toBe("Do links And images.");
+    await app.press("id:discard-content");
+    await app.waitUntil(() => app.value("id:automation-prompt") === "Do links");
+    await app.back();
+    await app.press("id:new-automation");
+    await app.type("id:automation-desc", "Prices");
+    await app.type("id:automation-prompt", "Compare them.");
+    await app.back();
+    await app.press("id:new-automation");
+    expect([app.value("id:automation-desc"), app.value("id:automation-prompt")]).toEqual(["Prices", "Compare them."]);
+    await app.press("id:automation-discard");
+    await app.waitFor("id:automations-on");
+    await app.press("id:new-automation");
+    expect(app.value("id:automation-desc")).toBe("");
+    expect(s.puts).toEqual([]);
+  });
+
+  test("says that a run waits for approval only where the primary would make it wait", async () => {
+    // needsApproval in src/autonomy.ts: its own level, else its project's, else that of all work; housekeeping never waits
+    const { network } = server({ effective: { autonomy: "onboarding" }, current: { autonomy: { areas: { website: "assisted" } } },
+      routines: [routine({ name: "links", project: "" }), routine({ name: "site", project: "website" }), routine({ name: "own", autonomy_own: "assisted" }), routine({ name: "looks", readonly: true }), routine({ name: "evolve" }), routine({ name: "learn-me", each: true, prompt: undefined })] });
+    const app = await start(network);
+    const waits: Record<string, boolean> = {};
+    for (const name of ["links", "site", "own", "looks", "evolve", "learn-me"]) {
+      await app.press(`id:automation-${name}`);
+      await app.waitFor("id:limits");
+      waits[name] = app.shows("text:/waits for your approval/");
+      await app.back();
+      await app.waitFor("id:automations-on");
+    }
+    expect(waits).toEqual({ links: true, site: false, own: false, looks: false, evolve: false, "learn-me": false });
+  });
+
   test("runs: those with nothing to do can be hidden, earlier ones load", async () => {
     const { s, network } = server({ routines: [routine({ name: "links" })], tasks: [...Array(8)].map((_, i) => run(`T-000${i}`, "links", i * 60, i % 2 ? { quiet: true, summary: "Nothing new." } : {})) });
     const app = await start(network, "id:automation-links");

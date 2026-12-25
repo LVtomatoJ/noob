@@ -14,7 +14,7 @@ const enter = async (app: App) => {
 // ---------------------------------------------------------------- a server whose files change under the page
 const URL = "http://hub.test:8787";
 type Stored = { content: string; version: number };
-function server(files: Record<string, Stored>, opts: { denied?: string; noSearch?: boolean; noWrite?: boolean; listed?: string[]; events?: object[] } = {}) {
+function server(files: Record<string, Stored>, opts: { denied?: string; old?: boolean; noWrite?: boolean; listed?: string[]; events?: object[] } = {}) {
   const writes: { path: string; content: string; version: number }[] = [];
   const query = (url: string, k: string) => decodeURIComponent(new RegExp(`[?&]${k}=([^&]*)`).exec(url)?.[1] ?? "");
   const updated = new Date(Date.now() - 3600_000).toISOString();
@@ -33,10 +33,12 @@ function server(files: Record<string, Stored>, opts: { denied?: string; noSearch
         const path = query(r.url, "path"), f = files[path];
         return f ? { body: { path, content: f.content, version: f.version, updated } } : { status: 404, body: { error: "not found" } };
       },
-      [`GET ${URL}/api/files/search?*`]: opts.noSearch ? { status: 404, body: { error: "not found" } } : { body: { files: [] } },
+      // a server from before the search and editing refuses both this way
+      [`GET ${URL}/api/files/search?*`]: opts.old ? { status: 403, body: { error: "forbidden" } } : { body: { files: [] } },
       [`POST ${URL}/api/files/write`]: (r: { body?: string | null }) => {
         const b = JSON.parse(r.body!) as { path: string; content: string; version: number }, live = files[b.path]?.version ?? 0;
         writes.push(b);
+        if (opts.old) return { status: 403, body: { error: "forbidden" } };
         if (opts.noWrite) return { status: 500, body: { error: "disk full" } };
         if (b.version !== live) return { status: 409, body: { error: "the file changed meanwhile", version: live } };
         files[b.path] = { content: b.content, version: live + 1 };
@@ -75,14 +77,21 @@ describe("the list and the search", () => {
     });
 
   test("what an older server does not know is said, and the rest stays", async () => {
-    const app = await at(server({ "memory/owner.md": { content: "x", version: 1 } }, { denied: "knowledge/", noSearch: true }));
+    const app = await at(server({ "memory/owner.md": { content: "x", version: 1 } }, { denied: "knowledge/", old: true }));
     await app.waitFor("id:knowledge-error");
     expect(app.shows("id:file-memory/owner.md")).toBe(true);
     expect(app.shows("id:group-knowledge")).toBe(false); // unread is not empty
     await app.type("id:knowledge-search", "x");
     await app.submit("id:knowledge-search");
     await app.waitFor("id:search-error");
+    expect(app.shows("text:/服务器还没有这个功能/")).toBe(true);
     expect(app.shows("id:file-memory/owner.md")).toBe(true);
+    await app.press("id:file-memory/owner.md");
+    await app.press("id:doc-edit");
+    await app.type("id:doc-editor", "y");
+    await app.press("id:doc-save");
+    await app.waitFor("text:/没有保存：服务器还没有这个功能/");
+    expect(app.value("id:doc-editor")).toBe("xy");
   });
 });
 
@@ -228,6 +237,7 @@ describe("a document", () => {
     ["answered in several lines", card("answered_by: owner(app)\nanswer: 都不要。 每周五发一次。", "## Answer (owner(app))\n都不要。\n每周五发一次。"), ["每周五发一次"], ["当时的答复"]],
     ["set aside", card("answered_by: owner(app)\nanswer: 忽略\nignored: yes", "## Answer (owner(app))\n忽略: the owner skipped this card without choosing."), ["你跳过了这张卡"], ["你决定的", "the owner skipped"]],
     ["decided by Noob", card("answered_by: judge\nanswer: A", "## Answer (judge)\nA\nReason: 和上次一样 (cite: D-0090)"), ["A: 早上", "和上次一样", "按你以前的答复定的"], ["当时的答复"]],
+    ["sent back by the judge", card("answered_by: judge\nanswer: SENT BACK by judge: 先自己量一下", "## Answer (judge)\nSENT BACK by judge: 先自己量一下"), ["先自己量一下", "直接退回了"], ["SENT BACK", "按你以前的答复定的", "当时的答复"]],
   ] as [string, string, string[], string[]][])
     test(`a precedent ${name}`, async () => {
       const app = await at(server({ "decisions/closed/D-0102.md": { version: 3, content } }));

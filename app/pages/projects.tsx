@@ -2,8 +2,8 @@
 // A project is a "channel" in files and code.
 import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
 import { AlertDialog } from "nsh/base";
-import type { Channel } from "../channels";
-import type { Desk } from "../desk";
+import { type Channel, slugify } from "../channels";
+import { type Desk, keepsWriting } from "../desk";
 import { activityLine, areaAutonomy, areaClis, everyLabel, needsLabel, type TaskInfo } from "../hub";
 import { L } from "../i18n";
 import { ago, AutonomyPick, Block, clock, Empty, failure, Field, FieldHint, FormDialog, Head, Line, MONO, Page, RunnerPick, TaskLine, TextArea } from "../parts";
@@ -11,18 +11,23 @@ import { Badge, Button, colors, Icon, Indicator, SearchField } from "../ui";
 
 const Failed = (props: { text: string; testID?: string }) => <Text testID={props.testID} accessibilityLiveRegion="polite" style={{ fontSize: 14, lineHeight: 21, color: colors.danger }}>{props.text}</Text>;
 /** What stands in a block's place while it has nothing to list: why it could not be read, that it is on its way, or what will appear. */
-const Nothing = (props: { loaded: boolean; error: string; none: string }) => (
-  <If when={!props.loaded && props.error} else={<Empty text={props.loaded ? props.none : L("Loading…", "读取中…")} />}><Failed text={L(`Couldn’t load: ${props.error}`, `没读出来：${props.error}`)} /></If>
+const Nothing = (props: { loaded: boolean; error: string; none: string; again?: () => unknown }) => (
+  <If when={!props.loaded && props.error} else={<Empty text={props.loaded ? props.none : L("Loading…", "读取中…")} />}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
+      <Failed text={L(`Couldn’t load: ${props.error}`, `没读出来：${props.error}`)} />
+      <If when={props.again}><Button size="sm" label={L("Try again", "重试")} onPress={() => void props.again!()} /></If>
+    </View>
+  </If>
 );
-const notSaved = () => L("Not saved. Check the connection and try again.", "没有保存成功，检查网络后再试一次。");
+const notSaved = () => L("Not saved. Check the connection and try again, or update Noob on the primary and the Worker.", "没有保存成功。检查网络后再试一次；还不行就先更新主控机和 Worker。");
 
 // ---------------------------------------------------------------- name, goal and repositories, of a new project or an old one
 
 type Form = { /** null: a new project. */ slug: string | null; name: string; goal: string; repos: string };
 
 const clean = (repo: string) => repo.trim().replace(/^https:\/\/github\.com\//, "").replace(/(?:\.git)?\/?$/, "");
-/** The Latin letters and digits a project's file is named after (`slugify` in cloud/src/tools.ts); "" without any. */
-const latin = (name: string) => name.toLowerCase().normalize("NFKD").replace(/[^\x00-\x7f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48).replace(/-+$/, "");
+const GOAL_MAX = 500, REPOS_MAX = 20; // what the server keeps (cloud/src/tools.ts channelEdit)
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
 function ProjectForm(props: { desk: Desk; form: Form | null; onChange: (form: Form | null) => void; onSaved?: (slug: string) => void }) {
   const d = props.desk;
@@ -33,17 +38,19 @@ function ProjectForm(props: { desk: Desk; form: Form | null; onChange: (form: Fo
   const edit = (patch: Partial<Form>) => { error.set(""); props.onChange({ ...props.form!, ...patch }); };
   const close = () => { error.set(""); props.onChange(null); };
   const save = async () => {
-    const f = props.form, name = f?.name.trim() ?? "";
+    const f = props.form, name = oneLine(f?.name ?? "");
     if (!f || !name || busy()) return;
-    const repos = f.repos.split("\n").map(clean).filter(Boolean);
-    // the server drops what it cannot read as a repository without a word, and a new project whose file exists writes over it
+    const repos = f.repos.split("\n").map(clean).filter(Boolean), goal = oneLine(f.goal);
+    // the server cuts and drops without a word what it does not take, and a new project whose file exists writes over it
+    if (goal.length > GOAL_MAX) { error.set(L(`The goal has ${goal.length} characters, at most ${GOAL_MAX} are kept. Put the rest in the notes.`, `目标有 ${goal.length} 字，最多存 ${GOAL_MAX} 字，其余的写进说明。`)); return; }
+    if (repos.length > REPOS_MAX) { error.set(L(`At most ${REPOS_MAX} repositories, there are ${repos.length}`, `最多 ${REPOS_MAX} 个仓库，现在有 ${repos.length} 个`)); return; }
     const bad = repos.find((r) => !/^[\w.~/-]{1,200}$/.test(r));
     if (bad) { error.set(L(`“${bad}” is not a repository: write owner/name, or its path on the machine`, `「${bad}」不是仓库：写成 owner/name，或机器上的路径`)); return; }
-    const same = f.slug ? undefined : d.projects.list().find((c) => c.name.toLowerCase() === name.toLowerCase() || c.slug === latin(name));
+    const same = f.slug ? undefined : d.projects.list().find((c) => c.name.toLowerCase() === name.toLowerCase() || c.slug === slugify(name));
     if (same) { error.set(same.name.toLowerCase() === name.toLowerCase() ? L(`There is already a project called “${same.name}”`, `已经有叫「${same.name}」的项目了`)
       : L(`Too close to the project “${same.name}”: pick a name with other letters or digits`, `和已有的项目「${same.name}」分不开：换个名字，其中的英文或数字要不一样`)); return; }
     busy.set(true);
-    const slug = await d.projects.save(f.slug, { name, goal: f.goal.trim(), repos });
+    const slug = await d.projects.save(f.slug, { name, goal, repos });
     busy.set(false);
     if (!slug) { error.set(notSaved()); return; }
     close();
@@ -108,7 +115,9 @@ export function ProjectsPage(props: { desk: Desk }) {
       <View testID="projects-active">
         <Each of={active()} key={(c) => c.slug}>{(c) => <ProjectLine desk={d} project={c()} />}</Each>
         <If when={!active().length}>
-          <Empty text={asked() ? L("No project matches", "没有匹配的项目") : !d.hub.status() ? L("Loading…", "读取中…") : L("No projects yet. Make one for work that goes on for a while: its runs then know the goal, the repositories and your notes.", "还没有项目。给一件要做一阵子的事建一个，之后每次运行都知道目标、仓库和你的说明。")} />
+          <If when={d.projects.list().length} else={<Nothing loaded={d.projects.error() === ""} error={d.projects.error() ?? ""} again={d.projects.load} none={L("No projects yet. Make one for work that goes on for a while: its runs then know the goal, the repositories and your notes.", "还没有项目。给一件要做一阵子的事建一个，之后每次运行都知道目标、仓库和你的说明。")} />}>
+            <Empty text={asked() ? L("No project matches", "没有匹配的项目") : L("No project is under way.", "没有进行中的项目。")} />
+          </If>
         </If>
       </View>
       <If when={archived().length}>
@@ -202,6 +211,7 @@ function Tasks(props: { desk: Desk; slug: string }) {
 const NOTES_MAX = 8000, NOTES_READ = 3000; // what the server keeps (cloud/src/tools.ts channelEdit), and what a run is given (src/channels.ts)
 /** Notes being written, by project: another tab or project does not lose them. */
 const drafts = signal<Record<string, string>>({});
+keepsWriting(() => drafts.set({}));
 
 export function ProjectAbout(props: { desk: Desk; slug: string }) {
   return <Each of={[props.slug]} key={(s) => s}>{(s) => <About desk={props.desk} slug={s()} />}</Each>;
@@ -254,7 +264,7 @@ function Details(props: { desk: Desk; project: Channel }) {
   const filesError = signal("");
   const readFiles = async () => {
     const r = await d.hub.api("GET", "/api/files/list?prefix=knowledge/");
-    if (!r.ok) { filesError.set(failure(r)); return; }
+    if (!r.ok) { filesError.set(failure({ ...r, status: r.status === 403 ? 404 : r.status })); return; } // 403: a server from before the folder could be read
     filesError.set("");
     files.set(((r.data.files ?? []) as File[]).filter((f) => ["/", "."].some((end) => f.path.startsWith(`knowledge/${slug}${end}`))));
   };
@@ -295,7 +305,7 @@ function Details(props: { desk: Desk; project: Channel }) {
               : L(`${notes().length} characters: a run reads the first ${NOTES_READ}. Put the rest in a knowledge file.`, `现在 ${notes().length} 字，运行只读前 ${NOTES_READ} 字，其余的放进知识文件。`)}</Text>
           </If>
           <If when={notesState() === "failed"}><Failed testID="notes-error" text={notSaved()} /></If>
-          <If when={changed()} else={<If when={notesState() === "saved"}><FieldHint text={L("Saved. The next run gets it.", "已保存，下一次运行就会带上。")} /></If>}>
+          <If when={changed()} else={<If when={notesState() === "saved"}><FieldHint text={d.hub.status()?.hub?.online === false ? L("Saved. The primary is offline and takes it over when it is back.", "已保存。主控机离线，等它回来才会生效。") : L("Saved. The next run gets it.", "已保存，下一次运行就会带上。")} /></If>}>
             <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
               <Button testID="notes-discard" variant="ghost" label={L("Discard", "放弃")} disabled={notesState() === "saving"} onPress={() => { notesState.set(""); forget(); }} />
               <Button testID="notes-save" variant="primary" label={L("Save", "保存")} loading={notesState() === "saving"} disabled={notes().length > NOTES_MAX} onPress={() => void saveNotes()} />

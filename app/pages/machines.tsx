@@ -1,8 +1,8 @@
 // 执行节点: the machines work runs on, what each does and still has in quota, and how work is spread over them.
 import { cleanup, signal, Text, View } from "nsh";
-import type { JSX } from "nsh";
+import type { JSX, Signal } from "nsh";
 import { Input } from "nsh/base";
-import type { Desk } from "../desk";
+import { type Desk, keepsWriting } from "../desk";
 import { cliName, type HostInfo, loadOf, osOf, patches, updateLine } from "../hub";
 import { L } from "../i18n";
 import { ago, Block, clock, Empty, fieldHover, fieldLook, Head, Line, linkColor, Page, PrimaryBadge, RunnerPick, since } from "../parts";
@@ -125,10 +125,13 @@ function MachineEntry(props: { desk: Desk; host: Machine; now: number; usual?: s
   );
 }
 
+/** What was typed per machine and not saved yet: leaving the page does not lose it. */
+const drafts = { host_priority: signal<Record<string, number>>({}), host_tags: signal<Record<string, string>>({}) };
+keepsWriting(() => { drafts.host_priority.set({}); drafts.host_tags.set({}); });
 /** Edits of one setting per machine, kept as a draft until Save sends them in one write; a failed save keeps them. */
-function hostDraft<T>(d: Desk, field: "host_priority" | "host_tags", differs: (host: string, value: T) => boolean, stored: (value: T) => unknown) {
-  const draft = signal<Record<string, T>>({}), busy = signal(false), failed = signal(false);
-  const changed = () => Object.entries(draft()).filter(([host, v]) => differs(host, v));
+function hostDraft<T>(d: Desk, field: "host_priority" | "host_tags", draft: Signal<Record<string, T>>, hosts: () => HostRow[], differs: (host: string, value: T) => boolean, stored: (value: T) => unknown) {
+  const busy = signal(false), failed = signal(false);
+  const changed = () => Object.entries(draft()).filter(([host, v]) => hosts().some((h) => h.host === host) && differs(host, v));
   const save = async () => {
     const sent = changed();
     if (!sent.length || busy()) return;
@@ -141,29 +144,30 @@ function hostDraft<T>(d: Desk, field: "host_priority" | "host_tags", differs: (h
   };
   return { of: (host: string): T | undefined => draft()[host], set: (host: string, v: T) => draft.update((all) => ({ ...all, [host]: v })), changed: () => changed().length > 0, busy, failed, save, reset: () => { draft.set({}); failed.set(false); } };
 }
-function DraftBar(props: { id: string; draft: { changed: () => boolean; busy: () => boolean; failed: () => boolean; save: () => unknown; reset: () => void } }) {
+function DraftBar(props: { id: string; problem?: string; draft: { changed: () => boolean; busy: () => boolean; failed: () => boolean; save: () => unknown; reset: () => void } }) {
   return (
-    <If when={props.draft.changed()}>
+    <If when={props.draft.changed() || props.problem}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, paddingVertical: 11 }}>
-        <Text style={{ flex: 1, minWidth: 0, fontSize: 13, lineHeight: 18, color: colors.danger }}>{props.draft.failed() ? L("Not saved, try again", "没有保存，请重试") : ""}</Text>
+        <Text style={{ flex: 1, minWidth: 0, fontSize: 13, lineHeight: 18, color: colors.danger }}>{props.problem || (props.draft.failed() ? L("Not saved, try again", "没有保存，请重试") : "")}</Text>
         <Button testID={`${props.id}-reset`} label={L("Discard", "放弃")} variant="ghost" disabled={props.draft.busy()} onPress={props.draft.reset} />
-        <Button testID={`${props.id}-save`} label={L("Save", "保存")} variant="primary" disabled={props.draft.busy()} onPress={props.draft.save} />
+        <Button testID={`${props.id}-save`} label={L("Save", "保存")} variant="primary" disabled={props.draft.busy() || !!props.problem} onPress={props.draft.save} />
       </View>
     </If>
   );
 }
 
+const PRIORITY_MAX = 99; // what the primary keeps either way of 0 (settingsPatch in src/server.ts)
 /** Machine priority: higher takes tasks first, 0 is the default, negative only when others can't. */
 function HostPriorityRows(props: { desk: Desk; hosts: HostRow[] }) {
-  const draft = hostDraft<number>(props.desk, "host_priority", (host, v) => props.hosts.find((h) => h.host === host)?.priority !== v, (v) => v);
+  const draft = hostDraft(props.desk, "host_priority", drafts.host_priority, () => props.hosts, (host, v) => props.hosts.find((h) => h.host === host)?.priority !== v, (v) => v);
   return (
     <>
       <Each of={props.hosts} key={(h) => h.host}>
         {(h, i) => (
           <SettingsItem first={i() === 0} style={{ flexDirection: "row", alignItems: "center" }}>
             <Text style={{ flex: 1, minWidth: 0, fontSize: 14.5, color: colors.text, numberOfLines: 1 }}>{h().host}</Text>
-            <NumberField testID={`priority-${h().host}`} accessibilityLabel={L(`Task priority of ${h().host}`, `${h().host} 的任务优先级`)} min={-10} max={10}
-              value={draft.of(h().host) ?? h().priority} onChange={(v) => { if (v >= -10 && v <= 10) draft.set(h().host, v); }} />
+            <NumberField testID={`priority-${h().host}`} accessibilityLabel={L(`Task priority of ${h().host}`, `${h().host} 的任务优先级`)} min={-PRIORITY_MAX} max={PRIORITY_MAX}
+              value={draft.of(h().host) ?? h().priority} onChange={(v) => { if (Math.abs(v) <= PRIORITY_MAX) draft.set(h().host, v); }} />
           </SettingsItem>
         )}
       </Each>
@@ -173,10 +177,21 @@ function HostPriorityRows(props: { desk: Desk; hosts: HostRow[] }) {
 }
 const tagsText = (tags: string[] | undefined) => (tags ?? []).join(", ");
 const tagsList = (text: string) => [...new Set(text.split(/[\s,，]+/).map((t) => t.trim().toLowerCase()).filter(Boolean))];
+/** The words the primary would drop or change without saying so (`ownerTags` in src/core.ts, settingsPatch in src/server.ts). */
+const notTags = (text: string) => tagsList(text).filter((t) => !/^[a-z0-9:._|-]{1,32}$/.test(t) || /^-?(?:host|os|arch|cli):/.test(t));
+const TAGS_MAX = 20;
 /** Machine tags: what a machine can do that it cannot detect. Tasks name a tag in `requires`, so the scheduler only sends
  *  Android work to a machine tagged android. */
 function HostTagRows(props: { desk: Desk; hosts: HostRow[] }) {
-  const draft = hostDraft<string>(props.desk, "host_tags", (host, v) => tagsText(tagsList(v)) !== tagsText(props.hosts.find((h) => h.host === host)?.tags), tagsList);
+  const draft = hostDraft(props.desk, "host_tags", drafts.host_tags, () => props.hosts, (host, v) => tagsText(tagsList(v)) !== tagsText(props.hosts.find((h) => h.host === host)?.tags), tagsList);
+  const problem = () => {
+    for (const { host } of props.hosts) {
+      const text = draft.of(host) ?? "", bad = notTags(text), n = tagsList(text).length;
+      if (bad.length) return L(`${host}: “${bad[0]}” cannot be a tag. Use up to 32 of a-z, 0-9 and . _ -; a system or program is not one.`, `${host}：「${bad[0]}」不能当标签。只能用 a-z、0-9 和 . _ -，最多 32 个字符；系统和程序不用写。`);
+      if (n > TAGS_MAX) return L(`${host}: at most ${TAGS_MAX} tags, there are ${n}`, `${host}：最多 ${TAGS_MAX} 个标签，现在有 ${n} 个`);
+    }
+    return "";
+  };
   return (
     <>
       <Each of={props.hosts} key={(h) => h.host}>
@@ -203,7 +218,7 @@ function HostTagRows(props: { desk: Desk; hosts: HostRow[] }) {
           </SettingsItem>
         )}
       </Each>
-      <DraftBar id="tags" draft={draft} />
+      <DraftBar id="tags" draft={draft} problem={problem()} />
     </>
   );
 }

@@ -2,7 +2,7 @@
 // and, where the owner may, edited (cloud/src/files.ts).
 import { cleanup, computed, effect, keyboardFrame, safeArea, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { AlertDialog } from "nsh/base";
-import type { Desk } from "../desk";
+import { type Desk, keepsWriting } from "../desk";
 import { docTitle } from "../files";
 import { type DataFile, dateTimeOf, dayLabel, groupRules, RULE_PREFIXES, stripFrontMatter } from "../hub";
 import { L } from "../i18n";
@@ -13,6 +13,7 @@ type Doc = { content: string; /** 0: there is no such file yet. */ version: numb
 type Draft = { text: string; /** The file as it was when the editing began. */ base: string; /** The version a save replaces. */ from: Doc };
 /** Text being edited, by path. It outlives its page, so leaving with unsaved text loses nothing. */
 const drafts = signal<Record<string, Draft>>({});
+keepsWriting(() => drafts.set({}));
 const setDraft = (path: string, d: Draft | null) => drafts.update(({ [path]: _, ...rest }) => (d ? { ...rest, [path]: d } : rest));
 const isDirty = (d?: Draft) => !!d && d.text !== d.from.content;
 /** Moves with every save, so the list below the document reads the new dates. */
@@ -20,6 +21,8 @@ const saves = signal(0);
 
 /** What the server lets the owner write: EDITABLE in cloud/src/files.ts. */
 const EDITABLE = /^(?:policies|memory|knowledge)\/(?:[\p{L}\p{N}._-]+\/)*[\p{L}\p{N}._-]+\.md$/u;
+/** Why a call failed. 403: a server from before the folder, the search or editing was there. */
+const why = (r: { status: number; data?: Record<string, any> }) => failure({ ...r, status: r.status === 403 ? 404 : r.status });
 /** One line of Markdown as plain text, for a title. */
 const plain = (line: string) => line.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*`]/g, "");
 const nameOf = (path: string) => path.split("/").pop()!.replace(/\.md$/i, "");
@@ -69,7 +72,7 @@ export function KnowledgePage(props: { desk: Desk }) {
   const load = async () => {
     const all = await Promise.all(RULE_PREFIXES.map((pre) => d.hub.api("GET", `/api/files/list?prefix=${encodeURIComponent(pre)}`)));
     const bad = all.find((r) => !r.ok);
-    error.set(bad ? failure({ ...bad, status: bad.status === 403 ? 404 : bad.status }) : ""); // 403: a server from before the folder was listed
+    error.set(bad ? why(bad) : "");
     lists.set({ ...untracked(lists), ...Object.fromEntries(RULE_PREFIXES.flatMap((pre, i) => (all[i]!.ok ? [[pre, (all[i]!.data.files as DataFile[] | undefined) ?? []]] : []))) });
   };
   // a list that could not be read must not look empty
@@ -101,7 +104,7 @@ export function KnowledgePage(props: { desk: Desk }) {
     searching.set(false);
     searched.set(r.ok ? q : "");
     found.set(r.ok ? ((r.data.files as Found[] | undefined) ?? []) : null);
-    if (!r.ok) searchError.set(failure(r));
+    if (!r.ok) searchError.set(why(r));
   };
   effect(() => { saves(); untracked(() => { void load(); if (searched()) void search(searched()); }); });
 
@@ -162,6 +165,8 @@ export function KnowledgePage(props: { desk: Desk }) {
 
 // ---------------------------------------------------------------- one document
 
+/** How the primary writes that the judge turned a question down (sendBack in src/decisions.ts). */
+const SENT_BACK = /^SENT BACK by judge: /;
 /** A closed card, as the primary files it (closeDecision in src/decisions.ts): the question, the answer with what was said
  *  about it, then its other parts by heading. Null when the file does not have both. */
 function precedent(content: string): { question: string; answer: string; by: string; parts: { title: string; text: string }[] } | null {
@@ -175,11 +180,11 @@ function precedent(content: string): { question: string; answer: string; by: str
   const flat = (x: string) => `${x.replace(/\s+/g, " ").trim()} `, same = at >= 0 && (skipped || flat(said).startsWith(flat(answer)));
   // a bare letter means nothing without its option
   const picked = /^[a-z]$/i.test(answer) && (meta.options ?? "").split(" | ").find((o) => new RegExp(`^\\s*${answer}\\b`, "i").test(o));
-  const who = skipped ? "" : /^owner/.test(meta.answered_by ?? "") ? L("You decided", "你决定的") : meta.answered_by === "judge" ? L("Noob decided, from your earlier answers", "Noob 按你以前的答复定的") : L("Closed automatically", "自动关闭的");
+  const who = skipped ? "" : /^owner/.test(meta.answered_by ?? "") ? L("You decided", "你决定的") : SENT_BACK.test(answer) ? L("Noob sent it back without asking you", "Noob 没有问你，直接退回了") : meta.answered_by === "judge" ? L("Noob decided, from your earlier answers", "Noob 按你以前的答复定的") : L("Closed automatically", "自动关闭的");
   return {
     question: plain(question),
     answer: skipped ? L("You set this aside without choosing, so Noob decided by itself.", "你跳过了这张卡，没有选，由 Noob 自己判断。")
-      : picked ? `${picked}\n\n${same ? said.slice(answer.length).trim() : ""}` : same ? said : answer,
+      : picked ? `${picked}\n\n${same ? said.slice(answer.length).trim() : ""}` : (same ? said : answer).replace(SENT_BACK, ""),
     by: [who, meta.answered && dateTimeOf(meta.answered)].filter(Boolean).join(" · "),
     parts: (same ? body.slice(0, at) : body).split(/^## (?=(?:Context|Options)$|(?:Answer|Owner)\b)/m).flatMap((part, i) => {
       const [head, ...lines] = i ? part.split("\n") : ["", part], text = lines.join("\n").trim();
@@ -213,7 +218,7 @@ export function DocPage(props: { desk: Desk; path: string }) {
   const read = async (): Promise<Doc | string> => {
     const r = await d.hub.api("GET", `/api/files/read?path=${encodeURIComponent(props.path)}`);
     if (r.ok && typeof r.data.content === "string") return { content: r.data.content, version: Number(r.data.version) || 0, updated: r.data.updated };
-    return r.status !== 404 ? failure(r) : editable() ? { content: "", version: 0 } : L("This file no longer exists.", "这个文件已经不在了。");
+    return r.status !== 404 ? why(r) : editable() ? { content: "", version: 0 } : L("This file no longer exists.", "这个文件已经不在了。");
   };
   const edit = () => setDraft(props.path, { text: doc()!.content, base: doc()!.content, from: doc()! });
   /** The file holds what the editor held. */
@@ -250,7 +255,7 @@ export function DocPage(props: { desk: Desk; path: string }) {
     saving.set(false);
     if (r.ok) settle({ content: x.text, version: Number(r.data.version), updated: r.data.updated });
     else if (r.status === 409) stale.set(true);
-    else problem.set(failure(r));
+    else problem.set(why(r));
   };
   const cancel = async () => {
     if (dirty()) {

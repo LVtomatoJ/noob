@@ -444,7 +444,7 @@ export function settingsShown(v: SettingsView): SettingsView {
     slack?: Partial<SlackRules>;
     discord?: Partial<DiscordRules>;
   };
-  const e = v.effective;
+  const e = { ...v.effective, autonomy: v.effective?.autonomy ?? "onboarding", routines: v.effective?.routines ?? [] }; // a Worker no primary has reported to yet answers {}
   const dsaved = current.discord ?? {};
   const drules = e.discord && Object.fromEntries(Object.entries(dsaved).filter(([k, x]) => k in e.discord!.rules && x !== undefined && x !== null));
   const dstate = e.discord && typeof dsaved.enabled === "boolean" && dsaved.enabled !== e.discord.rules.enabled ? (dsaved.enabled ? "connecting" : "off") : e.discord?.state;
@@ -459,7 +459,7 @@ export function settingsShown(v: SettingsView): SettingsView {
   // an automation made a moment ago: the primary has not reported it yet
   const made: Automation[] = Object.entries(current.routines ?? {}).filter(([name, r]) => r?.prompt && r.every && !e.routines.some((x) => x.name === name))
     .map(([name, r]) => ({ enabled: true, custom: true, task: true, clis: general, autonomy: level, ...r, name, every: r!.every! }));
-  return { ...v, effective: { ...e,
+  return { ...v, options: { ...v.options, clis: v.options?.clis ?? [], autonomy: v.options?.autonomy ?? [] }, effective: { ...e,
     autonomy: level,
     clis: general,
     routines: [...e.routines, ...made].filter((r) => !current.routines?.[r.name]?.removed).map((r) => {
@@ -647,8 +647,8 @@ export function groupRules(lists: Record<string, DataFile[]>): RuleGroup[] {
   const newest = (a: DataFile, b: DataFile) => ((b.updated ?? "") < (a.updated ?? "") ? -1 : (b.updated ?? "") > (a.updated ?? "") ? 1 : a.path < b.path ? 1 : -1);
   const decisions = md("decisions/closed/").sort(newest).map(item("decisions/closed/"));
   return [
-    { key: "owner", title: L("About you", "关于你"), hint: L("Your preferences, principles and current focus, given to every task.", "你的偏好、原则和当前重点，每个任务都会看到。"), items: about, older: [] },
-    { key: "knowledge", title: L("Projects", "项目知识"), hint: L("Facts about one project, read only by work on it.", "某个项目的事实，只有做这个项目时才会读。"), items: md("knowledge/").map(item("knowledge/")), older: [] },
+    { key: "owner", title: L("About you", "关于你"), hint: L("Your preferences, principles and current focus. Every task gets the start of owner and focus, and looks up the rest when it fits.", "你的偏好、原则和当前重点。每个任务都会看到 owner 和 focus 的开头，其余的用得上时会查。"), items: about, older: [] },
+    { key: "knowledge", title: L("Projects", "项目知识"), hint: L("Facts about one project. Work on it finds them first.", "某个项目的事实，做这个项目时优先查到。"), items: md("knowledge/").map(item("knowledge/")), older: [] },
     { key: "experience", title: L("Experience", "经验"), hint: L("Lessons from finished work. Archives hold entries later ones replaced.", "做过的工作留下的教训。归档里是已被取代的旧条目。"), items: live.filter((it) => !about.includes(it)), older: memory.filter((it) => isArchived(it.path)) },
     { key: "policies", title: L("Rules", "规则"), hint: L("What is allowed and what waits for you. Only you change these.", "哪些可以做、哪些要等你。只有你能改。"), items: md("policies/").map(item("policies/")), older: [] },
     { key: "decisions", title: L("Precedents", "决策先例"), hint: L("Settled decisions, newest first; similar questions follow them.", "已经拍板的决策，最新的在前，之后同类问题照此处理。"), items: decisions.slice(0, RECENT_PRECEDENTS), older: decisions.slice(RECENT_PRECEDENTS) },

@@ -36,6 +36,8 @@ test("the headline says what the owner has to do before what goes on", () => {
   lang.set("en");
   const busy = status({ active: [task("T-1", "active")], recent: [task("T-2", "inbox")], hosts: [{ host: "a", caps: [] }] });
   expect(headline(busy, 2, 1)).toEqual({ title: "2 things need you", detail: "1 running · 1 waiting · 1 machine online" });
+  // the primary sends the list, so it stays in it after it went away
+  expect(headline({ ...busy, hub: { online: false }, hosts: [{ host: "a", caps: [], primary: true }, { host: "b", caps: [] }] }, 0, 1)!.detail).toContain("1 machine online");
   expect(headline(busy, 0, 1).title).toBe("1 problem to look at");
   expect(headline(busy, 0, 0).title).toBe("Work is under way, nothing needs you");
   expect(results(status({ recent: [task("T-1", "done", { quiet: true }), task("T-2", "done"), task("T-3", "failed")] })).map((t) => t.id)).toEqual(["T-2"]);

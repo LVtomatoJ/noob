@@ -4,7 +4,7 @@
 // `scripts/demo-server.ts` serves the same hub over HTTP and WebSocket for local development of the real network path.
 import { L } from "./i18n";
 import type { Automation, HubEvent, Status, TaskInfo, SettingsView } from "./hub";
-import type { Channel } from "./channels";
+import { type Channel, slugify } from "./channels";
 import { createDemoSkills } from "./demo-skills";
 
 /** normalizeUrl("demo"): the address that selects the demo. */
@@ -105,7 +105,9 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
     files.set("memory/archive/lessons-2025.md", { updated: iso(60 * 24 * 90), content: L("# Lessons, 2025\n\n- Replaced by later entries.\n", "# 2025 年的经验\n\n- 已被后来的条目取代。\n") });
     files.set("knowledge/website.md", { updated: iso(60 * 6), content: L("# Website\n\n- Deploys go out from main within five minutes.\n- Images live in `public/`, at most 300 KB each.\n", "# 网站\n\n- main 上的改动五分钟内自动上线。\n- 图片放在 `public/`，每张不超过 300 KB。\n") });
     files.set("agents/dev/memory.md", { updated: iso(60 * 24 * 30), content: L("# Notes of the former developer role\n\n- CI needs Node 22.\n", "# 原「开发」角色的笔记\n\n- CI 需要 Node 22。\n") });
-    files.set("decisions/closed/D-0038.md", { updated: iso(60 * 24 * 4), content: L("---\nid: D-0038\n---\n\nMerge the flaky checkout test fix?\n\nB: no, the failure was already on main.\n", "---\nid: D-0038\n---\n\n合并结账测试的修复吗？\n\nB：不合并，main 上本来就会失败。\n") });
+    files.set("decisions/closed/D-0038.md", { updated: iso(60 * 24 * 4), content: L( // as closeDecision in src/decisions.ts files it
+      `---\nid: D-0038\nquestion: Merge the fix of the flaky checkout test?\noptions: A: Merge it | B: Close it and look for the cause\nrecommendation: A\nanswer: B\nanswered_by: owner(app)\nanswered: ${iso(60 * 24 * 4)}\n---\n## Context\nThe test passes with the fix, but it also fails on main without it.\n\n## Options\n- A: Merge it\n- B: Close it and look for the cause\n\n## Answer (owner(app))\nB\n`,
+      `---\nid: D-0038\nquestion: 合并结账测试的修复吗？\noptions: A: 合并 | B: 关掉，先找原因\nrecommendation: A\nanswer: B\nanswered_by: owner(app)\nanswered: ${iso(60 * 24 * 4)}\n---\n## Context\n加上修复后测试能过，但 main 上不改也会失败。\n\n## Options\n- A: 合并\n- B: 关掉，先找原因\n\n## Answer (owner(app))\nB\n`) });
     files.set("reports/2026-weekly.md", { updated: iso(60 * 26), content: L(
       "# This week\n\n- 12 tasks finished, 1 waiting for a decision.\n- Login test fixed; dependency audit running.\n",
       "# 本周\n\n- 完成 12 个任务，1 个等你决定。\n- 登录测试已修好；依赖检查进行中。\n") });
@@ -130,7 +132,8 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
             prompt: L("Read issues opened since the last run. Label them and say which ones need me.", "读上次运行之后新开的 issue，打标签，并说明哪些需要我处理。") }),
           automation({ name: "links", desc: L("Check the website for broken links", "检查网站死链"), every: "daily 08:00", project: "website", autonomy_own: "autonomous", autonomy: "autonomous", enabled: false, custom: true,
             prompt: L("Check every page of the website for broken links and fix them in one pull request.", "检查网站每个页面的死链，并在一个 PR 里修好。") }),
-          automation({ name: "learn", desc: L("Learn from finished work", "从完成的工作里学习"), every: "daily 03:00", ...clock(3), builtin: true, each: true, prompt: L("Read what went wrong and what the owner corrected; propose skill changes with evidence.", "看看哪里出过错、我纠正过什么，带着依据提出 Skill 改动。") }),
+          automation({ name: "learn", desc: L("Learn from finished work", "从完成的工作里学习"), every: "daily 03:00", ...clock(3), each: true }), // the primary writes its prompt
+          automation({ name: "usage-report", desc: L("Last week in numbers", "上周的使用数据"), every: "weekly MON 09:00", ...clock(9, true), builtin: true, task: false }),
         ],
         hosts: [
           { host: "studio", priority: 0, primary: true, tags: ["design"], caps: ["os:macos", "arch:arm64", "cli:claude", "cli:codex", "cli:agy", "ios", "xcode", "design"] },
@@ -185,7 +188,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
     return {
       tasks: { proposed: 0, inbox: count("inbox"), active: count("active"), blocked: 0, failed: count("failed"), done: count("done") + 40 },
       active,
-      recent: tasks.filter((t) => t.state !== "active" && t.state !== "rejected" && !t.quiet).sort((a, b) => String(b.updated).localeCompare(String(a.updated))),
+      recent: tasks.filter((t) => t.state !== "active" && t.state !== "cancelled" && !t.quiet).sort((a, b) => String(b.updated).localeCompare(String(a.updated))),
       decisions: cards.filter((c) => c.open).map(({ id, kind, question, held, task }) => ({ id, kind, question, held, ...(task ? { task } : {}) })),
       hosts: [host("studio", "macos", "arm64", ["claude", "codex", "agy"], true), host("linux-box", "linux", "x64", ["claude", "codex"], false)],
       skills: skills.status(),
@@ -336,7 +339,8 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
           .filter((t) => (!q("routine") || t.source === `routine:${q("routine")}` || t.source === `approved:routine:${q("routine")}`) && (!q("channel") || !!t.channels?.includes(q("channel"))))
           .filter((t) => !states || states.includes(String(t.state ?? "")))
           .sort((a, c) => { const k = q("sort") === "created" ? "created" : "updated"; return String(c[k] ?? c.updated ?? "").localeCompare(String(a[k] ?? a.updated ?? "")); });
-        return ok({ tasks: all.slice(offset, offset + limit).map((t) => ({ ...t, summary: t.runs?.at(-1)?.summary })), total: all.length });
+        // as the server's rows (historyRow in cloud/src/tools.ts): the runs, the request and the last step come with the task's own page
+        return ok({ tasks: all.slice(offset, offset + limit).map(({ runs, request: _request, activity: _activity, ...t }) => ({ ...t, summary: runs?.at(-1)?.summary })), total: all.length });
       }
       case "GET /api/tasks/get": {
         const t = tasks.find((x) => x.id === q("id"));
@@ -347,7 +351,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       case "POST /api/tasks/cancel": {
         const t = tasks.find((x) => x.id === b.id);
         if (!t) return { status: 400, data: { error: "id required" } };
-        t.state = b.done ? "done" : "rejected";
+        t.state = b.done ? "done" : "cancelled";
         t.updated = t.finished = iso();
         delete t.activity;
         later(600, () => { say({ from: "hub", kind: "notice", ref: t.id, text: b.done ? L(`Marked ${t.id} as done.`, `已把 ${t.id} 标为完成。`) : L(`Cancelled ${t.id}.`, `已取消 ${t.id}。`) }); pushStatus(); });
@@ -362,7 +366,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       case "POST /api/channels": {
         const name = String(b.name ?? "").trim();
         if (!b.slug && !name) return { status: 400, data: { error: "slug or name required" } };
-        const slug = String(b.slug ?? name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-"));
+        const slug = String(b.slug ?? slugify(name));
         let c = channels.find((x) => x.slug === slug);
         if (!c) { if (b.slug) return notFound; channels.push(c = { slug, name, goal: "", created: iso(), archived: false, repos: [], notes: "" }); }
         if (name) c.name = name;

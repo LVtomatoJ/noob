@@ -70,10 +70,12 @@ export const results = (s: Status | null, max = 8): TaskInfo[] => (s?.recent ?? 
 /** The state of everything in one sentence: what the owner has to do comes first, then what is wrong, then what goes on. */
 export function headline(s: Status | null, waiting: number, wrong: number): { title: string; detail: string } {
   const running = s?.active.length ?? 0, queued = (s?.recent ?? []).filter((t) => isQueued(t.state)).length;
+  // the primary sends the list of machines, so once it is gone the list still has it (as on the Machines page)
+  const online = s?.hosts.filter((h) => !(s.hub?.online === false && h.primary)).length ?? 0;
   const going = [
     running ? L(`${running} running`, `${running} 个任务进行中`) : "",
     queued ? L(`${queued} waiting`, `${queued} 个在排队或等待`) : "",
-    s ? L(`${s.hosts.length} ${s.hosts.length === 1 ? "machine" : "machines"} online`, `${s.hosts.length} 台机器在线`) : "",
+    s ? L(`${online} ${online === 1 ? "machine" : "machines"} online`, `${online} 台机器在线`) : "",
   ].filter(Boolean).join(L(" · ", " · "));
   const title = waiting ? L(`${waiting} ${waiting === 1 ? "thing needs" : "things need"} you`, `有 ${waiting} 件事等你决定`)
     : wrong ? L(`${wrong} ${wrong === 1 ? "problem" : "problems"} to look at`, `有 ${wrong} 处异常要看一下`)

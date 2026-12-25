@@ -49,8 +49,10 @@ export function createSkills(hub: { api: Api; status: () => Status | null }) {
     /** Changes waiting for the owner, from the status every client is pushed (0 on an older server). */
     pending: () => hub.status()?.skills?.pending ?? 0,
     detail: (id: string, version?: number) => hub.api("GET", `/api/skills/get?id=${encodeURIComponent(id)}${version ? `&version=${version}` : ""}`),
-    /** An owner's action on the store (save, publish, reject, rollback, archive, restore, lock, mode), then a fresh list. */
-    act: async (action: string, body: Record<string, unknown>) => { const r = await hub.api("POST", `/api/skills/${action}`, body); if (r.ok) await load(); return r; },
+    /** The newest changes across all skills, newest first. */
+    log: () => hub.api("GET", "/api/skills/log"),
+    /** An owner's action on the store (save, publish, reject, rollback, archive, restore, lock, mode), then a fresh list; also when it was refused because the store had moved on. */
+    act: async (action: string, body: Record<string, unknown>) => { const r = await hub.api("POST", `/api/skills/${action}`, body); if (r.ok || r.status === 409) await load(); return r; },
   };
 }
 export type Skills = ReturnType<typeof createSkills>;

@@ -1,13 +1,13 @@
 // Skills: the methods Noob works by. First the changes that wait for the owner, then the library; a skill's own page has
 // its method, how the runs that used it went, and every version it had.
-import { computed, effect, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
 import { AlertDialog } from "nsh/base";
-import type { Desk } from "../desk";
+import { type Desk, keepsWriting } from "../desk";
 import { type FileChange, fileChanges, type Part } from "../diff";
 import { cliName } from "../hub";
 import { L } from "../i18n";
 import { ago, Block, clock, Dropdown, Empty, failure, Field, FieldHint, Head, Line, MONO, Page, TextArea } from "../parts";
-import type { Skill, SkillDetail, SkillFile, SkillVersion } from "../skills";
+import type { Skill, SkillDetail, SkillFile, SkillLog, SkillVersion } from "../skills";
 import { alpha, Badge, Button, colors, hovered, Icon, Indicator, type IndicatorStatus, radius, SearchField, Segmented, touch } from "../ui";
 
 // ---------------------------------------------------------------- SKILL.md
@@ -54,15 +54,17 @@ const ACTION = (): Record<string, string> => ({
   seeded: L("Came with Noob", "随 Noob 提供"), proposed: L("Change proposed", "提出改动"), "removal proposed": L("Removal proposed", "提议移除"), approved: L("Published after your approval", "你确认后发布"), published: L("Published", "发布"),
   "published by learning": L("Went live by itself (low risk)", "低风险，自动生效"), saved: L("Saved", "保存新版"), "rolled back": L("Went back to this version", "退回到这一版"), rejected: L("Turned down", "没采纳"),
   archived: L("Archived", "归档"), restored: L("Restored", "恢复"), locked: L("Locked", "锁定"), unlocked: L("Unlocked", "解锁"),
+  "learning mode: review": L("Changes wait for you", "改动先问你"), "learning mode: auto": L("Low-risk changes go live by themselves", "低风险改动自动生效"),
 });
 const who = (by: string) => (by === "owner" ? L("you", "你") : /^noo[pb]$/.test(by) ? "Noob" : by.replace("/", " · "));
 const times = (n: number) => (n ? L(`${n} ${n === 1 ? "use" : "uses"}`, `${n} 次`) : L("not used yet", "没用过"));
 const used = (s: Skill) => (s.uses ? L(`used ${s.uses === 1 ? "once" : `${s.uses} times`}, last ${ago(s.last_used)}`, `用过 ${s.uses} 次，最近一次是 ${ago(s.last_used)}`) : L("not used yet", "还没用过"));
 const projectName = (d: Desk, scope: string) => (scope ? d.projects.list().find((c) => c.slug === scope)?.name || scope : L("Every project", "所有项目"));
-/** The store writes notes of its own in English (cloud/src/skills.ts). */
+/** The store and the primary write notes of their own in English (cloud/src/skills.ts, offerShipped in src/skills.ts). */
 const SHIPPED = /^shipped with \S+$/;
 const noteWords = (note = "") => note
   .replace(SHIPPED, L("Ships with Noob", "Noob 自带"))
+  .replace(/^A Noob release ships this version\.$/, L("A Noob release ships this version.", "新版 Noob 自带的就是这一版。")).replace(/^Noob release$/, L("Noob release", "Noob 新版本"))
   .replace(/^v(\d+): (\d+) of (\d+) runs failed or were reopened, v(\d+): (\d+) of (\d+)$/, (all, v, n, of, pv, pn, pof) => L(all, `v${v} 的 ${of} 次里有 ${n} 次失败或被退回，v${pv} 是 ${pof} 次里 ${pn} 次`));
 /** Why the store wants the owner to look (`assess` there), in the owner's words. */
 function riskWords(reason: string): string {
@@ -112,10 +114,11 @@ function Rows(props: { part: Part }) {
   const open = signal(false);
   const p = () => props.part;
   const count = () => p().rows.length;
+  const label = () => (p().op === " " ? L(`${count()} unchanged lines`, `${count()} 行没有变化`) : p().op === "+" ? L(`${count()} more added lines`, `还有 ${count()} 行新增`) : L(`${count()} more removed lines`, `还有 ${count()} 行删除`));
   return (
     <If when={!p().fold || open()} else={
-      <View role="button" onPress={() => open.set(true)} hoverStyle={hovered()} style={{ minHeight: touch ? 40 : 26, justifyContent: "center", paddingHorizontal: 12, backgroundColor: alpha(colors.text, 0.03) }}>
-        <Text style={{ fontSize: 12.5, color: colors.muted }}>{p().op === " " ? L(`${count()} unchanged lines`, `${count()} 行没有变化`) : p().op === "+" ? L(`${count()} more added lines`, `还有 ${count()} 行新增`) : L(`${count()} more removed lines`, `还有 ${count()} 行删除`)}</Text>
+      <View role="button" accessibilityLabel={label()} onPress={() => open.set(true)} hoverStyle={hovered()} style={{ minHeight: touch ? 40 : 26, justifyContent: "center", paddingHorizontal: 12, backgroundColor: alpha(colors.text, 0.03) }}>
+        <Text style={{ fontSize: 12.5, color: colors.muted }}>{label()}</Text>
       </View>}>
       <View style={{ paddingVertical: p().op === " " ? 0 : 2, backgroundColor: p().op === " " ? undefined : alpha(signColor(p().op), 0.09) }}>
         <Each of={p().rows}>
@@ -199,7 +202,7 @@ function Evidence(props: { desk: Desk; items: string[] }) {
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
         <Text style={{ fontSize: 13, color: colors.muted }}>{L("Because of", "依据")}</Text>
         <Each of={props.items}>
-          {(e) => <If when={target(e())} else={<Text style={{ flexShrink: 1, fontSize: 13, lineHeight: 18, color: colors.text, userSelect: "text" }}>{e()}</Text>}>{(go) => <Button size="sm" variant="outline" label={label(e())} onPress={() => go()()} />}</If>}
+          {(e) => <If when={target(e())} else={<Text style={{ flexShrink: 1, fontSize: 13, lineHeight: 18, color: colors.text, userSelect: "text" }}>{noteWords(e())}</Text>}>{(go) => <Button size="sm" variant="outline" label={label(e())} onPress={() => go()()} />}</If>}
         </Each>
       </View>
     </If>
@@ -222,7 +225,8 @@ function Change(props: { desk: Desk; skill: Skill; version: number; read: Read; 
     if (busy()) return;
     busy.set(action); error.set("");
     const r = await d.skills.act(action, { id: props.skill.id, version: props.version, ...(action === "reject" && reason().trim() ? { note: reason().trim() } : {}) });
-    if (!r.ok) { error.set(failure(r)); busy.set(""); } // when it worked the card leaves with the next list
+    if (!r.ok) error.set(failure(r));
+    busy.set(""); // the card leaves with the new list, unless that could not be read
   };
   return (
     <View testID={`change-${props.skill.id}`} style={{ gap: 10, padding: 14, borderRadius: radius.card, borderCurve: "continuous", borderWidth: 0.5, borderColor: colors.border, backgroundColor: colors.surface }}>
@@ -274,6 +278,35 @@ function Change(props: { desk: Desk; skill: Skill; version: number; read: Read; 
   );
 }
 
+/** What changed in the library lately, above all what went live without asking. Read again with every fresh list; not there on an older server. */
+function Recent(props: { desk: Desk }) {
+  const d = props.desk, SHORT = 5;
+  const log = signal<SkillLog[]>([]), all = signal(false);
+  let turn = 0;
+  const load = async () => {
+    const mine = ++turn, r = await d.skills.log();
+    // what came with an install is no news
+    if (mine === turn && r.ok && Array.isArray(r.data.log)) log.set((r.data.log as SkillLog[]).filter((l) => l.action !== "seeded"));
+  };
+  effect(() => { if (d.skills.list()) untracked(() => void load()); });
+  cleanup(() => { turn++; });
+  return (
+    <If when={log().length}>
+      <Block testID="recent-changes" title={L("Recent changes", "最近的变更")}>
+        <View>
+          <Each of={all() ? log() : log().slice(0, SHORT)}>
+            {(l) => (
+              <Line title={[l().skill, ACTION()[l().action] ?? l().action].filter(Boolean).join(" · ")} end={ago(l().ts)}
+                detail={[l().version ? `v${l().version}` : "", who(l().by), noteWords(l().note)].filter(Boolean).join(" · ")} onPress={l().skill ? () => d.open({ name: "skill", id: l().skill! }) : undefined} />
+            )}
+          </Each>
+          <If when={log().length > SHORT}><View style={{ flexDirection: "row", marginLeft: -8 }}><Button testID="recent-all" size="sm" variant="ghost" icon={all() ? "chevron-down" : "chevron"} label={all() ? L("Show fewer", "收起") : L(`Show all ${log().length}`, `全部 ${log().length} 条`)} onPress={() => all.set(!all())} /></View></If>
+        </View>
+      </Block>
+    </If>
+  );
+}
+
 // ---------------------------------------------------------------- the library
 export function SkillsPage(props: { desk: Desk }) {
   const d = props.desk;
@@ -312,7 +345,7 @@ export function SkillsPage(props: { desk: Desk }) {
           <Block testID="changes" title={L("Waiting for you", "等你确认的改动")} count={waiting().length}>
             <View style={{ gap: 12 }}>
               <Each of={waiting().slice(0, shown())} key={(s) => `${s.id}@${s.pending}`}>
-                {(s) => <Change desk={d} skill={s()} version={untracked(() => s().pending!)} read={reader(d, untracked(() => s().id))} />}
+                {(s) => { const read = reader(d, untracked(() => s().id)); return <Change desk={d} skill={s()} version={untracked(() => s().pending!)} read={read} />; }}
               </Each>
               <If when={waiting().length > shown()}><View style={{ flexDirection: "row" }}><Button testID="more-changes" label={L(`Show ${waiting().length - shown()} more`, `还有 ${waiting().length - shown()} 条`)} onPress={() => shown.update((n) => n + 8)} /></View></If>
             </View>
@@ -324,10 +357,12 @@ export function SkillsPage(props: { desk: Desk }) {
             <Segmented value={mode()} onChange={(m) => void setMode(m)} options={[{ value: "review", label: L("Ask me first", "先问我") }, { value: "auto", label: L("Low risk goes live", "低风险自动生效") }]} />
             <Text testID="mode-meaning" style={{ fontSize: 13.5, lineHeight: 20, color: colors.muted }}>{mode() === "auto"
               ? L("Changes that touch nothing about approvals, permissions, programs or rules go live at once and are recorded. When results clearly get worse, Noob goes back to the version before by itself. Everything else still waits for you.", "不涉及审批、权限、程序和规矩的改动会马上生效，并留下记录；结果明显变差时，Noob 会自己退回上一版。其余的改动仍然等你确认。")
-              : L("Every change waits here until you have looked at it.", "每一条改动都在这里等你看过再生效。")}</Text>
+              : L("Every change waits here until you have looked at it. Only a learned one whose results clearly get worse is taken back without asking.", "每一条改动都在这里等你看过再生效。只有学来的改动让结果明显变差时，才会不问你就退回上一版。")}</Text>
             <Problem text={modeError()} />
           </View>
         </Block>
+
+        <Recent desk={d} />
 
         <View style={{ gap: 20 }}>
           <SearchField testID="skill-search" value={q()} onChange={(x) => q.set(x)} onSubmit={() => {}} onClear={() => q.set("")} placeholder={L("Search by name or description", "按名称或描述搜索")} clearLabel={L("Clear", "清空")} />
@@ -358,31 +393,44 @@ export function SkillPage(props: { desk: Desk; id: string }) {
   return <If when={props.id} else={<NewSkill desk={props.desk} />}>{(id) => <OneSkill desk={props.desk} id={id()} />}</If>;
 }
 
-const NAME = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
+const NAME = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 /** The store takes this much for a description: it is read for every task. */
 const DESCRIPTION_MAX = 1024;
 const describeProblem = (text: string) => (!text.trim() ? L("Say when to use it: Noob picks a skill by its description.", "写一句什么时候用它：Noob 靠描述来挑选。") : text.trim().length > DESCRIPTION_MAX ? L(`The description is too long (${text.trim().length} of ${DESCRIPTION_MAX} characters).`, `描述太长了（${text.trim().length} 字，最多 ${DESCRIPTION_MAX}）。`) : "");
 const DESCRIPTION_HINT = () => L("Noob decides from this line alone whether to open the skill.", "Noob 只看这一句来决定要不要打开它。");
 
+/** What a cancel would throw away is asked about first. */
+const giveUp = () => ask(L("Discard what you typed?", "放弃你写的内容？"), L("Nothing of it is saved.", "这些内容都还没有保存。"), L("Discard", "放弃"), true);
+/** The new skill being written: leaving the page does not lose it. */
+const fresh = { name: signal(""), scope: signal(""), description: signal(""), body: signal("") };
+const startOver = () => { for (const field of Object.values(fresh)) field.set(""); };
+keepsWriting(startOver);
+
 function NewSkill(props: { desk: Desk }) {
   const d = props.desk;
   d.skills.open();
-  const name = signal(""), scope = signal(""), description = signal(""), body = signal("");
+  const { name, scope, description, body } = fresh;
   const busy = signal(false), error = signal("");
   const projects = () => d.projects.list().filter((c) => c.status === "active");
   const taken = () => L(`There is already a skill called ${name()} there.`, `那里已经有叫 ${name()} 的 Skill 了。`);
   const save = async () => {
     const id = scope() ? `${scope()}/${name()}` : name();
-    const wrong = !NAME.test(name()) ? L("The name may have a-z, 0-9 and dashes between them, up to 64.", "名称只能用小写字母、数字和中间的短横线，最多 64 个字符。")
-      : d.skills.list()?.some((s) => s.id === id) ? taken() : describeProblem(description()) || (!body().trim() ? L("Write the method itself.", "还没写做法。") : "");
+    const wrong = !NAME.test(name()) ? L("The name may have a-z, 0-9 and single dashes between them, up to 64.", "名称只能用小写字母、数字和中间的单个短横线，最多 64 个字符。")
+      : d.skills.list()?.some((s) => s.id === id && (s.version || s.pending)) ? taken() : describeProblem(description()) || (!body().trim() ? L("Write the method itself.", "还没写做法。") : "");
     error.set(wrong);
     if (wrong || busy()) return;
     busy.set(true);
     const r = await d.skills.act("save", { scope: scope(), name: name(), base: 0, files: [{ path: "SKILL.md", text: editSkill(`---\nname: ${name()}\n---\n`, description().trim(), body()) }] });
     busy.set(false);
     if (!r.ok) return void error.set(r.status === 409 && r.data?.version !== undefined ? taken() : failure(r));
+    startOver();
     d.back();
     d.open({ name: "skill", id });
+  };
+  const cancel = async () => {
+    if ((name() || description().trim() || body().trim()) && !(await giveUp())) return;
+    startOver();
+    d.back();
   };
   return (
     <Page testID="new-skill-page" wide={d.wide()}>
@@ -398,7 +446,7 @@ function NewSkill(props: { desk: Desk }) {
         <Problem testID="skill-error" text={error()} />
         <View style={{ flexDirection: "row", gap: 8 }}>
           <Button testID="skill-create" variant="primary" loading={busy()} label={L("Save", "保存")} onPress={() => void save()} />
-          <Button variant="ghost" label={L("Cancel", "取消")} onPress={d.back} />
+          <Button testID="new-skill-cancel" variant="ghost" label={L("Cancel", "取消")} disabled={busy()} onPress={() => void cancel()} />
         </View>
       </View>
     </Page>
@@ -408,17 +456,26 @@ function NewSkill(props: { desk: Desk }) {
 /** A file the page cannot give back as it was: not text, or text that did not survive decoding. Saved from its raw bytes. */
 const opaque = (f: SkillFile) => f.text === undefined || f.text.includes("\uFFFD");
 
+/** An edit of a skill. It stays one of the version it was opened from, whatever arrives meanwhile, and outlives its page:
+ *  leaving with unsaved text loses nothing. */
+const newEdit = (from: SkillDetail) => {
+  const was = skillParts(from.files.find((f) => f.path === "SKILL.md")?.text ?? "");
+  return { from, was, description: signal(was.description), body: signal(was.body), note: signal(""), text: signal<Record<string, string>>({}), base: signal(from.version), newer: signal(0) };
+};
+const edits = new Map<string, ReturnType<typeof newEdit>>();
+keepsWriting(() => edits.clear());
+
 function EditSkill(props: { desk: Desk; skill: SkillDetail; done: () => void }) {
-  const d = props.desk;
-  // what is being edited stays the version it was opened from, whatever arrives meanwhile
-  const from = untracked(() => props.skill);
+  const d = props.desk, id = untracked(() => props.skill.id);
+  if (!edits.has(id)) edits.set(id, newEdit(untracked(() => props.skill)));
+  const { from, was, description, body, note, text, base, newer } = edits.get(id)!;
   const md = from.files.find((f) => f.path === "SKILL.md")?.text ?? "";
-  const was = skillParts(md);
   const others = from.files.filter((f) => f.path !== "SKILL.md");
-  const description = signal(was.description), body = signal(was.body), note = signal("");
-  const text = signal<Record<string, string>>({}), shown = signal<string[]>([]);
-  const base = signal(from.version), newer = signal(0), busy = signal(false), error = signal("");
+  const shown = signal<string[]>([]), busy = signal(false), error = signal("");
   const dirty = () => description() !== was.description || body() !== was.body || others.some((f) => f.path in text() && text()[f.path] !== f.text);
+  const leave = () => { edits.delete(id); props.done(); };
+  const cancel = async () => { if (!dirty() || (await giveUp())) leave(); };
+  cleanup(() => { if (!untracked(dirty)) edits.delete(id); });
   const save = async () => {
     const wrong = describeProblem(description());
     error.set(wrong);
@@ -434,7 +491,7 @@ function EditSkill(props: { desk: Desk; skill: SkillDetail; done: () => void }) 
       ...(opaque(f) ? { content: raw.find((x) => x.path === f.path)!.content } : { text: f.path === "SKILL.md" ? editSkill(md, description().trim(), body()) : text()[f.path] ?? f.text }) }));
     const r = await d.skills.act("save", { scope: from.scope, name: from.name, base: base(), note: note().trim(), files });
     busy.set(false);
-    if (r.ok) return props.done();
+    if (r.ok) return leave();
     if (r.status === 409 && r.data?.version !== undefined) { newer.set(Number(r.data.version)); return; }
     error.set(failure(r));
   };
@@ -450,7 +507,7 @@ function EditSkill(props: { desk: Desk; skill: SkillDetail; done: () => void }) 
                 <Line testID={`edit-file-${f().path}`} title={f().path} detail={opaque(f()) ? L("Not a text file: kept as it is.", "不是文本文件，会原样保留。") : f().exec ? L("A program Noob can run", "Noob 会运行的程序") : undefined}
                   mark={<Icon name={f().exec ? "terminal" : "document"} size={15} tint={colors.muted} />} aside={opaque(f()) ? undefined : <Icon name={shown().includes(f().path) ? "chevron-down" : "chevron"} size={14} tint={colors.faint} />}
                   onPress={opaque(f()) ? undefined : () => shown.update((s) => (s.includes(f().path) ? s.filter((x) => x !== f().path) : [...s, f().path]))} />
-                <If when={shown().includes(f().path)}><TextArea testID={`edit-text-${f().path}`} mono value={text()[f().path] ?? f().text ?? ""} onChange={(x) => text.update((t) => ({ ...t, [f().path]: x }))} minHeight={160} /></If>
+                <If when={shown().includes(f().path)}><TextArea testID={`edit-text-${f().path}`} name={f().path} mono value={text()[f().path] ?? f().text ?? ""} onChange={(x) => text.update((t) => ({ ...t, [f().path]: x }))} minHeight={160} /></If>
               </View>
             )}
           </Each>
@@ -467,7 +524,7 @@ function EditSkill(props: { desk: Desk; skill: SkillDetail; done: () => void }) 
       </If>
       <View style={{ flexDirection: "row", gap: 8 }}>
         <Button testID="skill-save" variant="primary" loading={busy()} disabled={!dirty() || !!newer()} label={L("Save", "保存")} onPress={() => void save()} />
-        <Button testID="skill-cancel" variant="ghost" label={L("Cancel", "取消")} onPress={props.done} />
+        <Button testID="skill-cancel" variant="ghost" label={L("Cancel", "取消")} disabled={busy()} onPress={() => void cancel()} />
       </View>
     </View>
   );
@@ -590,7 +647,7 @@ function OneSkill(props: { desk: Desk; id: string }) {
   const d = props.desk, id = untracked(() => props.id);
   d.skills.open();
   const detail = signal<SkillDetail | null>(null);
-  const problem = signal(""), error = signal(""), busy = signal(""), editing = signal(false);
+  const problem = signal(""), error = signal(""), busy = signal(""), editing = signal(edits.has(id));
   const tab = signal<"content" | "uses" | "versions">("content");
   const kept: Kept = new Map();
   const read = reader(d, id, kept);
@@ -616,7 +673,7 @@ function OneSkill(props: { desk: Desk; id: string }) {
   };
   const lost = () => (detail()?.pending ? L(" The change that waits for you is closed with it.", "等你确认的那条改动也会作废。") : "");
   const archive = async () => { if (await ask(L(`Archive ${detail()!.name}?`, `归档 ${detail()!.name}？`), L("Noob stops using it. Its content and history stay, and you can restore it.", "Noob 不再使用它，内容和历史都保留，以后可以恢复。") + lost(), L("Archive", "归档"), true)) await act("archive"); };
-  const restore = async () => { if (await ask(L(`Restore ${detail()!.name}?`, `恢复 ${detail()!.name}？`), L(`Noob uses it again, as it was in v${detail()!.version}.`, `Noob 重新使用它，内容是 v${detail()!.version}。`), L("Restore", "恢复"))) await act("restore"); };
+  const restore = async () => { if (await ask(L(`Restore ${detail()!.name}?`, `恢复 ${detail()!.name}？`), L(`Noob uses it again, as it was in v${detail()!.version}.`, `Noob 重新使用它，内容是 v${detail()!.version}。`) + lost(), L("Restore", "恢复"))) await act("restore"); };
   const back = async (v: number) => { if (await ask(L(`Go back to v${v}?`, `回到 v${v}？`), L(`From now on Noob works by v${v} again. v${detail()!.version} stays in the history.`, `Noob 以后按 v${v} 来做，v${detail()!.version} 会留在历史里。`), L("Go back", "回到这一版"))) await act("rollback", { version: v }); };
   const current = (s: SkillDetail) => s.versions.find((v) => v.version === s.version);
   return (

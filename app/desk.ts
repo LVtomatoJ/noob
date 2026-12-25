@@ -21,6 +21,15 @@ export const PLACES = (): [Place, string, IconName][] => [
   ["knowledge", L("Knowledge", "知识库"), "knowledge"],
 ];
 
+const clears: (() => void)[] = [];
+let server = "";
+/** For a page that keeps what is being written after it is left: `clear` drops it once another server is signed in to, which has skills, files and projects of its own under the same names. */
+export const keepsWriting = (clear: () => void) => void clears.push(clear);
+export const signedInTo = (url: string) => {
+  if (url !== server) for (const clear of clears) clear();
+  server = url;
+};
+
 export type ProjectTab = "chat" | "tasks" | "about";
 export type ProjectPatch = { name?: string; goal?: string; notes?: string; repos?: string[]; archived?: boolean };
 
@@ -28,7 +37,8 @@ export type Desk = {
   hub: { api: Api; status: () => Status | null; events: () => HubEvent[] };
   wide: () => boolean;
   settings: { view: () => SettingsView | null; error: () => string; load: () => unknown; save: (patch: Record<string, unknown>) => unknown };
-  projects: { list: () => Channel[]; unread: (c: Channel) => number; save: (slug: string | null, patch: ProjectPatch) => Promise<string | null> };
+  /** `error` says why the list could not be read; null until the first answer. */
+  projects: { list: () => Channel[]; error: () => string | null; load: () => unknown; unread: (c: Channel) => number; save: (slug: string | null, patch: ProjectPatch) => Promise<string | null> };
   skills: Skills;
   /** Opens a page on top of this one; back returns here. */
   open: (route: PageRoute) => void;

@@ -113,6 +113,49 @@ describe("machines", () => {
     await app.waitUntil(() => !app.shows("id:tags-save") && !app.shows("id:priority-save"));
   });
 
+  test("a tag the primary would drop is named and not sent; what was typed outlasts leaving the page", async () => {
+    const puts: unknown[] = [];
+    const app = await page({ [`PUT ${URL}/api/settings`]: (r: { body?: string | null }) => { puts.push(JSON.parse(r.body!)); return { body: view }; } });
+    await app.waitFor("id:tags-mini");
+    for (const [typed, said] of [["bench, 安卓", "安卓"], ["os:linux", "os:linux"], ["-cli:gh", "-cli:gh"], ["a".repeat(33), "aaa"]]) {
+      await app.clear("id:tags-mini");
+      await app.type("id:tags-mini", typed!);
+      await app.waitFor(`text:/^mini: “${said}.*” cannot be a tag/`);
+      expect(app.enabled("id:tags-save")).toBe(false);
+    }
+    await app.clear("id:tags-mini");
+    await app.type("id:tags-mini", Array.from({ length: 21 }, (_, i) => `t${i}`).join(" "));
+    await app.waitFor("text:/at most 20 tags, there are 21/");
+    await app.clear("id:tags-mini");
+    await app.type("id:tags-mini", "bench, -docker");
+    await app.press("id:nav-skills");
+    await app.press("id:nav-machines");
+    await app.waitFor("id:tags-save");
+    expect(app.value("id:tags-mini")).toBe("bench, -docker");
+    await app.press("id:tags-save");
+    await app.waitUntil(() => puts.length === 1);
+    expect(puts).toEqual([{ fleet: { host_tags: { mini: ["bench", "-docker"] } } }]);
+  });
+
+  test("a server no primary has reported to yet opens on every page, and takes settings", async () => {
+    // what the Worker answers then: no hosts, tasks or decisions, and empty settings that a save only adds to
+    const puts: unknown[] = [];
+    const app = await open("./App.tsx", { storage: { "hub.url": URL, "hub.token": "tok", "hub.notifyAsked": "1" }, width: 1200, height: 1500, network: {
+      [`GET ${URL}/api/feed*`]: { body: { events: [] } }, [`GET ${URL}/api/channels`]: { body: { channels: [] } }, [`GET ${URL}/api/files/list?*`]: { body: { files: [] } },
+      [`GET ${URL}/api/status`]: { body: { hub: { online: false }, skills: { rev: 0, mode: "review", pending: 0 } } }, [`GET ${URL}/api/skills`]: { body: { rev: 0, mode: "review", pending: 0, skills: [] } },
+      [`GET ${URL}/api/settings`]: { body: { current: {}, effective: {}, options: {} } },
+      [`PUT ${URL}/api/settings`]: (r: { body?: string | null }) => { puts.push(JSON.parse(r.body!)); return { body: { current: puts.at(-1) } }; },
+    } });
+    await app.waitFor("text:/The primary machine is offline/");
+    for (const [nav, there] of [["projects", "text:/No projects yet/"], ["automations", "text:/Nothing runs by itself yet/"], ["skills", "text:/No skills yet/"], ["knowledge", "id:group-owner"], ["machines", "text:/No machine has reported yet/"]]) {
+      await app.press(`id:nav-${nav}`);
+      await app.waitFor(there!);
+    }
+    await app.press("id:parallel-inc");
+    await app.waitUntil(() => puts.length === 1 && !app.shows("text:/^Not set/"));
+    expect([puts, app.shows("id:spread-error")]).toEqual([[{ host: { max_parallel: 3 } }], false]);
+  });
+
   test("a failed save says so and keeps what was typed", async () => {
     const app = await page({ [`PUT ${URL}/api/settings`]: { status: 503, body: { error: "the primary is away" } } });
     await app.waitFor("id:tags-mini");

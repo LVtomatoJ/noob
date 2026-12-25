@@ -3,7 +3,7 @@
 // gallery's), its shared UI layer (nsh-gallery-ui: palette, icons, tooltips, scroll bars), its
 // sidebar + toolbar layout; sized up for reading a chat all day (16 pt text, 40 pt controls).
 import { composerBeam } from "./ui/composer-beam";
-import { type Desk, type PageRoute, type Place, PLACES, type ProjectPatch, type ProjectTab } from "./desk";
+import { type Desk, type PageRoute, type Place, PLACES, type ProjectPatch, type ProjectTab, signedInTo } from "./desk";
 import { createSkills } from "./skills";
 import { Workbench } from "./pages/workbench";
 import { ProjectAbout, ProjectsPage, ProjectTasks } from "./pages/projects";
@@ -219,6 +219,7 @@ import {
   type Row,
   type DataFile,
   type RuleGroup,
+  skillsOf,
   stripFrontMatter,
   type HostInfo,
   type Command,
@@ -240,7 +241,7 @@ import {
 import { notificationFor, type NotifyRules } from "./notify";
 import { type McpServer, mcpServers, mcpProblem, mcpVars, formatPairs, parsePairs, splitCommand, joinCommand } from "./mcp-servers";
 import { PrimaryBadge, 
-  ago, AUTONOMY_DETAIL, type DropdownOption, cliDetail, clock, dialogStack, Dropdown, EDGE_FADE, fadeBottom, fadeTop, Field, FieldHint, FieldLabel, fieldHover, fieldLook,
+  ago, AUTONOMY_DETAIL, type DropdownOption, cliDetail, clock, dialogStack, Dropdown, EDGE_FADE, fadeBottom, fadeTop, failure, Field, FieldHint, FieldLabel, fieldHover, fieldLook,
   FormDialog, linkColor, Meter, MONO, Section, SetRow, since, STATE_OF, TaskLine, TONE,
 } from "./parts";
 import { DEMO_CODE, DEMO_EMAIL, DEMO_TOKEN, DEMO_TOTP, DEMO_URL, hubFetch, isDemo, openSocket, type Socket } from "./demo";
@@ -370,10 +371,13 @@ function createHub(cfg: Config) {
     }
   }
 
+  // a Worker no primary has reported to yet leaves these out
+  const setStatus = (s: Status) => status.set({ ...s, tasks: s.tasks ?? { proposed: 0, inbox: 0, active: 0, blocked: 0, failed: 0, done: 0 }, active: s.active ?? [], decisions: s.decisions ?? [], hosts: s.hosts ?? [] });
+
   async function loadStatus() {
     try {
       const r = await hubFetch(`${cfg.url}/api/status`, { headers });
-      if (r.ok) status.set((await r.json()) as Status);
+      if (r.ok) setStatus((await r.json()) as Status);
     } catch {
       /* the feed reports the connection */
     }
@@ -394,7 +398,7 @@ function createHub(cfg: Config) {
       if (m.data === "pong") return;
       try {
         const d = JSON.parse(String(m.data)) as HubEvent & { $status?: Status };
-        if (d.$status) status.set(d.$status);
+        if (d.$status) setStatus(d.$status);
         else events.update((evs) => merge(evs, [d]));
       } catch {
         /* not JSON */
@@ -2123,11 +2127,23 @@ type MessageReads = ReturnType<typeof createMessageReads>;
 /** Channel snapshots refresh from pushed task/channel revisions, never on a timer. */
 function createChannels(hub: Hub, reads: MessageReads) {
   const list = signal<Channel[]>([]);
+  /** Why the list could not be read; null until the first answer, so an unread list is not taken for an empty one. */
+  const error = signal<string | null>(null);
+  /** The list as the server last gave it, and the edits it took that the primary has not written yet, by project and field: what stood there and what was saved. */
+  let server: Channel[] = [];
+  const sent: Record<string, Record<string, [string, unknown]>> = {};
+  const field = (c: Channel, k: string) => String((c as Record<string, unknown>)[k] ?? "");
   let generation = 0;
   const load = async () => {
     const mine = ++generation;
-    const r = await hub.api("GET", "/api/channels").catch(() => null);
-    if (mine === generation && r?.ok && Array.isArray(r.data.channels)) list.set(sortChannels(r.data.channels as Channel[]));
+    const r = await hub.api("GET", "/api/channels");
+    if (mine !== generation) return;
+    error.set(r.ok ? "" : failure(r));
+    if (!r.ok || !Array.isArray(r.data.channels)) return;
+    server = r.data.channels as Channel[];
+    // an edit is over once the server's value moves, not once it is the same: the server trims what it stores
+    for (const c of server) for (const [k, [was]] of Object.entries(sent[c.slug] ?? {})) if (field(c, k) !== was) delete sent[c.slug][k];
+    list.set(sortChannels(server.map((c) => ({ ...c, ...Object.fromEntries(Object.entries(sent[c.slug] ?? {}).map(([k, [, now]]) => [k, now])) }))));
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
   let revision = "";
@@ -2140,7 +2156,7 @@ function createChannels(hub: Hub, reads: MessageReads) {
   });
   cleanup(() => { clearTimeout(timer); generation++; });
   return {
-    list, load, reads,
+    list, load, error, reads,
     unread: (c: Channel) => {
       const refs = new Set(c.refs ?? c.items.filter((i) => i.kind !== "report").map((i) => i.id));
       // the same messages the channel shows, so opening it clears exactly what was counted
@@ -2150,11 +2166,15 @@ function createChannels(hub: Hub, reads: MessageReads) {
     async save(slug: string | null, patch: ProjectPatch): Promise<string | null> {
       generation++;
       const r = await hub.api("POST", "/api/channels", { ...(slug ? { slug } : {}), ...patch });
-      if (!r.ok) return null;
+      // a server from before project notes and repositories drops them, answers ok and names no slug
+      if (!r.ok || (!r.data.slug && Object.keys(patch).some((k) => k !== "goal" && k !== "archived"))) return null;
       const id = slug ?? String(r.data.slug), { archived, ...rest } = patch;
       const now = new Date().toISOString();
       const old: Channel = untracked(list).find((c) => c.slug === id) ?? { slug: id, name: id, goal: "", status: "active", created: now, last_activity: now, stale: false, count: 0, items: [] };
-      list.set(sortChannels([...untracked(list).filter((c) => c.slug !== id), { ...old, ...rest, ...(archived !== undefined ? { status: archived ? "archived" : "active" } : {}) }]));
+      const edit: Partial<Channel> = { ...rest, ...(archived !== undefined ? { status: archived ? "archived" : "active" } : {}) };
+      const said = server.find((c) => c.slug === id);
+      if (said) for (const [k, v] of Object.entries(edit)) if (String(v ?? "") !== field(said, k)) (sent[id] ??= {})[k] = [field(said, k), v]; else delete sent[id]?.[k];
+      list.set(sortChannels([...untracked(list).filter((c) => c.slug !== id), { ...old, ...edit }]));
       return id;
     },
   };
@@ -2403,7 +2423,7 @@ function createAttachments() {
   return { list, note, attach, unattach, attachUris, attachText, paste };
 }
 
-function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (folded: Folded | null) => void; onActions?: (acts: TaskActs | null) => void }) {
+function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onSkill: (id: string) => void; onFold?: (folded: Folded | null) => void; onActions?: (acts: TaskActs | null) => void }) {
   // a task past the status snapshot's newest few is read on its own
   const older = signal<(TaskInfo & { decisions?: string[]; events?: HubEvent[] }) | null>(null);
   const missing = signal(false);
@@ -2412,23 +2432,28 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
     return [...(s?.active ?? []), ...(s?.recent ?? [])].find((x) => x.id === props.id) ?? older() ?? undefined;
   };
   // always read: the page shows the task's whole conversation, and the app only holds the newest events
-  void props.hub.api("GET", `/api/tasks/get?id=${encodeURIComponent(props.id)}`).then((r) => {
+  const read = () => void props.hub.api("GET", `/api/tasks/get?id=${encodeURIComponent(props.id)}`).then((r) => {
     if (r.ok) older.set(r.data as TaskInfo); else missing.set(true);
   });
+  read();
+  // a task that was cancelled, or ended with nothing to report, leaves the status: read once more how it ended. The status can be ahead of the task's file.
+  const listed = computed(() => { const s = props.hub.status(); return [...(s?.active ?? []), ...(s?.recent ?? [])].some((x) => x.id === props.id); });
+  let wasListed = false, again: ReturnType<typeof setTimeout> | undefined;
+  effect(() => { const now = listed(); clearTimeout(again); if (wasListed && !now) again = setTimeout(read, 2000); wasListed = now; });
+  cleanup(() => clearTimeout(again));
   const cancellable = () => ["active", "inbox", "nohost", "waiting", "parked", "blocked", "proposed"].includes(t()?.state ?? "");
   const cancelling = signal(false);
+  async function end(body: { id: string; done?: true }) {
+    cancelling.set(true); note.set("");
+    const r = await props.hub.api("POST", "/api/tasks/cancel", body);
+    if (!r.ok) { cancelling.set(false); note.set(failure(r)); }
+  }
   async function cancel() {
-    if (!(await confirmEndTask(props.id, false, t()?.state === "active"))) return;
-    cancelling.set(true);
-    try { await props.hub.api("POST", "/api/tasks/cancel", { id: props.id }); }
-    catch { cancelling.set(false); }
+    if (await confirmEndTask(props.id, false, t()?.state === "active")) await end({ id: props.id });
   }
   // the owner already finished it himself (merged by hand, …): end it as done, not cancelled
   async function finish() {
-    if (!(await confirmEndTask(props.id, true, t()?.state === "active"))) return;
-    cancelling.set(true);
-    try { await props.hub.api("POST", "/api/tasks/cancel", { id: props.id, done: true }); }
-    catch { cancelling.set(false); }
+    if (await confirmEndTask(props.id, true, t()?.state === "active")) await end({ id: props.id, done: true });
   }
   // the task is its own conversation: what the owner and the team said about it, and a box to keep talking
   const saying = signal<HubEvent[]>([]);
@@ -2509,7 +2534,7 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
   });
   cleanup(() => props.onFold?.(null));
   // Done and Cancel sit in the page's bar, with its other buttons; the state reads in the head, under the title.
-  const acts = computed(() => (cancelling() ? "busy" : cancellable() ? "open" : null));
+  const acts = computed(() => (!cancellable() ? null : cancelling() ? "busy" : "open"));
   effect(() => {
     const a = acts();
     untracked(() => props.onActions?.(a === null ? null : { busy: a === "busy", finish: () => void finish(), cancel: () => void cancel() }));
@@ -2536,6 +2561,14 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
           </Text>
           </View>
         </PageHeader>
+        <If when={skillsOf(t()!).length ? skillsOf(t()!) : null}>
+          {(used) => (
+            <View testID="task-skills" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, marginTop: 10 }}>
+              <Text style={{ fontSize: 13.5, color: colors.muted }}>{L("Skills used", "用到的 Skill")}</Text>
+              <Each of={used()}>{(k) => <Button size="sm" label={`${k().id} v${k().version}`} onPress={() => props.onSkill(k().id)} />}</Each>
+            </View>
+          )}
+        </If>
         <If when={t()!.state === "active" ? activityLine(t()!.activity) : null}>
           {(a) => (
             <Text testID="task-activity" style={{ marginTop: 10, fontSize: 13.5, lineHeight: 19, color: a().quiet ? colors.warn : colors.muted }}>{a().text}</Text>
@@ -6681,7 +6714,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   /** What the pages in app/pages/ get from here. */
   const desk: Desk = {
     hub, wide, settings, skills,
-    projects: { list: channels.list, unread: channels.unread, save: channels.save },
+    projects: { list: channels.list, error: channels.error, load: channels.load, unread: channels.unread, save: channels.save },
     open: (r) => (r.name === "task" ? openTask(r.id) : nav.push(r)),
     back: () => { nav.pop(); },
     top: () => top().name,
@@ -7374,7 +7407,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   const content = (r: Route) => {
     switch (r.name) {
       case "channel": return channelPage();
-      case "task": return <TaskDetail hub={hub} id={r.id} wide={wide()} onFold={(f) => taskFolds.update((m) => ({ ...m, [r.id]: f }))} onActions={(a) => taskActs.update((m) => ({ ...m, [r.id]: a }))} />;
+      case "task": return <TaskDetail hub={hub} id={r.id} wide={wide()} onSkill={(id) => nav.push({ name: "skill", id })} onFold={(f) => taskFolds.update((m) => ({ ...m, [r.id]: f }))} onActions={(a) => taskActs.update((m) => ({ ...m, [r.id]: a }))} />;
       case "tasks": return <TaskHistory hub={hub} wide={wide()} state={r.state} onTask={openTask} />;
       case "projects": return <ProjectsPage desk={desk} />;
       case "automations": return <AutomationsPage desk={desk} />;
@@ -7815,6 +7848,7 @@ function Login(props: { url: string; served: boolean; email: string; notice?: st
 // ---------------------------------------------------------------- app
 
 function Connected(props: { config: Config; openRef: string | null; onExpired: () => void; onLogout: () => void; onTray: (chat: TrayChat | null) => void; onMenu: (chat: MenuChat | null) => void }) {
+  signedInTo(props.config.url);
   const hub = createHub(props.config);
   cleanup(hub.dispose);
   // The service worker answers decisions from notifications with the session.
