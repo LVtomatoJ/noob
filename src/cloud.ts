@@ -16,6 +16,7 @@ import { build as telemetryBuild, telemetryEnabled } from "./telemetry";
 import { ensureWebClient } from "./webclient";
 import { checkSlack, slackStatus } from "./slack";
 import { discordStatus } from "./discord";
+import { acceptRule } from "./guard";
 import { type Event, MEDIA, appendEvent, applyOp, handleOwnerMessage, saveSettings, setMirror, settingsView, status, cancelTask, setHostAuth, updateFleet } from "./server";
 
 const base = (cfg: Cfg) => String(cfg.cloud?.url ?? "").replace(/\/$/, "");
@@ -246,6 +247,7 @@ export async function applyAllowIps(cfg: Cfg, raw: string): Promise<string> {
     await _pull();
     const f = P("config.toml");
     writeFileSync(f, withAllowIps(existsSync(f) ? readFileSync(f, "utf8") : "", value));
+    acceptRule("config.toml");
     journal(host, `🛡️ IP allow-list set from the app: ${value ? `${value.split(",").length} entries` : "off"}`);
     await _commitPush("cloud allow_ips from the app");
   });
@@ -339,6 +341,7 @@ export async function cloudDeploy(cfg: Cfg) {
     const block = `[cloud]\n${cfg.cloud?.deploy_host ? `deploy_host = ${JSON.stringify(cfg.cloud.deploy_host)}\n` : ""}url = "${url}"\nname = "${name}"\n${account ? `account = "${account}"\n` : ""}${domain ? `domain = "${domain}"\n` : ""}${allow !== undefined ? `allow_ips = "${allow}"\n` : ""}`;
     s = /^\[cloud\]/m.test(s) ? s.replace(/^\[cloud\][^\[]*/m, `${block}\n`) : `${s.trimEnd()}\n\n${block}`;
     writeFileSync(f, s);
+    acceptRule("config.toml");
     writeFileSync(P("README.md"), L(`# noop data\n\nPrivate data (kept in your own Cloudflare Worker): tasks, decisions, memory, logs.\n\n## Client\n\nAddress: **${url}**\n\nOpen it and paste the token to connect (or log in with an email code; the machine token is in ~/.noop/noop.toml on the host). This address is deployed in your own Cloudflare account and does not change.\n`, `# noop data\n\n私有数据（保存在你自己的 Cloudflare Worker 里）：任务、决策、记忆、日志。\n\n## 客户端\n\n地址：**${url}**\n\n打开后粘贴 token 连接（或用邮箱验证码登录；机器 token 在主机的 ~/.noop/noop.toml 里）。这个地址部署在你自己的 Cloudflare 账号里，固定不变。\n`));
     journal(hostName(cfg), `☁️ cloud hub deployed: ${url}`);
     await _commitPush(`cloud hub ${url}`);

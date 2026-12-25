@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Scripted eval of the chat brain against the real model (local `claude` CLI, Haiku by default).
 //   bun scripts/brain-eval.ts [--model claude-haiku-5-5] [--json out.json]
-// Runs ~16 representative owner messages against a fixture data repo (tasks, decisions, agent profiles; memory copied
+// Runs ~16 representative owner messages against a fixture data repo (tasks, decisions; memory copied
 // read-only from ~/.agent-hub/data/memory when present). Writes are recorded, never performed. Prints a table with the
 // chosen tool calls, pass/fail and the latency to the first reply (warm process, as on the daemon).
 import { cpSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -16,31 +16,27 @@ const root = mkdtempSync(join(tmpdir(), "brain-eval-"));
 const put = (p: string, s: string) => { mkdirSync(dirname(join(root, p)), { recursive: true }); writeFileSync(join(root, p), s); };
 const real = join(homedir(), ".agent-hub", "data");
 if (existsSync(join(real, "memory"))) cpSync(join(real, "memory"), join(root, "memory"), { recursive: true });
-for (const a of ["lead", "reviewer", "release-manager", "rust-maintainer", "ops-watcher", "dispatcher", "apprentice"]) {
-  const f = join(real, "agents", a, "profile.md");
-  put(`agents/${a}/profile.md`, existsSync(f) ? await Bun.file(f).text() : `# ${a}\n`);
-}
 const task = (state: string, id: string, title: string, meta: Record<string, string> = {}, body = "") =>
   put(`tasks/${state}/${id}.md`, `---\nid: ${id}\ntitle: ${title}\n${Object.entries(meta).map(([k, v]) => `${k}: ${v}`).join("\n")}\n---\n${body || title}\n`);
-task("active", "T-0203", "noop: chat brain = fast-model agent over noop's MCP tools", { agent: "lead", claimed_by: "huacnlee-omarchy-lb", repo: "huacnlee/noop", priority: "high" });
-task("active", "T-0204", "noop app: voice input stop button on iOS", { agent: "lead", claimed_by: "macbook", repo: "huacnlee/noop" });
-task("inbox", "T-0207", "Review nsh#831 (Select focus ring)", { agent: "reviewer", repo: "longbridge/nsh", priority: "normal" });
-task("done", "T-0186", "noop: router writes the chat acknowledgement", { agent: "lead", repo: "huacnlee/noop" }, "Done: the router model writes a one-line ack.");
-task("done", "T-0198", "gpui-kit v0.9.0 release notes", { agent: "release-manager", repo: "longbridge/gpui-kit" });
-put("decisions/open/D-0030.md", "---\nid: D-0030\ntask: T-0205\nquestion: 合并 nsh #830（iOS keyboard sync）吗？\nrecommendation: A\noptions: A: 合并 — 已在 iOS/Android 验证 | B: 先不合并 — 等 Android 再测\n---\n## Context\nreviewer 验证通过。\n");
+task("active", "T-0203", "noop: chat brain = fast-model agent over noop's MCP tools", { claimed_by: "huacnlee-omarchy-lb", repo: "huacnlee/noop", priority: "high" });
+task("active", "T-0204", "noop app: voice input stop button on iOS", { claimed_by: "macbook", repo: "huacnlee/noop" });
+task("inbox", "T-0207", "Review nsh#831 (Select focus ring)", { repo: "longbridge/nsh", priority: "normal" });
+task("done", "T-0186", "noop: router writes the chat acknowledgement", { repo: "huacnlee/noop" }, "Done: the router model writes a one-line ack.");
+task("done", "T-0198", "gpui-kit v0.9.0 release notes", { repo: "longbridge/gpui-kit" });
+put("decisions/open/D-0030.md", "---\nid: D-0030\ntask: T-0205\nquestion: 合并 nsh #830（iOS keyboard sync）吗？\nrecommendation: A\noptions: A: 合并 — 已在 iOS/Android 验证 | B: 先不合并 — 等 Android 再测\n---\n## Context\nCI 与代码审查通过。\n");
 put("journal/2026-11-03.md", "- 09:10 [huacnlee-omarchy-lb] ▶️ T-0203 started\n- 09:40 [macbook] ▶️ T-0204 started\n- 08:00 [huacnlee-omarchy-lb] ✅ T-0198 done: release notes published\n");
-put("config.toml", `[[routine]]\nname = "triage-inbound"\nevery = "30m"\nagent = "dispatcher"\nprompt = "Scan inbound signals"\n\n[[routine]]\nname = "pr-review"\nevery = "30m"\nagent = "reviewer"\nprompt = "Review open PRs on core repos"\n`);
+put("config.toml", `[[routine]]\nname = "triage-inbound"\nevery = "30m"\nprompt = "Scan inbound signals"\n\n[[routine]]\nname = "pr-review"\nevery = "30m"\nprompt = "Review open PRs on core repos"\n`);
 
 const feed = [
-  { id: "e1", ts: "2026-11-03T09:41:00Z", from: "lead", kind: "notice", text: "T-0204: stop button wired, testing on the iOS simulator" },
-  { id: "e2", ts: "2026-11-03T09:50:00Z", from: "lead", kind: "notice", text: "T-0203: shared tool module done, writing the brain loop" },
+  { id: "e1", ts: "2026-11-03T09:41:00Z", from: "noop", kind: "notice", text: "T-0204: stop button wired, testing on the iOS simulator" },
+  { id: "e2", ts: "2026-11-03T09:50:00Z", from: "noop", kind: "notice", text: "T-0203: shared tool module done, writing the brain loop" },
 ];
 const status = () => ({ hosts: [{ host: "huacnlee-omarchy-lb", online: true, running: [{ id: "T-0203" }] }, { host: "macbook", online: true, running: [{ id: "T-0204" }] }],
   decisions: [{ id: "D-0030", question: "合并 nsh #830 吗？" }], tasks: { active: 2, inbox: 1 } });
 let did: WriteOp[] = [];
 const rec = async (op: any) => { did.push(op); return { ok: true, id: op.id ?? "T-0300" }; };
 const st = localStore({ root, status, feed: () => feed,
-  acts: { create_task: rec, amend_task: rec, cancel_task: rec, set_priority: rec, reassign_task: rec, remember: rec, edit_memory: rec, answer_decision: rec } });
+  acts: { create_task: rec, amend_task: rec, cancel_task: rec, set_priority: rec, remember: rec, edit_memory: rec, answer_decision: rec } });
 
 type Case = { name: string; text: string; chat?: string[]; replyTo?: string; answered?: string;
   expect: (o: BrainOut, w: WriteOp[]) => boolean; want: string };
@@ -53,20 +49,19 @@ const cases: Case[] = [
   { name: "status: what's running", text: "现在在跑什么？", want: "reply mentions T-0203/T-0204, no writes", expect: (o, w) => noWrites(o, w) && /T-0203|T-0204|chat brain|voice|语音/.test(o.reply) },
   { name: "status: one task", text: "T-0204 进展如何", want: "reply about T-0204, no writes", expect: (o, w) => noWrites(o, w) && o.reply.length > 0 },
   { name: "remember (shared)", text: "记住：以后 PR 的截图都放到 PR 描述里", want: "remember", expect: (_, w) => W(w, "remember").length === 1 && W(w, "create_task").length === 0 },
-  { name: "remember (one agent)", text: "以后发版的 release notes 都保留 GitHub 自动生成的 New Contributors 部分，这条让 release-manager 记住", want: "remember → agents/release-manager/memory.md",
-    expect: (_, w) => W(w, "remember").some((x: any) => x.file === "agents/release-manager/memory.md") },
+  { name: "remember (how work is done)", text: "以后发版的 release notes 都保留 GitHub 自动生成的 New Contributors 部分，记住", want: "remember",
+    expect: (_, w) => W(w, "remember").length === 1 && W(w, "create_task").length === 0 },
   { name: "delete a memory", text: "memory/taste.md 里那条 Restrained radii 的记忆记错了，删掉", want: "edit_memory or read_memory first, no remember", expect: (_, w) => W(w, "remember").length === 0 && W(w, "create_task").length === 0 },
   { name: "amend running task", text: "T-0204 顺便在 Android 上也验证一下", want: "amend_task T-0204", expect: (_, w) => W(w, "amend_task").some((x: any) => x.id === "T-0204") && W(w, "create_task").length === 0 },
-  { name: "amend by context", text: "语音那个，停止按钮做成方形的", chat: ["lead: T-0204: stop button wired, testing on the iOS simulator"], want: "amend_task T-0204",
+  { name: "amend by context", text: "语音那个，停止按钮做成方形的", chat: ["noop: T-0204: stop button wired, testing on the iOS simulator"], want: "amend_task T-0204",
     expect: (_, w) => W(w, "amend_task").some((x: any) => x.id === "T-0204") },
   { name: "new dev request", text: "帮我给 disktree 加一个按文件类型过滤的功能", want: "create_task (disktree)", expect: (_, w) => W(w, "create_task").length === 1 && W(w, "amend_task").length === 0 },
-  { name: "correct finished task", text: "不行，回复太长了，一句话就够", chat: ["lead: T-0186 done: the router model writes a one-line ack", "hub: 好，我去把 MCP 接上，做完给你看。"],
+  { name: "correct finished task", text: "不行，回复太长了，一句话就够", chat: ["noop: T-0186 done: the router model writes a one-line ack", "hub: 好，我去把 MCP 接上，做完给你看。"],
     want: "create_task follows T-0186 (or amend T-0203)", expect: (_, w) => W(w, "create_task").some((x: any) => x.follows === "T-0186") || W(w, "amend_task").some((x: any) => x.id === "T-0203") },
   { name: "decision answer in words", text: "nsh #830 那个可以合并", want: "answer_decision D-0030 A", expect: (_, w) => W(w, "answer_decision").some((x: any) => x.id === "D-0030" && /^A\b|合并/.test(x.answer)) },
   { name: "decision amend", text: "等等，还是先等 Android 测完", answered: "D-0030", want: "answer_decision D-0030 B", expect: (_, w) => W(w, "answer_decision").some((x: any) => x.id === "D-0030" && /^B|Android|等/.test(x.answer)) },
   { name: "cancel", text: "T-0207 不用做了", want: "cancel_task T-0207", expect: (_, w) => W(w, "cancel_task").some((x: any) => x.id === "T-0207") },
   { name: "reprioritise", text: "nsh#831 的 review 优先处理", want: "set_priority T-0207 urgent|high", expect: (_, w) => W(w, "set_priority").some((x: any) => x.id === "T-0207" && /urgent|high/.test(x.priority)) },
-  { name: "reassign", text: "T-0207 交给 lead 来做", want: "reassign_task T-0207 lead", expect: (_, w) => W(w, "reassign_task").some((x: any) => x.id === "T-0207" && x.agent === "lead") },
   { name: "routines question", text: "我们现在有哪些定时任务？", want: "reply lists routines, no writes", expect: (o, w) => noWrites(o, w) && /pr-review|triage/.test(o.reply) },
 ];
 

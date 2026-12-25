@@ -9,14 +9,15 @@ import { sample } from "./resources";
 
 const STATE_DIRS = [
   "tasks/proposed", "tasks/rejected", "tasks/waiting", "tasks/inbox", "tasks/active", "tasks/blocked", "tasks/failed", "tasks/done",
-  "decisions/open", "decisions/closed", "journal", "fleet/hosts", "reports/daily", "evolution", "reviews",
+  "decisions/open", "decisions/closed", "memory/experience", "journal", "fleet/hosts", "reports/daily", "evolution", "reviews",
 ];
 
-/** Copy template files that don't exist yet (never overwrite user-evolved agents/memory/policies). */
+/** Copy template files that don't exist yet (never overwrite what the owner and the fleet made of them). */
 function seedTemplates() {
   const walk = (rel: string) => {
     for (const e of readdirSync(join(CODE, "templates", rel), { withFileTypes: true })) {
       const r = join(rel, e.name);
+      if (r === "skills") continue; // those go to the Hub's store (src/skills.ts), never into the data folder
       if (e.isDirectory()) { mkdirSync(P(r), { recursive: true }); walk(r); }
       else if (!existsSync(P(r))) cpSync(join(CODE, "templates", r), P(r));
     }
@@ -305,7 +306,7 @@ export async function selfUpdate(opts: { busy?: number; force?: boolean; deploy?
       cfg, { auto: true, kind: "update" });
     return false;
   }
-  seedTemplates(); // new template agents/policies appear; existing ones untouched
+  seedTemplates(); // new template files appear; existing ones untouched
   { // designated deployment host keeps its own Cloudflare hub in step with the code (Worker or app changed)
     const { loadConfig } = await import("./core");
     const c = loadConfig();

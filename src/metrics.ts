@@ -40,7 +40,7 @@ function rejectedTaskReason(task: Record<string, string>, batches: Map<string, R
   if (task.approval === "superseded:unrunnable") return "system_unrunnable";
   // `superseded:resolved` is the framework's own retirement value (rules.ts retires an open memory-budget card), so
   // classify it with the other supersede forms. On 2026-12-10 the hub held 39 such cards and every one reported as
-  // "unclassified", i.e. as unexplained owner rejections, while the architect read the metric to judge the fleet.
+  // "unclassified", i.e. as unexplained owner rejections, in the metric the weekly review judges the fleet by.
   if (/^superseded:(?:resolved|[TD]-[^\s/]+)$/.test(task.approval ?? "")) return "system_superseded";
   const batchId = task.approval?.match(/^rejected:(P-[^\s/]+)$/)?.[1];
   const batch = batchId && batches.get(batchId);

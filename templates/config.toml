@@ -34,14 +34,14 @@ stale_repo_days = 7                   # target/ of repos (and, on macOS, Xcode D
 
 [clis]
 # Which CLI runs a task, strongest first: a `cli` pinned on the task (`noop add --cli …`, a routine's cli) > the
-# owner's per-member config below (Settings → Members) > the planner's per-task suggestion > either, Claude first.
+# owner's list for the automation or project below (set in the app too) > the planner's per-task suggestion > either, Claude first.
 # Claude Opus = challenging work (development, debugging, architecture, UI, judge, learning, evolution).
-# Codex (ChatGPT) = routine work. The planner only suggests, so it can never override a member pinned here.
+# Codex (ChatGPT) = routine work. The planner only suggests, so it can never override a list given here.
 timeout_minutes = 90
 # Runs of 30+ minutes reserve 10 minutes for checkpoint recovery by default. Set 0 to disable or another value to override.
 # checkpoint_minutes = 10
-[clis.agents]
-# reviewer = ["codex", "claude"]      # per-member order; ["codex"] = codex only (unless codex has no usable account)
+[clis.areas]                          # per automation (its name) or project (its channel): who may run it, in order
+# pr-review = ["codex", "claude"]     # ["codex"] = codex only (unless codex has no usable account)
 [clis.claude]
 permission_mode = "bypassPermissions" # hard gates still apply via --disallowedTools (src/gates.ts)
 model = "claude-opus-5-6"
@@ -60,8 +60,9 @@ model = "claude-opus-5-6"
 # fallback = ["claude-sonnet-5-6", "agy:gemini-4-carbon-low", "codex:gpt-6-luna"]
 
 [autonomy]
-level = "onboarding"                  # onboarding → assisted → autonomous. Only the owner changes this
-                                      # (the architect proposes graduation from metrics: shadow-judge accuracy, approval rate).
+level = "onboarding"                  # onboarding → assisted → autonomous. Only the owner changes this (the weekly review
+                                      # may propose it, from shadow-judge accuracy and approval rate). For one automation or
+                                      # project: [autonomy.areas] daily-report = "autonomous"
 batch_minutes = 15                    # onboarding: self-generated tasks are batched into one approval message (P-xxxx)
 renotify_hours = 3                    # an unanswered batch is rebuilt (stale/new items) at most this often
 rotate_hours = 24                     # proposals older than the batch that never made its nine rotate in this often
@@ -69,7 +70,7 @@ rotate_hours = 24                     # proposals older than the batch that neve
 
 [idle]
 enabled = true
-after_minutes = 20                    # queue empty this long → Chief of Staff sends you a numbered menu
+after_minutes = 20                    # queue empty this long → a numbered menu of next steps comes to you
 cooldown_minutes = 180                # re-offer an unanswered menu after this
 quiet_hours = "23:30-08:30"           # no menus at night (tasks keep running)
 
@@ -131,38 +132,31 @@ extra = []                            # more Claude Code tool patterns to hard-b
 [[routine]]
 name = "workflow-coach"
 every = "weekdays 10:00"
-agent = "chief-of-staff"
-prompt = """Workflow coach for a new Noop owner. Noop ships with only a small, general team; your job is to help the owner
-build, step by step, the routines and members that fit THEIR role (any job, not only engineering). Plain words, no jargon.
-1. Read memory/owner.md, memory/focus.md, the last week's journal and tasks, and agents/*/profile.md + config.toml routines.
-   If memory/owner.md still has blanks (role, what a normal week looks like, recurring chores, tools they use), ask about the
-   most important missing one or two first, as numbered options plus "other: tell me".
-2. Otherwise suggest ONE next step that would save the owner real time, based on what they actually asked for recently:
-   a recurring task to add (what, how often, what they get), a member to add (pick from the presets/agents/ library of the
-   Noop code or write a new profile), or an existing default to change or turn off. Use needs_decision with 2-3 options,
-   recommendation first, and "not now".
-3. When the owner agrees, make the change yourself (config.toml [[routine]], agents/<id>/profile.md, memory/owner.md) and
-   say in one line what was added. Never repeat a suggestion the owner declined.
-4. When the owner says the setup fits, or nothing useful is left to add, say so and suggest turning this routine off in Settings."""
+prompt = """Help a new Noop owner find the automations and skills that fit their real work (any job, not only engineering),
+one step at a time, in plain words.
+Know them first: memory/owner.md, memory/focus.md, last week's journal and tasks, the automations in config.toml, `noop skill list`.
+If memory/owner.md lacks what matters most (role, a normal week, recurring chores, tools), ask for the one or two most
+important gaps, as numbered options plus "other: tell me".
+Otherwise offer the one next step that would save them the most time, from what they really asked for lately: a recurring job
+(what, how often, what they get), a skill for work that keeps coming back, or a default to change or switch off. Return
+needs_decision with 2-3 options, the best first, and "not now". Once they agree, set it up and say in one line what was added.
+Something they declined is not offered again. When the setup fits, say so and suggest switching this automation off."""
 
 [[routine]]
 name = "daily-report"
 every = "weekdays 19:00"
-agent = "reporter"
-prompt = "Write today's short daily report to reports/daily/<date>.md from the journal and finished tasks. Send a 5-line summary notification."
+prompt = "Write today's short report to reports/daily/<date>.md from the journal, finished tasks and decisions. The summary is what the owner reads: at most five lines."
 
 [[routine]]
 name = "weekly-report"
 every = "weekly FRI 17:00"
-agent = "reporter"
-prompt = "Draft this week's report from the journal, finished tasks and reports/daily, in the format the owner set in memory/projects.md (if any). Ask before submitting anywhere official."
+prompt = "Draft this week's report from the journal, finished tasks and reports/daily, in the format memory/projects.md gives, if any. Ask before submitting it anywhere official."
 
 [[routine]]
 name = "focus-check"
 readonly = true                       # only observes: runs without approval; changes come back as gated followups
 every = "weekly MON 09:30"
-agent = "chief-of-staff"
-prompt = "Weekly focus check. Read memory/focus.md and last week's journal/reports. Return needs_decision with a numbered list: current focus items to KEEP / likely-finished items to DROP / newly observed items to ADD (each with evidence). After the owner answers, rewrite memory/focus.md (dated) accordingly."
+prompt = "Is memory/focus.md still true? Compare it with last week's journal and reports. Return needs_decision with a numbered list: what to keep, what looks finished, what is new, each with its evidence. After the owner answers, rewrite the file, dated."
 
 [[routine]]
 name = "learn-ceo"
@@ -172,15 +166,20 @@ every = "daily 04:00"
 [[routine]]
 name = "evolve"
 every = "daily 03:30"
-agent = "architect"
-prompt = "Run your evolve loop (see profile) on the last 7 days."
+prompt = """Learn from the last 7 days. The metrics and records below list what failed, what the owner corrected or turned down,
+what runs noted and how the skills did. For what has a cause we can fix, change that cause: propose a new version of the skill
+that misled or was missing (`noop skill propose`), correct or merge the memory entry, or open a pull request for a defect of Noop itself.
+Permissions, policies and settings are the owner's: propose those as a card. Changing nothing is a good result when the evidence is thin."""
 
 [[routine]]
 name = "evolve-deep"
 every = "weekly SUN 21:00"
-agent = "architect"
 weight = "heavy"
-prompt = "Deep weekly evolution: 30-day window. Re-read every agent profile and policy end to end; rewrite for clarity and remove obsolete rules (Tier 2 for removals). Propose new agents for recurring uncovered work and any framework PR."
+prompt = """Weekly review over 30 days (metrics and records below). Three questions, most valuable first.
+Skills: did last month's changes help (compare versions), which overlap, mislead or go unused, and what recurring work has none?
+Memory: which entries are wrong, outdated or duplicated? Keep what is in force short; superseded entries go to memory/archive/.
+Owner's time: which questions do they always answer the same way, which automation produces nothing, where do the numbers support more
+autonomy? Bring those as one card with the evidence. Do the first two yourself through proposals and edits."""
 
 [email]                               # Used for: owner login codes on the cloud client (`to` = who may log in,
                                       # comma-separated) and the token-changed notice. `hub cloud deploy` copies this

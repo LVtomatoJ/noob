@@ -26,6 +26,7 @@ import { channelDigest, channelsView, parseTaskBody, taskHistory, taskInfo } fro
 import { channels, updateChannel } from "./channels";
 import { localStore } from "./brain";
 import { AREA, type Brief, briefFeedback } from "./briefing";
+import { acceptRule, holdUnapproved } from "./guard";
 import { nextRun } from "./schedule";
 import { skillStore } from "./skills";
 import { level } from "./work";
@@ -370,6 +371,7 @@ export function accountPrefsPatch(v: unknown): Record<string, unknown> {
 }
 
 export async function saveSettings(patch: Record<string, unknown>) {
+  holdUnapproved(hostName(loadConfig())); // the owner's change must not carry an agent's along
   const cur = existsSync(P("settings.json")) ? JSON.parse(readFileSync(P("settings.json"), "utf8")) : {};
   const deep = (a: any, b: any): any => {
     const o = { ...a };
@@ -402,6 +404,7 @@ export async function saveSettings(patch: Record<string, unknown>) {
   }
   const next = deep(cur, clean);
   writeFileSync(P("settings.json"), JSON.stringify(next, null, 2) + "\n");
+  acceptRule("settings.json");
   await settingsHook?.(JSON.stringify(clean));
   return settingsView();
 }

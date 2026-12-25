@@ -1,4 +1,4 @@
-# What the team works on (agents read this instead of hard-coded lists; the workflow-coach routine helps fill it)
+# What we work on (runs read this instead of hard-coded lists; the workflow-coach automation helps fill it)
 
 ## Projects / areas
 | name | where (repo, folder, doc, link) | notes |

@@ -223,6 +223,7 @@ function outcomes(sql: FilesSql, id: string): Record<number, Record<string, numb
     (out[Number(r.version)] ??= {})[String(r.outcome)] = Number(r.n);
   return out;
 }
+const KEEP_USES_MS = 120 * 86_400_000;
 const bad = (o: Record<string, number> = {}) => (o.failed ?? 0) + (o.reopened ?? 0);
 const judged = (o: Record<string, number> = {}) => bad(o) + (o.done ?? 0);
 
@@ -261,7 +262,11 @@ export function recordUses(sql: FilesSql, paths: string[]): { id: string; versio
       const old = sql.exec("SELECT outcome FROM skill_uses WHERE skill = ? AND version = ? AND task = ?", u.id, u.version, task).toArray()[0];
       if (old?.outcome === m[1] || (old?.outcome === "reopened" && m[1] === "done")) continue; // needing a second round stays on record
       sql.exec("INSERT OR REPLACE INTO skill_uses (skill, version, task, host, cli, outcome, ts) VALUES (?, ?, ?, ?, ?, ?, ?)", u.id, u.version, task, field("claimed_by"), field("cli_used"), m[1], new Date().toISOString());
-      if (!old) sql.exec("UPDATE skills SET uses = uses + 1, last_used = ? WHERE id = ?", new Date().toISOString(), u.id);
+      if (!old) {
+        sql.exec("UPDATE skills SET uses = uses + 1, last_used = ? WHERE id = ?", new Date().toISOString(), u.id);
+        // results are read per skill, so an often used one must not keep every run it ever had
+        if (Number(skillOf(sql, u.id)?.uses) % 100 === 0) sql.exec("DELETE FROM skill_uses WHERE skill = ? AND ts < ?", u.id, new Date(Date.now() - KEEP_USES_MS).toISOString());
+      }
       if (m[1] === "failed") { const v = checkRegression(sql, u.id); if (v) back.push({ id: u.id, version: v }); }
     }
   }

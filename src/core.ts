@@ -103,11 +103,14 @@ export const hasRemote = async () => (await sync.syncMode()) === "remote";
 
 export const pull = (opts?: Parameters<typeof sync.pull>[0]) => locked(() => _pull(opts));
 /** Apply remote changes to DATA (remote wins on paths edited on both sides, except mergeable appends). */
-export const _pull = (opts?: Parameters<typeof sync.pull>[0]): Promise<boolean> => sync.pull(opts);
+export const _pull = (opts?: Parameters<typeof sync.pull>[0]): Promise<boolean> => { beforeSync(); return sync.pull(opts); };
 
 /** Commit every local change via the Worker's compare-and-swap; false if we lost a race (or are offline). */
 export const commitPush = (msg: string, opts?: { force?: boolean }) => locked(() => _commitPush(msg, opts));
-export const _commitPush = (msg: string, opts?: { force?: boolean }): Promise<boolean> => sync.commitPush(msg, opts);
+export const _commitPush = (msg: string, opts?: { force?: boolean }): Promise<boolean> => { beforeSync(); return sync.commitPush(msg, opts); };
+/** Runs before every sync (src/guard.ts undoes what an agent changed in the owner's rules). */
+let beforeSync = () => {};
+export const setBeforeSync = (fn: () => void) => { beforeSync = fn; };
 
 /** Discard local edits and re-pull. */
 export const resetToUpstream = () => sync.resetToUpstream();

@@ -1,5 +1,5 @@
 // Graduated autonomy. Start conservative ("onboarding"): self-generated work needs owner approval,
-// the judge only shadows. Graduation is proposed by the architect from metrics, decided by the owner.
+// the judge only shadows. The weekly review may propose graduation from the metrics; the owner decides.
 import { existsSync, unlinkSync } from "node:fs";
 import { type Cfg, L, P, fileId, journal, list, nextId, now, readDoc, writeDoc } from "./core";
 import { notify } from "./notify";

@@ -37,13 +37,15 @@ import { isWrite, runTool } from "../cloud/src/tools";
 import { cloudDeploy, startCloudBridge } from "./cloud";
 import { adoptCloudUrl, clockSkewMs, readHubToml } from "./sync";
 import { judgeAccuracy, level, needsApproval, newerParkedCopy, newestParkedCopies, noteStuckRoutine, proposeBatch, resolveProposals, retireParkedCopy, retireUnrunnableCopy, retireUnrunnableProposed, routineParkedOnDecision, routineQueued, routinesAwaitingApproval, supersedeProposed } from "./autonomy";
-import { AGENT_CLIS, CODE, L, UPDATE_REQUEST, type UpdateState, setUpdateState, updateState, allowedClis, failoverAllowed, cliHintPatch, fleetClis, idTagFor, isAgentCli, isPrimary, isCloudDeployHost, knownHostCaps, unrunnableReason, runningRev, setApprovalGate, setIdTag, normalizeRequires, TAG_GLOSSARY } from "./core";
+import { AGENT_CLIS, CODE, L, UPDATE_REQUEST, type UpdateState, setUpdateState, updateState, allowedClis, failoverAllowed, cliHintPatch, fleetClis, idTagFor, isAgentCli, isPrimary, isCloudDeployHost, knownHostCaps, unrunnableReason, runningRev, setApprovalGate, setBeforeSync, setIdTag, normalizeRequires, TAG_GLOSSARY } from "./core";
 import { AGY_DEFAULT_MODEL, agyEligibilityEOF } from "./agy-output";
 import { accountEnv, accountsStatus, classify, failoverAccount, networkBlocked, pendingLoginIds, pickAccount, reportFailure, reportNetworkBlock, retryLogins, submitLoginCode, taskAccount } from "./accounts";
 import { channelPrompt, channels, resolveChannels, taskChannels, updateChannel } from "./channels";
 import { recall, remember, trimExperience } from "./recall";
 import { due, validEvery } from "./schedule";
 import { AGENT, areaOf, clisFor } from "./work";
+import { holdUnapproved } from "./guard";
+import { learningDigest } from "./learning";
 import { offerShipped, skillCmd, skillSet, skillsUsed } from "./skills";
 import { shellBash } from "./shell";
 import { replyCmd, sendCmd, superviseSlack, threadCmd } from "./slack";
@@ -193,7 +195,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   const promptMeta = { ...meta, workspace: cwd };
   const recoveryNote = meta.requeue_note ? `\n\n> ${meta.requeue_note}\n` : "";
   const metrics = await locked(async () => evolutionMetrics(meta.source));
-  const metricsNote = metrics ? `\n\nFleet metrics for this run, computed at task start. Use this snapshot for the current analysis:\n\`\`\`json\n${JSON.stringify(metrics, null, 2)}\n\`\`\`` : "";
+  const metricsNote = metrics ? `\n\nFleet metrics for this run, computed at task start. Use this snapshot for the current analysis:\n\`\`\`json\n${JSON.stringify(metrics, null, 2)}\n\`\`\`\n\n${await learningDigest(metrics.window_days).catch((e) => `(the records could not be read: ${e})`)}` : "";
   const promptBody = `${body}${recoveryNote}${metricsNote}`;
   const skills = await skillSet(meta);
   for (let hop = 0; ; hop++) { // quota / login trouble: switch account or CLI on this host instead of waiting it out
@@ -221,6 +223,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
     const env = { ...b.env, ...accountEnv(acct), NOOP_TASK: meta.id };
     out = await runAgent(cli, buildPrompt(promptMeta, promptBody, cfg, b.note, limits, undefined, skills, cli), cwd, workCfg, log, !!meta.gate_override, env, true, skills);
     meta.skills_used = skillsUsed(meta.skills_used, skills)!;
+    await locked(guardRules); // while this task still counts as running
     if (cancelled.has(meta.id)) { cancelled.delete(meta.id); return; } // the owner cancelled it while it ran
     if (out.includes(RUN_LIMIT)) {
       const partial = parseResult(out.slice(0, out.indexOf(RUN_LIMIT)));
@@ -254,6 +257,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
         };
         const checkpointOut = await runAgent(cli, buildPrompt(promptMeta, checkpointBody, checkpointCfg, b.note, checkpointLimits, undefined, skills, cli),
           cwd, checkpointCfg, checkpointLog, !!meta.gate_override, env, true, skills);
+        await locked(guardRules);
         if (cancelled.has(meta.id)) { cancelled.delete(meta.id); return; }
         const checkpoint = parseResult(checkpointOut);
         if (checkpoint.status !== "failed" && (checkpoint.status !== "waiting" || checkpoint.wait_check)) {
@@ -1007,6 +1011,15 @@ function maybeSupervise(cfg: Cfg, host: string) {
   try { supervise(cfg, host); } catch (e) { journal(host, `💥 supervisor: ${e}`); }
 }
 
+/** Undo what an agent changed in the owner's rules without approval, and tell the owner. */
+function guardRules() {
+  const cfg = loadConfig(), host = hostName(cfg);
+  for (const h of holdUnapproved(host)) {
+    journal(host, `🛡️ ${h.tasks.join(", ")}: unapproved change to ${h.file} undone, kept in ${h.kept}`);
+    void notify(L(`${h.file} was changed while ${h.tasks.join(", ")} ran, without your approval. It is back as it was; the change is kept in ${h.kept} on ${host}:\n${h.diff}`,
+      `${h.tasks.join("、")} 运行期间改动了 ${h.file}，没有经过你批准。文件已恢复原样，改动保存在 ${host} 的 ${h.kept}：\n${h.diff}`), cfg, { kind: "notice", ref: h.tasks[0] });
+  }
+}
 let offerSkillsAt = 0;
 export async function tick(cfg: Cfg, background = false) {
   const host = hostName(cfg);
@@ -1447,6 +1460,7 @@ async function daemon(cfg: Cfg) {
   let lastUpdate = 0, failures = 0;
   for (;;) {
     const started = Date.now();
+    await locked(guardRules); // before this tick reads them
     const c = loadConfig();
     // restore the sleep block if its helper was killed; report only a change, never every tick
     const was = awake;
@@ -1640,6 +1654,9 @@ async function main() {
   if (cmd === "guest") return guestCmd(rest, loadConfig); // a guest machine has no hub config at all
   const cfg = loadConfig();
   setApprovalGate((src) => needsApproval(loadConfig(), src));
+  setBeforeSync(guardRules);
+  // an agent's shell reaches this command too; what stands for the owner's word is not its to say
+  if (process.env.NOOP_TASK && ["decide", "migrate", "2fa", "revoke-sessions"].includes(cmd ?? "")) { console.error(`noop ${cmd} is for the owner, not for a run (${process.env.NOOP_TASK}): return needs_decision instead`); process.exit(1); }
   setIdTag(idTagFor(cfg, hostName(cfg))); // every id minted on a non-primary host carries its tag (T-M0001)
   const host = hostName(cfg);
   switch (cmd) {
