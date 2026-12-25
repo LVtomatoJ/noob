@@ -22,5 +22,6 @@ cp "$OUT"/icons/192.*.png "$OUT/icons/192.png"
 # -i.bak works with both GNU and BSD (macOS) sed
 sed -i.bak 's/"background_color": "[^"]*"/"background_color": "#f7f7f4"/; s/"theme_color": "[^"]*"/"theme_color": "#f7f7f4"/' "$OUT/manifest.webmanifest"
 sed -i.bak 's/Noop/Noob/g' "$OUT/manifest.webmanifest" "$OUT/index.html"
-rm -f "$OUT/manifest.webmanifest.bak" "$OUT/index.html.bak"
+# the last two are the compressed copies `nsh package` made, with the old name still in them
+rm -f "$OUT/manifest.webmanifest.bak" "$OUT/index.html.bak" "$OUT/index.html.br" "$OUT/index.html.gz"
 echo "✓ added sw.js, icons/192.png, manifest colors"

@@ -50,6 +50,16 @@ test('the six places are described in both languages', async ({ page }) => {
   }
 });
 
+test('the pictures of the app load', async ({ page }) => {
+  await page.goto('./');
+  const images = page.locator('.app-screenshot img');
+  await expect(images).toHaveCount(2);
+  for (const image of await images.all()) {
+    await image.scrollIntoViewIfNeeded();
+    await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(2000);
+  }
+});
+
 test('nothing on the site links to a store or asks for sponsorship', async ({ page }) => {
   for (const route of ['./', './zh-CN/']) {
     await page.goto(route);

@@ -50,8 +50,8 @@ const panels = [
     <meta property="og:description" content={t.description} />
     <meta property="og:type" content="website" />
     <meta property="og:url" content={canonical} />
-    <meta property="og:image" content={new URL(asset('icon.png'), Astro.site)} />
-    <meta name="twitter:card" content="summary" />
+    <meta property="og:image" content={new URL(asset('screenshot.png'), Astro.site)} />
+    <meta name="twitter:card" content="summary_large_image" />
     <script is:inline>
       let mode;
       try { mode = localStorage.getItem('noop-mode'); } catch {}
@@ -99,6 +99,7 @@ const panels = [
         <p id="copy-status" class="sr-only" role="status" aria-live="polite"></p>
         <p class="requirements"><a class="text-link" href={`${repo}#install`}>{t.guide} ↗</a></p>
       </section>
+      {t.shots.map(([file, alt]) => <figure class="app-screenshot"><img src={asset(file)} width="2000" height="1390" loading="lazy" decoding="async" alt={alt} /></figure>)}
       <section class="places" aria-labelledby="places-title"><div class="places-heading"><h2 id="places-title">{t.placesTitle}</h2><p>{t.placesIntro}</p></div><ul>{t.places.map(([title, body]) => <li><h3>{title}</h3><p>{body}</p></li>)}</ul></section>
       <section id="workflow" class="section workflow">
         <div class="section-heading"><span class="index" aria-hidden="true">01 /</span><h2>{t.workflow}</h2><p>{t.workflowIntro}</p></div>

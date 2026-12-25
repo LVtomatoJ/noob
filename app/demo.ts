@@ -110,20 +110,27 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       "# This week\n\n- 12 tasks finished, 1 waiting for a decision.\n- Login test fixed; dependency audit running.\n",
       "# 本周\n\n- 完成 12 个任务，1 个等你决定。\n- 登录测试已修好；依赖检查进行中。\n") });
 
-    const automation = (a: Partial<Automation> & Pick<Automation, "name" | "every">): Automation => ({ enabled: true, task: true, clis: ["claude", "codex"], clis_own: null, autonomy: "assisted", autonomy_own: null, last: iso(95), ...(a.enabled === false ? {} : { next: iso(-60 * 8) }), ...a });
+    const automation = (a: Partial<Automation> & Pick<Automation, "name" | "every">): Automation => ({ enabled: true, task: true, clis: ["claude", "codex"], clis_own: null, autonomy: "assisted", autonomy_own: null, ...a });
+    /** When it last ran and runs next, by the clock on this device: every day at `hour`, or on Mondays. */
+    const clock = (hour: number, monday = false) => {
+      const next = new Date(); next.setHours(hour, 0, 0, 0);
+      while (+next <= Date.now() || (monday && next.getDay() !== 1)) next.setDate(next.getDate() + 1);
+      const last = new Date(next); last.setDate(last.getDate() - (monday ? 7 : 1));
+      return { next: next.toISOString(), last: last.toISOString() };
+    };
     settingsView = {
       current: {},
       effective: {
         autonomy: "assisted",
         clis: ["claude", "codex"],
         routines: [
-          automation({ name: "deps", desc: L("Dependency audit", "依赖检查"), every: "weekly MON 09:00", clis_own: ["codex", "claude"], clis: ["codex", "claude"], custom: true,
+          automation({ name: "deps", desc: L("Dependency audit", "依赖检查"), every: "weekly MON 09:00", ...clock(9, true), clis_own: ["codex", "claude"], clis: ["codex", "claude"], custom: true,
             prompt: L("Check every repo for outdated or vulnerable dependencies. Open a pull request for each safe upgrade and ask about the rest.", "检查所有仓库里过期或有漏洞的依赖。安全的升级直接开 PR，其余的问我。") }),
-          automation({ name: "triage", desc: L("Triage new issues", "整理新 issue"), every: "2h", readonly: true, on_change: true, builtin: true,
+          automation({ name: "triage", desc: L("Triage new issues", "整理新 issue"), every: "2h", last: iso(95), next: iso(-25), readonly: true, on_change: true, builtin: true,
             prompt: L("Read issues opened since the last run. Label them and say which ones need me.", "读上次运行之后新开的 issue，打标签，并说明哪些需要我处理。") }),
           automation({ name: "links", desc: L("Check the website for broken links", "检查网站死链"), every: "daily 08:00", project: "website", autonomy_own: "autonomous", autonomy: "autonomous", enabled: false, custom: true,
             prompt: L("Check every page of the website for broken links and fix them in one pull request.", "检查网站每个页面的死链，并在一个 PR 里修好。") }),
-          automation({ name: "learn", desc: L("Learn from finished work", "从完成的工作里学习"), every: "daily 03:00", builtin: true, each: true, prompt: L("Read what went wrong and what the owner corrected; propose skill changes with evidence.", "看看哪里出过错、我纠正过什么，带着依据提出 Skill 改动。") }),
+          automation({ name: "learn", desc: L("Learn from finished work", "从完成的工作里学习"), every: "daily 03:00", ...clock(3), builtin: true, each: true, prompt: L("Read what went wrong and what the owner corrected; propose skill changes with evidence.", "看看哪里出过错、我纠正过什么，带着依据提出 Skill 改动。") }),
         ],
         hosts: [
           { host: "studio", priority: 0, primary: true, tags: ["design"], caps: ["os:macos", "arch:arm64", "cli:claude", "cli:codex", "cli:agy", "ios", "xcode", "design"] },

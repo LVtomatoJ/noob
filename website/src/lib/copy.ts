@@ -12,6 +12,10 @@ export const copy = {
       body: 'Tests pass and the notes are written. One small fix is still in review.',
       options: [['A', 'Publish now, ship the fix next time', 'Recommended'], ['B', 'Wait for the fix, then publish', ''], ['C', 'Hold the release', '']],
     },
+    shots: [
+      ['screenshot.png', 'The workbench: two cards wait for an answer, with the running tasks beside them'],
+      ['screenshot-skills.png', 'The Skills page: a change Noob proposes, with its reason, the tasks it is based on and the line it adds'],
+    ],
     placesTitle: 'One workspace, six places', placesIntro: 'The same app in the browser, on a phone and on the desktop.',
     places: [
       ['Workbench', 'What waits for you, what is running, problems and recent results, and the conversation.'],
@@ -71,6 +75,10 @@ export const copy = {
       body: '测试已通过，发布说明也写好了。还有一个小修复在评审中。',
       options: [['A', '现在发布，修复留到下一次', '推荐'], ['B', '等修复合并后再发布', ''], ['C', '先不发布', '']],
     },
+    shots: [
+      ['screenshot.png', '工作台：两张卡片等你回答，旁边是正在做的任务'],
+      ['screenshot-skills.png', 'Skills 页面：Noob 提出的一处改动，附理由、依据的任务和新增的那一行'],
+    ],
     placesTitle: '一个工作台，六个页面', placesIntro: '浏览器、手机和桌面版里都是同一个应用。',
     places: [
       ['工作台', '等你决定的事、正在做的事、异常和近期成果，还有和 Noob 的对话。'],

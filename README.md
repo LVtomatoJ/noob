@@ -4,6 +4,8 @@ An AI agent that does the work on your own machines and asks you for the decisio
 
 [Install](#install) · [Desktop app](#apps) · [How it works](docs/architecture.md) · [Contributing](CONTRIBUTING.md)
 
+<img width="2000" height="1390" alt="The workbench: two cards wait for an answer, with the running tasks beside them" src="website/public/screenshot.png" />
+
 Noob is a background service on one or more of your computers, plus a small server in your own Cloudflare account. It runs the AI command-line tools you already have (Claude Code, Codex, Antigravity). You tell it what you need from a browser, a phone or the desktop app, and it comes back with a result or a question.
 
 - **One agent does every task.** It plans, does the work and checks it. It calls in a second agent only for an independent review, for parts that can run side by side, or to keep permissions apart.
