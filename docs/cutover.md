@@ -133,10 +133,10 @@ noob migrate --apply
 ## 4. 发布新客户端
 
 1. 先看[第一次发布前检查 CI](#第一次发布前检查-ci)。
-2. 在 `origin/main` 的提交上打一个比现有版本都高的 `v*` 标签。桌面 App 会自己更新，iPhone 通过 TestFlight 更新。如果事先写了草稿发布，CI 只会往里面加文件，要自己发布它：`gh release edit <标签> --draft=false`。
+2. 在 `origin/main` 的提交上打一个比现有版本都高的 `v*` 标签。桌面 App 会自己更新，iPhone 通过 TestFlight 更新。如果事先写了草稿发布，CI 只会往里面加文件，要自己发布它：`gh release edit <标签> --draft=false -R LVtomatoJ/noop`。
 3. 发布完成后，在负责部署的机器上再运行一次 `noob cloud deploy`，或者在 App 里点「更新所有机器」。Worker 上的网页是部署时从最新发布里取的，不重新部署就还是旧界面。
 
-新图标：App 里面的标志随自动更新换掉。桌面和程序坞上的图标属于安装包本身，自动更新通常只换代码，想马上换就把 App 重新安装一次，数据和登录都在。iPhone 的图标随新的 TestFlight 版本换。
+新图标：App 里面的标志随自动更新换掉。桌面和程序坞上的图标属于安装包本身，自动更新通常只换代码，不一定会换它。第一次发布后看一眼，没换就把 App 重新安装一次。iPhone 的图标随新的 TestFlight 版本换。
 
 ## 5. 告诉 Worker 你用的是付费套餐
 
@@ -233,12 +233,14 @@ git revert -m 1 <合并提交>
 
 ## 第一次发布前检查 CI
 
+下面的 `gh` 命令都要带 `-R LVtomatoJ/noop`：本地仓库同时连着上游，不带的话 `gh` 会去看上游的仓库，PR 也会开到那边。
+
 这个分支改过 `nsh.lock`。如果 CI 用的打包工具和锁文件的版本不一致，合并后的第一个 `v*` 发布就可能失败。合并前核对一遍，打标签前再看一次第 1 项：
 
-1. **打包用的 NSH 版本。** `release.yml` 里是 `NSH_REF: ${{ vars.NSH_VERSION || 'v0.10.0' }}`。运行 `gh variable list`，如果有 `NSH_VERSION`，以它为准。
+1. **打包用的 NSH 版本。** `release.yml` 里是 `NSH_REF: ${{ vars.NSH_VERSION || 'v0.10.0' }}`。运行 `gh variable list -R LVtomatoJ/noop`，如果有 `NSH_VERSION`，以它为准。
 2. **它不能低于 `nsh.json` 的 `minRuntime`**，并且要和 `nsh.lock` 里 `nsh-extra` 的版本相配。写这份文档时，三处都是 0.10.0。
 3. **`nsh.json` 的依赖和 `nsh.lock` 要一致。** 改了一个没改另一个，就用同一版本的 NSH 重新生成锁文件。
-4. **看这个分支的 PR。** 它改了 `nsh.json`，所以会触发 `release` 工作流，只打包、不发布。各个 `package` 任务和 `ios` 都通过了再合并。`ci` 里的 `app` 任务用同一版本的 NSH 跑客户端测试，也要通过。合并后想再验一遍，运行 `gh workflow run release --ref main`，同样只打包、不发布。
+4. **看这个分支的 PR。** 它改了 `nsh.json`，所以会触发 `release` 工作流，只打包、不发布。各个 `package` 任务和 `ios` 都通过了再合并。`ci` 里的 `app` 任务用同一版本的 NSH 跑客户端测试，也要通过。合并后想再验一遍，运行 `gh workflow run release --ref main -R LVtomatoJ/noop`，同样只打包、不发布。
 
 PR 检查不到 `testflight` 和 `publish`，它们只在打标签时运行。打完标签后要单独看：
 
