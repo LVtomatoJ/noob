@@ -77,6 +77,8 @@ export function parseDoc(text: string): { meta: Record<string, string>; body: st
 const TASK_PATH = /^tasks\/[^/]+\/T-[^/]*\.md$/;
 const folderOf = (path: string) => path.split("/")[1]!;
 export type TaskRow = { id: string; title: string; state: string; agent?: string; host?: string; priority?: string; repo?: string; created?: string; updated?: string };
+/** Among equal times, which are whole seconds: the later number first, T-10000 before T-9999. */
+const laterId = (a: { id: string }, b: { id: string }) => b.id.localeCompare(a.id, undefined, { numeric: true });
 const taskRow = (path: string, text: string, updated: string): TaskRow => {
   const { meta } = parseDoc(text);
   return { id: meta.id || path.split("/").pop()!.replace(/\.md$/, ""), title: meta.title ?? "", state: path.split("/")[1],
@@ -90,11 +92,11 @@ export function listTasks(st: ToolStore, state = "open", query = "", limit = 50,
   return [...states.filter((s) => !ended.includes(s)).flatMap((s) => st.list(`tasks/${s}/`).filter((f) => TASK_PATH.test(f.path)).map((f) => taskRow(f.path, f.text, f.updated))),
     ...(ended.length ? st.lines("tasks/") : []).filter((t) => ended.includes(folderOf(t.path))).map((t): TaskRow => ({ id: t.id, title: t.title, state: folderOf(t.path), agent: t.agent, host: t.host, priority: t.priority, repo: t.repo, created: t.created, updated: t.updated }))]
     .filter((t) => !q || `${t.id} ${t.title} ${t.repo ?? ""} ${t.agent ?? ""}`.toLowerCase().includes(q))
-    .sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? "")).slice(Math.max(0, offset), Math.max(0, offset) + Math.max(1, Math.min(limit, 200)));
+    .sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? "") || laterId(a, b)).slice(Math.max(0, offset), Math.max(0, offset) + Math.max(1, Math.min(limit, 200)));
 }
 /** Names that pin a task to one thing: hyphenated project names (gpui-fast), repo names, PR/issue numbers (#2913). */
 const entities = (text: string) => new Set([
-  ...(text.toLowerCase().match(/[a-z0-9]+(?:[-_][a-z0-9]+)+/g) ?? []).filter((w) => !/^\d+(-\d+)*$/.test(w) && !/^(t|d|p)-\d+$/.test(w)),
+  ...(text.toLowerCase().match(/[a-z0-9]+(?:[-_][a-z0-9]+)+/g) ?? []).filter((w) => !/^\d+(-\d+)*$/.test(w) && !/^(t|d|p)-[a-z]?\d+$/.test(w)),
   ...(text.match(/#\d{2,}/g) ?? []),
 ]);
 /** Open tasks that look like the same work as a new one: they name the same project or PR. A routine run and the owner's
@@ -188,7 +190,7 @@ export function taskHistory(st: ToolStore, opts: { query?: string; offset?: numb
     .filter((t) => !q || `${t.id} ${t.title} ${t.agent ?? ""}`.toLowerCase().includes(q))
     .filter((t) => !states || states.includes(String(t.state ?? "")))
     .filter((t) => (!opts.routine || t.source === `routine:${opts.routine}` || t.source === `approved:routine:${opts.routine}`) && (!opts.channel || !!t.channels?.includes(opts.channel)))
-    .sort((a, b) => String(b[key] ?? b.updated ?? "").localeCompare(String(a[key] ?? a.updated ?? "")));
+    .sort((a, b) => String(b[key] ?? b.updated ?? "").localeCompare(String(a[key] ?? a.updated ?? "")) || laterId(a, b));
   const offset = Math.max(0, Number(opts.offset) || 0), limit = Math.max(1, Math.min(Number(opts.limit) || 50, 200));
   return { tasks: all.slice(offset, offset + limit).map(({ path: _, reports: _r, repo: _o, priority: _p, ...t }) => t), total: all.length };
 }
@@ -582,8 +584,16 @@ export function channelsView(st: ToolStore, nowMs = Date.now(), limit = 100, sai
     const list = items.get(c.slug)!.sort((a, b) => b.updated.localeCompare(a.updated)), refs = list.filter((i) => i.kind !== "report").map((i) => i.id);
     const last = [list[0]?.updated ?? c.created, said(c.slug) ?? ""].sort().at(-1)!;
     const stale = !last || nowMs - Date.parse(last) > STALE_DAYS * 86_400_000;
-    // a report is one read each to see that it is still there: only those among the newest
-    const shown = new Set<string>(), top = list.slice(0, limit).filter((i) => i.kind !== "report" || (!shown.has(i.id) && !!shown.add(i.id) && exists(i.id)));
+    const seen = new Set<string>(), top: ChannelItem[] = [];
+    for (const i of list) {
+      if (top.length >= limit) break;
+      if (i.kind === "report") {
+        if (seen.has(i.id) || seen.size >= limit) continue; // one read each to see that it is still there: not for every report there ever was
+        seen.add(i.id);
+        if (!exists(i.id)) continue;
+      }
+      top.push(i);
+    }
     return { ...c, last_activity: last, stale, count: refs.length + top.filter((i) => i.kind === "report").length, refs, items: top };
   }) };
 }
@@ -595,8 +605,10 @@ export function channelDigest<E extends { ref?: string; from: string; thread?: b
   // what was said in the channel itself (the owner, the team's replies) plus the main chat's results and cards about its work
   return events.filter((e) => !e.thread && (e.channel ? e.channel === slug : !!e.ref && want.has(e.ref) && !/^hub/.test(e.from))).slice(-limit);
 }
-/** GET /api/channels/feed: the newest `limit` lines of the digest, and whether there are earlier ones. */
-export function channelFeed<E extends Parameters<typeof channelDigest>[0][number]>(events: readonly E[], c: { slug: string; refs?: string[] }, limit: string | null): { events: E[]; more: boolean } {
-  const all = channelDigest(events, c.refs ?? [], c.slug, Infinity), n = Math.max(1, Math.min(Number(limit) || 200, 5000));
-  return { events: all.slice(-n), more: all.length > n };
+/** GET /api/channels/feed: the newest `limit` lines of the digest, and whether there are earlier ones to ask for. */
+const FEED_MOST = 5000; // shortcut: a page grows from the newest line and ends here; page by position once a project has said more
+export const feedLimit = (limit: string | null) => Math.max(1, Math.min(Number(limit) || 200, FEED_MOST));
+export function channelFeed<E extends Parameters<typeof channelDigest>[0][number]>(events: readonly E[], c: { slug: string; refs?: string[] }, n: number): { events: E[]; more: boolean } {
+  const all = channelDigest(events, c.refs ?? [], c.slug, Infinity);
+  return { events: all.slice(-n), more: n < FEED_MOST && all.length > n };
 }

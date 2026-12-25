@@ -19,6 +19,9 @@ if grep -q "You are the owner.s JUDGE" <<<"$p"; then echo '```json
 {"verdict":"hold","reason":"new taste call"}
 ```'; exit; fi
 if grep -q "You place tasks for an AI agent fleet" <<<"$p"; then
+  test ! -e "$NOOB_HOME/noplan" || { echo '```json
+{}
+```'; exit; }
   echo '```json'; grep -oE '^- T-[0-9]+' <<<"$p" | sed 's/^- //' | awk 'BEGIN{printf "{"} {printf "%s\"%s\": {\"requires\": \"\", \"cli\": \"claude\", \"difficulty\": \"normal\", \"channels\": [\"website\"]}", (NR>1?",":""), $0} END{print "}"}'; echo '```'; exit
 fi
 if grep -q "Decision D-" <<<"$p"; then echo '```json
@@ -32,6 +35,18 @@ elif grep -q "^# Task T-[0-9]*: part" <<<"$p"; then echo '```json
 ```'
 elif grep -q "^# Task T-[0-9]*: sweep" <<<"$p"; then echo '```json
 {"status":"done","summary":"no changes","channels":["docs"]}
+```'
+elif grep -q "^# Task T-[0-9]*: ASKSITE" <<<"$p"; then echo '```json
+{"status":"needs_decision","summary":"prepared","question":"Change the site?","options":["A: yes","B: no"],"channels":["website"]}
+```'
+elif grep -q "^# Task T-[0-9]*: FINDS" <<<"$p"; then echo '```json
+{"status":"done","summary":"found one","followups":[{"title":"part of the site"}]}
+```'
+elif grep -q "^# Task T-[0-9]*: BREAKS" <<<"$p"; then echo '```json
+{"status":"failed","summary":"the source is gone"}
+```'
+elif grep -q "^# Task T-[0-9]*: LATER" <<<"$p"; then echo '```json
+{"status":"waiting","summary":"not out yet","waiting_on":"the release","wait_kind":"human"}
 ```'
 elif grep -q "^# Task T-[0-9]*: ASKME" <<<"$p"; then echo '```json
 {"status":"needs_decision","summary":"prepared","question":"Ship it?","options":["A: yes","B: no"],"recommendation":"A","lessons":["owner likes options"]}
@@ -124,6 +139,27 @@ AD=$(sed -n 's/^decision: //p' tasks/blocked/$AT.md)
 bun -e "import {handleOwnerMessage} from '$SRC/src/server.ts'; await handleOwnerMessage('$AD A', undefined, false, {channel:'website'})"
 tick_until "test -f decisions/closed/$AD.md"
 grep "$AD" "$W"/feed/*.jsonl | grep -q '"channel":"website"'
+# the owner is stricter with the site: what the planner files there waits for them, and a card of a run that names it is theirs
+sed -i.bak 's/^batch_minutes = 0$/&\nlevel = "assisted"/' config.local.toml && rm config.local.toml.bak
+printf '[autonomy.areas]\nwebsite = "onboarding"\n' >> config.local.toml
+add() { bun -e "import {newTask} from '$SRC/src/core.ts'; const [t,b,o]=process.argv.slice(1); console.log(newTask(t,b,JSON.parse(o)))" "$@"; }
+FT=$(add FINDS x '{"source":"routine:finder"}')
+AS=$(add ASKSITE x '{"source":"routine:asker"}')
+tick_until "test -f tasks/blocked/$AS.md && grep -qs 'source: followup:$FT' tasks/proposed/*.md"
+grep -qx "channels: website" $(grep -l "source: followup:$FT" tasks/proposed/*.md)
+grep -qx "channels: website" decisions/open/$(sed -n 's/^decision: //p' tasks/blocked/$AS.md).md
+# when the planner leaves it out, a follow-up still gets the project it came from
+touch "$W/noplan"; sed -i.bak 's/^primary = "pc"$/&\nplan_wait_minutes = 0/' config.local.toml && rm config.local.toml.bak
+UT=$(add "part three" x '{"source":"followup:T-0001","gate":"docs"}')
+# the owner asked about an automation's work: they hear that it failed for good, and that it still waits, though nothing is new
+ASKED=$'x\n\n## Owner follow-up\n> any news?\n'
+BT=$(add BREAKS "$ASKED" '{"source":"routine:breaker","extra":{"attempt":"2"}}')
+LT=$(add LATER "$ASKED" '{"source":"routine:later","extra":{"wait_note":"not out yet"}}')
+told() { grep "\"ref\":\"$1\"" "$W"/feed/*.jsonl | grep -q '"kind":"notice"'; }
+tick_until "test -f tasks/done/$UT.md && test -f tasks/failed/$BT.md && test -f tasks/waiting/$LT.md"
+grep -qx "channels: docs" tasks/done/$UT.md
+told $BT; told $LT
+rm "$W/noplan"
 # a second host joins and mirrors the same data
 NOOB_HOME="$W/w2" HUB_DATA="$W/w2/data" HUB_HOST=w2 bun "$SRC/src/cli.ts" init --worker http://unused --token x >/dev/null
 cmp tasks/done/T-0001.md "$W/w2/data/tasks/done/T-0001.md"

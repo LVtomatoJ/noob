@@ -66,14 +66,16 @@ The app writes the same keys to `settings.json`, which wins over `config.toml`. 
 its own setting, that one counts; then the task's projects, in their order; then `clis.areas.general` and
 `autonomy.level`, which cover everything else. A run can file its task under another project, but that does not raise its
 autonomy: only the projects the task had before count there, for its followups too. It can lower it: where you are
-stricter with the project it names, that level counts.
+stricter with the project it names, by that project's own level or by `autonomy.level` where it has none, that one counts.
+The same holds when the planner files a follow-up: it then waits for your approval.
 
 ## In the app
 
 A project has three views:
 
 - **Activity**: what was said inside it, plus the results and cards of its tasks and automations, which also stay in the
-  main chat. The newest 200 messages load first, earlier ones on request; what was said inside a project is never tidied away.
+  main chat. The newest 200 messages load first, earlier ones on request, up to 5,000. The
+  Worker never tidies away what was said inside a project; an app connected to a machine directly sees its last seven days.
 - **Tasks**: those in progress first, then the history.
 - **About**: goal, repositories, notes, who runs its tasks and how freely, its knowledge files, skills and automations.
   You archive and restore it here.
@@ -92,5 +94,9 @@ with no writes of their own.
 
 The Worker answers from one line per task and card (`listLines` in `cloud/src/mcp.ts`), so a project's list is complete
 however many tasks the fleet has ended. It holds the lines in memory and saves them, 400 to a row, each time more than 200
-files have changed: with 10,000 tasks that is about 60 rows written a save, a few hundred a day. A Worker that wakes up reads
-those rows and the files changed since, instead of up to 2,000 whole files per folder.
+files have changed: with 10,000 tasks that is about 100 rows written a save, a few hundred a day. A Worker that wakes up reads
+those rows and the files changed since, instead of up to 2,000 whole files per folder. When a save is refused, because the
+day's writes are used up, the lists are still answered.
+
+What was said in a project is read by its index, newest first and only as far as the page asks. The results of its tasks are
+among the 5,000 newest events of the fleet, which are all that is kept of those.

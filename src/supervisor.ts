@@ -64,7 +64,7 @@ export function classify(t: Task, ctx: Ctx): Verdict | null {
   // clock-based card here would only add a second unanswered card about the first one (2026-11-14: 167 identical
   // "long run on <host>" cards, every one a routine copy waiting on the same unanswered card).
   if (m.wait_kind === "human") return null;
-  if (t.folder === "blocked" && (m.waiting_on ?? "").match(/D-\d+/g)?.some((id) => ctx.decision(id) === "open")) return null;
+  if (t.folder === "blocked" && (m.waiting_on ?? "").match(/D-[A-Z]?\d+/g)?.some((id) => ctx.decision(id) === "open")) return null;
   // a wake the runner already scheduled is progress too (CI waits cap at 120 minutes in waits.ts)
   if (m.wake_at && Date.parse(m.wake_at) > ctx.now) return null;
   const age = (ctx.now - startedAt(m)) / 3_600_000;

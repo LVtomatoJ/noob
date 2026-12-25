@@ -59,8 +59,9 @@ export function taskChannels(meta: { source?: string; channels?: string; gate_ch
   const own = (meta.channels ?? "").split(",").filter(Boolean);
   // an automation reports to the project the owner gave it alone: a sweep over five projects is not news in each of them.
   // `gate_channels` is what the task had before its own runs named any (cli.ts), so one without a project can still choose
-  if (routineOf(meta.source) && (meta.gate_channels ?? meta.channels)) return own.join(",");
-  return [...new Set([...own, ...resolveChannels(picked)])].join(",");
+  const named = resolveChannels(picked);
+  if (routineOf(meta.source)) return ((meta.gate_channels ?? meta.channels) || !named.length ? own : named).join(","); // its newest report, not all it ever named
+  return [...new Set([...own, ...named])].join(",");
 }
 /** What the planner's pick adds: only a task nobody filed yet gets one. An automation's is filed by what its run reports, and
  *  a follow-up the planner knows no place for stays with the task it came from. */

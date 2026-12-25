@@ -210,6 +210,8 @@ async function processTask(path: string, cfg: Cfg, host: string) {
     });
     return;
   }
+  // the planner did not answer in time: at least the one project it came from. Only now, or the picker would have checked other CLIs
+  if (!meta.planned) meta.channels = plannedChannels(meta, []) || meta.channels;
   // the recovery note (meta.requeue_note) reaches the agent, but never becomes part of the owner's request text
   let acct: NonNullable<typeof first> = first;
   let cli = acct.cli, out = "", res!: ReturnType<typeof parseResult>;
@@ -342,8 +344,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   const depth = Number(meta.depth ?? 0) + 1;
   const capped = atFollowupLimit(meta, cfg);
   const ownerWork = meta.origin === "owner" || /^owner/.test(meta.source ?? "") || ownerPickedMenu(meta);
-  // the owner wrote on this task since it last ended: its result is their answer. It says nothing about approval, so not `ownerWork`
-  const wrote = body.split(/\n## Run [^\n]*\n\*\*(?:done|failed)\*\*/).at(-1)!.includes(FOLLOW_UP);
+  const wrote = ownerWrote(body);
   // the owner added to the request while it ran: run again with the additions instead of reporting a stale result
   const latest = existsSync(path) ? readDoc(path).body : body;
   const added = latest.length > body.length && latest.startsWith(body) ? latest.slice(body.length) : "";
@@ -408,17 +409,18 @@ async function processTask(path: string, cfg: Cfg, host: string) {
       waiting_on: res.waiting_on ?? "", wait_check: res.wait_check || undefined, wait_check_base: waitBase, wait_note: res.summary?.trim() || meta.wait_note },
       body + runNote + `\n**Waiting on:** ${res.waiting_on ?? "?"} (${w.kind === "human" ? "wakes on the owner's answer or an event" : `check again ${w.wake_at}`})\n`);
     // a stage finished before the wait: bring it to the main chat like a result, once per new summary (a recheck with nothing new stays quiet)
-    if (waitProgressIsNew(meta, res)) {
+    const asked = body.split("\n## Run ").at(-1)!.includes(FOLLOW_UP); // what they wrote since the last run gets an answer, once
+    if (waitProgressIsNew(meta, res, asked)) {
       const text = `${res.summary!.trim()}\n${L("Waiting on", "等待")}: ${res.waiting_on ?? "?"}`;
       void notify(ownerWork && !meta.parent && meta.source === "owner@chat" ? text : `${meta.title}\n${text}`, cfg,
-        ownerWork && !meta.parent ? { kind: "notice", ref: meta.id, attachments: res.attachments, from }
+        (ownerWork && !meta.parent) || asked ? { kind: "notice", ref: meta.id, attachments: res.attachments, from }
           : { kind: "system", ref: meta.id, attachments: res.attachments, from, quiet: true });
     }
     if (!sameWaitAgain(meta, res.waiting_on)) journal(host, w.kind === "human" ? L(`⏳ ${meta.id} waiting on you: ${res.waiting_on ?? ""} (no timer, continues on the event)`, `⏳ ${meta.id} 等你处理：${res.waiting_on ?? ""}（不定时唤醒，事件到达再继续）`) : w.kind === "event" ? L(`⏳ ${meta.id} waiting on ${res.waiting_on ?? ""} (wakes when its check changes, at the latest ${w.wake_at})`, `⏳ ${meta.id} 等待 ${res.waiting_on ?? ""}（检查命令变化即唤醒，最迟 ${w.wake_at}）`) : L(`⏳ ${meta.id} waiting on ${res.waiting_on ?? ""}, checking again in ${w.minutes} minutes`, `⏳ ${meta.id} 等待 ${res.waiting_on ?? ""}，${w.minutes} 分钟后再看`));
   } else if (res.status === "needs_decision") {
     // the primary sends the card: pictures on another machine have to be with it first
     if (!isPrimary(cfg)) res.attachments = await Promise.all((res.attachments ?? []).map(async (f) => (existsSync(f) && await uploadMedia(f, cfg)) || f));
-    const did = openDecision(meta, res, host);
+    const did = openDecision({ ...meta, channels: done.channels ?? "", gate_channels: done.gate_channels }, res, host); // as filed now: a project this run named may be one the owner is stricter with
     writeDoc(P("tasks", "blocked", `${meta.id}.md`), { ...done, decision: did }, body + runNote);
     journal(host, `⏸ ${meta.id} → ${did}: ${res.question}`);
     pendingRoute.push(did);
@@ -441,11 +443,11 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   });
 }
 
-/** A parked run reports progress only when it says something new; the checkpoint fallback has nothing to report. */
-export function waitProgressIsNew(meta: Record<string, string | undefined>, res: Pick<Result, "summary" | "waiting_on">): boolean {
+/** A parked run reports progress only when it says something new, or the owner asked; the checkpoint fallback has nothing to report. */
+export function waitProgressIsNew(meta: Record<string, string | undefined>, res: Pick<Result, "summary" | "waiting_on">, asked = false): boolean {
   const s = res.summary?.trim();
   if (!s || /^checkpoint saved/.test(res.waiting_on ?? "")) return false;
-  return s !== (meta.wait_note ?? "").trim();
+  return asked || s !== (meta.wait_note ?? "").trim();
 }
 
 export function checkpointFallback(id: string, log: string, resumeAt = Date.now() + 5 * 60_000): Result {
@@ -533,6 +535,8 @@ export const droppedFollowups = (dropped: NonNullable<Result["followups"]>, capp
 export const withoutDropped = (section: string): string => section.replace(/\n### Followups not created[^\n]*(?:\n(?:- \*\*|  )[^\n]*)*\n?/, "");
 
 const FOLLOW_UP = "## Owner follow-up";
+/** The owner wrote on this task since it last ended: its result is their answer. It says nothing about approval. */
+const ownerWrote = (body: string) => body.split(/\n## Run [^\n]*\n\*\*(?:done|failed)\*\*/).at(-1)!.includes(FOLLOW_UP);
 
 /** Chat answers are dropped from the on-disk queue only after the loop: a restart mid-loop hands them to the next daemon
  * (a card already answered is not answered twice), and one that throws is not replayed every tick. */
@@ -798,7 +802,7 @@ async function handleFailure(meta: Record<string, string>, body: string, summary
     });
     return;
   }
-  const ownerCares = meta.origin === "owner" || /^owner/.test(meta.source ?? "") || meta.priority === "urgent";
+  const ownerCares = meta.origin === "owner" || /^owner/.test(meta.source ?? "") || meta.priority === "urgent" || ownerWrote(body);
   if ((!ownerCares && !brief) || cfg.notify?.on_failure === false) return; // routine/internal work: journal only; the evolve run reviews failures
   const reason = summary.split("\n")[0].replace(/\s+/g, " ").slice(0, 140);
   await notify(L(`Could not finish "${meta.title}": ${reason}. Tell me if you want a different approach.`, `没能完成「${meta.title}」：${reason}。我会在日报里跟进；需要换个做法可以直接告诉我。`), cfg,
@@ -1272,13 +1276,18 @@ Reply with exactly one fenced json block: {"<task id>": {"requires": "", "cli": 
       const per = clisFor(meta, cfg);
       const hint = isAgentCli(v.cli) ? v.cli : "";
       const channelSlugs = plannedChannels(meta, v.channels);
-      writeDoc(t.p, { ...meta, channels: channelSlugs, requires: req, ...(soft.length ? { soft_pins: soft.join(",") } : {}),
+      // filed only now, under a project the owner is stricter with: it waits for them like one its run filed there itself (newTask)
+      const gate = meta.gate_channels;
+      const waits = gate !== undefined && meta.origin !== "owner" && needsApproval(cfg, meta.source, gate, channelSlugs) && !needsApproval(cfg, meta.source, gate, "");
+      const to = waits ? P("tasks", "proposed", `${meta.id}.md`) : t.p;
+      writeDoc(to, { ...meta, channels: channelSlugs, requires: req, ...(soft.length ? { soft_pins: soft.join(",") } : {}),
         ...cliHintPatch(meta, per, v.cli, clis),
         ...(v.difficulty === "hard" ? { difficulty: "hard" } : {}), planned: now() }, body);
+      if (waits) unlinkSync(t.p);
       planned++;
       // what will actually run — plus the planner's raw answer when the owner's policy overruled it, so it stays traceable
-      const run = allowedClis(readDoc(t.p).meta, cfg);
-      journal(host, `🧭 ${t.meta.id} planned: ${req || "any host"} · ${run.join(" → ")}${hint && hint !== run[0] ? ` (planner said ${hint})` : ""}`);
+      const run = allowedClis(readDoc(to).meta, cfg);
+      journal(host, `🧭 ${t.meta.id} planned: ${req || "any host"} · ${run.join(" → ")}${hint && hint !== run[0] ? ` (planner said ${hint})` : ""}${waits ? ` · waits for the owner: ${channelSlugs}` : ""}`);
     }
     await _commitPush(`[${host}] plan ${todo.length} tasks`);
   });
@@ -1364,7 +1373,7 @@ async function daemon(cfg: Cfg) {
       const { meta } = readDoc(f);
       // waiting on the owner's card: what they write on the task is their answer to it
       if (dir === "blocked" && meta.decision && existsSync(P("decisions", "open", `${meta.decision}.md`))) {
-        answerFromChat(String(meta.decision), text, false);
+        answerFromChat(String(meta.decision), text, false, chatNow.getStore()?.channel);
         return String(meta.title ?? tid);
       }
       if (dir === "blocked" || dir === "done" || dir === "failed") { // a task is a conversation: talking to a finished one continues it, under the same id
@@ -1430,7 +1439,7 @@ async function daemon(cfg: Cfg) {
       cancel_task: async (op) => { const r = await cancelTask(op.id); return { ok: r === "cancelled", id: op.id, result: r }; },
       answer_decision: async (op) => {
         const open = existsSync(P("decisions", "open", `${op.id}.md`));
-        answerFromChat(op.id, op.answer, !open);
+        answerFromChat(op.id, op.answer, !open, chatNow.getStore()?.channel);
         return { ok: true, id: op.id, ...(open ? {} : { amended: true }) };
       },
       send_message: async (op) => { await handleOwnerMessage(op.text, op.reply_to); return { ok: true }; },

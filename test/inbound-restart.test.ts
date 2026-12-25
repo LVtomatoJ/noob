@@ -11,9 +11,9 @@ test("a chat answer taken just before a restart is still there for the next daem
   // the new daemon's first tick sees it
   expect(pendingInbound()).toEqual([{ id: "D-0001", answer: "A", source: "chat" }]);
   // an answer arriving while the tick handles the first one is kept when the first is acked
-  answerFromChat("D-0002", "B", false);
+  answerFromChat("D-0002", "B", false, "docs"); // said inside a project: its receipt goes there
   ackInbound(1);
-  expect(pendingInbound()).toEqual([{ id: "D-0002", answer: "B", source: "chat" }]);
+  expect(pendingInbound()).toEqual([{ id: "D-0002", answer: "B", source: "chat", channel: "docs" }]);
   ackInbound(1);
   expect(pendingInbound()).toEqual([]);
 });

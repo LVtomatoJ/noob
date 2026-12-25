@@ -19,7 +19,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { b64dec, b64enc, handleFiles, handleReadFiles, initFilesSchema, writeOwnerFile } from "./files";
 import { FREE, LEAN, PLANS, SHED, TARGET, latestOnly } from "./budget";
-import { type ChannelEdit, channelEdit, channelFeed, channelsView, historyQuery, listChannelRows, taskHistory, taskInfo } from "./tools";
+import { type ChannelEdit, channelEdit, channelFeed, channelsView, feedLimit, historyQuery, listChannelRows, taskHistory, taskInfo } from "./tools";
 import { CODE_RE, newCode, normCode } from "./authcode";
 import { newSecret, otpauthUri, totpMatch } from "./totp";
 import { mediaResponse, ownerAttachments, sniffImage, uploadId, uploadProblem } from "./uploads";
@@ -41,7 +41,7 @@ async function cfMail(binding: SendEmail, from: string, to: string, subject: str
   await binding.send(new EmailMessage(from, to, raw));
 }
 import { sendPush, type PushSub, type Vapid } from "./push";
-import { CORS, Mcp } from "./mcp";
+import { CORS, Mcp, forgetLines } from "./mcp";
 import { L, setLang } from "./i18n";
 import { checkAllowEdit, ipAllowed, normalizeAllowList, parseAllowList } from "./ipallow";
 import { notificationFor, type NotifyRules } from "../../app/notify";
@@ -419,7 +419,8 @@ export class Hub extends DurableObject<Env> {
   append(e: Partial<Ev>): Ev {
     const ev = { id: crypto.randomUUID(), ts: new Date().toISOString(), ...e } as Ev;
     this.sql.exec("INSERT INTO events (ts, json, ref) VALUES (?, ?, ?)", ev.ts, JSON.stringify(ev), typeof ev.ref === "string" ? ev.ref : null);
-    if (Math.random() < 0.02) this.sql.exec("DELETE FROM events WHERE seq <= (SELECT MAX(seq) - 5000 FROM events) AND json_extract(json, '$.channel') IS NULL");
+    // what was said in a project stays. Only as far back as an earlier tidy-up can have missed: the kept ones are not read each time
+    if (Math.random() < 0.02) this.sql.exec("DELETE FROM events WHERE seq <= (SELECT MAX(seq) - 5000 FROM events) AND seq > (SELECT MAX(seq) - 10000 FROM events) AND json_extract(json, '$.channel') IS NULL");
     const s = JSON.stringify(ev);
     for (const ws of this.ctx.getWebSockets("owner")) try { ws.send(s); } catch {}
     try { this.mcp.onEvent(ev); } catch (err) { console.error(`mcp: ${err}`); }
@@ -442,8 +443,12 @@ export class Hub extends DurableObject<Env> {
 
   /** Projects the owner opened that the primary has not written yet: it may be asleep, and what the owner says there waits behind them. */
   newChannels(): ChannelEdit[] {
-    return this.sql.exec("SELECT json FROM inbox WHERE json_extract(json, '$.type') = 'channel' ORDER BY seq").toArray()
-      .map((r) => JSON.parse(r.json as string) as ChannelEdit).filter((e) => e.create);
+    const by = new Map<string, ChannelEdit>();
+    for (const r of this.sql.exec("SELECT json FROM inbox WHERE json_extract(json, '$.type') = 'channel' ORDER BY seq").toArray()) {
+      const e = JSON.parse(r.json as string) as ChannelEdit, had = by.get(e.slug);
+      if (had ? !e.create || e.name === had.name : e.create) by.set(e.slug, { ...had, ...e }); // another name for the same file is refused there (updateChannel)
+    }
+    return [...by.values()];
   }
   /** Owner→fleet inbox. A waiting long-poll from the primary daemon is answered at once (no polling delay). */
   inboxWaiters = new Set<() => void>();
@@ -842,6 +847,7 @@ export class Hub extends DurableObject<Env> {
           const vals = cols.map((c) => { const v = r[c] as any; return v && typeof v === "object" && "$b64" in v ? b64dec(v.$b64) : v; });
           this.sql.exec(`INSERT OR REPLACE INTO "${t}" (${cols.map((c) => `"${c}"`).join(",")}) VALUES (${cols.map(() => "?").join(",")})`, ...vals);
         }
+        if (t === "files") forgetLines(this.sql);
       });
       return json({ ok: true, n: rows.length });
     }
@@ -998,13 +1004,16 @@ export class Hub extends DurableObject<Env> {
         this.sql.exec("SELECT ts FROM events WHERE json_extract(json, '$.channel') = ? ORDER BY seq DESC LIMIT 1", slug).toArray()[0]?.ts as string | undefined);
       const now = new Date().toISOString();
       return json({ channels: [...v.channels, ...this.newChannels().filter((n) => !v.channels.some((c) => c.slug === n.slug)).map((n) => ({ slug: n.slug, name: n.name ?? n.slug, goal: n.goal ?? "",
-        status: "active", created: now, repos: n.repos ?? [], notes: n.notes ?? "", last_activity: now, stale: false, count: 0, refs: [], items: [] }))] });
+        status: n.archived ? "archived" : "active", created: now, repos: n.repos ?? [], notes: n.notes ?? "", last_activity: now, stale: false, count: 0, refs: [], items: [] }))] });
     }
     if (p === "/api/channels/feed" && m === "GET") { // the channel's digest, however far back the app's feed doesn't reach
       const slug = url.searchParams.get("slug"), c: { slug: string; refs?: string[] } | undefined = channelsView(this.mcp.store()).channels.find((c) => c.slug === slug) ?? this.newChannels().find((c) => c.slug === slug);
       if (!c) return json({ error: "not found" }, 404);
-      const rows = this.sql.exec("SELECT json FROM events WHERE ref IN (SELECT value FROM json_each(?)) OR json_extract(json, '$.channel') = ? ORDER BY seq DESC LIMIT 5000", JSON.stringify(c.refs ?? []), c.slug).toArray().reverse();
-      return json(channelFeed(rows.map((r) => JSON.parse(r.json as string)), c, url.searchParams.get("limit")));
+      // two reads: what was said here is kept for good, so it is walked by its index only as far as asked (one more tells `more`)
+      const n = feedLimit(url.searchParams.get("limit"));
+      const said = this.sql.exec("SELECT seq, json FROM events WHERE json_extract(json, '$.channel') = ? AND json_extract(json, '$.thread') IS NULL ORDER BY seq DESC LIMIT ?", c.slug, n + 1).toArray();
+      const about = this.sql.exec("SELECT seq, json FROM events WHERE ref IN (SELECT value FROM json_each(?)) AND json_extract(json, '$.channel') IS NULL ORDER BY seq DESC LIMIT 5000", JSON.stringify(c.refs ?? [])).toArray();
+      return json(channelFeed([...said, ...about].sort((a, b) => Number(a.seq) - Number(b.seq)).map((r) => JSON.parse(r.json as string)), c, n));
     }
     if (p === "/api/channels" && m === "POST") { // owner: open a project (no slug), edit or archive one; the primary writes the file
       if (who === "machine") return json({ error: "forbidden" }, 403);

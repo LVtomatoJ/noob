@@ -22,7 +22,7 @@ import { type Cfg, DATA, JOURNAL_DAY, L, P, _commitPush, _pull, hm, isAgentCli, 
 import { mediaResponse, ownerAttachments, sniffImage, uploadId, uploadProblem } from "../cloud/src/uploads";
 import { timingSafeEqual } from "node:crypto";
 import { SEARCHED, editProblem, readable, searchFiles, validPath } from "../cloud/src/files";
-import { channelDigest, channelEdit, channelFeed, channelsView, historyQuery, parseTaskBody, TASK_ID, taskHistory, taskInfo, taskOrigin } from "../cloud/src/tools";
+import { channelDigest, channelEdit, channelFeed, channelsView, feedLimit, historyQuery, parseTaskBody, TASK_ID, taskHistory, taskInfo, taskOrigin } from "../cloud/src/tools";
 import { channels, updateChannel } from "./channels";
 import { localStore } from "./brain";
 import { AREA, type Brief, briefFeedback } from "./briefing";
@@ -118,11 +118,13 @@ export function recentChat(text = "", opts: { limit?: number; hours?: number; ch
   let evs = opts.channel ? channelDigest(all, channelsView(st).channels.find((c) => c.slug === opts.channel)?.refs ?? [], opts.channel, 200) : all.filter((e) => !e.channel).slice(-200);
   const last = evs.at(-1);
   if (last?.from === "owner" && last.text.trim() === text.trim()) evs = evs.slice(0, -1);
-  // another machine sends its results to the Worker, never to this feed: the finished task has them
-  const far = taskHistory(st, { limit: 100, channel: opts.channel }).tasks.filter((t) => (t.state === "done" || t.state === "failed") && t.finished && Date.parse(t.finished) > Date.parse(since) && t.summary && !t.quiet
-    && (opts.channel || !/routine:/.test(t.source ?? "")) && !all.some((e) => e.ref === t.id && e.from !== "owner" && Date.parse(e.ts) >= Date.parse(t.finished!)));
-  evs = [...evs, ...far.map((t): Event => ({ id: t.id, ts: new Date(t.finished!).toISOString(), from: `Noob@${t.host ?? "?"}`, kind: "system", ref: t.id, text: `${t.title}\n${t.summary}` }))].sort((x, y) => x.ts.localeCompare(y.ts));
-  return evs.slice(-(opts.limit ?? 12)).map((e) => {
+  // another machine sends its results to the Worker, never to this feed: the finished task has them. One the owner closed names no
+  // machine: it said what it had to before. In the main chat only what they asked for, or a busy fleet hides the conversation
+  const me = hostName(loadConfig());
+  const far = taskHistory(st, { limit: 100, channel: opts.channel }).tasks.filter((t) => t.host && t.host !== me && (t.state === "done" || (t.state === "failed" && /^owner/.test(t.source ?? ""))) && t.finished && Date.parse(t.finished) > Date.parse(since) && t.summary && !t.quiet
+    && (opts.channel || /^owner/.test(t.source ?? "")) && !all.some((e) => e.ref === t.id && e.from !== "owner" && Date.parse(e.ts) >= Date.parse(t.finished!)));
+  evs = [...evs.slice(-(opts.limit ?? 12)), ...far.slice(0, 5).map((t): Event => ({ id: t.id, ts: new Date(t.finished!).toISOString(), from: `Noob@${t.host}`, kind: "system", ref: t.id, text: `${t.title}\n${t.summary}` }))].sort((x, y) => x.ts.localeCompare(y.ts));
+  return evs.map((e) => {
     const who = e.from === "owner" ? "owner" : e.from;
     const t = e.text.length > 700 ? `${e.text.slice(0, 700)}…` : e.text;
     return `[${hm(e.ts)}] ${who}${e.ref ? ` (${e.ref})` : ""}: ${t.replace(/\n+/g, " ⏎ ")}`;
@@ -137,8 +139,8 @@ export function pendingInbound(): Inbound[] {
 }
 export const ackInbound = (n: number) => queue(pendingInbound().slice(n));
 /** A decision answer from the chat brain: an open card is answered; one answered minutes ago is amended. */
-export function answerFromChat(id: string, answer: string, amend: boolean) {
-  enqueue({ id, answer, source: amend ? "chat-amend" : "chat" });
+export function answerFromChat(id: string, answer: string, amend: boolean, channel?: string) {
+  enqueue({ id, answer, source: amend ? "chat-amend" : "chat", ...(channel ? { channel } : {}) });
   if (!amend) lastAnswer = { id, at: Date.now() };
 }
 
@@ -701,7 +703,7 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
       }
       if (url.pathname === "/api/channels/feed" && req.method === "GET") {
         const c = channelsView(taskStore()).channels.find((c) => c.slug === url.searchParams.get("slug"));
-        return c ? json(channelFeed(feed("", 5000), c, url.searchParams.get("limit"))) : json({ error: "not found" }, 404);
+        return c ? json(channelFeed(feed("", 5000), c, feedLimit(url.searchParams.get("limit")))) : json({ error: "not found" }, 404);
       }
       if (url.pathname === "/api/channels" && req.method === "POST") {
         const e = channelEdit(await req.json().catch(() => null));

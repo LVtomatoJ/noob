@@ -281,6 +281,10 @@ test("a copy parked in tasks/blocked by needs_decision counts while its decision
   // the standard path most routine copies take: returning needs_decision parks the task in tasks/blocked with
   // meta.decision, not a waiting_on string. Missing it made skip_while_decision_open a no-op for those copies.
   writeDoc(P("decisions", "open", "D-0009.md"), { id: "D-0009", question: "q" }, "x");
+  writeDoc(P("decisions", "open", "D-O0009.md"), { id: "D-O0009", question: "q" }, "x"); // asked on another machine: its ids carry a letter
+  writeDoc(P("tasks", "blocked", "T-O0013.md"), { id: "T-O0013", source: "routine:nightly", status: "needs_decision", decision: "D-O0009" }, "");
+  expect(A.routineParkedOnDecision("nightly")).toBe("T-O0013");
+  unlinkSync(P("tasks", "blocked", "T-O0013.md")); unlinkSync(P("decisions", "open", "D-O0009.md"));
   writeDoc(P("tasks", "blocked", "T-0211.md"), { id: "T-0211", source: "routine:pr-review", status: "needs_decision", decision: "D-0009" }, "");
   expect(A.routineParkedOnDecision("pr-review")).toBe("T-0211");
   expect(A.routineParkedOnDecision("pr-review", "linux")).toBe(""); // per-machine routine: another host's copy

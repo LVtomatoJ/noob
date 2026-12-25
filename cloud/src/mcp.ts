@@ -122,7 +122,7 @@ function listDir(sql: McpSql, dir: string): FileRow[] {
 // One line per task or card (ToolStore.lines), for the lists that go over all of them. Kept in memory and, a few hundred to
 // a row, in file_lines: an object that wakes up reads those rows and what changed since, not every file's text again.
 const LINES_PER_PART = 400, LINES_STALE = 200, READ_AT_ONCE = 200;
-type Lines = { rev: number; /** Files changed since the last save, in any folder: what a waking object looks at. */ since: Set<string>; by: Map<string, TaskLine | CardLine> };
+type Lines = { rev: number; /** Files changed since the last save was tried, in any folder: what a waking object looks at. */ since: Set<string>; by: Map<string, TaskLine | CardLine> };
 const linesCache = new WeakMap<McpSql, Map<string, Lines>>();
 function listLines(sql: McpSql, dir: "tasks/" | "decisions/"): (TaskLine | CardLine)[] {
   const parse = dir === "tasks/" ? taskLine : cardLine;
@@ -154,12 +154,16 @@ function listLines(sql: McpSql, dir: "tasks/" | "decisions/"): (TaskLine | CardL
   cache.set(dir, hit);
   if (hit.by.size > LINES_STALE && (fresh || hit.since.size > LINES_STALE)) {
     const all = [...hit.by.values()], parts = Array.from({ length: Math.ceil(all.length / LINES_PER_PART) }, (_, i) => all.slice(i * LINES_PER_PART, (i + 1) * LINES_PER_PART));
-    sql.exec("DELETE FROM file_lines WHERE dir = ?", dir);
-    for (const [i, json] of [{ v: LINES_VERSION, rev: hit.rev, parts: parts.length }, ...parts].entries()) sql.exec("INSERT INTO file_lines (dir, part, json) VALUES (?, ?, ?)", dir, i, JSON.stringify(json));
     hit.since.clear();
+    try { // a day whose writes are used up still reads its lists; half a save does not count (`parts`)
+      sql.exec("DELETE FROM file_lines WHERE dir = ?", dir);
+      for (const [i, json] of [{ v: LINES_VERSION, rev: hit.rev, parts: parts.length }, ...parts].entries()) sql.exec("INSERT INTO file_lines (dir, part, json) VALUES (?, ?, ?)", dir, i, JSON.stringify(json));
+    } catch (e) { console.error(`file_lines: ${e}`); }
   }
   return [...hit.by.values()];
 }
+/** After files came in with their old `rev` (a copy of another Worker): what was kept cannot tell which are new. */
+export function forgetLines(sql: McpSql) { linesCache.delete(sql); sql.exec("DELETE FROM file_lines"); }
 
 const MCP_TOOLS = toolsFor("mcp");
 

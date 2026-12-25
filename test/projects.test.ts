@@ -6,7 +6,7 @@ import { P, writeDoc } from "../src/core";
 import { appendEvent, recentChat } from "../src/server";
 import { needsApproval } from "../src/autonomy";
 import { level } from "../src/work";
-import { channelFeed, channelsView, taskHistory } from "../cloud/src/tools";
+import { channelFeed, channelsView, feedLimit, taskHistory } from "../cloud/src/tools";
 import { localStore } from "../src/brain";
 import { localHub } from "./hub-local";
 
@@ -21,6 +21,9 @@ test("an automation without a project is filed by what its run says, not by the 
   const meta = { source: "routine:sweep" }, planned = plannedChannels(meta, ["website", "docs", "app"]);
   expect(planned).toBe("");
   expect(taskChannels({ ...meta, channels: planned, gate_channels: planned }, ["docs"])).toBe("docs");
+  // it woke from a wait and its newest report is about something else: that is where it belongs, not in both
+  expect(taskChannels({ ...meta, channels: "docs", gate_channels: "" }, ["website"])).toBe("website");
+  expect(taskChannels({ ...meta, channels: "docs", gate_channels: "" }, [])).toBe("docs");
   // one with a project keeps it, whatever its run read
   expect(taskChannels({ ...meta, channels: "app", gate_channels: "app" }, ["docs"])).toBe("app");
 });
@@ -52,12 +55,19 @@ test("filing work in a project the owner is stricter with never loosens or skips
   expect(needsApproval(cfg, "followup:T-1", "", "lab")).toBe(false);
   const strict = { autonomy: { level: "onboarding", areas: { lab: "autonomous" } } } as any;
   expect(level(strict, { source: "followup:T-1", channels: "lab", gate_channels: "" })).toBe("onboarding"); // naming one raises nothing
+  // careful everywhere, free in one project: what that one files elsewhere is not free
+  expect(needsApproval(strict, "followup:T-1", "lab", "docs")).toBe(true);
+  expect(level(strict, { source: "followup:T-1", channels: "lab,docs", gate_channels: "lab" })).toBe("onboarding");
+  expect(needsApproval(strict, "followup:T-1", "lab", "lab")).toBe(false);
+  // an automation's own level comes before any project's
+  const own = { autonomy: { level: "onboarding", areas: { sweep: "autonomous", docs: "assisted" } } } as any;
+  expect(level(own, { source: "routine:sweep", channels: "docs", gate_channels: "" })).toBe("autonomous");
 });
 
 test("what an automation reports shows in its project, with a word on how much more there is", () => {
   const evs = Array.from({ length: 5 }, (_, i) => ({ id: String(i), from: "Noob@pc", kind: "system", text: `run ${i}`, ref: "T-0001" }));
-  expect(channelFeed(evs, { slug: "a", refs: ["T-0001"] }, "2")).toEqual({ events: evs.slice(3), more: true });
-  expect(channelFeed(evs, { slug: "a", refs: ["T-0001"] }, null)).toEqual({ events: evs, more: false });
+  expect(channelFeed(evs, { slug: "a", refs: ["T-0001"] }, feedLimit("2"))).toEqual({ events: evs.slice(3), more: true });
+  expect(channelFeed(evs, { slug: "a", refs: ["T-0001"] }, feedLimit(null))).toEqual({ events: evs, more: false });
 });
 
 test("a copy of an automation nobody approved is no activity; words in the project are", () => {
@@ -73,6 +83,27 @@ test("this machine's lists see every task past 2000 and past T-9999", () => {
   for (let n = 7950; n <= 10010; n++) writeDoc(P("tasks", "done", `T-${n}.md`), { id: `T-${n}`, title: "t", finished: "2026-10-01T00:00:00Z", ...(n % 1000 ? {} : { channels: "shop" }) }, "x");
   expect(taskHistory(store(), { channel: "shop" }).total).toBe(3);
   expect(channelsView(store()).channels[0].count).toBe(3);
+});
+
+test("tasks of the same second are listed newest number first; a project's list is not used up by a report everybody names", () => {
+  open("Shop");
+  writeDoc(P("reports", "weekly.md"), {}, "x");
+  for (const n of [9999, 10000, 9998]) writeDoc(P("tasks", "done", `T-${n}.md`), { id: `T-${n}`, title: "t", channels: "shop", created: "2026-10-01T00:00:00Z", finished: "2026-10-01T00:00:00Z" }, "reports/weekly.md reports/gone.md");
+  expect(taskHistory(store(), { sort: "created" }).tasks.map((t) => t.id)).toEqual(["T-10000", "T-9999", "T-9998"]);
+  expect(channelsView(store(), undefined, 4).channels[0].items.map((i) => i.id).sort()).toEqual(["T-10000", "T-9998", "T-9999", "reports/weekly.md"]);
+});
+
+test("other machines' results never push the conversation out, nor come again once the owner closed the task", () => {
+  const at = new Date().toISOString();
+  const task = (id: string, meta: object) => writeDoc(P("tasks", "done", `${id}.md`), { id, title: id, finished: at, ...meta }, `x\n\n## Run ${at} · studio · claude\n**done** — did ${id}\n`);
+  appendEvent({ from: "owner", kind: "owner", text: "paint it" });
+  appendEvent({ from: "hub", kind: "system", text: "Blue or green?" });
+  for (let i = 10; i < 30; i++) task(`T-O00${i}`, { claimed_by: "studio", source: i < 20 ? "owner@chat" : `followup:T-O00${i}` });
+  task("T-0040", { source: "owner@chat" }); // marked done by the owner: no machine holds it
+  const main = recentChat("blue");
+  expect(main.some((l) => l.includes("Blue or green?"))).toBe(true);
+  expect(main.filter((l) => l.includes("Noob@studio")).length).toBe(5);
+  expect(main.join("\n")).not.toMatch(/T-0040|T-O002\d/);
 });
 
 test("the chat assistant reads a project's results, those of other machines too", () => {
@@ -103,6 +134,37 @@ test("Worker: a project the primary has not written yet is listed and can be wri
   expect((await h.owner("/api/messages", { body: { text: "x", channel: "nowhere" } })).status).toBe(400);
   expect((await h.owner("/api/channels/feed?slug=new-site")).json.events.map((e: any) => e.text)[0]).toBe("first job");
   expect((await h.machine("/api/host/inbox?after=0")).json.items.map((i: any) => i.type)).toEqual(["channel", "message"]);
+  // sent again, a second name for the same file, and edited before the primary is back
+  for (const b of [{ name: "New site", goal: "Launch" }, { name: "New-site" }, { slug: "new-site", goal: "Sell", archived: true }]) await h.owner("/api/channels", { body: b });
+  expect((await h.owner("/api/channels")).json.channels).toMatchObject([{ slug: "new-site", name: "New site", goal: "Sell", status: "archived" }]);
+});
+
+/** A Worker with `n` ended tasks, and a way to write more. */
+async function shop(n: number) {
+  const h = await localHub();
+  const write = (from: number, to: number) => h.machine("/api/files/commit", { body: { msg: "m", changes: Array.from({ length: to - from }, (_, i) => ({ path: `tasks/done/T-${1000 + from + i}.md`, base_version: 0, content: btoa(`---\nid: T-${1000 + from + i}\ntitle: t\n---\nx`) })) } });
+  for (let i = 0; i < n; i += 100) await write(i, Math.min(n, i + 100));
+  return { h, write, total: async () => (await h.owner("/api/tasks")).json?.total };
+}
+
+test("Worker: on a day whose writes are used up the lists are still read", async () => {
+  const { h, write, total } = await shop(300);
+  expect(await total()).toBe(300);
+  for (let i = 300; i < 550; i += 50) await write(i, i + 50);
+  const sql = h.hub.sql, exec = sql.exec;
+  sql.exec = function (q: string, ...a: unknown[]) { if (/^\s*(INSERT|DELETE|UPDATE)/i.test(q) && q.includes("file_lines")) throw new Error("daily limit"); return exec.call(sql, q, ...a); };
+  const err = console.error; console.error = () => {};
+  try { expect(await total()).toBe(550); expect(await total()).toBe(550); } finally { sql.exec = exec; console.error = err; }
+});
+
+test("Worker: lists read while another Worker's data is copied in are complete afterwards", async () => {
+  const from = await shop(600), to = await localHub();
+  const rows = (await from.h.machine("/api/host/export?table=files&after=0&limit=1000")).json.rows;
+  for (const r of rows.slice(0, 1)) r.rev = 100_000; // the oldest row was written last, as in real data
+  await to.machine("/api/host/import", { body: { table: "files", rows: rows.slice(0, 300) } });
+  expect((await to.owner("/api/tasks")).json.total).toBe(300);
+  await to.machine("/api/host/import", { body: { table: "files", rows: rows.slice(300) } });
+  expect((await to.owner("/api/tasks")).json.total).toBe(600);
 });
 
 test("Worker: a project's conversation is read a page at a time, counts as activity and outlasts the fleet's old events", async () => {
@@ -115,7 +177,7 @@ test("Worker: a project's conversation is read a page at a time, counts as activ
   expect((await h.owner("/api/channels")).json.channels[0]).toMatchObject({ stale: false });
   const random = Math.random;
   Math.random = () => 0; // every append tidies up
-  try { h.hub.ctx.storage.sql.exec("INSERT INTO events (seq, ts, json) VALUES (9000, '2026-10-02T00:00:00Z', '{\"from\":\"hub\",\"text\":\"old\"}'), (20000, '2026-10-02T00:00:00Z', '{\"from\":\"hub\",\"text\":\"new\"}')"); h.hub.append({ from: "hub", kind: "system", text: "x" }); } finally { Math.random = random; }
-  expect(h.hub.ctx.storage.sql.exec("SELECT 1 FROM events WHERE seq = 9000").toArray()).toEqual([]);
+  try { h.hub.ctx.storage.sql.exec("INSERT INTO events (seq, ts, json) VALUES (12000, '2026-10-02T00:00:00Z', '{\"from\":\"hub\",\"text\":\"old\"}'), (20000, '2026-10-02T00:00:00Z', '{\"from\":\"hub\",\"text\":\"new\"}')"); h.hub.append({ from: "hub", kind: "system", text: "x" }); } finally { Math.random = random; }
+  expect(h.hub.ctx.storage.sql.exec("SELECT 1 FROM events WHERE seq = 12000").toArray()).toEqual([]);
   expect((await h.owner("/api/channels/feed?slug=shop&limit=400")).json.events.length).toBe(150);
 });
