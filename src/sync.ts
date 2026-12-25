@@ -85,9 +85,10 @@ function httpTransport(url: string, token: string): Transport {
 }
 
 /** In-process fake: the real Worker module over a bun:sqlite file (shared by all processes using the same file). */
-export async function fakeTransport(file: string, actor = hostname()): Promise<Transport> {
+export async function fakeTransport(file: string, actor = hostname(), owner = false): Promise<Transport> {
   const { Database } = await import("bun:sqlite");
   const { initFilesSchema, handleFiles } = await import("../cloud/src/files");
+  const { initSkillsSchema, handleSkills, recordUses } = await import("../cloud/src/skills");
   const db = new Database(file, { create: true });
   db.exec("PRAGMA busy_timeout = 10000; PRAGMA journal_mode = WAL;");
   const conv = (v: unknown) => (v instanceof ArrayBuffer ? new Uint8Array(v) : v);
@@ -99,23 +100,34 @@ export async function fakeTransport(file: string, actor = hostname()): Promise<T
     },
   };
   initFilesSchema(sql);
+  initSkillsSchema(sql);
   const meter = { requests: 0, rowsWritten: 0 }; // what the free plan would bill (rows changed; Cloudflare also counts index rows)
   const changes = () => Number((db.query("SELECT total_changes() AS n").get() as { n: number }).n);
-  const t: Transport = async (path, init = {}) => {
+  let turn: Promise<unknown> = Promise.resolve();
+  const one: Transport = async (path, init = {}) => {
     meter.requests++;
     const c0 = changes();
     const req = new Request(`http://fake${path}`, { method: init.method ?? "GET", body: init.body === undefined ? undefined : JSON.stringify(init.body) });
     // a real DO runs one request at a time; BEGIN IMMEDIATE gives the same isolation across processes
     db.exec("BEGIN IMMEDIATE");
     try {
-      const r = await handleFiles(sql, req, new URL(req.url), process.env.HUB_HOST || actor);
+      const url = new URL(req.url), who = owner ? "owner" : process.env.HUB_HOST || actor;
+      const r = await handleSkills(sql, req, url, { owner, actor: who }) ?? await handleFiles(sql, req, url, who);
+      if (r?.ok && path === "/api/files/commit") recordUses(sql, ((init.body as any)?.changes ?? []).map((c: any) => String(c.path)));
       db.exec("COMMIT");
       meter.rowsWritten += changes() - c0;
       return r ? { status: r.status, json: await r.json() } : { status: 404, json: {} };
     } catch (e) { db.exec("ROLLBACK"); throw e; }
   };
+  const t: Transport = (path, init) => { const r = turn.then(() => one(path, init)); turn = r.catch(() => {}); return r; }; // one at a time within this process too
   t.meter = meter;
   return t;
+}
+
+/** One call to the fleet's Worker with this machine's key. undefined = this fleet has no Worker, null = unreachable. */
+export async function hubCall(path: string, init?: { method?: string; body?: unknown }): Promise<Reply | undefined> {
+  const t = await getTransport();
+  return t ? t(path, init) : undefined;
 }
 
 async function getTransport(): Promise<Transport | null> {

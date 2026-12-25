@@ -27,6 +27,7 @@ import { sendMail, type SmtpCfg } from "./smtp";
 import { loginCodeMail, mimeBody } from "./codemail";
 import { EmailMessage } from "cloudflare:email";
 
+import { handleSkills, initSkillsSchema, learningMode, pendingSkills, recordUses, skillsRev } from "./skills";
 import { GUEST_TOKEN, guestApi, guestJoin, guestWho, guestsAdmin, initGuestSchema } from "./guests";
 import { ACCOUNT_SECRET, seal, secretProblem, unseal } from "./secrets";
 import { type OAuthState, PENDING_TTL_MS, authorizeUrl, callbackPage, discover, freshTokens, oauthVar, pkceChallenge, randomToken, register, tokenRequest } from "./mcp-oauth";
@@ -211,6 +212,7 @@ export class Hub extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS mcp_oauth_pending (state TEXT PRIMARY KEY, name TEXT, verifier TEXT, created INTEGER);`);
     initFilesSchema(this.sql);
     initGuestSchema(this.sql);
+    initSkillsSchema(this.sql);
     // scope: "owner" (app / browser) or "mcp" (an OAuth access token for a Claude / ChatGPT connector: /mcp only)
     try { this.sql.exec("ALTER TABLE sessions ADD COLUMN scope TEXT"); } catch { /* exists */ }
     try { Object.assign(this.usage, JSON.parse(String(raw.exec("SELECT v FROM kv WHERE k = 'usage'").toArray()[0]?.v ?? "{}"))); } catch { /* fresh */ }
@@ -243,7 +245,10 @@ export class Hub extends DurableObject<Env> {
     });
   }
 
-  statusView() { return { ...(this.get("status") ?? {}), hub: { online: this.hostOnline(), seen: this.get("host_seen") } }; }
+  statusView() {
+    return { ...(this.get("status") ?? {}), hub: { online: this.hostOnline(), seen: this.get("host_seen") },
+      skills: { rev: skillsRev(this.sql), mode: learningMode(this.sql), pending: pendingSkills(this.sql) } };
+  }
 
   /** Sign-in check shared by /api/auth/verify and the OAuth sign-in page: the emailed code AND the authenticator's
    *  TOTP (mandatory; bound only from a machine with `noop 2fa setup`). A success is a new sign-in: the owners are told
@@ -739,6 +744,9 @@ export class Hub extends DurableObject<Env> {
     if (p.startsWith("/api/push/")) return this.push(p, req, who);
     const ga = await guestsAdmin(this.sql, req, url, who === "machine" ? "machine" : "owner");
     if (ga) return ga;
+    const actor = who === "machine" ? (req.headers.get("x-noop-host") ?? "machine") : "owner";
+    const sk = await handleSkills(this.sql, req, url, { owner: who !== "machine", actor });
+    if (sk) { if (m === "POST" && p !== "/api/skills/fetch" && sk.ok) this.pushStatus(); return sk; }
     if ((p === "/api/files/list" || p === "/api/files/read") && m === "GET") { // owner (and machine) read of READABLE prefixes
       const r = handleReadFiles(this.sql, url);
       if (r) return r;
@@ -751,7 +759,6 @@ export class Hub extends DurableObject<Env> {
     if (p.startsWith("/api/files/")) {
       const ownerOnly = p === "/api/files/history" || p === "/api/files/revert";
       if (ownerOnly ? who === "machine" : who !== "machine") return json({ error: "forbidden" }, 403);
-      const actor = who === "machine" ? (req.headers.get("x-noop-host") ?? "machine") : "owner";
       const rev0 = Number(this.sql.exec("SELECT COALESCE(MAX(rev), 0) AS n FROM files").one().n);
       const r = await handleFiles(this.sql, req, url, actor);
       if (r && m === "POST") { // tasks / decisions changed → MCP resources/updated
@@ -763,6 +770,10 @@ export class Hub extends DurableObject<Env> {
           if (f.startsWith("decisions/")) uris.add("noop://decisions");
         }
         if (uris.size) this.mcp.onChanged([...uris]);
+        for (const b of recordUses(this.sql, paths)) {
+          this.append({ from: "hub", kind: "notice", text: L(`Skill ${b.id} went back to v${b.version}: the learned version did worse.`, `能力 ${b.id} 已退回 v${b.version}：学习得到的新版本表现更差。`) });
+          this.pushStatus();
+        }
       }
       if (r) return r;
     }
