@@ -437,7 +437,7 @@ export function settingsShown(v: SettingsView): SettingsView {
   const current = (v.current ?? {}) as {
     clis?: { areas?: Record<string, string[] | null> };
     autonomy?: { level?: Autonomy; areas?: Record<string, Autonomy | null> };
-    routines?: Record<string, Partial<Automation> & { removed?: boolean }>;
+    routines?: Record<string, (Partial<Automation> & { removed?: boolean }) | null>;
     host?: { max_parallel?: number };
     media_days?: number;
     fleet?: { host_priority?: Record<string, number>; host_tags?: Record<string, string[]> };
@@ -457,14 +457,16 @@ export function settingsShown(v: SettingsView): SettingsView {
   /** What the owner set for one area; null: they set it back to the default. */
   const own = <T,>(table: Record<string, T | null> | undefined, area: string, reported: T | null | undefined): T | null => (table && area in table ? table[area] : reported) ?? null;
   // an automation made a moment ago: the primary has not reported it yet
-  const made: Automation[] = Object.entries(current.routines ?? {}).filter(([name, r]) => r.prompt && r.every && !e.routines.some((x) => x.name === name))
-    .map(([name, r]) => ({ enabled: true, custom: true, task: true, clis: general, autonomy: level, ...r, name, every: r.every! }));
+  const made: Automation[] = Object.entries(current.routines ?? {}).filter(([name, r]) => r?.prompt && r.every && !e.routines.some((x) => x.name === name))
+    .map(([name, r]) => ({ enabled: true, custom: true, task: true, clis: general, autonomy: level, ...r, name, every: r!.every! }));
   return { ...v, effective: { ...e,
     autonomy: level,
     clis: general,
     routines: [...e.routines, ...made].filter((r) => !current.routines?.[r.name]?.removed).map((r) => {
       const clis_own = own(current.clis?.areas, r.name, r.clis_own), autonomy_own = own(current.autonomy?.areas, r.name, r.autonomy_own);
-      return { ...r, ...current.routines?.[r.name], clis_own, autonomy_own, 
+      const saved = current.routines?.[r.name]; // null: set back to how it was shipped
+      // the next run of a schedule the primary has not taken over yet would be the old one's
+      return { ...r, ...saved, next: saved?.every && saved.every !== r.every ? undefined : r.next, clis_own, autonomy_own,
         clis: clis_own ?? (r.clis_own || cliKey(r.clis ?? []) === cliKey(e.clis ?? []) ? general : r.clis), autonomy: autonomy_own ?? (r.autonomy_own || r.autonomy === e.autonomy ? level : r.autonomy) };
     }),
     max_parallel: current.host?.max_parallel ?? e.max_parallel,

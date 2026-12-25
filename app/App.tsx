@@ -6681,10 +6681,11 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     projects: { list: channels.list, unread: channels.unread, save: channels.save },
     open: (r) => (r.name === "task" ? openTask(r.id) : nav.push(r)),
     back: () => { nav.pop(); },
+    top: () => top().name,
     openProject: openScope,
     openChat: () => { openScope(null); showHome("chat"); },
     openSettings,
-    rich: (text) => <Rich text={text} />,
+    rich: (text, report) => <Rich text={text} report={report} />,
     card: (event) => <Message bare hub={hub} event={event} answered={answeredAll} target={target} onAnswer={answer} onReply={reply} selection={proposalSelection} />,
     waiting: () => {
       const s = hub.status(), done = answeredAll(), asks = pending();

@@ -33,12 +33,14 @@ export type Desk = {
   /** Opens a page on top of this one; back returns here. */
   open: (route: PageRoute) => void;
   back: () => void;
+  /** The page on top ("channel" is the root page): a page below reads again what was changed over it. */
+  top: () => string;
   openProject: (slug: string, tab?: ProjectTab) => void;
   openChat: () => void;
   /** Settings, at one of its sections. */
   openSettings: (section?: string) => void;
-  /** Markdown, as messages and reports show it. */
-  rich: (text: string) => JSX.Element;
+  /** Markdown, as messages show it; `report`: as a document does, where a single line break is only a wrapped line. */
+  rich: (text: string, report?: boolean) => JSX.Element;
   /** An open card, answerable in place. */
   card: (event: HubEvent) => JSX.Element;
   /** Cards that wait for the owner, oldest first; `id` alone while its event has not arrived. */

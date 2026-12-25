@@ -4,7 +4,7 @@ import { effect, cleanup, platform, safeArea, Scroll, Text, token, untracked, Vi
 import type { InputStyle, JSX, ViewStyle } from "nsh";
 import { Dialog, Input, Menu } from "nsh/base";
 import { L } from "./i18n";
-import { autonomyLabel, cliKey, cliLabel, patches, type SettingsView, type TaskInfo } from "./hub";
+import { autonomyLabel, cliKey, cliLabel, cliName, patches, type SettingsView, type TaskInfo } from "./hub";
 import {
   alpha, Badge, Button, colors, controlFont, corner, edge, fieldFocus, font, hovered, Icon, IconButton, type IndicatorStatus, isDark,
   leading, menuBox, menuEnter, MenuPanel, MenuRow, pageContent, radius, Separator, size, statusColor, TaskMark, touch,
@@ -67,10 +67,9 @@ export const AUTONOMY_DETAIL = (): Record<string, string> => ({
   autonomous: L("The same, and follow-up work never waits for you", "和协助一样，派生的后续任务也不等你"),
 });
 export const cliDetail = (c: string[]) => {
-  const name = (x: string) => cliLabel([x]).replace(/^(仅|only)\s*/i, "");
   return c.length === 1
-    ? L(`Only ${name(c[0]!)}`, `只用 ${name(c[0]!)}`)
-    : L(`${name(c[0]!)} first, then ${c.slice(1).map(name).join(" → ")} on failure or when out of quota`, `先用 ${name(c[0]!)}，失败或额度用尽时换 ${c.slice(1).map(name).join(" → ")}`);
+    ? L(`Only ${cliName(c[0]!)}`, `只用 ${cliName(c[0]!)}`)
+    : L(`${cliName(c[0]!)} first, then ${c.slice(1).map(cliName).join(" → ")} on failure or when out of quota`, `先用 ${cliName(c[0]!)}，失败或额度用尽时换 ${c.slice(1).map(cliName).join(" → ")}`);
 };
 
 export type DropdownOption = { id: string; label: string; detail?: string; testID?: string };
@@ -90,10 +89,10 @@ export function Dropdown(props: { label: string; value: string; options: Dropdow
           accessibilityLabel={`${props.label}${L(": ", "：")}${props.value}`}
           // The look of a secondary `Button`: the field's fill and a hairline edge, at a control's height
           hoverStyle={{ backgroundColor: colors.field, borderColor: alpha(colors.text, edge.hover) }}
-          style={{ flexDirection: "row", alignItems: "center", gap: 6, height: size.control, paddingLeft: 12, paddingRight: 10, borderRadius: corner.control, borderCurve: "continuous", borderWidth: 1, borderColor: alpha(colors.text, edge.rest), backgroundColor: colors.field, cursor: "default" }}
+          style={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%", height: size.control, paddingLeft: 12, paddingRight: 10, borderRadius: corner.control, borderCurve: "continuous", borderWidth: 1, borderColor: alpha(colors.text, edge.rest), backgroundColor: colors.field, cursor: "default" }}
         >
           <Text style={{ fontSize: font.xs, color: colors.muted }}>{props.label}</Text>
-          <Text style={{ fontSize: font.sm, fontWeight: "500", color: colors.text }}>{props.value}</Text>
+          <Text style={{ flexShrink: 1, minWidth: 0, fontSize: font.sm, fontWeight: "500", color: colors.text, numberOfLines: 1 }}>{props.value}</Text>
           <Icon name="chevron-down" size={12} tint={colors.muted} />
         </View>
       }
