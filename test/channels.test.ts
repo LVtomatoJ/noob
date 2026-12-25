@@ -3,7 +3,7 @@ import { rmSync } from "node:fs";
 import { DATA, P, writeDoc } from "../src/core";
 import { channelPrompt, channels, createChannel, resolveChannels, taskChannels, updateChannel } from "../src/channels";
 import { context, localStore } from "../src/brain";
-import { channelsView, slugify, writeOp } from "../cloud/src/tools";
+import { channelsView, listTasks, slugify, writeOp } from "../cloud/src/tools";
 
 const reset = () => { rmSync(P("channels"), { recursive: true, force: true }); rmSync(P("tasks"), { recursive: true, force: true }); rmSync(P("decisions"), { recursive: true, force: true }); };
 afterAll(reset); // later files share DATA: a leftover D-0001 card leaks into their searches
@@ -108,4 +108,11 @@ test("the standing Slack task never gets a channel from the planner or its resul
   // an automation with a project reports there alone, one without goes where the run says
   expect(taskChannels({ source: "routine:sweep", channels: "own-prs-ci" }, ["nsh-releases"])).toBe("own-prs-ci");
   expect(taskChannels({ source: "routine:sweep" }, ["nsh-releases"])).toBe("nsh-releases");
+});
+
+test("ended tasks are listed by when they ended, not by when their file last changed", () => {
+  reset();
+  writeDoc(P("tasks", "done", "T-0002.md"), { id: "T-0002", title: "new", finished: "2026-11-08T02:00:00Z" }, "x");
+  writeDoc(P("tasks", "done", "T-0001.md"), { id: "T-0001", title: "old", finished: "2026-11-07T02:00:00Z", channels: "filed-today" }, "x");
+  expect(listTasks(store(), "done").map((t) => t.id)).toEqual(["T-0002", "T-0001"]);
 });

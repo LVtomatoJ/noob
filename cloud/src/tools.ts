@@ -74,7 +74,8 @@ export type TaskRow = { id: string; title: string; state: string; agent?: string
 const taskRow = (path: string, text: string, updated: string): TaskRow => {
   const { meta } = parseDoc(text);
   return { id: meta.id || path.split("/").pop()!.replace(/\.md$/, ""), title: meta.title ?? "", state: path.split("/")[1],
-    agent: meta.agent, host: meta.claimed_by || meta.host, priority: meta.priority, repo: meta.repo, created: meta.created, updated };
+    agent: meta.agent, host: meta.claimed_by || meta.host, priority: meta.priority, repo: meta.repo, created: meta.created,
+    updated: /^tasks\/(?:done|failed)\//.test(path) ? meta.finished ?? updated : updated }; // filing an ended task elsewhere is no news
 };
 export function listTasks(st: ToolStore, state = "open", query = "", limit = 50, offset = 0): TaskRow[] {
   const states = state === "all" ? TASK_STATES : state === "open" ? TASK_STATES.filter((s) => s !== "done" && s !== "failed") : [state];
