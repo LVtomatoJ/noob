@@ -5,7 +5,7 @@
 //   the login session kept in IndexedDB for the worker, the app badge and the document title.
 // Events to the app: `open` { ref } when a notification is clicked while the app is open.
 
-const DB = "noob";
+const DB = "noop"; // the old name: a browser with notifications on keeps its login session in it
 const STORE = "kv";
 
 function db() {

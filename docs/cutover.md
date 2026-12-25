@@ -94,7 +94,9 @@ noob cloud deploy
 
 **怎样算完成**：主控机会在一小时内把自带的技能放进技能库，当天日志里有一行 `skills: … shipped skills added`，`noob skill list` 能列出它们。等不及就在主控机上运行 `noob restart --force`。
 
-过了一小时还没有这一行，多半是自动部署失败了：负责部署的机器会在当天日志里写一行 `the Worker was not updated`，并通知你原因。在那台机器上运行 `noob cloud deploy`，看它报什么，最常见的是 wrangler 没有登录。
+过了一小时还没有这一行，多半是自动部署失败了，**而且第一次不会有任何提示**：这次更新由旧版代码执行，它不报告部署失败。在负责部署的机器上运行 `noob cloud deploy`，看它报什么，最常见的是 wrangler 没有登录。以后的更新部署失败时，会在当天日志里写一行 `the Worker was not updated`，并通知你原因。
+
+不想等到那时才发现，就在合并之前到那台机器的 `~/.noop/app/cloud` 里运行 `bunx wrangler whoami`，确认还登录着。
 
 ## 3. 迁移设置
 

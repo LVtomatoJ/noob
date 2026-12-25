@@ -40,3 +40,7 @@ test("replies signed under the old name are still ours", () => {
   for (const mark of ["<https://huacnlee.github.io/noop|Noop>", "<https://github.com/LVtomatoJ/noop|Noob>", "— sent by Noop for the owner"])
     expect(isOurs({} as any, { ts: "1", text: `ok\n\n🤖 ${mark} · AI agent` })).toBe(true);
 });
+
+test("a browser that gets notifications finds its login session where the old page left it", async () => {
+  for (const f of ["host.js", "web/sw.js"]) expect(await Bun.file(resolve(import.meta.dir, "../app", f)).text()).toContain('const DB = "noop";');
+});

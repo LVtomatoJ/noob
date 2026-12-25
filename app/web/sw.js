@@ -2,7 +2,7 @@
 // Shipped next to the web package's index.html (build-web.sh copies it), so its scope is the whole app.
 // The page's host (host.js) registers it and keeps the login session in IndexedDB for it.
 
-const DB = "noob";
+const DB = "noop"; // the old name: a browser with notifications on keeps its login session in it
 const STORE = "kv";
 
 function db() {
