@@ -200,9 +200,9 @@ export function cliCommand(cli: string, cfg: Cfg, gateOverride = false, mcpArgs:
     const effort = claudeEffort(c.effort);
     if (effort) cmd.push("--effort", effort);
     // the agent signature is the only attribution; drop Claude Code's own "Generated with" / co-author lines. One
-    // --settings for everything: Claude Code keeps only the last. The skill list may take 5% of the context, or long
-    // descriptions are cut where the machine has many skills of its own.
-    cmd.push("--settings", JSON.stringify({ attribution: { commit: "", pr: "" }, includeCoAuthoredBy: false, skillListingBudgetFraction: 0.05, ...claudeAuthSettings(extraEnv) }));
+    // --settings for everything: Claude Code keeps only the last. Its default budget for the skill list stays: showing
+    // every description of a machine with 100 skills in full cost each run 7,000 tokens.
+    cmd.push("--settings", JSON.stringify({ attribution: { commit: "", pr: "" }, includeCoAuthoredBy: false, ...claudeAuthSettings(extraEnv) }));
     const deny = claudeDisallowed(cfg, gateOverride);
     if (deny.length) cmd.push("--disallowedTools", ...deny);
     cmd.push(...mcpArgs);

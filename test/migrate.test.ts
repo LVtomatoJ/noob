@@ -97,6 +97,7 @@ test("applied: same CLIs for the same work, records untouched, a second run chan
   expect(r.out).toContain("policies/autonomy.md: changed since the bundle was made");
   expect(r.out).toContain("automation inbound: its prompt still names rust-maintainer");
   expect(r.out).toContain("shop/shop-deploy@1 waits for the owner");
+  expect(run("skill", "list").out).toContain("decision-card@1 "); // the shipped ones are in use, not proposals beside it
   for (const p of ["tasks/waiting/T-0001.md", "decisions/open/D-0001.md", "logs/routine-state.json", "agents/rust-maintainer/memory.md"])
     expect(readFileSync(join(data, p), "utf8")).toBe(before[join(data, p)]);
   const kept = join(home, "migrated", readdirSync(join(home, "migrated"))[0]);

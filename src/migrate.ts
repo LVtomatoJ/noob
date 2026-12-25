@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { type Cfg, HOME_DIR, P, commitPush, hostName, isPrimary, journal, list, loadConfig, locked, now, pull, readDoc } from "./core";
 import { acceptRule, holdUnapproved } from "./guard";
-import { proposeFolder } from "./skills";
+import { offerShipped, proposeFolder } from "./skills";
 import { routineOf } from "./work";
 
 const METHOD_POLICIES = ["experiments", "orchestration", "review", "verification"];
@@ -153,6 +153,8 @@ export async function migrate(argv: string[]): Promise<number> {
       await commitPush(`[${host}] migrate to skills`);
       const p = plan(loadConfig(), join(scratch, "again"), bundle);
       let failed = 0;
+      const first = await offerShipped(); // before the fleet's own: a store that holds anything takes no first fill
+      if (first) console.log(first);
       for (const s of p.skills) {
         const said = await proposeFolder(s.dir, { scope: s.scope, note: "Brought over from the fleet's former roles, policies and notes.", evidence: ["noob migrate"] }).catch((e) => { failed++; return String(e.message ?? e); });
         console.log(said);

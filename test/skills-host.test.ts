@@ -83,10 +83,10 @@ test("each CLI gets the skills the way it loads them, never twice", async () => 
   const listed = (cli: string, c = cfg) => skillNote(set, cli, c).includes(`${join(set.dir, "skills", "ship", "SKILL.md")}): Use when doing ship.`);
   expect([listed("claude"), listed("agy"), listed("codex"), listed("claude", custom)]).toEqual([false, false, true, true]);
   expect(buildPrompt({ id: "T-1", title: "x", agent: "lead" }, "b", {} as any, "", undefined, new Set(), set, "codex")).toContain("# Skills\n");
-  // Claude Code keeps only the last --settings: attribution, the list's budget and the login must be one
+  // Claude Code keeps only the last --settings: attribution and the login must be one
   const claude = cliCommand("claude", cfg, false, skillArgs(set, "claude", cfg), { NOOB_CLAUDE_AUTH: "oauth" });
   expect(claude.filter((a) => a === "--settings").length).toBe(1);
-  expect(JSON.parse(claude[claude.indexOf("--settings") + 1])).toMatchObject({ includeCoAuthoredBy: false, apiKeyHelper: "", skillListingBudgetFraction: 0.05 });
+  expect(JSON.parse(claude[claude.indexOf("--settings") + 1])).toMatchObject({ includeCoAuthoredBy: false, apiKeyHelper: "" });
 });
 
 test("the versions a run opened are recorded from each CLI's own events", async () => {

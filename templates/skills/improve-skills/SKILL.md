@@ -42,6 +42,8 @@ A skill or a memory entry never loosens a permission. "Usually approved, so go a
 - Prefer, in this order: remove the line that misled, correct it, merge two skills that overlap, add a line, add a skill. Every
   run reads all descriptions, and two similar ones make it pick the wrong one or none.
 - A new skill needs work that recurs, a mistake a capable agent makes without the text, and no neighbour that could take it.
+- The description decides whether a run opens the skill. Say when to use it in the first 150 characters: with many skills on a
+  machine the CLI cuts the rest.
 - Write the general rule and its reason. Ids of cases belong in the evidence, not in the text. What holds for one project goes to
   its own skill (`--project <channel>`), which replaces a shared one of the same name there completely.
 - A shipped skill you change belongs to this fleet from then on, and later Noob releases stop updating it. If the fix would help
