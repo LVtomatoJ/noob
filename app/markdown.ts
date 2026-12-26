@@ -40,7 +40,9 @@ export function hubMarkdown(text: string): string {
 }
 
 /** Reports use the source verbatim; chat preserves single-line breaks. HTML is
- * interpreted by TextView's native document parser, never a browser/WebView. */
+ * interpreted by TextView's native document parser, never a browser/WebView.
+ * A message shows no picture by its address: loading it tells that server the message was opened, and the address can
+ * carry what the agent has read. Pictures come as attachments, from the owner's own server. */
 export function parseHubMarkdown(text: string, report = false, extensions: MarkdownExtension[] = []) {
-  return TextView.parse(report ? text : hubMarkdown(text), { math: false, html: true }, extensions);
+  return TextView.parse(report ? text : hubMarkdown(text), { math: false, html: true, images: report }, extensions);
 }

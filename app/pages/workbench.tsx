@@ -35,7 +35,7 @@ export function Workbench(props: { desk: Desk; foot: () => number }) {
       <If when={waiting().length || d.skills.pending()}>
         <Block testID="needs-you" title={L("Needs your decision", "待你决定")} count={waiting().length + d.skills.pending()}>
           <View style={{ gap: 14 }}>
-            <Each of={waiting()} key={(w) => w.id}>
+            <Each of={waiting()} key={(w) => w.event?.id ?? w.id}>
               {(w) => (
                 <If when={w().event} else={<Line title={w().question || w().id} detail={w().id} mark={<Indicator status="waiting" />} onPress={w().task ? () => d.open({ name: "task", id: w().task! }) : undefined} />}>
                   {(e) => (

@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { sentAt, taskConversation, type TaskInfo, type HubEvent } from "./hub";
+import { asksOf, cardText, mediaUrl, recommended, sentAt, taskConversation, type TaskInfo, type HubEvent } from "./hub";
 
 test("task request, intervening results and follow-ups share chronological order", () => {
   const task: TaskInfo = { id: "T-1004", title: "Thread", agent: "lead", created: "2026-11-08T01:00:00Z", request: "Original request", runs: [
@@ -34,4 +34,21 @@ test("a message sent now sorts after everything shown, though the device's clock
   expect(sentAt([], now)).toBe("2026-12-23T01:00:00.000Z");
   expect(sentAt([{ ts: "2026-12-23T00:59:00.000Z" }], now)).toBe("2026-12-23T01:00:00.000Z");
   expect(sentAt([{ ts: "2026-12-23T01:01:30.000Z" }, { ts: "bad" }], now)).toBe("2026-12-23T01:01:30.001Z");
+});
+
+test("a refreshed card stands in for the one before it, and the mark comes from the card's own line", () => {
+  const card = (id: string, text: string, ref = "D-0001"): HubEvent => ({ id, ts: `2026-11-09T0${id}:00:00Z`, from: "hub", kind: "decision", ref, text, options: ["A: x", "B: y"] });
+  const old = card("1", "Merge?"), other = card("2", "Buy?", "D-0002"), now = card("3", "Merge?\n\n建议：先备份\n还没试过线上\n\n建议：*B*");
+  expect(asksOf([old, other, now])).toEqual([other, now]);
+  expect(recommended(now)).toBe("B");
+  expect(cardText(now.text)).toBe("Merge?\n\n建议：先备份\n还没试过线上");
+  expect(cardText("Merge?\n\n建议：先备份")).toBe("Merge?\n\n建议：先备份"); // the agent's own words stay
+  const unsure = { ...now, text: "Merge?\n\nRecommended: *B (after the backup)*" };
+  expect([recommended(unsure), cardText(unsure.text)]).toEqual(["B", unsure.text]); // more than a letter: the condition stays readable
+  for (const [rec, mark] of [["-", null], ["all", "all"], ["1,3", "1"]]) expect([recommended({ ...now, text: `Which?\n建议：*${rec}*` }), cardText(`Which?\n建议：*${rec}*`)]).toEqual([mark, "Which?"]);
+});
+
+test("an attachment is only ever loaded from the hub: its address carries the owner's session", () => {
+  expect(mediaUrl("https://hub.example", "tok", "/media/a.png")).toBe("https://hub.example/media/a.png?token=tok");
+  for (const path of ["https://evil.example/a.png", "//evil.example/a.png", "@evil.example/a.png", ".evil.example/a.png"]) expect(new URL(mediaUrl("https://hub.example", "tok", path) || "https://hub.example").host).toBe("hub.example");
 });

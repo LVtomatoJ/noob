@@ -35,6 +35,7 @@ import { ensureWebClient } from "./webclient";
 import { localSecretList, localSecretPut, localSecretReveal } from "./secrets";
 import { checkSlack, OLD_MARK, SLACK_MANIFEST, slackOn, slackStatus } from "./slack";
 import { DISCORD_PERMISSIONS, discordRules, discordStatus } from "./discord";
+import type { Block } from "../app/blocks";
 import { type McpServer, mcpProblem, mcpServers } from "../app/mcp-servers";
 
 export type Event = {
@@ -46,6 +47,8 @@ export type Event = {
   channel?: string;
   /** In the owner's Briefing (src/briefing.ts): why this conclusion is worth reading. */
   brief?: Brief;
+  /** What the app draws under the text (app/blocks.ts). Everything a reader needs is in `text` too. */
+  blocks?: (Block | null)[];
 };
 
 export const MEDIA = join(DATA, "..", "media");

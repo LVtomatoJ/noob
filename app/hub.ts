@@ -19,6 +19,8 @@ export type HubEvent = {
   channel?: string;
   options?: string[];
   attachments?: string[];
+  /** What the agent asked to have drawn under the text: anything at all until readBlocks (blocks.ts) has read it. */
+  blocks?: unknown;
 };
 
 export type HostInfo = {
@@ -147,6 +149,13 @@ export function isAsk(e: HubEvent): boolean {
   return !!e.ref && ITEM_ID.test(e.ref) && ["decision", "menu", "proposals", "login"].includes(e.kind);
 }
 
+/** The asks as they stand now: a task that asks again refreshes its card, and the refreshed card comes as a new event with the same id. */
+export function asksOf(events: HubEvent[]): HubEvent[] {
+  const last = new Map<string, HubEvent>();
+  for (const e of events) if (isAsk(e)) last.set(e.ref!, e);
+  return events.filter((e) => isAsk(e) && last.get(e.ref!) === e);
+}
+
 /** The one-tap answers of an ask: numbers (and all / none) for menus and proposals, letters for decisions. */
 export function choicesOf(e: HubEvent): string[] {
   const o = e.options ?? [];
@@ -158,10 +167,20 @@ export function choicesOf(e: HubEvent): string[] {
   return [...new Set(o.map((x) => (x.match(/^\s*([A-Z])\s*[:：.]/) ?? [])[1]).filter((x): x is string => !!x))];
 }
 
-/** The option the team recommends ("Recommended: B" or "建议：B" in the text), if any. */
+/** The line the server adds under a card's text, "Recommended: *B*" or "建议：*B*". The last one: the agent's own words above it may have such a line too. */
+const recommendLine = (text: string) => [...text.matchAll(/^(?:建议：|Recommended: )\*([^*\n]+)\*$/gm)].at(-1);
+
+/** The option the team recommends, if any. */
 export function recommended(e: HubEvent): string | null {
-  const m = (e.text ?? "").match(/(?:建议：|Recommended: )\*?([^*\s　]+)/);
-  return m ? m[1].split(/[,，]/)[0] : null;
+  const text = e.text ?? "";
+  const m = recommendLine(text) ?? [...text.matchAll(/(?:建议：|Recommended: )\*?([^*\s　]+)/g)].at(-1);
+  return m?.[1].trim().match(/^(?:all|none|[A-Za-z]|\d+)(?=$|[\s:：.)、,，(（])/i)?.[0] ?? null;
+}
+
+/** A card's text without the line that names the recommended option, which carries a mark instead. A line that says more than which one stays. */
+export function cardText(text: string): string {
+  const m = recommendLine(text);
+  return (m && /^\s*(?:-|all|none|[A-Za-z]|\d+(?:\s*[,，]\s*\d+)*)\s*$/i.test(m[1]) ? text.slice(0, m.index!).trimEnd() + text.slice(m.index! + m[0].length) : text).trimEnd();
 }
 
 export const choiceLabel = (c: string) => (c === "all" ? L("All", "全部") : c === "none" ? L("None", "都不要") : c);
@@ -307,10 +326,11 @@ export function normalizeUrl(url: string): string {
 export const wsUrl = (base: string, token: string) =>
   `${base.replace(/^http/i, "ws")}/api/stream?v=2&token=${encodeURIComponent(token)}`;
 
+/** Where an attachment is loaded from. Only the hub's own files: the address carries the owner's session, and events are stored as they come. */
 export const mediaUrl = (base: string, token: string, path: string) =>
   /^(blob|data):/i.test(path)
     ? path // a local preview of an image not sent yet
-    : `${/^https?:/i.test(path) ? path : base + path}${path.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}`;
+    : path.startsWith("/media/") ? `${base}${path}${path.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}` : "";
 
 // ---------------------------------------------------------------- attachments (images the owner sends with a message)
 

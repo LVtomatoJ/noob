@@ -407,6 +407,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   const titles = (sep: string) => left.slice(0, 5).map((f) => f.title).join(sep) + (left.length > 5 ? `${sep}…` : "");
   if (!reported) journal(host, L(`⚠ ${meta.id}: ${left.length} followups not created (${capped ? "follow-up depth limit reached" : "over 8 per result"}): ${titles("; ")}`,
     `⚠ ${meta.id} 的 ${left.length} 条 followups 未建（${capped ? "已到跟进深度上限" : "超过每次 8 条"}）：${titles("；")}`));
+  if (res.blocks_dropped) journal(host, L(`⚠ ${meta.id}: ${res.blocks_dropped} blocks could not be drawn and were left out`, `⚠ ${meta.id} 有 ${res.blocks_dropped} 个内容块读不懂，没有显示`));
   const runNote = `\n\n## Run ${now()} · ${host} · ${cli}\n**${res.status}** — ${res.summary}\n${skills.used.size ? `Skills: ${[...skills.used].join(", ")}\n` : ""}${reported ? "" : dropped}`;
   if (existsSync(path)) unlinkSync(path);
   const parked = delegated && children.length; // waits for its children, then wakes up to consolidate: with what the owner added, if anything
@@ -435,8 +436,8 @@ async function processTask(path: string, cfg: Cfg, host: string) {
     if (waitProgressIsNew(meta, res, asked)) {
       const text = `${res.summary!.trim()}\n${L("Waiting on", "等待")}: ${res.waiting_on ?? "?"}`;
       void notify(ownerWork && !meta.parent && meta.source === "owner@chat" ? text : `${meta.title}\n${text}`, cfg,
-        (ownerWork && !meta.parent) || asked ? { kind: "notice", ref: meta.id, attachments: res.attachments, from }
-          : { kind: "system", ref: meta.id, attachments: res.attachments, from, quiet: true });
+        (ownerWork && !meta.parent) || asked ? { kind: "notice", ref: meta.id, attachments: res.attachments, blocks: res.blocks, from }
+          : { kind: "system", ref: meta.id, attachments: res.attachments, blocks: res.blocks, from, quiet: true });
     }
     if (!sameWaitAgain(meta, res.waiting_on)) journal(host, w.kind === "human" ? L(`⏳ ${meta.id} waiting on you: ${res.waiting_on ?? ""} (no timer, continues on the event)`, `⏳ ${meta.id} 等你处理：${res.waiting_on ?? ""}（不定时唤醒，事件到达再继续）`) : w.kind === "event" ? L(`⏳ ${meta.id} waiting on ${res.waiting_on ?? ""} (wakes when its check changes, at the latest ${w.wake_at})`, `⏳ ${meta.id} 等待 ${res.waiting_on ?? ""}（检查命令变化即唤醒，最迟 ${w.wake_at}）`) : L(`⏳ ${meta.id} waiting on ${res.waiting_on ?? ""}, checking again in ${w.minutes} minutes`, `⏳ ${meta.id} 等待 ${res.waiting_on ?? ""}，${w.minutes} 分钟后再看`));
   } else if (res.status === "needs_decision") {
@@ -455,11 +456,11 @@ async function processTask(path: string, cfg: Cfg, host: string) {
     // the owner asked for this (and it is not an internal sub-step) → bring back the result
     if (res.status === "done" && !wrote && !res.attachments?.length && !res.followups?.length && isNoChangeRoutine(meta.source, res.summary)) {} // journal only
     else if (res.status === "done" && ((ownerWork && !meta.parent) || wrote || brief))
-      void notify(meta.source === "owner@chat" ? res.summary : `${meta.title}\n${res.summary}`, cfg, { kind: "notice", ref: meta.id, attachments: res.attachments, from, brief });
+      void notify(meta.source === "owner@chat" ? res.summary : `${meta.title}\n${res.summary}`, cfg, { kind: "notice", ref: meta.id, attachments: res.attachments, blocks: res.blocks, from, brief });
     // every other finished task (routines, follow-ups, sub-steps) → a quiet result line in the team channel, no push
     else if (res.status === "done")
-      void notify(`${meta.title}\n${res.summary}`, cfg, { kind: "system", ref: meta.id, attachments: res.attachments, from, quiet: true });
-    if (res.status !== "done") void track(handleFailure(meta, body, res.summary, out, cfg, host, brief));
+      void notify(`${meta.title}\n${res.summary}`, cfg, { kind: "system", ref: meta.id, attachments: res.attachments, blocks: res.blocks, from, quiet: true });
+    if (res.status !== "done") void track(handleFailure(meta, body, res, out, cfg, host, brief));
   }
   await _commitPush(`[${host}] ${res.status} ${meta.id}: ${meta.title}`);
   });
@@ -843,7 +844,7 @@ export function failureKind(summary: string, out: string): "network" | "gateway"
 
 /** A good report doesn't forward raw errors. Retry, call the medic for tooling problems, and only after that
  *  tell the owner — in one plain sentence, and only for work the owner actually cares about. */
-async function handleFailure(meta: Record<string, string>, body: string, summary: string, out: string, cfg: Cfg, host: string, brief?: Brief) {
+async function handleFailure(meta: Record<string, string>, body: string, { summary, blocks }: Pick<Result, "summary" | "blocks">, out: string, cfg: Cfg, host: string, brief?: Brief) {
   const attempt = Number(meta.attempt ?? 1);
   const kind = failureKind(summary, out);
   const blocked = kind === "network";
@@ -880,7 +881,7 @@ async function handleFailure(meta: Record<string, string>, body: string, summary
   if ((!ownerCares && !brief) || cfg.notify?.on_failure === false) return; // routine/internal work: journal only; the evolve run reviews failures
   const reason = summary.split("\n")[0].replace(/\s+/g, " ").slice(0, 140);
   await notify(L(`Could not finish "${meta.title}": ${reason}. Tell me if you want a different approach.`, `没能完成「${meta.title}」：${reason}。我会在日报里跟进；需要换个做法可以直接告诉我。`), cfg,
-    { kind: "notice", ref: meta.id, from: `${agentName(AGENT)}@${host}`, brief });
+    { kind: "notice", ref: meta.id, blocks, from: `${agentName(AGENT)}@${host}`, brief });
 }
 /** Work that is mostly GitHub calls, by what the task says; it waits when the shared quota runs low. */
 export const usesGitHub = (meta: Record<string, string>, body: string) => /\bgh (?:pr|issue|search|api|run|release|repo)\b|github\.com\/|\bGitHub\b/.test(`${meta.title}\n${body}`);
