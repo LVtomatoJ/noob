@@ -2,7 +2,7 @@
 // the judge only shadows. The weekly review may propose graduation from the metrics; the owner decides.
 import { existsSync, unlinkSync } from "node:fs";
 import { type Cfg, L, P, fileId, journal, list, newTask, nextId, now, readDoc, writeDoc } from "./core";
-import { cardOffers, proposal, proposalLine, publicItems, schedulePicks, type Proposal } from "./proposals";
+import { cardOffers, howToPick, proposal, proposalLine, publicItems, schedulePicks, type Proposal } from "./proposals";
 import { notify } from "./notify";
 import { guardRules } from "./guard";
 import { type Level, areaOf, level, startLevel } from "./work";
@@ -268,7 +268,7 @@ export async function proposeBatch(cfg: Cfg, host: string) {
     question: L("Which of these should go ahead?", "要做哪几项？"),
   }, L(`## To confirm\n${lines.join("\n")}\n`, `## 待确认\n${lines.join("\n")}\n`));
   await notify([L(`*${id}* would like to do the following, please confirm:`, `*${id}* 想做这几件事，请确认：`), ...lines,
-    L(`Reply \`${id} 1,3\`, \`${id} all\` (do all) or \`${id} none\` (do none)`, `回复 \`${id} 1,3\`、\`${id} all\`（全做）或 \`${id} none\`（都不做）`)].join("\n"), cfg,
+    howToPick(id, lines.length)].join("\n"), cfg,
     { kind: "proposals", ref: id, items: publicItems(proposals), options: ["all", "none", ...lines.map((_, i) => String(i + 1))] });
   journal(host, `${id} asked owner to approve ${items.length} proposed tasks`);
 }
@@ -331,11 +331,11 @@ export function resolveProposals(id: string, answer: string, by: string): boolea
   const f = P("decisions", "open", `${id}.md`);
   if (!existsSync(f)) return false;
   const { meta, body } = readDoc(f);
-  // keep empty slots: card line n is items[n-1], so dropping an empty id would shift every later pick by one
   if (meta.proposals && !/^owner(?:\(|$)/.test(by)) return false;
   if (meta.proposals) guardRules(); // validate existing automation names against the owner's settings
   const proposals = cardOffers(meta), menu = meta.kind === "menu";
   if (meta.proposals && (!proposals.length || /^(all|none)\b(?!\s*[:：]|\s*$)/i.test(answer.trim()))) return false;
+  // Keep empty slots, or every later pick would shift by one.
   const ids = menu ? [] : (meta.items ?? "").split(",");
   const picked = proposalPicks(answer, menu ? proposals.map((p) => p.title) : ids);
   if (!picked || (meta.proposals && [...picked].some((n) => n < 1 || n > proposals.length))) return false;

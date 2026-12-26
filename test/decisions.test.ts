@@ -384,5 +384,6 @@ test("the idle menu sends validated items to the app and the same choices in num
   expect(sent.at(-1)).toContain("daily 08:00");
   expect(sent.at(-1)).toContain("2. Ship notes");
   expect(sent.at(-1)).not.toContain("0m");
+  expect(sent.at(-1)).not.toContain("1,3");
   expect(existsSync(core.P("decisions/open", `${id}.md`))).toBe(true);
 });

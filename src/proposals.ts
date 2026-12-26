@@ -38,6 +38,10 @@ export function cardOffers(meta: Record<string, string>): Proposal[] {
 }
 
 export const publicItems = (items: Proposal[]): ProposalItem[] => items.map(({ prompt, ...item }) => item);
+export function howToPick(id: string, count: number) {
+  const pick = count >= 3 ? "1,3" : "1";
+  return L(`Reply \`${id} ${pick}\`, \`${id} all\` or \`${id} none\`.`, `回复 \`${id} ${pick}\`、\`${id} all\`（全做）或 \`${id} none\`（都不做）。`);
+}
 export const proposalLine = (p: Proposal) => {
   const schedule = p.every ? [L("Automate", "自动化"), p.every, p.automation].filter(Boolean).join(" · ") : "";
   // Keep all nine numbers and schedules visible in Discord's 1,900 characters.

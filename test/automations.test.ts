@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { P, list, loadConfig, localTimeZone, readDoc, writeDoc } from "../src/core";
+import { P, hm, list, loadConfig, localTimeZone, readDoc, writeDoc } from "../src/core";
 import { routineNow, runRoutines, wakeParents } from "../src/cli";
 import { openDecision, closeDecision } from "../src/decisions";
 import { proposeBatch, resolveProposals } from "../src/autonomy";
@@ -28,6 +28,14 @@ test("a new automation counts from creation, without reporting a run or moving i
   expect(list(P("tasks/inbox"))).toHaveLength(0);
   const edited = await saveSettings({ routines: { links: { desc: "Links" } } });
   expect(edited.current.routines.links.created).toBe(created);
+});
+
+test("creation during a daily slot waits until tomorrow even inside the first-run catch-up window", async () => {
+  const v = await saveSettings({ routines: { summary: { every: `daily ${hm()}`, prompt: "Report the changes" } } });
+  const row = v.effective.routines.find((r: any) => r.name === "summary");
+  expect(Date.parse(row.next) - Date.now()).toBeGreaterThan(20 * 3600_000);
+  tick("summary");
+  expect(list(P("tasks/inbox"))).toHaveLength(0);
 });
 
 test("upgrade keeps the previous scheduler's last run, then fires once when due, even after restart", async () => {

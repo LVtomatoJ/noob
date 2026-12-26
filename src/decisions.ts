@@ -6,7 +6,7 @@ import {
 import { notify } from "./notify";
 import { ask, codexSkillNames, unmentionSkills, type Result } from "./runner";
 import { judgeMayDecide, resolveProposals, retireParkedCopy } from "./autonomy";
-import { cardOffers, offers, proposalLine, publicItems } from "./proposals";
+import { cardOffers, howToPick, offers, proposalLine, publicItems } from "./proposals";
 import { AGENT, areaOf } from "./work";
 import { choice, isMergeCard, mergeHeadline, mergesPr } from "./waits";
 
@@ -359,9 +359,9 @@ export async function routeDecision(id: string, cfg: Cfg, host: string, verdict?
   const context = body.match(/## Context\n([\s\S]*)\n## Options\n/)?.[1]?.trim() ?? body.match(/## Context\n([\s\S]*)/)?.[1]?.trim() ?? "";
   const text = menu ? [
     meta.suggestion ? `*${id}* · ${meta.question}` : L(`*${id}* · ${agentName(meta.agent)}: the team is idle, what should come next?`, `*${id}* · ${agentName(meta.agent)}：团队空闲了，下一步做哪些？`),
-    ...opts.map((o) => `${o}`),
-    L(`Recommended: *${meta.recommendation || "-"}*`, `建议：*${meta.recommendation || "-"}*`),
-    items.length ? L(`Reply ${id} 1,3, ${id} all or ${id} none.`, `回复 ${id} 1,3、${id} all 或 ${id} none。`) :
+    ...opts,
+    ...(meta.recommendation ? [L(`Recommended: *${meta.recommendation}*`, `建议：*${meta.recommendation}*`)] : []),
+    items.length ? howToPick(id, items.length) :
     L(`Reply \`${id} 1,3\` (several allowed) or \`${id} <other instructions>\``, `回复 \`${id} 1,3\`（可多选）或 \`${id} <其他指示>\``),
   ].join("\n") : [
     // the card already shows the id, the agent and the options as buttons: the question, then the agent's account of
