@@ -2,11 +2,11 @@
 import "./fonts/NoobSans-Regular.woff2";
 import "./fonts/NoobSans-Medium.woff2";
 import "./fonts/NoobSans-Bold.woff2";
-import { cleanup, effect, platform, signal, openUrl, Storage, untracked, View, safeArea, mount } from "nsh";
+import { cleanup, effect, platform, signal, openUrl, Storage, untracked, View, mount } from "nsh";
 import { Scrollbar } from "nsh/base";
 import { isAvailable as hasWindow, currentWindow } from "nsh/desktop";
 import { type MenuChat, setupAppMenu } from "./app-menu";
-import { type Config, createHub, hostCall, loadConfig, KEYS, REAL, setSwitchHub } from "./connect";
+import { type Config, createHub, forgetKept, hostCall, loadConfig, KEYS, REAL, setSwitchHub } from "./connect";
 import { signedInTo } from "./desk";
 import { lang, L } from "./i18n";
 import { themePref, setTheme, toggleTheme, pickLang } from "./look";
@@ -15,7 +15,7 @@ import { clearDocCache } from "./reader";
 import { Shell } from "./shell";
 import { Login } from "./sign-in";
 import { type TrayChat, keepMainWindow, setupTray } from "./tray";
-import { size, scrollbarTheme, colors, touch, words } from "./ui";
+import { size, scrollbarTheme, colors, words } from "./ui";
 import { watchUpdates, promptForUpdate, askForUpdate, updates } from "./updates-view";
 
 // ---------------------------------------------------------------- app
@@ -100,15 +100,17 @@ function App() {
     }, 0);
   });
   async function forget(message: string) {
+    const servers = [untracked(config)?.url, await Storage.getItem(REAL.url)];
     await Storage.removeItem(KEYS.token);
     await Storage.removeItem(REAL.url);
     await Storage.removeItem(REAL.token);
     email.set((await Storage.getItem(KEYS.email)) ?? untracked(email));
     notice.set(message);
     config.set(null);
+    for (const url of servers) if (url) await forgetKept(url); // the hub is gone by now and keeps nothing more
   }
   return (
-    <View style={{ flex: 1, backgroundColor: colors.window, paddingTop: touch && !config() ? safeArea().top : 0 }}>
+    <View style={{ flex: 1, backgroundColor: colors.window }}>
       <If when={ready()}>
         <If
           when={config()}

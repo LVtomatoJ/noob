@@ -1,12 +1,14 @@
-// Signing in with an email code, and dropping files on the window.
-import { signal, cleanup, Storage, untracked, Scroll, View, windowSize, safeArea, Text } from "nsh";
+// Signing in: the email and the server, then the code from the mail with the one from the authenticator app.
+import { cleanup, createMotion, type JSX, keyboardFrame, safeArea, Scroll, signal, Storage, untracked, View, windowSize } from "nsh";
+import { Input } from "nsh/base";
+import { isAvailable as hasWindow } from "nsh/desktop";
+import { Beam, BigCap, createBlade, Lamp, Room } from "./big-cap";
 import { type Config, ipBlocked, KEYS, CODE_LEN } from "./connect";
 import { hubFetch, DEMO_EMAIL, DEMO_URL, DEMO_TOKEN, DEMO_CODE, DEMO_TOTP } from "./demo";
 import { normalizeUrl } from "./hub";
 import { L } from "./i18n";
-import { Mark } from "./look";
 import { Field, FieldLabel } from "./parts";
-import { colors, touch, Indicator, hovered, CodeField, radius, tints, Button } from "./ui";
+import { BarButton, Button, CodeField, colors, focusRing, ground, H, hovered, Icon, isDark, isWide, key, press, raise, RowLine, size, Spinner, T, tints, touch, V, well } from "./ui";
 
 // ---------------------------------------------------------------- connect
 
@@ -120,116 +122,188 @@ export function Login(props: { url: string; served: boolean; email: string; noti
     if (t.length === 6 && code().length === CODE_LEN) verify();
   };
 
-  return (
-    <Scroll style={{ flex: 1, backgroundColor: colors.background }} keyboardShouldPersistTaps="handled">
-      <View style={{ minHeight: windowSize().height - (touch ? safeArea().top : 0), alignItems: "center", justifyContent: "center", paddingHorizontal: 16, paddingTop: 48, paddingBottom: 48 }}>
-        <View style={{ width: "100%", maxWidth: 440, gap: 24 }}>
-          <View style={{ alignItems: "center", gap: 12 }}>
-            <Mark size={48} />
-            <Text style={{ fontSize: 28, fontWeight: "600", color: colors.text, letterSpacing: -0.3 }}>{L("Sign in to Noob", "登录 Noob")}</Text>
-            <Text style={{ fontSize: 15.5, lineHeight: 23, color: colors.muted, textAlign: "center" }}>
-              {step() === "email" ? L("Sign in with email. We’ll send you an 8-character code.", "用邮箱登录：我们会发一个 8 位验证码给你（字母和数字）。") : viaDemo() ? L(`Demo server: enter ${DEMO_CODE} and ${DEMO_TOTP}.`, `演示服务器：验证码填 ${DEMO_CODE}，两步验证码填 ${DEMO_TOTP}。`) : viaCli() ? L("Email isn’t set up yet. Run noob login in your host’s terminal to see the code.", "还没配置发信邮箱：在你的主机终端运行 noob login 查看验证码。") : L(`We sent a code to ${email().trim()}. Check your email.`, `验证码已发到 ${email().trim()}，请查收邮件。`)}
-            </Text>
-          </View>
-          <View style={{ gap: 18, padding: 22, borderRadius: 16, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
-            <If
-              when={step() === "code"}
-              else={
-                <>
-                  <Field
-                    label={L("Email", "邮箱")}
-                    value={email()}
-                    onChange={(v) => email.set(v)}
-                    onSubmit={sendCode}
-                    placeholder="you@example.com"
-                    keyboardType="email-address"
-                    autoComplete="email"
-                    autoFocus
-                    testID="email"
-                  />
-                  <If
-                    when={editUrl()}
-                    else={
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                        <Indicator status="online" />
-                        <Text style={{ flex: 1, fontSize: 14, color: colors.muted, numberOfLines: 1 }}>{L(`Server: ${server()}`, `服务器：${server()}`)}</Text>
-                        <View role="button" accessibilityLabel={L("Change server", "更改服务器")} onPress={() => editUrl.set(true)} hoverStyle={hovered()} style={{ height: 30, justifyContent: "center", paddingHorizontal: 8, borderRadius: 6 }}>
-                          <Text style={{ fontSize: 14, fontWeight: "500", color: colors.accent }}>{L("Change", "更改")}</Text>
-                        </View>
-                      </View>
-                    }
-                  >
-                    <Field label={L("Server address", "服务器地址")} value={url()} onChange={(v) => url.set(v)} onSubmit={sendCode} placeholder={L("https://noob.<your-account>.workers.dev", "https://noob.<你的账号>.workers.dev")} keyboardType="url" testID="url" hint={L("Your noob address. It’s shown after install, or run noob status --brief on the host.", "你的 noob 地址：安装完成时显示，也可以在主机上运行 noob status --brief 查看")} autoComplete="url" />
-                  </If>
-                </>
-              }
-            >
-              <View style={{ gap: 6 }}>
-                <FieldLabel label={L("Code", "验证码")} />
-                <CodeField
-                  length={CODE_LEN}
-                  validationType="alphanumeric"
-                  groups={2}
-                  value={code()}
-                  onChange={onCode}
-                  autoFocus
-                  accessibilityLabel={L(`Email code, ${CODE_LEN} letters and digits`, `邮箱验证码，${CODE_LEN} 位字母和数字`)}
-                  testID="code"
-                />
-              </View>
-              <View style={{ gap: 6 }}>
-                <FieldLabel label={L("Authenticator code", "两步验证码（验证器 App）")} />
-                <CodeField
-                  length={6}
-                  groups={2}
-                  value={totp()}
-                  onChange={onTotp}
-                  accessibilityLabel={L("Authenticator code, 6 digits", "两步验证码，6 位数字")}
-                  testID="totp"
-                />
-              </View>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                <View role="button" accessibilityLabel={L("Use another email", "换个邮箱")} onPress={() => { step.set("email"); error.set(""); }} hoverStyle={hovered()} style={{ height: 30, justifyContent: "center", paddingHorizontal: 8, borderRadius: 6 }}>
-                  <Text style={{ fontSize: 14, color: colors.muted }}>{L("‹ Use another email", "‹ 换个邮箱")}</Text>
-                </View>
-                <View style={{ flex: 1 }} />
-                <View
-                  role="button"
-                  testID="resend"
-                  accessibilityLabel={L("Resend", "重新发送")}
-                  accessibilityState={{ disabled: wait() > 0 }}
-                  onPress={() => wait() === 0 && !busy() && sendCode()}
-                  hoverStyle={wait() ? undefined : hovered()}
-                  style={{ height: 30, justifyContent: "center", paddingHorizontal: 8, borderRadius: 6 }}
-                >
-                  <Text style={{ fontSize: 14, fontWeight: "500", color: wait() ? colors.faint : colors.accent, fontVariant: ["tabular-nums"] }}>
-                    {wait() ? L(`Resend (${wait()}s)`, `重新发送（${wait()}s）`) : L("Resend", "重新发送")}
-                  </Text>
-                </View>
-              </View>
-            </If>
-            <If when={error()}>
-              <View style={{ paddingHorizontal: 12, paddingVertical: 10, borderRadius: radius.control, backgroundColor: tints.danger }}>
-                <Text testID="login-error" style={{ fontSize: 14, lineHeight: 20, color: colors.danger }}>{error()}</Text>
-              </View>
-            </If>
-            <If
-              when={step() === "code"}
-              else={<Button testID="send-code" label={busy() ? L("Sending…", "发送中…") : L("Send code", "发送验证码")} variant="primary" loading={busy()} grow onPress={sendCode} />}
-            >
-              <Button testID="verify" label={busy() ? L("Signing in…", "登录中…") : L("Sign in", "登录")} variant="primary" loading={busy()} disabled={code().length !== CODE_LEN || totp().length !== 6} grow onPress={verify} />
-            </If>
-          </View>
-          <If when={!props.served && step() === "email"}>
-            <View style={{ flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 4 }}>
-              <Text style={{ fontSize: 14, color: colors.muted }}>{L("No Noob server yet?", "还没有 Noob 服务器？")}</Text>
-              <View role="button" testID="try-demo" accessibilityLabel={L("Try the demo", "试用演示")} onPress={enterDemo} hoverStyle={hovered()} style={{ height: 30, justifyContent: "center", paddingHorizontal: 6, borderRadius: 6 }}>
-                <Text style={{ fontSize: 14, fontWeight: "500", color: colors.accent }}>{L("Try the demo", "试用演示")}</Text>
-              </View>
-            </View>
-          </If>
-        </View>
-      </View>
-    </Scroll>
+  const blade = createBlade(busy);
+  const ready = () => code().length === CODE_LEN && totp().length === 6;
+  const title = () => (step() === "email" ? L("Sign in to Noob", "登录 Noob") : L("Enter the codes", "输入验证码"));
+  const says = () =>
+    step() === "email" ? L("We’ll email you an 8-character code.", "我们会发一个 8 位验证码到你的邮箱。")
+      : viaDemo() ? L(`Demo server: enter ${DEMO_CODE} and ${DEMO_TOTP}.`, `演示服务器：验证码填 ${DEMO_CODE}，两步验证码填 ${DEMO_TOTP}。`)
+        : viaCli() ? L("Email isn’t set up yet. Run noob login in your host’s terminal to see the code.", "还没配置发信邮箱：在你的主机终端运行 noob login 查看验证码。")
+          : L(`We sent a code to ${email().trim()}. Check your email.`, `验证码已发到 ${email().trim()}，请查收邮件。`);
+  const leave = () => { step.set("email"); error.set(""); };
+  const again = () => { if (wait() === 0 && !busy()) void sendCode(); };
+  const askUrl = L("https://noob.<your-account>.workers.dev", "https://noob.<你的账号>.workers.dev");
+  const hint = () => (url().trim() ? undefined : L("Your noob address. It’s shown after install, or run noob status --brief on the host.", "你的 noob 地址：安装完成时显示，也可以在主机上运行 noob status --brief 查看"));
+
+  const Codes = () => (
+    <V gap={16}>
+      <V gap={7}>
+        <FieldLabel label={L("Code", "验证码")} />
+        <CodeField length={CODE_LEN} validationType="alphanumeric" groups={2} value={code()} onChange={onCode} autoFocus accessibilityLabel={L(`Email code, ${CODE_LEN} letters and digits`, `邮箱验证码，${CODE_LEN} 位字母和数字`)} testID="code" />
+      </V>
+      <V gap={7}>
+        <FieldLabel label={L("Authenticator code", "两步验证码（验证器 App）")} />
+        <CodeField length={6} groups={2} value={totp()} onChange={onTotp} accessibilityLabel={L("Authenticator code, 6 digits", "两步验证码，6 位数字")} testID="totp" />
+      </V>
+    </V>
   );
+  const Problem = () => (
+    <If when={error()}>
+      <View role="alert" accessibilityLiveRegion="polite" style={{ flexDirection: "row", gap: 8, alignItems: "flex-start", ...(isWide() ? { borderRadius: 12, paddingVertical: 9, paddingHorizontal: 12, backgroundColor: tints.warn } : {}) }}>
+        <View style={{ marginTop: isWide() ? 1 : 2 }}><Icon name="warning" size={isWide() ? 17 : 18} weight={2} tint={colors.warn} /></View>
+        <T testID="login-error" t={isWide() ? "row" : "subh"} w={500} c={colors.warn} style={{ flex: 1 }}>{error()}</T>
+      </View>
+    </If>
+  );
+  const Send = () => <Key testID="send-code" label={busy() ? L("Sending…", "发送中…") : L("Send code", "发送验证码")} busy={busy()} onPress={sendCode} />;
+  const Enter = () => <Key testID="verify" label={busy() ? L("Signing in…", "登录中…") : L("Sign in", "登录")} busy={busy()} disabled={!ready()} onPress={verify} />;
+  const Resend = () => <Quiet testID="resend" name={L("Resend", "重新发送")} label={wait() ? L(`Resend (${wait()}s)`, `重新发送（${wait()}s）`) : L("Resend", "重新发送")} disabled={wait() > 0} onPress={again} />;
+  const Demo = () => (
+    <If when={!props.served && step() === "email"}>
+      <H gap={2} style={{ justifyContent: "center" }}>
+        <T t={isWide() ? "body" : "subh"} c={colors.muted}>{L("No Noob server yet?", "还没有 Noob 服务器？")}</T>
+        <Quiet testID="try-demo" strong go={isWide()} label={L("Try the demo", "试用演示")} onPress={enterDemo} />
+      </H>
+    </If>
+  );
+  const change = () => <Quiet strong name={L("Change server", "更改服务器")} label={L("Change", "更改")} onPress={() => editUrl.set(true)} />;
+
+  // ---- a phone: the cap under its lamp, and the form under the thumb. The cap takes the room the form and the keyboard leave.
+  const form = signal(370);
+  const edge = () => safeArea().top || 24;
+  const under = () => (keyboardFrame().height ? keyboardFrame().height + 14 : Math.max(30, safeArea().bottom));
+  const room = () => windowSize().height - edge() - under() - form();
+  const cap = (most: number) => { const h = room() - 44; return h < 90 ? 0 : Math.min(most, (h * 22) / 21); };
+  const Stage = (p: { size: number; dim?: number; at: number }) => (
+    <If when={p.size}>
+      <Lamp floor={p.at + (p.size * 18) / 22 + 21} dim={p.dim} />
+      <View style={{ position: "absolute", left: 0, right: 0, top: p.at, alignItems: "center", paddingLeft: 12, pointerEvents: "none" }}><BigCap size={p.size} blade={blade} /></View>
+    </If>
+  );
+  const measured = (p: { children: JSX.Element; gap: number }) => <View onLayout={({ bounds }) => form.set(bounds.size.height)} style={{ gap: p.gap, width: "100%", maxWidth: 440, alignSelf: "center", paddingHorizontal: 16 }}>{p.children}</View>;
+  const Phone = () => (
+    <View style={{ minHeight: windowSize().height, paddingTop: edge(), paddingBottom: under(), overflow: "hidden", justifyContent: step() === "email" ? "flex-end" : "flex-start" }}>
+      <If when={step() === "email"} else={<>
+        <Stage size={cap(250)} dim={0.6} at={edge() + form() + Math.max(24, (room() - (cap(250) * 21) / 22) / 2)} />
+        <Rise>{measured({ gap: 16, children: <>
+          <View>
+            <View style={{ flexDirection: "row", paddingTop: 6 }}><BarButton icon="back" label={L("Use another email", "换个邮箱")} onPress={leave} /></View>
+            <T t="huge" header style={{ marginTop: 6 }}>{title()}</T>
+            <T t="subh" c={colors.muted} style={{ marginTop: 2 }}>{says()}</T>
+          </View>
+          <Codes />
+          <Problem />
+          <H gap={8} style={{ justifyContent: "space-between" }}><View style={{ marginLeft: -8 }}><Resend /></View><View style={{ width: 172 }}><Enter /></View></H>
+        </> })}</Rise>
+      </>}>
+        <Stage size={cap(272)} at={edge() + Math.max(0, (room() - (cap(272) * 21) / 22) / 2)} />
+        {measured({ gap: 14, children: <>
+          <View style={{ alignItems: "center", paddingBottom: 4 }}>
+            <T t="huge" header align="center">{title()}</T>
+            <T c={colors.muted} align="center" style={{ marginTop: 2 }}>{says()}</T>
+          </View>
+          <Field label={L("Email", "邮箱")} value={email()} onChange={(v) => email.set(v)} onSubmit={sendCode} placeholder="you@example.com" keyboardType="email-address" autoComplete="email" testID="email" />
+          <If when={editUrl()} else={<H gap={2} style={{ justifyContent: "center", marginVertical: -6 }}><T t="subh" c={colors.muted} lines={1} style={{ flexShrink: 1 }}>{L(`Server: ${server()}`, `服务器：${server()}`)}</T>{change()}</H>}>
+            <Field label={L("Server address", "服务器地址")} value={url()} onChange={(v) => url.set(v)} onSubmit={sendCode} placeholder={askUrl} keyboardType="url" autoComplete="url" testID="url" hint={hint()} />
+          </If>
+          <Problem />
+          <View style={{ marginTop: 4 }}><Send /></View>
+          <View style={{ marginTop: -6 }}><Demo /></View>
+        </> })}
+      </If>
+    </View>
+  );
+
+  // ---- a window: one card, with the cap standing on its edge
+  const Window = () => (
+    <View style={{ minHeight: windowSize().height, alignItems: "center", paddingTop: Math.max(28, windowSize().height / 2 - 284), paddingBottom: 28 + keyboardFrame().height, overflow: "hidden" }}>
+      <Beam />
+      <View style={{ width: 408 }}>
+        <View style={{ marginLeft: 21, marginBottom: -27 }}><BigCap size={192} blade={blade} /></View>
+        <View style={{ borderRadius: 32, borderCurve: "continuous", paddingTop: 26, paddingHorizontal: 28, paddingBottom: 28, ...raise(), ...(isDark()
+          ? { backgroundColor: "#161618", backgroundImage: "linear-gradient(180deg, #232327 0%, #161618 46%, #131315 100%)", boxShadow: "inset 0 1px 0 rgba(255,255,255,0.30), inset 0 0 0 0.75px rgba(255,255,255,0.07), 0 60px 70px -40px #000000" }
+          : { boxShadow: "inset 0 1px 0 #ffffff, 0 0 0 0.75px rgba(24,24,36,0.08), 0 2px 4px rgba(24,24,36,0.05), 0 60px 60px -44px rgba(24,24,46,0.34)" }) }}>
+          <Each of={[step()]} key={(x) => x}>{() => <Rise><V gap={20}>
+            <View>
+              <T t="large" header style={{ fontSize: 34, lineHeight: 41 }}>{title()}</T>
+              <T c={colors.muted} style={{ marginTop: 2 }}>{says()}</T>
+            </View>
+            <If when={step() === "email"} else={<>
+              <Codes />
+              <Problem />
+              <V gap={8}>
+                <Enter />
+                <H style={{ justifyContent: "space-between", marginHorizontal: -10, marginBottom: -14 }}><Quiet icon="back" label={L("Use another email", "换个邮箱")} onPress={leave} /><Resend /></H>
+              </V>
+            </>}>
+              <V gap={6}>
+                <View style={{ borderRadius: 16, borderCurve: "continuous", ...well() }}>
+                  <Line label={L("Email", "邮箱")} value={email()} onChange={email.set} onSubmit={sendCode} placeholder="you@example.com" kind="email" autoFocus={!touch} testID="email" />
+                  <If when={editUrl()} else={<H style={{ height: 48, paddingLeft: 16, paddingRight: 6 }}><RowLine inset={16} /><T w={500} c={colors.muted} style={{ width: LABEL }}>{L("Server", "服务器")}</T><T c={colors.muted} lines={1} style={{ flex: 1, fontSize: 16 }}>{server()}</T>{change()}</H>}>
+                    <Line label={L("Server", "服务器")} name={L("Server address", "服务器地址")} value={url()} onChange={url.set} onSubmit={sendCode} placeholder={askUrl} kind="url" line testID="url" />
+                  </If>
+                </View>
+                <If when={editUrl() && hint()}><T t="foot" c={colors.muted} style={{ paddingHorizontal: 2 }}>{hint()!}</T></If>
+              </V>
+              <Problem />
+              <Send />
+            </If>
+          </V></Rise>}</Each>
+        </View>
+        <View style={{ marginTop: 18 }}><Demo /></View>
+      </View>
+    </View>
+  );
+
+  return (
+    <View testID="sign-in" style={{ flex: 1, ...ground() }}>
+      <Room wide={isWide()} />
+      <Scroll style={{ flex: 1 }} contentStyle={{ overflow: "hidden" }} keyboardShouldPersistTaps="handled"><If when={isWide()} else={<Phone />}><Window /></If></Scroll>
+      <If when={hasWindow}><View desktop={{ windowDrag: true }} style={{ position: "absolute", top: 0, left: 0, right: 0, height: size.bar }} /></If>
+    </View>
+  );
+}
+
+/** The width of a window's field labels. */
+const LABEL = 70;
+function Line(props: { label: string; name?: string; value: string; onChange: (v: string) => void; onSubmit: () => void; placeholder: string; kind: "email" | "url"; line?: boolean; autoFocus?: boolean; testID: string }) {
+  return (
+    <H style={{ height: 48, paddingLeft: 16 }}>
+      <If when={props.line}><RowLine inset={16} /></If>
+      <T w={500} c={colors.muted} style={{ width: LABEL }}>{props.label}</T>
+      <Input testID={props.testID} value={props.value} placeholder={props.placeholder} accessibilityLabel={props.name ?? props.label} autoFocus={props.autoFocus} keyboardType={props.kind === "email" ? "email-address" : "url"} autoComplete={props.kind}
+        autoCapitalize="none" autoCorrect={false} submitBehavior="submit" class="placeholder:text-faint" onSubmit={() => props.onSubmit()} onChange={({ value }) => props.onChange(value)}
+        style={{ flex: 1, minWidth: 0, height: 48, paddingRight: 14, fontSize: 16, color: colors.text, backgroundColor: "transparent", borderWidth: 0 }} />
+    </H>
+  );
+}
+/** The one main key, as wide as the form. */
+function Key(props: { label: string; busy: boolean; disabled?: boolean; onPress: () => void; testID: string }) {
+  const off = () => props.busy || !!props.disabled, h = () => (isWide() ? 46 : size.controlLg);
+  return (
+    <View role="button" testID={props.testID} accessibilityLabel={props.label} accessibilityState={{ disabled: off() }} onPress={() => { if (!off()) props.onPress(); }}
+      hoverStyle={off() ? undefined : { opacity: 0.86 }} activeStyle={off() ? undefined : { opacity: 0.78, transform: [{ scale: press.control }] }} focusStyle={focusRing()}
+      style={{ height: h(), borderRadius: h() / 2, borderCurve: "continuous", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, cursor: "default", opacity: props.disabled ? 0.4 : 1, ...key() }}>
+      <If when={props.busy}><Spinner size={16} tint={colors.onAccent} /></If>
+      <T t="head" c={colors.onAccent}>{props.label}</T>
+    </View>
+  );
+}
+/** A quiet action in words. */
+function Quiet(props: { label: string; name?: string; icon?: "back"; strong?: boolean; go?: boolean; disabled?: boolean; onPress: () => void; testID?: string }) {
+  const c = () => (props.disabled || !(props.strong || !props.icon) ? colors.muted : colors.text);
+  return (
+    <View role="button" testID={props.testID} accessibilityLabel={props.name ?? props.label} accessibilityState={props.disabled ? { disabled: true } : undefined} onPress={() => { if (!props.disabled) props.onPress(); }}
+      hoverStyle={props.disabled ? undefined : hovered()} activeStyle={props.disabled ? undefined : { opacity: 0.6 }} focusStyle={focusRing()}
+      style={{ height: touch ? 44 : 32, flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: touch ? 8 : 10, borderRadius: touch ? 22 : 10, borderCurve: "continuous", flexShrink: 0, cursor: "default" }}>
+      <If when={props.icon}><Icon name={props.icon!} size={14} weight={2.2} tint={colors.muted} /></If>
+      <T t={isWide() ? "body" : "subh"} w={props.disabled ? 400 : props.strong ? 600 : 500} c={c()} num>{props.label}</T>
+      <If when={props.go}><Icon name="chevron" size={14} weight={2.4} tint={colors.text} /></If>
+    </View>
+  );
+}
+/** The next step comes up into its place. */
+function Rise(props: { children: JSX.Element }) {
+  const m = createMotion({ enter: { keyframes: { opacity: [0, 1], translateY: [10, 0] }, duration: 240, easing: "easeOut" } });
+  return <View style={m.style}>{props.children}</View>;
 }
