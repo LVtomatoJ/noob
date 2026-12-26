@@ -71,12 +71,13 @@ export type PlanItem = { text: string; state: "done" | "active" | "todo"; /** Wh
 export type LogLine = { at: string; text: string; command?: string; item?: string; /** Which run, counted from 0. */ run?: number };
 export type Pull = { url: string; title: string; state: "draft" | "open" | "merged" | "closed" };
 
-/** Takes the time off the titles of an automation's runs ("Check links · 2026-01-05 08:00"), in place, wherever they stand in an answer: a row says the time itself, and in a list it took the room of the words. */
+/** Takes the time off the titles of an automation's runs ("Check links · 2026-01-05 08:00"), in place, wherever these tasks stand in an answer: a row says the time itself, and in a list it took the room of the words. A file, a report or a block keeps its title: the day may be all that tells two of them apart. */
 export function tidyTitles<T>(data: T): T {
   if (Array.isArray(data)) data.forEach(tidyTitles);
-  else if (data && typeof data === "object") for (const [k, v] of Object.entries(data)) {
-    if (k === "title" && typeof v === "string") (data as Record<string, unknown>).title = v.replace(/(\S)\s+·\s+\d{4}-\d{2}-\d{2}(?: \d{1,2}:\d{2})?$/, "$1");
-    else if (typeof v === "object") tidyTitles(v);
+  else if (data && typeof data === "object") {
+    const o = data as Record<string, unknown>;
+    if (typeof o.title === "string" && /^T-/.test(String(o.id))) o.title = o.title.replace(/(\S)\s+·\s+\d{4}-\d{2}-\d{2} \d{1,2}:\d{2}$/, "$1");
+    Object.values(o).forEach(tidyTitles);
   }
   return data;
 }

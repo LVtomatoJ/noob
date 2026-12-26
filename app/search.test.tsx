@@ -52,6 +52,8 @@ describe("search", () => {
     expect(app.shows("id:hit-report:/media/2-nightly.md")).toBe(false);
     await app.press("id:hit-more:task");
     for (const id of ["T-O8804", "T-O8802", "T-O8801"]) await app.waitFor(`id:hit-${id}`);
+    await app.press("id:hit-more:report"); // nothing found is kept back
+    await app.waitFor("id:hit-report:/media/2-nightly.md");
     await app.clear("id:search-field");
     await app.type("id:search-field", "731");
     await app.clock!.runFor(400);
@@ -96,6 +98,17 @@ describe("search", () => {
     await app.type("id:search-field", "links");
     await app.waitFor("id:hit-automation:links >> text:/^Off · /");
     expect(app.shows("id:hit-automation:links >> text:/slowness/")).toBe(false);
+  });
+
+  test("reports of one name that say different things are all there", async () => {
+    const reports = [["report.md", "All links work"], ["report.md", "Links: 3 are broken"], ["Link check · 2026-12-24", "All links work"], ["Link check · 2026-12-23", "All links work"]].map(([title, line], n) => ({ path: `/media/${n}-report.md`, title, line, ts: ts(20 - n) }));
+    const app = await open("./App.tsx", { ...phone, clock: {}, network: server([], { [`GET ${URL}/api/search?*`]: { body: { messages: [], reports } } }) });
+    await app.waitFor("id:needs-you");
+    await app.press("id:search");
+    await app.type("id:search-field", "links");
+    await app.clock!.runFor(400);
+    for (const r of reports) await app.waitFor(`id:hit-report:${r.path}`);
+    await app.waitFor("id:hit-report:/media/3-report.md >> text:Link check · 2026-12-23");
   });
 
   test("a press picks, a second one opens; a report opens in the reader; Escape and the same key close", async () => {

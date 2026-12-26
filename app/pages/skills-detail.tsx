@@ -147,6 +147,8 @@ function OneSkill(props: { desk: Desk; id: string }) {
   const detail = signal<SkillDetail | null>(d.skills.seen(id) ?? null);
   /** What the list says of it already: the page has its head while the rest is read. */
   const listed = () => d.skills.list()?.find((x) => x.id === id);
+  /** What is shown was read just now. An older copy is there to read, not to change: another version may be in use. */
+  const sure = signal(false);
   const problem = signal(""), error = signal(""), busy = signal(""), editing = signal(hasEdit(id));
   const notice = signal<{ text: string; undo?: () => void } | null>(null);
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -169,11 +171,12 @@ function OneSkill(props: { desk: Desk; id: string }) {
     d.skills.remember(got);
     problem.set("");
     detail.set(got);
+    sure.set(true);
   };
   // Every fresh list (after an action here, or a pushed revision) means this skill may have moved too.
-  effect(() => { if (d.skills.list() || d.skills.error()) untracked(() => void load()); });
+  effect(() => { if (d.skills.list() || d.skills.error()) untracked(() => { if (listed() && listed()!.version !== detail()?.version) sure.set(false); void load(); }); });
   // When returning from Versions via "Edit it", open the editor once detail is ready.
-  effect(() => { if (frame.top() && detail() && consumeEditRequest(id)) editing.set(true); });
+  effect(() => { if (frame.top() && detail() && sure() && consumeEditRequest(id)) editing.set(true); });
 
   const act = async (name: string, body: Record<string, unknown> = {}, toast?: string, undo?: () => void) => {
     if (busy()) return;
@@ -236,12 +239,12 @@ function OneSkill(props: { desk: Desk; id: string }) {
           </View>
         }>
         <MenuPanel style={{ minWidth: 240 }}>
-          <MenuRow testID="skill-edit-open" label={L("Edit", "编辑")} onSelect={() => editing.set(true)} />
-          <MenuRow testID="skill-lock" label={s()!.locked ? L("Unlock", "解锁") : L("Lock", "锁定")}
+          <MenuRow testID="skill-edit-open" disabled={!sure()} label={L("Edit", "编辑")} onSelect={() => editing.set(true)} />
+          <MenuRow testID="skill-lock" disabled={!sure()} label={s()!.locked ? L("Unlock", "解锁") : L("Lock", "锁定")}
             detail={s()!.locked ? undefined : L("Learned changes always wait for you", "学来的改动都先等你确认")}
             onSelect={() => void toggleLock()} />
           <MenuSep />
-          <MenuRow testID="skill-archive" label={L("Archive", "归档")} onSelect={() => void archive()} />
+          <MenuRow testID="skill-archive" disabled={!sure()} label={L("Archive", "归档")} onSelect={() => void archive()} />
         </MenuPanel>
       </Menu>
     </If>
@@ -251,8 +254,8 @@ function OneSkill(props: { desk: Desk; id: string }) {
     <If when={s() && !editing()}>
       <H gap={8}>
         <If when={s()!.version && s()!.status !== "archived"}>
-          <Button testID="skill-lock" size="sm" loading={busy() === "lock"} label={s()!.locked ? L("Unlock", "解锁") : L("Lock", "锁定")} onPress={() => void toggleLock()} />
-          <Button testID="skill-edit-open" size="sm" icon="pencil" label={L("Edit", "编辑")} onPress={() => editing.set(true)} />
+          <Button testID="skill-lock" size="sm" disabled={!sure()} loading={busy() === "lock"} label={s()!.locked ? L("Unlock", "解锁") : L("Lock", "锁定")} onPress={() => void toggleLock()} />
+          <Button testID="skill-edit-open" size="sm" icon="pencil" disabled={!sure()} label={L("Edit", "编辑")} onPress={() => editing.set(true)} />
         </If>
         <BarButton testID="skill-ask" primary icon="compose" text={L("Hand over a job", "交代一件事")} label={L("Hand over a job", "交代一件事")} onPress={() => d.ask(s()!.scope ? { project: s()!.scope } : undefined)} />
       </H>
@@ -312,7 +315,7 @@ function OneSkill(props: { desk: Desk; id: string }) {
               <If when={x().status === "archived"}>
                 <Group>
                   <Row icon="archive" title={L("Archived", "已归档")} w={600} sub={L("Its content and history stay", "内容和历史都还在")} minHeight={64}
-                    end={x().version ? <Button testID="skill-restore" size="sm" loading={busy() === "restore"} label={L("Restore", "恢复")} onPress={() => void restore()} /> : undefined} />
+                    end={x().version ? <Button testID="skill-restore" size="sm" disabled={!sure()} loading={busy() === "restore"} label={L("Restore", "恢复")} onPress={() => void restore()} /> : undefined} />
                 </Group>
               </If>
               <If when={x().locked}>
@@ -348,7 +351,7 @@ function OneSkill(props: { desk: Desk; id: string }) {
                 options={[{ value: "content", label: L("Method", "做法") }, { value: "uses", label: L("Recent use", "最近使用") }, { value: "versions", label: L("Versions", "版本") }]} />
               <If when={tab() === "content"}><SkillMethod desk={d} skill={x()} /></If>
               <If when={tab() === "uses"}><SkillUses desk={d} skill={x()} /></If>
-              <If when={tab() === "versions"}><PhoneVersions desk={d} skill={x()} read={read} back={(v) => void back(v)} busy={!!busy()} /></If>
+              <If when={tab() === "versions"}><PhoneVersions desk={d} skill={x()} read={read} back={(v) => void back(v)} busy={!!busy() || !sure()} /></If>
               <If when={editing()}><EditSkill desk={d} skill={x()} done={(saved) => { editing.set(false); if (saved) say(L("Saved, next run uses the new version", "已保存，下一次就按新的做")); }} /></If>
             </If>
 
@@ -364,7 +367,7 @@ function OneSkill(props: { desk: Desk; id: string }) {
                     <Button testID="skill-versions-open" size="sm" label={L("All versions", "全部版本")} onPress={() => d.open({ name: "skill-versions", id: x().id })} />
                   </If>
                   <If when={x().version}>
-                    <Button testID={x().status === "archived" ? "skill-restore" : "skill-archive"} size="sm" icon="archive" loading={busy() === "archive" || busy() === "restore"}
+                    <Button testID={x().status === "archived" ? "skill-restore" : "skill-archive"} size="sm" icon="archive" disabled={!sure()} loading={busy() === "archive" || busy() === "restore"}
                       label={x().status === "archived" ? L("Restore", "恢复使用") : L("Archive", "归档")} onPress={() => void (x().status === "archived" ? restore() : archive())} />
                   </If>
                 </H>

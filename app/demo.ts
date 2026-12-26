@@ -312,7 +312,13 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       return later(900, () => say({ from: "hub", kind: "notice", ref, text: n ? L(n === 1 ? "Approved 1 automation. It starts on its next schedule." : `Approved ${n} automations. They start on their next schedule.`, `已批准 ${n} 个自动化，到点就会开始。`) : L("Noted, none of them.", "好的，都不要。") }));
     }
     later(900, () => say({ from: "hub", kind: "notice", ref: card.task ?? ref, text: L(`Got ${id}: ${choice}.`, `收到 ${id}：${choice}。`) }));
-    if (/^A/i.test(choice)) later(2500, () => say({ from: "noob@linux-box", kind: "notice", ref: card.task, text: L("Merged PR #42 (squash). CI on main is green.", "已合并 PR #42（squash），main 上 CI 全绿。") }));
+    const done: Record<string, string> = {
+      "D-0041 A": L("Merged PR #42 (squash). CI on main is green.", "已合并 PR #42（squash），main 上 CI 全绿。"),
+      "D-0042 A": L("Moved 214 pictures to the image service. Their old addresses forward for 30 days; the About page is as it was.", "已把 214 张图片搬到图片服务，旧地址会自动跳转 30 天，「关于」页没有动。"),
+      "D-0042 B": L("Moved all 412 pictures to the image service. Every page opens and shows its pictures.", "已把 412 张图片全部搬到图片服务，每一页都能打开，图片都在。"),
+    };
+    const text = done[`${id} ${choice.slice(0, 1).toUpperCase()}`];
+    if (text) later(2500, () => say({ from: "noob@linux-box", kind: "notice", ref: card.task, text }));
   }
 
   /** What the demo team reports back: a plausible result for the usual kinds of request. */

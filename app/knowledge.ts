@@ -4,7 +4,7 @@ import { keepsWriting } from "./desk";
 import { lineDiff } from "./diff";
 import { docTitle } from "./files";
 import { type DataFile, dateTimeOf, dayKey, dayLabel, RECENT_PRECEDENTS, RULE_PREFIXES, stripFrontMatter, type TaskInfo } from "./hub";
-import { L } from "./i18n";
+import { L, lang } from "./i18n";
 import type { Hub } from "./look";
 import { failure } from "./parts";
 
@@ -66,23 +66,40 @@ const OWN_FILES = (): [RegExp, string][] => [
 ];
 /** A remark in brackets behind a name: long, or with a day, a task or a commit in it. A short one ("staging") tells two files apart. */
 const isRemark = (x: string) => x.length > 12 || /\d{1,2}-\d{2}|\bT-[A-Z]?\d{3,}|\b(?=[a-f]*\d)[\da-f]{7,}\b/.test(x);
+const inWords = (line: string) => OWN_FILES().reduce((t, [english, name]) => t.replace(english, name), line.trim());
 /** The first line of a file as its name: agents write there when it was last checked, by which task and where the rest went. */
 export function fileTitle(line: string): string {
-  const short = OWN_FILES().reduce((t, [english, name]) => t.replace(english, name), line.trim())
+  const short = inWords(line)
     .replace(/\s*[（(]([^（）()]*)[）)]/g, (all, x: string) => (isRemark(x) ? "" : all))
     .replace(/\s*[·,，、]?\s*\bT-[A-Z]?\d{3,}\b/g, "").replace(/^[\s·,，:：]+|[\s·,，:：]+$/g, "");
   return short || line.trim();
 }
+/** The whole first line, for the file's own page, where its name leaves some of it out. */
+export const wholeTitle = (line: string) => (inWords(line) === fileTitle(line) ? "" : inWords(line));
 /** Notes of the roles an earlier version had: every one began alike. */
 function roleNotes(path: string): string {
-  const [, role, file] = /^agents\/([^/]+)\/(.+)\.md$/i.exec(path) ?? [];
-  return !role ? "" : file === "profile" ? L(`${role}: its job`, `${role}：分工`) : /archive/i.test(file!) ? L(`${role}: older notes`, `${role}：更早的笔记`) : file === "memory" ? L(`${role}: notes`, `${role}：笔记`) : "";
+  const [, role, file] = /^agents\/([^/]+)\/(.+)\.md$/i.exec(path) ?? [], day = /\d{4}-[01]\d-[0-3]\d/.exec(file ?? "")?.[0];
+  return !role ? "" : file === "profile" ? L(`${role}: its job`, `${role}：分工`) : /archive/i.test(file!) ? L(`${role}: older notes`, `${role}：更早的笔记`) + (day ? L(", ", "，") + dayLabel(day) : "") : file === "memory" ? L(`${role}: notes`, `${role}：笔记`) : "";
 }
+/** Where a file stands in its group's folder: "shop/archive-1", "D-0041". */
+const placeIn = (path: string) => path.replace(/^(?:decisions\/closed|[^/]+)\//, "").replace(/\.md$/i, "");
 /** What a file is called on every page. `names`: what the app itself knows to call it (its project, the question of a card). */
 export function titleOf(path: string, line?: string | null, names?: Map<string, string>): string {
   const known = names?.get(path), said = line?.trim();
   if (path.startsWith(DECISIONS)) return said || known || nameOf(path);
-  return (path.startsWith("memory/experience/") && known) || roleNotes(path) || (said ? fileTitle(said) : known || path.replace(/^[^/]+\//, "").replace(/\.md$/i, ""));
+  return (path.startsWith("memory/experience/") && known) || roleNotes(path) || (said ? fileTitle(said) : known || placeIn(path));
+}
+const titled = new WeakMap<DataFile[], { names?: Map<string, string>; lang: string; titles: Map<string, string> }>();
+/** `titleOf` for a whole list, kept with it since every row asks. Of those that would read the same each says where it stands; one in force only beside another in force. */
+function titlesOf(files: DataFile[], names?: Map<string, string>): Map<string, string> {
+  const kept = titled.get(files);
+  if (kept && kept.names === names && kept.lang === lang()) return kept.titles;
+  const all = files.map((f) => ({ path: f.path, title: titleOf(f.path, f.title, names), old: isArchived(f.path) })), count = new Map<string, number>();
+  const key = (title: string, old: boolean) => `${old} ${title}`, add = (k: string) => count.set(k, (count.get(k) ?? 0) + 1);
+  for (const f of all) { add(key(f.title, true)); if (!f.old) add(key(f.title, false)); }
+  const titles = new Map(all.map((f) => [f.path, count.get(key(f.title, f.old))! > 1 ? `${f.title} · ${placeIn(f.path)}` : f.title]));
+  titled.set(files, { names, lang: lang(), titles });
+  return titles;
 }
 
 /** Decode base64 of UTF-8 bytes returned by `/api/files/history?content=1`. */
@@ -114,7 +131,8 @@ export function ageLabel(iso?: string, now = Date.now()): string {
 
 /** Group files from `/api/files/list` by the knowledge sections, named by `titleOf`. */
 export function groupKnowledge(lists: Record<string, DataFile[]>, names?: Map<string, string>): KnowledgeGroup[] {
-  const item = (f: DataFile): KnowledgeItem => ({ path: f.path, title: titleOf(f.path, f.title, names), updated: f.updated, by: f.by, version: f.version });
+  const titles = new Map(Object.values(lists).flatMap((files) => [...titlesOf(files, names)]));
+  const item = (f: DataFile): KnowledgeItem => ({ path: f.path, title: titles.get(f.path)!, updated: f.updated, by: f.by, version: f.version });
   const md = (pre: string) => (lists[pre] ?? []).filter((f) => /\.md$/i.test(f.path));
   const newest = (a: DataFile, b: DataFile) =>
     ((b.updated ?? "") < (a.updated ?? "") ? -1 : (b.updated ?? "") > (a.updated ?? "") ? 1 : a.path < b.path ? 1 : -1);
@@ -184,7 +202,7 @@ export function placeOf(
   const g = pre && groupKnowledge({ [pre]: [file ?? { path, size: 0 }] }, names).find((x) => x.items.length || x.older.length);
   if (!g) return { title: nameOf(path), group: "", groupKey: "", file };
   const item = [...g.items, ...g.older][0]!;
-  return { title: item.title, group: g.title, groupKey: g.key, file };
+  return { title: (file && titlesOf(lists![pre!]!, names).get(path)) ?? item.title, group: g.title, groupKey: g.key, file };
 }
 
 /** The group's explanatory hint for a path, shown under the info card inside the document page. */

@@ -37,8 +37,8 @@ type Hit = {
   what?: string; verb?: string;
   /** Beside the list in a window: more of it, what an agent had drawn, figures. */
   text?: string; event?: HubEvent; live?: string; facts?: [string, string | undefined][];
-  /** A run of this automation. */
-  auto?: string;
+  /** One of several that say the same: a run of this automation, a report sent again. The others are under "more". */
+  same?: string;
 };
 
 /** Two letters count at the start of a word: "ci" is no part of "principles". */
@@ -62,7 +62,7 @@ function taskHit(d: Desk, t: TaskInfo, words: string[]): Hit {
   const named = words.some((w) => w.length > 2 && t.id.toLowerCase().includes(w));
   return {
     id: t.id, kind: "task", to: { name: "task", id: t.id }, title: t.title, icon: on ? "ring" : t.state === "done" ? "check" : t.state === "failed" ? "warning" : t.state === "cancelled" ? "close" : "clock",
-    auto: automationOf(t),
+    same: automationOf(t),
     sub: [named ? t.id : "", t.state === "done" && result ? "" : state, on ? "" : result, on || !result ? project(d, t.channels?.[0]) : ""].filter(Boolean).join(" · "), when: on ? since(t.started) : isQueued(t.state) ? "" : ago(t.updated),
     text: on ? undefined : shortGitHubRefs(whole), live: a || undefined,
     event: d.hub.events().filter((e) => e.ref === t.id && e.blocks).at(-1),
@@ -150,8 +150,7 @@ function there(d: Desk, far: Far, words: string[]): Hit[] {
   };
   return [
     ...(far.tasks?.tasks ?? []).map((t) => taskHit(d, t, words)),
-    // a report sent again is there twice
-    ...(far.said?.reports ?? []).filter((r, i, all) => all.findIndex((x) => x.title === r.title) === i).map((r): Hit => ({ id: `report:${r.path}`, kind: "report", icon: "document", title: r.title, sub: plain(r.line) === r.title ? undefined : near(r.line, words), when: ago(r.ts), to: { name: "report", path: r.path }, text: plain(r.line), facts: [[L("Uploaded", "上传"), ago(r.ts)]] })),
+    ...(far.said?.reports ?? []).map((r): Hit => ({ id: `report:${r.path}`, kind: "report", same: `${r.title}\n${r.line}`, icon: "document", title: r.title, sub: plain(r.line) === r.title ? undefined : near(r.line, words), when: ago(r.ts), to: { name: "report", path: r.path }, text: plain(r.line), facts: [[L("Uploaded", "上传"), ago(r.ts)]] })),
     ...(far.files?.files ?? []).map(doc),
     ...(far.said?.messages ?? []).map((m) => saidHit(d, m, words)),
   ];
@@ -215,7 +214,7 @@ function model(d: Desk) {
     const list = KINDS().map(([kind, title]) => {
       const found = hits.filter((h) => h.kind === kind).sort((a, b) => rank(a) - rank(b));
       // the runs of an automation all have one name: the latest that has come to something stands for them, the others are under "more"
-      const run = (auto: string) => found.find((h) => h.auto === auto && h.icon !== "clock") ?? found.find((h) => h.auto === auto), first = found.filter((h) => !h.auto || run(h.auto) === h), mine = [...first, ...found.filter((h) => !first.includes(h))];
+      const run = (same: string) => found.find((h) => h.same === same && h.icon !== "clock") ?? found.find((h) => h.same === same), first = found.filter((h) => !h.same || run(h.same) === h), mine = [...first, ...found.filter((h) => !first.includes(h))];
       const cut = current && (kind === "task" ? (f.tasks?.total ?? 0) > MOST : kind === "report" ? f.said?.reports?.length === MOST : kind === "talk" && f.said?.messages?.length === MOST);
       return { kind, title, n: mine.length, cut, named: mine.some((h) => rank(h) < 2), hits: more().includes(kind) || first.length === mine.length && mine.length <= FOLD + 1 ? mine : first.slice(0, FOLD) };
     }).filter((g) => g.n);
