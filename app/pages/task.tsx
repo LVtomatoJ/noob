@@ -3,7 +3,7 @@ import { cleanup, Clipboard, computed, effect, type JSX, keyboardFrame, lifecycl
 import { Menu } from "nsh/base";
 import { Composer, composerNow } from "../composer";
 import type { Desk } from "../desk";
-import { activityLine, automationOf, cliName, dayLabel, isQueued, needsWords, type Row as TalkRow, rows, type TaskInfo } from "../hub";
+import { activityLine, automationOf, cliName, dayLabel, doing, isQueued, needsWords, type Row as TalkRow, rows, type TaskInfo } from "../hub";
 import { L } from "../i18n";
 import { Message, OwnerBubble, under } from "../message";
 import { ago, clock, since, stateText } from "../parts";
@@ -206,7 +206,8 @@ function Running(props: { c: Controls }) {
   const c = props.c, m = c.m, t = () => m.task()!, a = () => t().activity;
   const pos = () => m.plan().findIndex((p) => p.state === "active") + 1;
   const meta = () => joined(ago(a()?.at), a()?.steps ? L(`Step ${a()!.steps}`, `第 ${a()!.steps} 步`) : "");
-  const what = () => a()?.command || a()?.step || m.plan()[pos() - 1]?.text || label("active");
+  const what = () => (line()?.quiet ? "" : doing(a())) || m.plan()[pos() - 1]?.text || label("active");
+  const raw = () => a()?.command?.trim() ?? "";
   const line = () => activityLine(a());
   const more = signal(false);
   const hero = () => (
@@ -219,14 +220,14 @@ function Running(props: { c: Controls }) {
       <V gap={4}>
         <H gap={14}>
           <If when={m.d.wide()}><Ring size={24} /></If>
-          <Live testID="task-activity" mono={!!a()?.command} t={what().length > 18 ? "title2" : "huge"} lines={2} c={colors.text}>{what()}</Live>
+          <Live testID="task-activity" t={what().length > 18 ? "title2" : "huge"} lines={2} c={colors.text}>{what()}</Live>
         </H>
-        <If when={line()?.quiet} else={<If when={a()?.command && a()?.step && a()?.command !== a()?.step}><T select c={colors.muted} t={dense() ? "subh" : "body"}>{a()!.step}</T></If>}>
+        <If when={line()?.quiet} else={<If when={raw() && !more()}><T mono select lines={1} c={colors.muted} t="foot">{raw().replace(/\s+/g, " ")}</T></If>}>
           <T t="subh" c={colors.warn}>{line()?.text}</T>
         </If>
-        <If when={what().length > 24 || what().includes("\n")}>
+        <If when={raw().length > 40 || raw().includes("\n")}>
           <View style={{ alignSelf: "flex-start" }}><Button size={dense() ? "sm" : "md"} variant="ghost" label={more() ? L("Show less", "收起") : L("Show in full", "查看全文")} onPress={() => more.set(!more())} /></View>
-          <If when={more()}><Code>{what()}</Code></If>
+          <If when={more()}><Code>{raw()}</Code></If>
         </If>
       </V>
       <If when={m.plan().length}><Track items={m.plan()} /></If>
@@ -365,7 +366,7 @@ function Transcript(props: { c: Controls; bottom: number; alone: boolean }) {
     if ("day" in item) return <T t="foot" align="center" c={colors.muted}>{dayLabel(item.day)}</T>;
     if ("now" in item) {
       const a = () => m.task()?.activity;
-      return <H gap={10}><Ring size={17} /><Live mono={!!a()?.command}>{a()?.command || a()?.step || label("active")}</Live></H>;
+      return <H gap={10}><Ring size={17} /><Live>{doing(a()) || label("active")}</Live></H>;
     }
     const e = item.event;
     const auto = e.id === `request:${m.id}` && !e.attachments?.length && automationOf(m.task()!);

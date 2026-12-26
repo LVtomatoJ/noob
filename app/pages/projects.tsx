@@ -5,7 +5,7 @@ import type { Channel } from "../channels";
 import { Composer } from "../composer";
 import { cardFor, Conversation } from "../conversation";
 import type { Desk, Route } from "../desk";
-import { activityLine, dayKey, isQueued, needsLabel, type TaskInfo } from "../hub";
+import { dayKey, doing, isQueued, needsLabel, type TaskInfo } from "../hub";
 import { L } from "../i18n";
 import { ago, Empty, failure, Problem, since, stateText } from "../parts";
 import { BarButton, Big, Button, Card, colors, corner, dense, Dot, Group, H, Icon, ListColumn, ListRow, Live, Nothing, Ring, Row, Screen, SearchField, Segmented, size, soft, T, touch, V, well } from "../ui";
@@ -111,10 +111,6 @@ function Result(props: { desk: Desk; task: TaskInfo; figures: ReturnType<typeof 
   );
 }
 
-const step = (t: TaskInfo) => {
-  const a = t.activity, line = activityLine(a);
-  return line?.quiet ? line.text : a?.command || a?.step || line?.text;
-};
 function Running(props: { desk: Desk; task: TaskInfo; big?: boolean }) {
   const d = props.desk, t = () => props.task;
   const duration = () => since(t().started), number = () => duration().match(/^\d+/)?.[0];
@@ -122,7 +118,7 @@ function Running(props: { desk: Desk; task: TaskInfo; big?: boolean }) {
   const ring = () => <Ring size={dense() ? 17 : 20} />;
   return (
     <Row testID="task-row" lead={props.big ? undefined : ring()} go={!props.big} onPress={() => d.open({ name: "task", id: t().id })}
-      label={[t().title, duration(), t().host, step(t())?.slice(0, 240)].filter(Boolean).join(" · ")}
+      label={[t().title, duration(), t().host, doing(t().activity)].filter(Boolean).join(" · ")}
       title={props.big ? <H gap={12}>
         <V style={{ width: 28, alignItems: "center" }}>{ring()}</V>
         <T t="title2" lines={2} style={{ flex: 1 }}>{t().title}</T>
@@ -136,7 +132,7 @@ function Running(props: { desk: Desk; task: TaskInfo; big?: boolean }) {
             <T t="subh" c={colors.muted} lines={2} style={{ flex: 1 }}>{where()}</T>
           </H>
         </If>
-        <If when={step(t())}>{(s) => <Live mono={s() === t().activity?.command} lines={props.big ? 3 : 1}>{s().slice(0, 240)}</Live>}</If>
+        <If when={doing(t().activity)}>{(s) => <Live lines={props.big ? 3 : 1}>{s()}</Live>}</If>
       </V>} />
   );
 }

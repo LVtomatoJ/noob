@@ -34,8 +34,8 @@ test("a running task shows its agent's plan as a checklist and times the finishe
   expect(app.shows("id:task-plan >> text:Test on a phone")).toBe(true);
   expect(app.shows("id:task-plan >> text:Open a PR")).toBe(true);
   expect(app.shows("id:task-plan >> text:/[0-9]{2}:[0-9]{2}/")).toBe(true);
-  expect(app.shows("id:task-activity >> text:bun test")).toBe(true);
-  expect(app.shows("Checking the gallery")).toBe(true);
+  expect(app.shows("id:task-activity >> text:Checking the gallery")).toBe(true); // what it is for comes first, the command under it
+  expect(app.shows("bun test")).toBe(true);
   expect(app.shows("Images fit")).toBe(true);
 });
 

@@ -5,9 +5,9 @@ import { BigCap } from "../big-cap";
 import { amount, type Block, readBlocks } from "../blocks";
 import { Composer, composerNow } from "../composer";
 import type { Desk, Route, Waiting } from "../desk";
-import { activityLine, automationTitle, cardText, choicesOf, cliName, dateTimeOf, dayKey, everyLabel, type HubEvent, isQueued, recommended, type TaskInfo, timeOf } from "../hub";
-import { L, lang } from "../i18n";
-import { askLine, optionWords, shortGitHubRefs } from "../message";
+import { automationTitle, cardText, choicesOf, cliName, dateTimeOf, dayKey, doing, everyLabel, isQueued, recommended, type TaskInfo, timeOf, weekday } from "../hub";
+import { L } from "../i18n";
+import { askLine, type Option, optionOf, roomOf, shortGitHubRefs } from "../message";
 import { ago, since } from "../parts";
 import { pendingCardBody } from "./skills-common";
 import { headline, type Problem, problems, results } from "../today";
@@ -34,8 +34,7 @@ const model = (d: Desk) => {
   const done = () => results(s());
   const today = () => (s()?.recent ?? []).filter((t) => t.state === "done" && new Date(t.finished ?? t.updated ?? 0).toDateString() === new Date().toDateString()).length;
   const top = () => headline(d.waits(), wrong().length);
-  const day = () => new Date().toLocaleDateString(lang() === "zh" ? "zh-CN" : "en-US", { weekday: "long" });
-  const sub = () => [day(), running().length ? L(`${running().length} running`, `${running().length} 件在做`) : "", queued().length ? L(`${queued().length} in line`, `${queued().length} 件排队`) : ""].filter(Boolean).join(L(" · ", " · "));
+  const sub = () => [weekday(new Date()), running().length ? L(`${running().length} running`, `${running().length} 件在做`) : "", queued().length ? L(`${queued().length} in line`, `${queued().length} 件排队`) : ""].filter(Boolean).join(L(" · ", " · "));
   return { s, wrong, queued, running, done, today, title: () => (s() ? top() : L("Loading…", "读取中…")), sub };
 };
 export const skillLine = (n: number) => L(`${n} skill ${n === 1 ? "change waits" : "changes wait"} for your word`, `${n} 条 Skill 改动等你确认`);
@@ -47,7 +46,6 @@ export const change = (d: Desk) => {
   const brief = d.skills.pendingBriefs()[s.id];
   return { route: { name: "change", id: s.id, version: s.pending } as Route, sub: brief?.headline && !brief.removal ? `${s.name}${L(": ", "：")}${brief.headline}` : pendingCardBody(s, brief) };
 };
-export const step = (t: TaskInfo) => { const a = activityLine(t.activity); return t.activity?.command ? { text: t.activity.command, mono: true } : a ? { text: a.text, mono: false } : null; };
 const warn = (p: Problem) => <Icon name="warning" size={dense() ? 18 : 23} weight={2} tint={p.tone === "danger" ? colors.danger : colors.warn} />;
 const ring = () => <Ring size={dense() ? 17 : 20} />;
 const mark = (name: IconName) => <Icon name={name} size={dense() ? 17 : 20} weight={2} tint={colors.muted} />;
@@ -59,7 +57,11 @@ export type Compare = Extract<Block, { type: "compare" }>;
 function First(props: { desk: Desk; w: Waiting; settled: () => boolean }) {
   const d = props.desk, a = () => asks(props.w);
   const e = () => props.w.event;
-  const best = () => { const x = e(); if (!x || x.kind !== "decision") return null; const c = choicesOf(x); return c.find((k) => k === recommended(x)) ?? null; };
+  /** The recommended option, where a button holds its name and there is room for the rest of it. */
+  const best = (): Option | null => {
+    const x = e(), c = x?.kind === "decision" ? choicesOf(x).find((k) => k === recommended(x)) : undefined, o = c ? optionOf(x!, c) : null;
+    return o?.name && roomOf(o.name) <= 28 && roomOf(o.more) <= 160 ? o : null;
+  };
   const figures = () => readBlocks(e()?.blocks).blocks.find((b): b is Compare => b.type === "compare");
   const route = (): Route => ({ name: "card", id: props.w.id });
   return (
@@ -68,10 +70,11 @@ function First(props: { desk: Desk; w: Waiting; settled: () => boolean }) {
         <T t="title2" c={colors.onYou} lines={4}>{a().title}</T>
         <If when={figures()} else={<If when={a().sub}><T t="subh" c={colors.onYou} lines={3}>{a().sub}</T></If>}>{(f) => <Figures of={f()} />}</If>
       </View>
+      <If when={best()?.more}>{(more) => <T testID="first-more" t="subh" c={colors.onYou}>{`${best()!.name}${L(": ", "：")}${more()}`}</T>}</If>
       <H gap={10}>
         <If when={best()} else={<Button testID="first-open" size="lg" variant="onYou" grow label={L("Take a look", "看看")} onPress={() => d.pick(route())} />}>
-          {(c) => <>
-            <Button testID="first-yes" size="lg" variant="onYou" grow label={optionWords(e()!, c())} onPress={() => { if (props.settled() && d.card(props.w.id)?.id === e()?.id && !d.answered().has(props.w.id)) d.answer(props.w.id, c()); }} />
+          {(o) => <>
+            <Button testID="first-yes" size="lg" variant="onYou" grow label={o().name} onPress={() => { if (props.settled() && d.card(props.w.id)?.id === e()?.id && !d.answered().has(props.w.id)) d.answer(props.w.id, o().id); }} />
             <Button testID="first-open" size="lg" variant="youLine" label={L("See why", "看依据")} onPress={() => d.pick(route())} />
           </>}
         </If>
@@ -138,7 +141,7 @@ export function TodayPage(props: { desk: Desk }) {
       <If when={!d.waits() && m.running().length} else={<If when={m.running().length || m.queued().length}>
         <Group title={L("Under way", "进行中")} testID="under-way">
           <Each of={m.running()} key={(t) => t.id}>
-            {(t) => <Row testID={`running-${t().id}`} lead={ring()} title={t().title} sub={step(t()) ? <Live mono={step(t())!.mono}>{step(t())!.text}</Live> : t().host} trail={since(t().started)} go onPress={() => d.pick({ name: "task", id: t().id })} />}
+            {(t) => <Row testID={`running-${t().id}`} lead={ring()} title={t().title} sub={doing(t().activity) ? <Live>{doing(t().activity)}</Live> : t().host} trail={since(t().started)} go onPress={() => d.pick({ name: "task", id: t().id })} />}
           </Each>
           {queued()}
         </Group>
@@ -184,7 +187,7 @@ export function TodayList(props: { desk: Desk }) {
       </If>
       <If when={m.running().length || m.queued().length}>
         <ListGroup title={L("Under way", "进行中")} testID="under-way">
-          <Each of={m.running()} key={(t) => t.id}>{(t) => <ListRow testID={`running-${t().id}`} lead={ring()} title={t().title} sub={step(t()) ? <Live mono={step(t())!.mono}>{step(t())!.text}</Live> : t().host} trail={since(t().started)} {...row({ name: "task", id: t().id })} />}</Each>
+          <Each of={m.running()} key={(t) => t.id}>{(t) => <ListRow testID={`running-${t().id}`} lead={ring()} title={t().title} sub={doing(t().activity) ? <Live>{doing(t().activity)}</Live> : t().host} trail={since(t().started)} {...row({ name: "task", id: t().id })} />}</Each>
           <Each of={m.queued()} key={(t) => t.id}>{(t) => <ListRow testID={`queued-${t().id}`} lead={mark("clock")} title={t().title} trail={L("in line", "排队")} {...row({ name: "task", id: t().id })} />}</Each>
         </ListGroup>
       </If>
@@ -221,11 +224,11 @@ function Running(props: { d: Desk; tasks: TaskInfo[] }) {
   return (
     <H gap={10} style={{ flexWrap: "wrap", alignItems: "stretch" }}>
       <Each of={props.tasks} key={(x) => x.id}>{(t) => {
-        const live = () => step(t());
+        const live = () => doing(t().activity);
         const time = () => since(t().started).split(" ");
         const host = () => [t().host, t().cli && cliName(t().cli!)].filter(Boolean).join(" · ");
         return (
-          <View testID={`${d.wide() ? "tile" : "running"}-${t().id}`} role="button" accessibilityLabel={[t().title, host(), since(t().started), live()?.text].filter(Boolean).join(" · ")}
+          <View testID={`${d.wide() ? "tile" : "running"}-${t().id}`} role="button" accessibilityLabel={[t().title, host(), since(t().started), live()].filter(Boolean).join(" · ")}
             onPress={() => d.pick({ name: "task", id: t().id })} hoverStyle={{ opacity: 0.86 }} activeStyle={{ opacity: 0.7 }} focusStyle={focusRing()}
             style={{ flexGrow: 1, flexBasis: "46%", minWidth: 0 }}>
             <Card>
@@ -243,7 +246,7 @@ function Running(props: { d: Desk; tasks: TaskInfo[] }) {
                   </H></If>
                   <T t="head" lines={1}>{t().title}</T>
                 </If>
-                <If when={live()}>{(a) => <Live mono={a().mono} t={dense() ? "title3" : "subh"}>{a().text}</Live>}</If>
+                <If when={live()}><Live t={dense() ? "title3" : "subh"}>{live()}</Live></If>
                 <If when={d.wide()}><T t="subh" c={colors.muted} lines={1}>{host()}</T></If>
               </V>
             </Card>

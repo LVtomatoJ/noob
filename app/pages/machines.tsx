@@ -2,7 +2,7 @@
 import { cleanup, computed, signal, View, windowSize, type JSX, type Signal } from "nsh";
 import { Input } from "nsh/base";
 import { type Desk, keepsWriting } from "../desk";
-import { activityLine, cliName, type HostInfo, loadOf, patches, type SettingsView, updateLine } from "../hub";
+import { activityLine, cliName, doing, type HostInfo, loadOf, patches, type SettingsView, updateLine } from "../hub";
 import { L } from "../i18n";
 import { ago, clock, fieldLook, PrimaryBadge, RunnerPick, since } from "../parts";
 import { accountTitle } from "../settings/accounts";
@@ -315,13 +315,13 @@ export function Running(props: { desk: Desk; h: Machine; detail?: boolean; rows?
       <If when={!mine().length}><Row title={idle(props.h)} lines={0} minHeight={48} /></If>
       <Each of={mine()} key={(t) => t.id}>{(t) => {
         const a = () => t().activity, line = () => activityLine(a(), props.now);
-        const step = () => (line()?.quiet ? line()?.text : a()?.command || a()?.step || line()?.text || a()?.model)?.slice(0, 320);
+        const step = () => doing(a(), props.now) || a()?.model;
         const time = () => since(t().started, new Date(props.now).toISOString());
         return (
           <Row testID={`machine-task-${t().id}`} minHeight={large() ? 80 : wide() ? 48 : 62} onPress={() => props.desk.open({ name: "task", id: t().id })}
             lead={<Ring size={large() ? 26 : dense() ? 16 : 20} />}
             title={<T t={large() ? "title3" : "row"} w={props.detail || wide() ? 600 : 500} lines={props.detail ? 2 : 1}>{t().title}</T>}
-            sub={(!wide() || props.detail) && step() ? <Live testID={`machine-step-${t().id}`} mono={!!a()?.command && !line()?.quiet} lines={props.detail ? 2 : 1} c={line()?.quiet ? colors.warn : colors.muted}>{step()!}</Live> : undefined}
+            sub={(!wide() || props.detail) && step() ? <Live testID={`machine-step-${t().id}`} lines={props.detail ? 2 : 1} c={line()?.quiet ? colors.warn : colors.muted}>{step()!}</Live> : undefined}
             trail={large() && /^\d/.test(time()) ? undefined : time()} end={large() && /^\d/.test(time()) ? <H gap={3} style={{ alignItems: "baseline" }}><T t="large" num>{time().split(" ")[0]}</T><T t="subh" c={colors.muted}>{time().split(" ").slice(1).join(" ")}</T></H> : undefined} />
         );
       }}</Each>

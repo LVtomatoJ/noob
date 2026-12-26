@@ -1,6 +1,6 @@
 // The Slack connection.
 import { cleanup, signal } from "nsh";
-import { type SlackView, slackChannels, type SlackCheckItem, type SlackCheck, patches, slackCreateUrl, slackSignature } from "../hub";
+import { type SlackView, slackChannels, type SlackCheckItem, type SlackCheck, clock, patches, slackCreateUrl, slackSignature } from "../hub";
 import { L } from "../i18n";
 import type { Hub } from "../look";
 import { Field } from "../parts";
@@ -130,7 +130,7 @@ function SlackCheckRows(props: { hub: Hub; st: Settings; view: () => SlackView }
         {(c) => <>
           <Row testID="slack-check-summary" onPress={() => open.set(!expanded())}
             title={<T testID="slack-check-result" t="row" w={600}>{bad().length ? L(`${bad().length} of ${c().items.length} checks need attention`, `${c().items.length} 项检查中 ${bad().length} 项有问题`) : L(`All ${c().items.length} checks passed`, `${c().items.length} 项检查全部通过`)}</T>}
-            sub={new Date(c().at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+            sub={clock(c().at)}
             end={<Icon name={expanded() ? "chevron-up" : "chevron-down"} size={16} tint={colors.muted} />} />
           <If when={expanded()}>
             <Each of={c().items} key={(i) => i.id}>

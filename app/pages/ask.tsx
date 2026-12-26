@@ -3,7 +3,7 @@ import { cleanup, computed, effect, Image, type JSX, keymap, signal, untracked, 
 import { Menu } from "nsh/base";
 import { Composer, composerNow, written } from "../composer";
 import type { Desk } from "../desk";
-import { type Attachment, isQueued, notifyPrefsOf, type TaskInfo, updateLine } from "../hub";
+import { type Attachment, doing, isQueued, notifyPrefsOf, type TaskInfo, updateLine } from "../hub";
 import { L } from "../i18n";
 import { under } from "../message";
 import { ago, since, stateText } from "../parts";
@@ -176,7 +176,7 @@ export function AskPanel(props: { desk: Desk }) {
               sub={t().state === "active" ? <Live>{t().host ? L(`Started on ${t().host}`, `在 ${t().host} 开始了`) : L("Started", "开始了")}</Live> : isQueued(t().state) ? L("In line", "排队") : stateText(t().state)} {...task(t())} />}
           </Each>
           <Each of={others()} key={(t) => t.id}>
-            {(t) => <Row lead={<Ring size={dense() ? 17 : 20} />} title={t().title} sub={t().activity?.command ? <Live mono>{t().activity!.command!}</Live> : t().activity?.step ? <Live>{t().activity!.step!}</Live> : t().host} trail={since(t().started)} {...task(t())} />}
+            {(t) => <Row lead={<Ring size={dense() ? 17 : 20} />} title={t().title} sub={doing(t().activity) ? <Live>{doing(t().activity)}</Live> : t().host} trail={since(t().started)} {...task(t())} />}
           </Each>
           <Each of={line2()} key={(t) => t.id}>{(t) => <Row lead={<Icon name="clock" size={dense() ? 17 : 21} tint={colors.muted} />} title={t().title} trail={L("in line", "排队")} {...task(t())} />}</Each>
         </Group>

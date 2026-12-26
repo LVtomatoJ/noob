@@ -71,13 +71,34 @@ export type PlanItem = { text: string; state: "done" | "active" | "todo"; /** Wh
 export type LogLine = { at: string; text: string; command?: string; item?: string; /** Which run, counted from 0. */ run?: number };
 export type Pull = { url: string; title: string; state: "draft" | "open" | "merged" | "closed" };
 
+/** Takes the time off the titles of an automation's runs ("线上告警巡检 · 2026-12-26 08:33"), in place, wherever they stand in an answer: a row says the time itself, and in a list it took the room of the words. */
+export function tidyTitles<T>(data: T): T {
+  if (Array.isArray(data)) data.forEach(tidyTitles);
+  else if (data && typeof data === "object") for (const [k, v] of Object.entries(data)) {
+    if (k === "title" && typeof v === "string") (data as Record<string, unknown>).title = v.replace(/(\S)\s+·\s+\d{4}-\d{2}-\d{2}(?: \d{1,2}:\d{2})?$/, "$1");
+    else if (typeof v === "object") tidyTitles(v);
+  }
+  return data;
+}
+/** The step in words: what the agent says it is for. A bare tool name or the command itself says nothing to the owner; the task's page and its log have the command. */
+function stepWords(a: Activity): string {
+  const step = a.step?.trim() ?? "", raw = a.command?.trim().replace(/\s+/g, " ") ?? "";
+  if (/^(exec|bash|shell|local_shell|command)$/i.test(step) || (raw && raw.startsWith(step.replace(/\s+/g, " ").replace(/…$/, "")))) return L("Running a command", "在执行命令");
+  return step;
+}
+/** What a running agent is doing, in one line; that it has gone quiet where it has. "" when nothing is known. */
+export function doing(a: Activity | undefined, now = Date.now()): string {
+  const line = activityLine(a, now);
+  return line?.quiet ? line.text : a ? stepWords(a) || line?.text || "" : "";
+}
+
 /** "最近：Bash · gh pr checks 814 · 2 分钟前"; quiet for 10+ minutes reads as such (the fleet stops it at 20 and runs it again). */
 export function activityLine(a: Activity | undefined, now = Date.now()): { text: string; quiet: boolean } | null {
   if (!a?.at) return null;
   const min = Math.max(0, Math.floor((now - Date.parse(a.at)) / 60_000));
-  const when = min < 1 ? L("just now", "刚刚") : L(`${min} min ago`, `${min} 分钟前`);
-  if (min >= 10) return { text: L(`Quiet for ${min} min${a.step ? `, last step: ${a.step}` : ""}; after 20 min it is stopped and run again`, `已经 ${min} 分钟没有动静${a.step ? `，最后一步：${a.step}` : ""}；20 分钟没动静会自动中止并接着跑`), quiet: true };
-  return { text: a.step ? L(`Latest: ${a.step} · ${when}`, `最近：${a.step} · ${when}`) : L(`Output · ${when}`, `最近有输出 · ${when}`), quiet: false };
+  const step = stepWords(a), when = min < 1 ? L("just now", "刚刚") : L(`${min} min ago`, `${min} 分钟前`);
+  if (min >= 10) return { text: L(`Quiet for ${min} min${step ? `, last step: ${step}` : ""}; after 20 min it is stopped and run again`, `已经 ${min} 分钟没有动静${step ? `，最后一步：${step}` : ""}；20 分钟没动静会自动中止并接着跑`), quiet: true };
+  return { text: step ? L(`Latest: ${step} · ${when}`, `最近：${step} · ${when}`) : L(`Output · ${when}`, `最近有输出 · ${when}`), quiet: false };
 }
 
 export type TaskInfo = {
@@ -279,6 +300,8 @@ export function dateTimeOf(iso: string, now = new Date()): string {
 }
 /** The same, or only its time when it is today; "" for no date. */
 export const clock = (iso: string, now = new Date()) => (Number.isNaN(Date.parse(iso)) ? "" : dayKey(iso) === dayKey(now.toISOString()) ? timeOf(iso) : dateTimeOf(iso, now));
+/** The app's own runtime writes dates in English whatever the language asked for, so their words are ours. */
+export const weekday = (d: Date) => L(["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][d.getDay()], `星期${"日一二三四五六"[d.getDay()]}`);
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 export function dayLabel(key: string, now = new Date()): string {
   if (key === dayKey(now.toISOString())) return L("Today", "今天");

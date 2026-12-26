@@ -6,7 +6,7 @@ import { Dialog, Input } from "nsh/base";
 import { Blocks } from "../blocks-view";
 import { searchKey } from "../connect";
 import { type Desk, type Place, PLACES, placeName, type Route, type Section } from "../desk";
-import { activityLine, automationTitle, cliName, commandItems, everyLabel, groupRules, type HubEvent, isQueued, RULE_PREFIXES, type TaskInfo } from "../hub";
+import { automationTitle, cliName, commandItems, doing, everyLabel, groupRules, type HubEvent, isQueued, RULE_PREFIXES, type TaskInfo } from "../hub";
 import { L } from "../i18n";
 import { toggleTheme } from "../look";
 import { askLine } from "../message";
@@ -36,7 +36,7 @@ type Hit = {
   /** In a window, at the end of its row and on its button, where the kind's own words do not fit. */
   what?: string; verb?: string;
   /** Beside the list in a window: more of it, what an agent had drawn, figures. */
-  text?: string; event?: HubEvent; live?: { text: string; mono?: boolean }; facts?: [string, string | undefined][];
+  text?: string; event?: HubEvent; live?: string; facts?: [string, string | undefined][];
 };
 
 const has = (words: string[], ...of: (string | undefined)[]) => { const hay = of.join("\n").toLowerCase(); return words.every((w) => hay.includes(w)); };
@@ -53,12 +53,12 @@ export function near(text: string, words: string[]): string {
 
 const project = (d: Desk, slug?: string) => (slug ? d.projects.list().find((c) => c.slug === slug)?.name ?? slug : undefined);
 function taskHit(d: Desk, t: TaskInfo): Hit {
-  const s = d.hub.status(), on = t.state === "active" || !!s?.active?.some((a) => a.id === t.id), a = on ? activityLine(t.activity) : null;
+  const s = d.hub.status(), on = t.state === "active" || !!s?.active?.some((a) => a.id === t.id), a = on ? doing(t.activity) : "";
   const state = on ? L("In progress", "进行中") : stateText(t.state), result = (t.summary || t.runs?.at(-1)?.summary || "").split("\n")[0];
   return {
     id: t.id, kind: "task", to: { name: "task", id: t.id }, title: t.title, icon: on ? "ring" : t.state === "done" ? "check" : t.state === "failed" ? "warning" : t.state === "cancelled" ? "close" : "clock",
     sub: [t.id, t.state === "done" && result ? "" : state, on ? "" : result, on || !result ? project(d, t.channels?.[0]) : ""].filter(Boolean).join(" · "), when: on ? since(t.started) : isQueued(t.state) ? "" : ago(t.updated),
-    text: on ? undefined : result, live: on ? (t.activity?.command ? { text: t.activity.command, mono: true } : a ? { text: a.text } : undefined) : undefined,
+    text: on ? undefined : result, live: a || undefined,
     event: d.hub.events().filter((e) => e.ref === t.id && e.blocks).at(-1),
     facts: [[L("State", "状态"), state], [on ? L("Running for", "已运行") : L("Updated", "更新"), on ? since(t.started) : ago(t.updated)], [L("Project", "项目"), project(d, t.channels?.[0])], [L("Machine", "机器"), [t.host, t.cli && cliName(t.cli)].filter(Boolean).join(" · ")]],
   };
@@ -353,7 +353,7 @@ function Beside(props: { desk: Desk; h: Hit; words: string[]; onOpen: () => void
       <Scroll style={{ flex: 1 }}>
         <V gap={14}>
           <T t="title2" lines={4} select>{h().kind === "talk" ? h().sub! : h().title}</T>
-          <If when={h().live}>{(l) => <H gap={11}><Ring size={20} /><Live t="head" mono={l().mono}>{l().text}</Live></H>}</If>
+          <If when={h().live}>{(l) => <H gap={11}><Ring size={20} /><Live t="head">{l()}</Live></H>}</If>
           <If when={h().kind === "talk"} else={<If when={body()}><Marked text={body()} words={props.words} t="body" lines={0} /></If>}>{props.desk.rich(body())}</If>
           <If when={h().event}>{(e) => <Blocks event={e()} ask={false} onTask={(id) => { props.close(); props.desk.open({ name: "task", id }); }} />}</If>
         </V>

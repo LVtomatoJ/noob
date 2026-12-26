@@ -1,7 +1,7 @@
 // The connection is gone: until when what is shown was current, what goes on without it, and the way to connect now.
 import { Clipboard, type JSX, safeArea, signal, View } from "nsh";
 import type { Desk } from "./desk";
-import { activityLine } from "./hub";
+import { doing } from "./hub";
 import { L } from "./i18n";
 import { asks } from "./pages/today";
 import { clock, since } from "./parts";
@@ -52,7 +52,7 @@ export function OfflineToday(props: { desk: Desk }) {
       </If>
       <If when={s()?.active?.length}>
         <Still title={at() ? L(`Under way at ${clock(at()!)}`, `${clock(at()!)} 时在做`) : L("Under way", "进行中")}>
-          <Each of={s()?.active ?? []} key={(t) => t.id}>{(t) => <Row lead={held()} c={colors.muted} title={t().title} sub={t().activity?.command ?? activityLine(t().activity)?.text ?? t().host} trail={since(t().started, at())} />}</Each>
+          <Each of={s()?.active ?? []} key={(t) => t.id}>{(t) => <Row lead={held()} c={colors.muted} title={t().title} sub={doing(t().activity) || t().host} trail={since(t().started, at())} />}</Each>
         </Still>
       </If>
     </Screen>

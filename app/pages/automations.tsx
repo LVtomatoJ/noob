@@ -195,7 +195,7 @@ function Due(props: { board: Board; a: Automation; list?: boolean }) {
       }>
         <ListRow testID={`automation-${id}`} label={label()} title={automationTitle(a())} lines={2} selected={d.selected(r)} onPress={() => d.pick(r)}
           sub={<V><T t="subh" c={bad() ? colors.warn : colors.muted} num lines={2}>{[when()?.label ?? day(), when() ? cadence() : whenOf(a())].filter(Boolean).join(" · ")}</T>
-            <If when={live()}>{(task) => <H gap={5}><Ring size={13} /><Live mono={!!task().activity?.command}>{step(task()) || L("Running", "正在运行")}</Live></H>}</If>
+            <If when={live()}>{(task) => <H gap={5}><Ring size={13} /><Live>{step(task()) || L("Running", "正在运行")}</Live></H>}</If>
             <RunMessage desk={d} id={id} /></V>} beside={controls()} />
       </If>
     </>
@@ -229,7 +229,7 @@ function Timeline(props: { board: Board }) {
               <View role="button" testID={`running-${t().id}`} accessibilityLabel={`${name(t())} · ${step(t())}`} onPress={() => d.open({ name: "task", id: t().id })}
                 activeStyle={{ opacity: 0.7 }} focusStyle={focusRing()} style={{ minHeight: 44, justifyContent: "center", gap: 2 }}>
                 <H gap={4}><T t="foot" w={500} lines={1} style={{ flex: 1 }}>{name(t())}</T><Ring size={15} /></H>
-                <If when={step(t())}><Live mono={!!t().activity?.command} t="cap">{step(t())}</Live></If>
+                <If when={step(t())}><Live t="cap">{step(t())}</Live></If>
               </View>}
             </If>
           </View>
@@ -252,7 +252,7 @@ function Timeline(props: { board: Board }) {
           <Dot c={colors.text} size={10} /><View style={{ width: 2, height: 74, backgroundColor: colors.text }} /><T t="cap" w={700} num>{time(b.now())}</T>
         </View>
       </View>
-      <Each of={b.active().slice(1)} key={(t) => t.id}>{(t) => <Row lead={<Ring />} title={name(t())} sub={<Live mono={!!t().activity?.command}>{step(t()) || t().host || L("Running", "正在运行")}</Live>} go onPress={() => d.open({ name: "task", id: t().id })} />}</Each>
+      <Each of={b.active().slice(1)} key={(t) => t.id}>{(t) => <Row lead={<Ring />} title={name(t())} sub={<Live>{step(t()) || t().host || L("Running", "正在运行")}</Live>} go onPress={() => d.open({ name: "task", id: t().id })} />}</Each>
     </Group>
   );
 }
@@ -591,7 +591,7 @@ function OneAutomation(props: { desk: Desk; id: string }) {
         <If when={current()}>{(t) =>
           <View testID="running-step" role="button" accessibilityLabel={`${L("Running", "正在运行")} · ${step(t())}`} onPress={() => d.open({ name: "task", id: t().id })} activeStyle={{ opacity: 0.75 }} focusStyle={focusRing(-2)}
             style={{ flexDirection: "row", paddingHorizontal: 14, alignItems: "center", minHeight: 52, gap: 10, borderRadius: 18, ...well() }}>
-            <Ring size={18} /><T t="head">{L("Running", "正在运行")}</T><V style={{ flex: 1 }}><Live mono={!!t().activity?.command} t="foot">{step(t()) || t().host || ""}</Live></V>
+            <Ring size={18} /><T t="head">{L("Running", "正在运行")}</T><V style={{ flex: 1 }}><Live t="foot">{step(t()) || t().host || ""}</Live></V>
             <T t="subh" c={colors.muted} num>{since(t().started)}</T><Icon name="chevron" size={16} tint={colors.muted} />
           </View>}
         </If>

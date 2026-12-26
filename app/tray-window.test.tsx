@@ -20,7 +20,7 @@ describe("the small window at the tray icon", () => {
     expect(app.window("tray").state()!.focused).toBe(true);
     expect(app.window("tray").state()!.bounds.origin).toEqual({ x: 523, y: 32 });
     for (const id of ["tray-first-D-0001", "tray-D-0009", "tray-T-0007"]) expect(app.shows(`id:${id}`)).toBe(true);
-    expect(app.count("text:npm outdated")).toBe(1);
+    expect(app.count("text:Running a command")).toBe(1);
     const tall = app.window("tray").state()!.bounds.size.height;
     await app.keyboard.press("2");
     // the next card takes its place, and the second press of a double one does not answer it

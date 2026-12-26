@@ -3,7 +3,7 @@ import { cleanup, host, Notifications, Storage, platform, signal, untracked, Vie
 import { Menu } from "nsh/base";
 import { hostCall, KEYS } from "./connect";
 import type { Desk } from "./desk";
-import { type SettingsView, NOTIFY_KINDS, type NotifyKind, QUIET_PRESETS, type QuietHours, quietKey, notifyPrefsOf, type NotifyPrefs, timeOf } from "./hub";
+import { type SettingsView, NOTIFY_KINDS, type NotifyKind, QUIET_PRESETS, type QuietHours, quietKey, notifyPrefsOf, type NotifyPrefs, timeOf, weekday } from "./hub";
 import { L, lang } from "./i18n";
 import { type Hub } from "./look";
 import { Push as phonePush, registerPhone } from "./native-push";
@@ -266,7 +266,7 @@ export function NotifySettings(props: { desk: Desk }) {
         <View testID="phone-notify" style={{ minHeight: 247, justifyContent: "space-between", gap: 8, paddingTop: 11, paddingHorizontal: 10, paddingBottom: 10, borderRadius: 34, borderCurve: "continuous", ...well() }}>
           <V style={{ alignItems: "center" }}>
             <T w={700} num style={{ fontSize: 58, lineHeight: 58, letterSpacing: -2 }}>{timeOf(new Date(now()).toISOString())}</T>
-            <T t="subh" c={colors.muted} align="center">{on() && prefs().quiet_hours ? L(`${quietLabel()} noted, not sent`, `${quietLabel()} 只记下，不推送`) : new Date(now()).toLocaleDateString(lang() === "zh" ? "zh-CN" : "en-US", { weekday: "long" })}</T>
+            <T t="subh" c={colors.muted} align="center">{on() && prefs().quiet_hours ? L(`${quietLabel()} noted, not sent`, `${quietLabel()} 只记下，不推送`) : weekday(new Date(now()))}</T>
           </V>
           <If when={on() && prefs().kinds.decision} else={
             <T testID="push-state" t="subh" c={colors.muted} align="center" style={{ paddingHorizontal: 20, paddingBottom: 46 }}>{on() ? L("Decisions are not sent. They wait for you in Today.", "决定不推送，只在「今天」里等你。") : off()}</T>

@@ -1,7 +1,7 @@
 // A manual run can be requested from the timeline, the list or the detail. They share one pending request.
 import { computed, effect, signal, untracked, View } from "nsh";
 import { type Desk, keepsWriting } from "../desk";
-import { type Automation, automationOf, automationTitle, cliName, isQueued, type TaskInfo } from "../hub";
+import { type Automation, automationOf, automationTitle, cliName, doing, isQueued, type TaskInfo } from "../hub";
 import { L } from "../i18n";
 import { ago, failure, since, stateText } from "../parts";
 import { Button, colors, dense, Group, H, IconButton, Live, Para, Ring, Row, T, TaskMark } from "../ui";
@@ -16,7 +16,7 @@ const live = (d: Desk, id: string) => [
   ...running(d, id).map((t) => ({ ...t, state: "active" })),
   ...(d.hub.status()?.recent ?? []).filter((t) => automationOf(t) === id),
 ];
-export const step = (t: TaskInfo) => (t.activity?.command || t.activity?.step || "").slice(0, 240);
+export const step = (t: TaskInfo) => doing(t.activity);
 const refusal = (text: string, name: string) => {
   const start = [`Automation ${name} was not started: `, `自动化 ${name} 没有启动：`].find((s) => text.startsWith(s));
   return start && text.slice(start.length, start.length + 300);
@@ -129,7 +129,7 @@ function RunRow(props: { desk: Desk; task: TaskInfo; clock: FleetClock; now: num
     <>
       <Row testID={t().quiet ? `quiet-${t().id}` : "task-row"} title={title()} lines={2} c={t().quiet ? colors.muted : colors.text}
         lead={active() ? <Ring size={dense() ? 17 : 20} /> : <TaskMark state={t().state} label={stateText(t().state)} />}
-        sub={active() && step(t()) && dense() ? <Live mono={!!t().activity?.command}>{step(t())}</Live> : detail()} subLines={dense() ? 1 : 2}
+        sub={active() && step(t()) && dense() ? <Live>{step(t())}</Live> : detail()} subLines={dense() ? 1 : 2}
         trail={cancel() ? undefined : active() ? (dense() ? [where(), since(t().started)].filter(Boolean).join(" · ") : L("Running", "还没做完")) : ago(t().updated)}
         beside={<If when={cancel() && !unavailable()}><Button variant="ghost" testID={`cancel-${t().id}`} label={L("Cancel", "取消")} disabled={busy()} onPress={() => void stop()} /></If>}
         onPress={() => d.open({ name: "task", id: t().id })} go />

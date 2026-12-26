@@ -370,7 +370,7 @@ describe("what starts next", () => {
     });
     const app = await visit(phone, network);
     await app.waitFor("In 25 min");
-    expect([app.shows("npm outdated"), app.shows("Reading README.md")]).toEqual([true, true]);
+    expect([app.shows("Running a command"), app.shows("npm outdated"), app.shows("Reading README.md")]).toEqual([true, false, true]);
     await app.press("id:run-links");
     await app.waitUntil(() => s.asked.length === 1);
     expect(app.enabled("id:timeline-next")).toBe(false);

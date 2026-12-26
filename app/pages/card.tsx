@@ -1,5 +1,6 @@
 // The owner answers here. A replacement event starts afresh, including its picks.
-import { cleanup, computed, effect, openUrl, signal, untracked, View, windowSize } from "nsh";
+import { cleanup, computed, effect, keymap, openUrl, signal, untracked, View, windowSize } from "nsh";
+import { Radio, RadioGroup } from "nsh/base";
 import { readBlocks, siteOf } from "../blocks";
 import { Blocks } from "../blocks-view";
 import { Composer } from "../composer";
@@ -8,9 +9,9 @@ import { isDoc, recentDocs } from "../files";
 import { answerOf, asksOf, automationOf, cardText, choicesOf, type HubEvent, mediaUrl, merge, offered, recommended, TAGS, type TaskInfo } from "../hub";
 import { L } from "../i18n";
 import { MediaRow } from "../media";
-import { answerText, askLine, optionWords, shortGitHubRefs } from "../message";
+import { answerText, askLine, type Option, optionName, optionOf, optionWords, pressable, roomOf, shortGitHubRefs } from "../message";
 import { ago } from "../parts";
-import { BarButton, Button, colors, dense, Group, H, Icon, Para, Row, Screen, Story, T, touch, V } from "../ui";
+import { BarButton, Button, Card, colors, dense, focusRing, Group, H, Icon, Kbd, key, Para, Row, RowLine, Screen, Story, T, touch, V, well } from "../ui";
 import { Approved, Offers, offersOf } from "./offers";
 import { asks, firstWords, nextToday, WaitingGroup } from "./today";
 
@@ -129,6 +130,41 @@ export function CardPage(props: { desk: Desk; id: string }) {
 
 const Ignore = (props: { d: Desk; id: string }) => <Button testID={`ignore-${props.id}`} label={L("Ignore", "忽略")} variant="ghost" disabled={props.d.hub.offline()} onPress={() => void props.d.sender.answer(props.id, skip)} />;
 
+/** Picks an option on the page on top, for the number keys (shell.tsx). */
+const onPage: ((c: string) => void)[] = [];
+export const optionsNow = () => onPage.at(-1);
+
+/** Options in full, one picked. */
+function Choices(props: { id: string; options: Option[]; picked: string | null; onPick: (c: string) => void }) {
+  return (
+    <RadioGroup accessibilityLabel={L("Options", "选项")}>
+      <Card>
+        <Each of={props.options} key={(o) => o.id}>{(o, i) => {
+          const on = () => props.picked === o().id, best = L("Recommended", "推荐");
+          return (
+            <Radio testID={`opt-${props.id}-${o().id}`} checked={on()} onChange={() => props.onPick(o().id)} accessibilityLabel={[o().whole, o().best ? best : ""].filter(Boolean).join(L(", ", "，"))}
+              hoverStyle={{ backgroundColor: colors.codeFill }} activeStyle={{ backgroundColor: colors.wash }} focusStyle={focusRing(-3)}
+              style={{ flexDirection: "row", gap: dense() ? 11 : 13, paddingHorizontal: dense() ? 14 : 16, paddingVertical: dense() ? 12 : 15 }}>
+              <RowLine inset={dense() ? 45 : 53} />
+              <View style={{ width: dense() ? 20 : 24, height: dense() ? 20 : 24, borderRadius: 12, flexShrink: 0, alignItems: "center", justifyContent: "center", ...(on() ? key() : well()) }}>
+                <If when={on()}><Icon name="check" size={dense() ? 13 : 16} weight={2.6} tint={colors.onAccent} /></If>
+              </View>
+              <V gap={3} style={{ flex: 1 }}>
+                <If when={o().name || o().best}><H gap={8} style={{ flexWrap: "wrap", rowGap: 2, minHeight: dense() ? 20 : 24 }}>
+                  <If when={o().name}><T t="row" w={600} style={{ flexShrink: 1 }}>{o().name}</T></If>
+                  <If when={o().best}><T t="foot" w={600} c={colors.youText}>{best}</T></If>
+                </H></If>
+                <If when={o().more}><T t={dense() ? "body" : "subh"} c={o().name ? colors.muted : colors.text}>{o().more}</T></If>
+              </V>
+              <If when={!touch && i() < 9}><Kbd keys={String(i() + 1)} /></If>
+            </Radio>
+          );
+        }}</Each>
+      </Card>
+    </RadioGroup>
+  );
+}
+
 function Question(props: { d: Desk; e: HubEvent }) {
   const { d, e } = props, id = e.ref!, box = `card:${id}`;
   const w = () => d.waiting().find((x) => x.id === id);
@@ -156,7 +192,7 @@ function Question(props: { d: Desk; e: HubEvent }) {
     if (!a) return L("Already answered", "已经答复");
     if (approved().length) return L(`Approve ${approved().length}`, `批准 ${approved().length} 件`);
     if (items.length && /^(none|都不要)$/i.test(a)) return L("None", "都不要");
-    return choicesOf(e).includes(a) ? optionWords(e, a) : a === skip ? answerText(`${id} ${a}`) : a;
+    return choicesOf(e).includes(a) ? optionName(e, a) : a === skip ? answerText(`${id} ${a}`) : a;
   };
   // Keep the answer under the pointer while Undo is available. Only a local, delivered answer moves a window on.
   let sent = false;
@@ -171,7 +207,22 @@ function Question(props: { d: Desk; e: HubEvent }) {
   const choose = (c: string) => { if (open()) d.sender.answer(id, c); };
   const undo = () => { const o = pending(); if (o) d.sender.undo(o.id); };
   const rec = recommended(e), ordered = offered(e);
-  const long = () => ordered.length > 3 || ordered.some((c) => optionWords(e, c).length > (d.wide() ? 48 : 30));
+  /** Options that are whole instructions: a list to read and pick from, with one button that sends the pick. */
+  const list = e.kind === "decision" && !pressable(e) ? ordered.map((c) => optionOf(e, c)) : null;
+  const choice = signal(list?.find((o) => o.best)?.id ?? null);
+  const go = () => { const c = untracked(choice); if (c && untracked(open) && !untracked(d.hub.offline)) choose(c); };
+  if (list) {
+    const pick = (c: string) => choice.set(c);
+    onPage.push(pick);
+    cleanup(() => onPage.splice(onPage.indexOf(pick), 1));
+    effect(() => { if (open() && !writing()) cleanup(keymap.bind("mod+enter", go)); });
+  }
+  const send = () => {
+    const o = list!.find((x) => x.id === choice());
+    return <Button testID={`send-${id}`} size="lg" variant="you" grow={!d.wide()} disabled={!o || d.hub.offline()} onPress={go}
+      label={!o ? L("Pick one above", "先在上面选一个") : o.name && roomOf(o.name) <= 28 ? o.name : L("Go with this", "就按这个办")} />;
+  };
+  const long = () => !!list || ordered.length > 3 || ordered.some((c) => optionWords(e, c).length > (d.wide() ? 48 : 30));
   // the number that picks it is its place here, the recommended one first
   const digit = (c: string) => { const n = ordered.indexOf(c) + 1; return touch || n > 9 ? undefined : String(n); };
   const button = (c: string, grow = false) => <Button testID={`opt-${id}-${c}`} label={optionWords(e, c)} kbd={digit(c)} variant={c === rec ? "you" : "secondary"}
@@ -187,6 +238,7 @@ function Question(props: { d: Desk; e: HubEvent }) {
     <V gap={9}>
       <If when={d.hub.offline()}><T t="subh" c={colors.muted} style={{ textAlign: "center" }}>{L("No answers can leave now. Pick once connected.", "现在发不出答复，连上后再选。")}</T></If>
       <If when={items.length} else={<>
+        <If when={list}><H>{send()}</H></If>
         <If when={!long() && ordered.length}>{button(ordered[0])}<If when={ordered.length > 1}><H gap={10}><Each of={ordered.slice(1)}>{(c) => button(c(), true)}</Each></H></If></If>
         <H gap={8}>{reply()}{leave()}</H>
       </>}>
@@ -195,7 +247,7 @@ function Question(props: { d: Desk; e: HubEvent }) {
     </V>
   }>
     <If when={narrow()} else={<H gap={8} style={{ flexWrap: "wrap" }}>
-      <If when={items.length} else={<If when={!long()}><Each of={ordered}>{(c) => <View style={{ minWidth: c() === rec ? 120 : undefined, maxWidth: "100%" }}>{button(c())}</View>}</Each></If>}>{yes()}{no()}</If>
+      <If when={items.length} else={<If when={!long()} else={<If when={list}>{send()}</If>}><Each of={ordered}>{(c) => <View style={{ minWidth: c() === rec ? 120 : undefined, maxWidth: "100%" }}>{button(c())}</View>}</Each></If>}>{yes()}{no()}</If>
       <H gap={8} style={{ flexGrow: 1, justifyContent: "flex-end" }}>{reply()}{leave()}</H>
     </H>}>
       <V gap={8}>
@@ -258,7 +310,8 @@ function Question(props: { d: Desk; e: HubEvent }) {
       </If>
       <If when={media.length}><MediaRow hub={d.hub} paths={media} gap={10} /></If>
       <If when={open() && !writing()}>
-        <If when={!items.length && long()}><V gap={8}><Each of={ordered}>{(c) => button(c())}</Each></V></If>
+        <If when={list}><Choices id={id} options={list!} picked={choice()} onPick={(c) => choice.set(c)} /></If>
+        <If when={!items.length && !list && long()}><V gap={8}><Each of={ordered}>{(c) => button(c())}</Each></V></If>
         <If when={id.startsWith("D-")}><Ignore d={d} id={id} /></If>
       </If>
     </Screen>

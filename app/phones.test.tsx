@@ -109,3 +109,15 @@ test("with larger text the figures of a card, the tabs and the settings' tiles s
   await app.waitFor("id:settings-section-permissions >> text:Assisted");
   for (const text of ["Permissions", "Assisted", "Decides small things"]) inside("id:settings-section-permissions", text);
 });
+
+test("a sheet with a field stands right above the keyboard, not a keyboard higher", async () => {
+  const app = await open("./App.tsx", { storage: STORAGE, width: 402, height: 874, platform: "ios", safeArea: { top: 62, bottom: 34 }, network: hub([]) });
+  await app.press("id:tab-action");
+  await app.waitFor("id:ask");
+  await app.setKeyboardHeight(336);
+  await app.wait(400);
+  const sheet = app.layout("id:ask")!, send = app.layout("id:ask >> id:send")!;
+  expect(sheet.y).toBeGreaterThan(61);
+  expect(send.y + send.height).toBeLessThan(874 - 336 + 1);
+  expect(send.y + send.height).toBeGreaterThan(874 - 336 - 40);
+});

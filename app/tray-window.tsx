@@ -3,11 +3,11 @@
 import { effect, keymap, platform, Scroll, signal, untracked, View } from "nsh";
 import { readBlocks } from "./blocks";
 import type { Desk, Route, Waiting } from "./desk";
-import { choicesOf, isQueued, recommended } from "./hub";
+import { choicesOf, doing, isQueued } from "./hub";
 import { L } from "./i18n";
-import { optionWords, type Outgoing } from "./message";
+import { optionOf, type Outgoing, pressable } from "./message";
 import { isStopped, until } from "./offline";
-import { asks, change, claim, type Compare, figure, skillLine, step } from "./pages/today";
+import { asks, change, claim, type Compare, figure, skillLine } from "./pages/today";
 import { since } from "./parts";
 import { headline, problems } from "./today";
 import type { TrayFrame } from "./tray";
@@ -20,8 +20,8 @@ const ROWS = 4;
 /** The field's row. */
 const FOOT = 54;
 
-/** The answers one press may give to a waiting card, as the card itself offers them: a decision's options. What needs a choice of several, a sign-in, or a card whose words have not arrived is opened instead. */
-export const answersOf = (w: Waiting) => { const e = w.event; return e?.kind === "decision" ? choicesOf(e).slice(0, 9).map((id) => ({ id, label: optionWords(e, id), best: id === recommended(e) })) : []; };
+/** The answers one press may give to a waiting card, as the card itself offers them: a decision's options. What needs a choice of several, a sign-in, options too long for a button, or a card whose words have not arrived is opened instead. */
+export const answersOf = (w: Waiting) => { const e = w.event; return e?.kind === "decision" && pressable(e) ? choicesOf(e).slice(0, 9).map((id) => { const o = optionOf(e, id); return { id, label: o.whole, best: o.best }; }) : []; };
 
 export function TrayPanel(props: { desk: Desk; frame: TrayFrame; says: (o: Outgoing) => string }) {
   const d = props.desk, f = props.frame, s = d.hub.status;
@@ -92,7 +92,7 @@ export function TrayPanel(props: { desk: Desk; frame: TrayFrame; says: (o: Outgo
                       <View style={{ width: 19, alignItems: "center", flexShrink: 0 }}>{x().runs ? <Ring size={17} /> : <Icon name="clock" size={17} weight={2} tint={colors.muted} />}</View>
                       <V style={{ flex: 1 }}>
                         <T t="row" w={600} lines={1}>{x().t.title}</T>
-                        <If when={x().runs ? step(x().t) : null}>{(now) => <Live mono={now().mono}>{now().text}</Live>}</If>
+                        <If when={x().runs ? doing(x().t.activity) : null}>{(now) => <Live>{now()}</Live>}</If>
                       </V>
                       <T t="subh" c={colors.muted} num style={{ flexShrink: 0 }}>{x().runs ? since(x().t.started) : L("in line", "排队")}</T>
                     </View>

@@ -16,11 +16,12 @@ import { HelpSheet } from "./help";
 import { asksOf, choicesOf, choiceLabel, type HubEvent, loginOpen, offered, slashQuery } from "./hub";
 import { L, lang } from "./i18n";
 import { type Hub, READER_WIDTH, toggleTheme } from "./look";
-import { answerText, optionWords, type Outgoing } from "./message";
+import { answerText, optionName, type Outgoing, pressable } from "./message";
 import { Push as phonePush } from "./native-push";
 import { type NotifyRules, notificationFor } from "./notify";
 import { OfflineBar } from "./offline";
 import { AskPanel, closeAsk, openAsk } from "./pages/ask";
+import { optionsNow } from "./pages/card";
 import { PLACE, pageOf } from "./pages";
 import { NoobPage } from "./pages/noob";
 import { closeSearch, openSearch, SearchPanel } from "./pages/search";
@@ -344,6 +345,7 @@ export function Shell(props: { hub: Hub; boxes: Boxes; openRef?: string | null; 
     if (covered()) return;
     const e = target((x) => !!choicesOf(x).length), c = e?.kind === "decision" ? (top().name === "card" ? offered(e) : choicesOf(e))[n] : undefined;
     // the next card takes the place of the one just answered: the second press of two is not meant for it
+    if (e && c && !pressable(e)) return top().name === "card" ? optionsNow()?.(c) : goto(e.ref!); // read first: its page picks it, a button there sends it
     if (!e || !c || (given !== e.ref && Date.now() - givenAt < 500) || unsent()) return;
     given = e.ref!; givenAt = Date.now();
     sender.answer(given, c);
@@ -421,7 +423,7 @@ export function Shell(props: { hub: Hub; boxes: Boxes; openRef?: string | null; 
     if (o.state === "failed") return L(`Not sent: ${o.text}`, `没有发出去：${o.text}`);
     if (!isAnswer(o)) return o.ref ? L("Sent", "已发出") : L("Handed over", "已交代");
     const [, id, a] = o.text.match(/^(\S+) (\S+)$/)!, e = card(id);
-    return L("Answered: ", "已答复：") + (e && e.kind === "decision" ? optionWords(e, a) : /^(all|none)$/.test(a) ? choiceLabel(a) : answerText(o.text));
+    return L("Answered: ", "已答复：") + (e && e.kind === "decision" ? optionName(e, a) : /^(all|none)$/.test(a) ? choiceLabel(a) : answerText(o.text));
   };
 
   /** The project in the last column. */

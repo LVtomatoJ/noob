@@ -1,7 +1,7 @@
 // The connection to a hub: the saved address and session, the live feed and status, and the demo switch.
 import { computed, host, setColorScheme, Storage, signal, untracked, effect, lifecycle } from "nsh";
 import { isDemo, DEMO_URL, DEMO_TOKEN, type Socket, hubFetch, openSocket } from "./demo";
-import { asksOf, normalizeUrl, type HubEvent, type Status, merge, wsUrl, type Attachment, type SettingsView } from "./hub";
+import { asksOf, normalizeUrl, tidyTitles, type HubEvent, type Status, merge, wsUrl, type Attachment, type SettingsView } from "./hub";
 import { LANG_KEY, lang, L } from "./i18n";
 import { themePref } from "./look";
 import { failure } from "./parts";
@@ -192,7 +192,7 @@ export function createHub(cfg: Config) {
   async function loadStatus() {
     try {
       const r = await hubFetch(`${cfg.url}/api/status`, { headers });
-      if (r.ok) setStatus((await r.json()) as Status);
+      if (r.ok) setStatus(tidyTitles((await r.json()) as Status));
     } catch {
       /* the feed reports the connection */
     }
@@ -241,7 +241,7 @@ export function createHub(cfg: Config) {
       if (ws === socket) { lastFrame = Date.now(); hear(); }
       if (m.data === "pong") return;
       try {
-        const d = JSON.parse(String(m.data)) as HubEvent & { $status?: Status };
+        const d = tidyTitles(JSON.parse(String(m.data)) as HubEvent & { $status?: Status });
         if (d.$status) setStatus(d.$status);
         else events.update((evs) => merge(evs, [d]));
       } catch {
@@ -300,7 +300,7 @@ export function createHub(cfg: Config) {
       if (r.status === 401) conn.set("unauthorized");
       let data: Record<string, unknown> = {};
       try {
-        data = ((await r.json()) ?? {}) as Record<string, unknown>;
+        data = tidyTitles(((await r.json()) ?? {}) as Record<string, unknown>);
       } catch {
         /* no body */
       }

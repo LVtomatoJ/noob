@@ -94,10 +94,25 @@ export function optionWords(e: HubEvent, c: string): string {
   const full = optionText(e, c), byLetter = choicesOf(e).some((x) => /^[A-Z]$/.test(x) && new RegExp(`(?:^|[^A-Za-z])${x}(?:[^A-Za-z]|$)`).test(cardText(e.text)));
   return byLetter ? full : full.replace(/^\s*[A-Z]\s*[:：.、)]\s*/, "") || full;
 }
+/** One option as the owner reads it: its short name where it has one, what it says after that, and every word of it. */
+export type Option = { id: string; name: string; more: string; whole: string; best: boolean };
+/** The room words take: a Chinese character that of two letters. */
+export const roomOf = (text: string) => [...text].reduce((n, c) => n + (c > "\u2e7f" ? 2 : 1), 0);
+/** An agent may write a whole instruction as an option ("合并 — 今晚停机时合并并部署，然后……"). Its name is what stands before the dash, if that is short enough to be one. */
+export function optionOf(e: HubEvent, c: string): Option {
+  const whole = optionWords(e, c).replace(/\s*[（(]\s*(?:推荐|recommended)\s*[)）]/i, "").trim();
+  const [, first = whole, rest = ""] = whole.match(/^(.+?)\s*(?:—+|\s–\s|\s-{1,2}\s)\s*(.+)$/s) ?? [];
+  const named = roomOf(first) <= 40;
+  return { id: c, name: named ? first : "", more: named ? rest : whole, whole, best: c === recommended(e) };
+}
+/** What stands for an option that was picked: its name, else its words. */
+export const optionName = (e: HubEvent, c: string) => { const o = optionOf(e, c); return o.name || o.whole; };
+/** Every option of a decision can be read whole on its button. Where not, an answer is given on the card's own page only, which shows them in full: a press never sends words that were cut. */
+export const pressable = (e: HubEvent) => choicesOf(e).every((c) => roomOf(optionOf(e, c).whole) <= 56);
 /** What was answered to a card, in words. */
 const answered = (e: HubEvent | undefined, choice: string) => {
   const c = e?.kind === "decision" ? choicesOf(e).find((x) => x.toUpperCase() === choice.toUpperCase()) : undefined;
-  return c ? optionWords(e!, c) : e?.ref ? answerText(`${e.ref} ${choice}`) : choice;
+  return c ? optionName(e!, c) : e?.ref ? answerText(`${e.ref} ${choice}`) : choice;
 };
 
 // ---------------------------------------------------------------- what stands under a message
@@ -302,7 +317,7 @@ function WaitingCard(props: { event: HubEvent; context: string; whole?: boolean;
   const title = () => !items.length ? ask : e.kind === "menu" ? L("Next steps: which ones to do?", "下一步做哪些？")
     : items.length === 1 ? L("Noob would like to do this", "Noob 想做这件事") : L(`Noob would like to do these ${items.length} things`, `Noob 想做这 ${items.length} 件事`);
   const body = () => (items.length ? "" : props.whole || e.kind === "login" ? more : lead(more)); // a link cut short leads nowhere
-  const choices = choicesOf(e).slice(0, 12), rec = recommended(e);
+  const choices = choicesOf(e).slice(0, 12), rec = recommended(e), read = e.kind === "decision" && !pressable(e) && props.onOpen;
   const quiet = (label: string, testID: string, onPress: () => void, icon?: IconName) => (
     <View role="button" testID={testID} accessibilityLabel={label} onPress={onPress} hoverStyle={{ backgroundColor: colors.youFill }} activeStyle={{ backgroundColor: colors.youFill }} focusStyle={focusRing(-2)}
       style={{ height: dense() ? 32 : 44, flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, borderRadius: 22 }}>
@@ -318,14 +333,14 @@ function WaitingCard(props: { event: HubEvent; context: string; whole?: boolean;
           <If when={body()}><Rich text={body()} context={props.context} you t="subh" /></If>
         </V>
         <If when={items.length} else={
-          <If when={choices.length}>
+          <If when={!read} else={<Button testID={`read-${e.ref}`} variant="onYou" label={L(`Read the ${choices.length} options`, `看 ${choices.length} 个选项`)} onPress={read as () => void} />}><If when={choices.length}>
             {/* one answer to a line: they are sentences, side by side they read as a jumble; a few words each share one */}
             <View style={{ ...(short(choices.map((c) => optionWords(e, c))) ? { flexDirection: "row", flexWrap: "wrap" } : { alignItems: dense() ? "flex-start" : "stretch" }), gap: 8 }}>
               <Each of={choices}>
                 {(c) => <Button testID={`opt-${e.ref}-${c()}`} variant={rec === c() ? "onYou" : "youLine"} label={rec === c() ? L(`${optionWords(e, c())} · Recommended`, `${optionWords(e, c())} · 推荐`) : optionWords(e, c())} onPress={() => props.onAnswer(c())} />}
               </Each>
             </View>
-          </If>
+          </If></If>
         }>
           <Picks event={e} items={items} selection={props.selection} onAnswer={props.onAnswer} />
         </If>

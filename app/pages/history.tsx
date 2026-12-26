@@ -3,7 +3,7 @@ import { cleanup, computed, effect, signal, untracked, View } from "nsh";
 import { Menu } from "nsh/base";
 import type { Desk, Waiting } from "../desk";
 import {
-  activityLine, dayKey, dayRangeLabel, groupByDay, needsWords, type TaskInfo, timeOf,
+  dayKey, dayRangeLabel, doing, groupByDay, needsWords, type TaskInfo, timeOf,
 } from "../hub";
 import { L } from "../i18n";
 import { clock, since, stateText } from "../parts";
@@ -472,15 +472,13 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
       );
     }
     if (t.state === "active") {
-      const a = t.activity;
-      const line = activityLine(a);
-      const step = a?.command ? { text: a.command, mono: true } : a?.step ? { text: a.step, mono: false } : line ? { text: line.text, mono: false } : null;
+      const step = doing(t.activity);
       if (step) {
         return (
           <H gap={6}>
             <T t="subh" c={colors.muted} style={{ flexShrink: 0 }}>{stateWord(t)}</T>
             <T t="subh" c={colors.faint} style={{ flexShrink: 0 }}>·</T>
-            <Live mono={step.mono}>{step.text}</Live>
+            <Live>{step}</Live>
           </H>
         );
       }
