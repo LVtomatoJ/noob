@@ -41,29 +41,42 @@ export async function localSecretReveal(cfg: Cfg, names: unknown): Promise<{ err
   return { values };
 }
 
-let cache: { at: number; values: Record<string, string> } = { at: 0, values: {} };
+type SecretCache = { url: string; token: string; at: number; values: Record<string, string>; pending?: Promise<Record<string, string>> };
+const emptyCache = (url = "", token = ""): SecretCache => ({ url, token, at: 0, values: {} });
+let cache = emptyCache();
 const FRESH_MS = 60_000;
 
 /** The shared values, refreshed at most once a minute. A failed fetch keeps the last good set (a short outage must not
  *  drop every MCP server); nothing is ever written to disk on a Worker setup. */
 export async function sharedSecrets(cfg: Cfg, fetcher: typeof fetch = fetch, maxAgeMs = FRESH_MS): Promise<Record<string, string>> {
-  if (Date.now() - cache.at < maxAgeMs) return cache.values;
   const token = String(cfg.server?.token ?? "");
   const url = String(cfg.cloud?.url ?? "").replace(/\/$/, "");
+  if (cache.url !== url || cache.token !== token) cache = emptyCache(url, token);
+  const entry = cache;
+  // All running MCP proxies on this machine share a lookup, even when several see a 401 at once.
+  if (entry.pending) return entry.pending;
+  if (maxAgeMs > 0 && Date.now() - entry.at < maxAgeMs) return entry.values;
+  entry.pending = readSecrets(entry, fetcher).finally(() => { entry.pending = undefined; });
+  return entry.pending;
+}
+
+async function readSecrets(entry: SecretCache, fetcher: typeof fetch) {
+  const { url, token } = entry;
   if (url && token) {
     const r = await fetcher(`${url}/api/secrets/values`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) }).catch(() => null);
     const j = r?.ok ? ((await r.json().catch(() => null)) as { values?: Record<string, string> } | null) : null;
-    if (j?.values && typeof j.values === "object") cache = { at: Date.now(), values: j.values };
-    return cache.values;
+    if (j?.values && typeof j.values === "object") { entry.at = Date.now(); entry.values = j.values; }
+    return entry.values;
   }
   const values: Record<string, string> = {};
   if (token && existsSync(FILE())) for (const [n, s] of Object.entries(readFile())) {
     const v = await unseal(token, n, s.sealed);
     if (v !== null) values[n] = v;
   }
-  cache = { at: Date.now(), values };
+  entry.at = Date.now();
+  entry.values = values;
   return values;
 }
 /** The last fetched shared values, for synchronous readers (account selection). Empty until the first fetch. */
 export const cachedSecrets = (): Record<string, string> => cache.values;
-export const _resetSecretCache = () => { cache = { at: 0, values: {} }; };
+export const _resetSecretCache = () => { cache = emptyCache(); };

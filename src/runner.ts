@@ -18,7 +18,8 @@ import { projectPrompt } from "./channels";
 import { recall } from "./recall";
 import { AGENT } from "./work";
 import { type Block, readBlocks } from "../app/blocks";
-import { claudeMcpConfig, codexMcpLaunch, mcpServers, usableMcp, withOAuth } from "../app/mcp-servers";
+import { type OAuthRoute, canSignIn, claudeMcpConfig, codexMcpLaunch, mcpServers, usableMcp, withOAuth } from "../app/mcp-servers";
+import { startMcpProxy } from "./mcp-proxy";
 import { accountEnv, claudeAuthArgs, claudeAuthSettings, onAccounts } from "./accounts";
 import { type SkillSet, noteSkillUse, skillArgs, skillNote } from "./skills";
 import { sharedSecrets } from "./secrets";
@@ -199,8 +200,8 @@ export function codexWritableDirs(home = homedir(), workDirs: string[] = [], roo
 
 /** The owner's shared MCP servers (Settings → MCP) this machine can run: enabled, with every variable they name set
  *  (by the team's shared keys or this machine's environment). */
-export function sharedMcp(cfg: Cfg, env: Record<string, string | undefined> = process.env) {
-  return usableMcp(withOAuth(mcpServers((cfg as { mcp_servers?: unknown }).mcp_servers), env), env).use;
+export function sharedMcp(cfg: Cfg, env: Record<string, string | undefined> = process.env, route?: OAuthRoute) {
+  return withOAuth(usableMcp(mcpServers(cfg.mcp_servers), env).use, env, route);
 }
 
 const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
@@ -370,27 +371,47 @@ export const KILLED = "\n[killed]";
 /** The MCP flags and environment of one run. Keys (shared ones from the team, or this machine's own variables) never
  *  go on the command line: Claude reads a private 0600 file that is removed when the run ends, Codex gets them in its
  *  environment through its env indirections. */
-export async function mcpLaunch(cli: string, cfg: Cfg, secrets?: Record<string, string>): Promise<{ args: string[]; env: Record<string, string>; file?: string }> {
-  if (Array.isArray(cfg.clis?.[cli]?.command)) return { args: [], env: {} };
-  const env = { ...process.env, ...(secrets ?? await sharedSecrets(cfg)) };
-  const list = sharedMcp(cfg, env);
-  if (!list.length) return { args: [], env: {} };
-  if (cli === "codex") return codexMcpLaunch(list, env);
-  if (cli === "agy") return { args: [], env: {} }; // agy loads MCP from ~/.gemini/config/mcp_config.json (no --mcp-config flag)
-  const dir = join(HOME_DIR, "run");
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  // a file left by a daemon that died mid-run: older than any run can last
-  for (const f of readdirSync(dir)) try { const p = join(dir, f); if (Date.now() - statSync(p).mtimeMs > 86_400_000) rmSync(p, { force: true }); } catch {}
-  const file = join(dir, `mcp-${crypto.randomUUID()}.json`);
-  writeFileSync(file, claudeMcpConfig(list, env), { mode: 0o600 });
-  return { args: ["--mcp-config", file], env: {}, file };
+type McpLaunch = { args: string[]; env: Record<string, string>; file?: string; close?: () => Promise<void> };
+export async function mcpLaunch(cli: string, cfg: Cfg, secrets?: Record<string, string>): Promise<McpLaunch> {
+  // agy loads MCP from ~/.gemini/config/mcp_config.json (no --mcp-config flag).
+  if (cli === "agy" || Array.isArray(cfg.clis?.[cli]?.command) || !Array.isArray(cfg.mcp_servers) || !cfg.mcp_servers.length) return { args: [], env: {} };
+  const oauth = cfg.mcp_servers.some((s) => s && s.enabled !== false && canSignIn(s));
+  const load = (force: boolean) => secrets ?? sharedSecrets(cfg, fetch, force ? 0 : undefined);
+  const initial = await load(oauth);
+  const env = { ...process.env, ...initial };
+  const proxies: ReturnType<typeof startMcpProxy>[] = [];
+  let file: string | undefined;
+  const close = async () => {
+    if (file) try { rmSync(file, { force: true }); } catch {}
+    await Promise.all(proxies.map((p) => p.close()));
+  };
+  try {
+    const list = sharedMcp(cfg, env, (url, key) => {
+      // A Worker sign-out must not silently switch the run to a different local identity.
+      const proxy = startMcpProxy(url, initial[key] ? async (force) => (await load(force))[key] : async () => process.env[key]);
+      proxies.push(proxy);
+      const localKey = `NOOB_MCP_PROXY_${proxies.length}`;
+      env[localKey] = proxy.bearer;
+      return { url: proxy.url, key: localKey };
+    });
+    if (!list.length) return { args: [], env: {} };
+    if (cli === "codex") return { ...codexMcpLaunch(list, env), close };
+    const dir = join(HOME_DIR, "run");
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    // a file left by a daemon that died mid-run: older than any run can last
+    for (const f of readdirSync(dir)) try { const p = join(dir, f); if (Date.now() - statSync(p).mtimeMs > 86_400_000) rmSync(p, { force: true }); } catch {}
+    file = join(dir, `mcp-${crypto.randomUUID()}.json`);
+    writeFileSync(file, claudeMcpConfig(list, env), { mode: 0o600 });
+    return { args: ["--mcp-config", file], env: {}, file, close };
+  } catch (err) {
+    await close();
+    throw err;
+  }
 }
 
 /** `retryEmpty` is internal: an empty completion gets exactly one rerun (see the end of the function). */
 export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cfg, logFile: string, gateOverride = false,
   extraEnv: Record<string, string> = {}, retryEmpty = true, skills?: SkillSet): Promise<string> {
-  const mcp = await mcpLaunch(cli, cfg).catch(() => ({ args: [] as string[], env: {} as Record<string, string>, file: undefined }));
-  const cmd = cliCommand(cli, cfg, gateOverride, [...mcp.args, ...skillArgs(skills, cli, cfg)], extraEnv);
   const timeoutMs = (cfg.clis?.timeout_minutes ?? 60) * 60_000;
   const stallMs = (cfg.clis?.stall_minutes ?? 20) * 60_000;
   const dir = cwd.replace(/^~/, homedir());
@@ -398,17 +419,24 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   mkdirSync(P("logs", "runs"), { recursive: true });
   // a measurement holds this host (src/bench.ts): a new agent would run unpaused through it, so start after it
   while (leaseHeld()) await Bun.sleep(2000);
-  const agyJson = cli === "agy" && cmd.includes("stream-json");
-  const input = promptStdin(agyJson ? agyUserMessage(prompt) : prompt);
+  const mcp: McpLaunch = await mcpLaunch(cli, cfg).catch(() => ({ args: [], env: {} }));
   const scope = `${logFile.split("/").pop()!.replace(/\.log$/, "")}-${Date.now()}`;
-  const proc = Bun.spawn(scoped(unshim(cmd), scope), {
-    cwd: existsSync(dir) ? dir : ROOT, stdin: input.stdin, stdout: "pipe", stderr: "pipe",
-    // Claude -p stops background subagents 10 min after the last turn; our own run limit bounds the run instead
-    // NOOB_MODEL: the run's model, for signatures the agent's commands add (`noob slack reply`)
-    env: { ...process.env, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "0", NOOB_MODEL: startModel(cli, cmd, extraEnv.CODEX_HOME) ?? "", ...mcp.env, ...extraEnv, HUB_DATA: ROOT },
-  });
-  input.done();
-  if (mcp.file) void proc.exited.finally(() => { try { rmSync(mcp.file!, { force: true }); } catch {} });
+  let cmd, agyJson, proc, input;
+  try {
+    cmd = cliCommand(cli, cfg, gateOverride, [...mcp.args, ...skillArgs(skills, cli, cfg)], extraEnv);
+    agyJson = cli === "agy" && cmd.includes("stream-json");
+    input = promptStdin(agyJson ? agyUserMessage(prompt) : prompt);
+    proc = Bun.spawn(scoped(unshim(cmd), scope), {
+      cwd: existsSync(dir) ? dir : ROOT, stdin: input.stdin, stdout: "pipe", stderr: "pipe",
+      // Claude -p stops background subagents 10 min after the last turn; our own run limit bounds the run instead
+      // NOOB_MODEL: the run's model, for signatures the agent's commands add (`noob slack reply`)
+      env: { ...process.env, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "0", NOOB_MODEL: startModel(cli, cmd, extraEnv.CODEX_HOME) ?? "", ...mcp.env, ...extraEnv, HUB_DATA: ROOT },
+    });
+  } catch (err) {
+    await mcp.close?.();
+    throw err;
+  } finally { input?.done(); }
+  const exited = proc.exited.finally(mcp.close);
   const tid = logFile.split("/").pop()!.match(/^([A-Z]-[\w]*?\d{4})-\d{10,}/)?.[1];
   if (tid) { agentProcs.set(tid, proc); try { registerAgent(tid, proc.pid); } catch {} }
   // from here on, not after the streams end: a command the killed agent left behind may hold them open
@@ -555,7 +583,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
     if (!slow && quiet) { stalled = true; proc.kill(); }
   }, 30_000);
   const [raw, err] = await Promise.all([read(proc.stdout, json, true), read(proc.stderr, false)]);
-  const code = await proc.exited;
+  const code = await exited;
   await swept;
   clearTimeout(timer);
   clearInterval(watch);

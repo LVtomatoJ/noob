@@ -1,6 +1,27 @@
 import { expect, test } from "bun:test";
 import { inQuiet, notificationFor } from "../app/notify";
 
+test("Slack and Discord bot and webhook notifications suppress previews of single-use links", () => {
+  // Other suites replace notify with a mock. Exercise the real sender in its own throwaway home.
+  const proc = Bun.spawnSync([process.execPath, "--preload", "./test/preload.ts", "--eval", `
+    import { notify } from "./src/notify";
+    const posts = [];
+    globalThis.fetch = async (url, { body }) => {
+      posts.push(JSON.parse(body instanceof FormData ? body.get("payload_json") : body));
+      return Response.json({ ok: true, ts: "1", id: "2" });
+    };
+    const link = "https://example.org/export/once";
+    await notify(link, { notify: { slack_bot_token: "s", slack_channel: "C", discord_bot_token: "d", discord_channel: "1" } });
+    await notify(link, { notify: { slack_webhook: "https://example.org/slack", discord_webhook: "https://example.org/discord" } });
+    console.log(JSON.stringify(posts));
+  `], { stdout: "pipe", stderr: "pipe" });
+  expect(proc.stderr.toString()).toBe("");
+  expect(proc.exitCode).toBe(0);
+  const link = "https://example.org/export/once";
+  const slack = { text: link, unfurl_links: false, unfurl_media: false }, discord = { content: link, flags: 4 };
+  expect(JSON.parse(proc.stdout.toString())).toEqual([{ ...slack, channel: "C" }, discord, slack, discord]);
+});
+
 const at = (hm: string) => new Date(`2026-11-05T${hm}:00Z`);
 const quiet = { start: "22:00", end: "08:00" };
 

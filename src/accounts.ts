@@ -396,7 +396,10 @@ const QUOTA = /usage limit|rate[ -]?limit|limit reached|quota|resource[_ ]exhaus
 // "not eligible for Antigravity" without a location/region refusal (e.g. "Verify your account to continue") is an account
 // verification/eligibility wall, not a network block — park that account and fail over to another account or CLI.
 // Unrecognised, it is not an auth failure: the account is never parked and chat never fails over to the next account.
-const AUTH = /not logged in|please run \/login|invalid api key|authentication[_ ]error|authentication required|unauthenticated|not authenticated|\b401\b|oauth (token|session) (has )?expired|login reached its time limit|login required|unauthorized|codex login|no valid authentication found|please sign in|matches no signed-in account|not eligible for Antigravity|eligibility check failed[^\n]*verify your account/i;
+// Explicit CLI login errors take precedence over surrounding transcript metadata. Generic HTTP errors need context.
+const PROVIDER_AUTH = /API Error:\s*401\b|"api_error_status"\s*:\s*401\b|not logged in|please run \/login|invalid api key|oauth (?:token|session) (?:has )?expired|login reached its time limit|codex login|not eligible for Antigravity|eligibility check failed[^\n]*verify your account/i;
+const AUTH = /authentication[_ ]error|authentication required|unauthenticated|not authenticated|\b401\b|login required|unauthorized|no valid authentication found|please sign in|matches no signed-in account/i;
+const PROVIDER_SOURCE = /eligibility check failed|\bapi\.(?:anthropic|openai)\.com\b/i;
 
 export type Failure = "quota" | "auth" | null;
 
@@ -409,11 +412,23 @@ export function networkBlocked(output: string): boolean {
   return NETWORK.test(output.slice(-4000));
 }
 
+// A transcript can quote a tool's HTTP error, sometimes on the next line. Discard only that error so an
+// independent Claude, Codex or agy login/quota failure elsewhere in the same run still reaches failover.
+const TOOL_SOURCE = /\br?mcp(?:\b|_(?!servers\b)|error\b)|\b(?:tools\/call|tool[ _-](?:call|error|result|use_error|returned|response|failed)|error calling tool)\b/i;
+const HTTP_AUTH = /^\s*(?:error:\s*)?(?:HTTP(?:\/\d(?:\.\d)?)?\s+)?(?:401\b|unauthorized\b|token_expired\b)/i;
+const AGENT_REPORT = /"summary"\s*:|"(?:type|role)"\s*:\s*"(?:agent_message|assistant)"/i;
+
 export function classify(output: string): Failure {
   const tail = output.slice(-4000);
   if (NETWORK.test(tail)) return null; // the same network carries every account: no login, cooldown or failover helps
-  if (AUTH.test(tail)) return "auth";
-  if (QUOTA.test(tail)) return "quota";
+  if (PROVIDER_AUTH.test(tail)) return "auth";
+  const provider = tail.split("\n").filter((line, i, lines) => {
+    if (!AUTH.test(line) || PROVIDER_SOURCE.test(line)) return true;
+    if (TOOL_SOURCE.test(line) || (HTTP_AUTH.test(line) && i > 0 && TOOL_SOURCE.test(lines[i - 1]))) return false;
+    return !(AGENT_REPORT.test(line) && /\btoken_expired\b/i.test(line));
+  }).join("\n");
+  if (AUTH.test(provider)) return "auth";
+  if (QUOTA.test(provider)) return "quota";
   return null;
 }
 
