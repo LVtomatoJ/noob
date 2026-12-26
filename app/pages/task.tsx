@@ -14,7 +14,7 @@ import {
 } from "../ui";
 import { Plan, TaskLog, Track } from "./task-log";
 import { type TaskModel, taskModel } from "./task-model";
-import { Details, host, Next, Products, Proof, Questions, runner, Updates } from "./task-result";
+import { Details, host, Next, Products, Proof, Questions, runner, SkillsUsed, Updates } from "./task-result";
 
 type Tab = "progress" | "talk" | "log";
 const label = (state?: string) => state === "failed" ? L("Went wrong", "出了问题") : state === "done" ? L("Done", "已完成") : STATE_OF()[state ?? ""]?.[0] ?? state ?? L("Task", "任务");
@@ -285,6 +285,7 @@ function Summary(props: { c: Controls }) {
             </If>
           </If>
           <If when={dense() && m.plan().length}><Plan m={m} /></If>
+          <If when={wide() && t().skills}><SkillsUsed m={m} /></If>
           <If when={wide() && c.hasLog()}><Toggle c={c} /></If>
         </Card>
         <If when={!dense() && m.plan().length}><Plan m={m} /></If>
@@ -320,7 +321,8 @@ function Summary(props: { c: Controls }) {
       <Updates m={m} />
       <If when={(!m.active() && !c.failed() || !wide() && c.failed()) && c.hasLog()}><Group><Toggle c={c} /></Group></If>
       <If when={c.log() && c.hasLog()}><TaskLog m={m} /></If>
-      <If when={!wide() || t().skills}><Details m={m} /></If>
+      <If when={!wide()}><Details m={m} /></If>
+      <If when={wide() && !c.failed() && t().skills}><Group title={L("Skills used", "用到的 Skill")}><SkillsUsed m={m} /></Group></If>
     </V>
   );
 }

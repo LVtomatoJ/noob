@@ -274,6 +274,15 @@ test("a finished task pairs the comparison and open question with its changed fi
   await app.waitFor("id:page-card");
 });
 
+test("a phone lays out all fifty runs of each comparison in five rows", async () => {
+  const app = await open("./App.tsx", { ...phone, storage: demo });
+  await app.scroll("id:today", 480);
+  await see(app, "done-T-0116");
+  await app.waitFor("id:task-tries");
+  expect(app.count("id:task-tries")).toBe(2);
+  expect(app.layout("id:task-tries >> nth=0")!.height).toBe(80);
+});
+
 const suggestion = notice(30, "Ready", { blocks: [{ type: "next", items: ["Do this weekly"] }] });
 test("a task's page fills its own box and never sends suggested words by itself", async () => {
   const posts: { text: string }[] = [];

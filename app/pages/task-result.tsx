@@ -17,7 +17,7 @@ function fraction(value: string | number) {
 function Figures(props: { block: Compare }) {
   const row = props.block.rows[0];
   const values = [{ value: row.from, label: props.block.from }, { value: row.to, label: props.block.to }];
-  const marks = !row.unit && values.every((v) => fraction(v.value)) && /通过|成功|passed|succeeded/i.test(row.label);
+  const marks = !row.unit && values.every((v) => (fraction(v.value)?.of ?? Infinity) < 1000) && /通过|成功|passed|succeeded/i.test(row.label);
   const fits = values.every((v) => String(v.value).length <= 5 && v.label.length <= 10) && (row.unit?.length ?? 0) <= 3;
   const figure = (label: string, value: number | string) => {
     const f = marks ? fraction(value) : undefined;
@@ -32,7 +32,7 @@ function Figures(props: { block: Compare }) {
             <Each of={values}>{(v, i) =>
               <V gap={12} style={{ flex: 1 }}>
                 {figure(v().label, v().value)}
-                <If when={marks}><H><Tries {...fraction(v().value)!} label={v().label} quiet={!i()} /></H></If>
+                <If when={marks}><H><Tries {...fraction(v().value)!} label={v().label} grid testID="task-tries" /></H></If>
               </V>
             }</Each>
           </H>
@@ -67,7 +67,7 @@ export function Proof(props: { m: TaskModel }) {
 export function Next(props: { m: TaskModel; write: (line: string) => void }) {
   const m = props.m;
   const lines = computed(() => {
-    const last = m.conversation().findLast((e) => e.ref === m.id);
+    const last = m.conversation().findLast((e) => e.ref === m.id && e.id !== `request:${m.id}`);
     if (!m.suggestions() || !last || isHub(last.from) || last.from === "owner" || isAsk(last)) return [];
     return readBlocks(last.blocks).blocks.flatMap((b) => b.type === "next" ? b.items : []);
   });
@@ -148,6 +148,12 @@ export function Updates(props: { m: TaskModel }) {
 
 export const runner = (m: TaskModel) => m.task()?.cli || m.task()?.runs?.at(-1)?.cli || "";
 export const host = (m: TaskModel) => m.task()?.host || m.task()?.runs?.at(-1)?.host || "";
+export function SkillsUsed(props: { m: TaskModel }) {
+  const m = props.m;
+  return <View testID="task-skills"><Each of={skillsOf(m.task()!)} key={(s) => `${s.id}@${s.version}`}>{(s) =>
+    <Row icon="skill" title={`${s().id} v${s().version}`} lines={2} go onPress={() => m.d.open({ name: "skill", id: s().id })} />
+  }</Each></View>;
+}
 export function Details(props: { m: TaskModel }) {
   const m = props.m, d = m.d, t = () => m.task()!, auto = () => automationOf(t());
   const skills = () => skillsOf(t()), model = () => t().activity?.model ?? t().model;
@@ -157,9 +163,7 @@ export function Details(props: { m: TaskModel }) {
       <Group title={L("Details", "详情")} testID="task-details">
         <If when={host(m)}><Row icon="machine" title={host(m)} trail={t().started ? L(`Started ${clock(t().started!)}`, `${clock(t().started!)} 开始`) : undefined} go onPress={() => d.open({ name: "host", host: host(m) })} /></If>
         <If when={runner(m) || model()}><Row icon="terminal" title={cliName(runner(m)) || model()} sub={runner(m) ? model() : undefined} go onPress={() => d.openSettings("claude")} /></If>
-        <If when={skills().length}><View testID="task-skills"><Each of={skills()} key={(s) => `${s.id}@${s.version}`}>{(s) =>
-          <Row icon="skill" title={`${s().id} v${s().version}`} lines={2} go onPress={() => d.open({ name: "skill", id: s().id })} />
-        }</Each></View></If>
+        <If when={skills().length}><SkillsUsed m={m} /></If>
         <If when={auto()}><Row icon="automation" title={auto()} go onPress={() => d.open({ name: "automation", id: auto()! })} /></If>
         <If when={parent()}><Row icon="layers" title={parent()} sub={L("Follow-up to this task", "来自这个任务")} go onPress={() => d.open({ name: "task", id: parent()! })} /></If>
         <If when={Number(t().attempt) > 1}><Row icon="refresh" title={L(`Attempt ${t().attempt}`, `第 ${t().attempt} 次`)} /></If>
