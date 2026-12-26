@@ -208,9 +208,9 @@ export function SkillsPage(props: { desk: Desk }) {
           <Menu align="end" offset={6} margin={8} popupStyle={menuBox()} popupStartingStyle={menuEnter()}
             trigger={
               <View role="button" testID="learning-mode"
-                accessibilityLabel={`${L("When it learns a better way", "学到更好的做法时")}${L(": ", "：")}${m.mode() === "auto" ? L("Low risk goes live", "低风险自动生效") : L("Ask me first", "先问我")}`}>
+                accessibilityLabel={`${L("When it learns", "学到更好的做法时")}${L(": ", "：")}${m.mode() === "auto" ? L("Low risk goes live", "低风险自动生效") : L("Ask me first", "先问我")}`}>
                 <Row
-                  title={L("When it learns a better way", "学到更好的做法时")}
+                  title={L("When it learns", "学到更好的做法时")}
                   end={
                     <H gap={5}>
                       <T t="subh" w={600}>{m.mode() === "auto" ? L("Low risk goes live", "低风险自动生效") : L("Ask me first", "先问我")}</T>
