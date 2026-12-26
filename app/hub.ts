@@ -502,6 +502,13 @@ export type Automation = {
 };
 
 export const automationTitle = (a: Automation): string => (a.titles ? L(a.titles.en, a.titles.zh) : a.desc) || a.name;
+/** The automation's id, for a run of an earlier version that is called by it. */
+export const calledById = (t: { title?: string; source?: string }): string => { const id = automationOf(t); return id && (t.title === id || t.title?.startsWith(`${id} ·`)) ? id : ""; };
+/** A task's title, with the automation's name in the place of its id. */
+export const taskTitle = (t: { title?: string; source?: string }, all?: Automation[]): string => {
+  const id = calledById(t), a = id ? all?.find((r) => r.name === id) : undefined;
+  return a ? automationTitle(a) + t.title!.slice(id.length) : t.title ?? "";
+};
 
 export type SettingsView = {
   current: Record<string, unknown>;

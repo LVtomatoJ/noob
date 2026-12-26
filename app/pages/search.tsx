@@ -394,7 +394,7 @@ function Small(props: { desk: Desk; m: Model; close: () => void }) {
     <View style={{ flex: 1, ...ground() }}>
       <H gap={4} style={{ paddingTop: safeArea().top + 6, paddingLeft: 16, paddingRight: 8, flexShrink: 0 }}>
         <SearchField testID="search-field" value={query()} onChange={query.set} onClear={() => query.set("")} onSubmit={() => (touch ? m.remember() : m.go(untracked(m.at)))} autoFocus loading={m.busy()} style={{ flex: 1 }}
-          placeholder={L("Tasks, projects, skills…", "任务、项目、Skills、知识…")} clearLabel={L("Clear search", "清除搜索")} />
+          placeholder={L("Search", "搜索")} clearLabel={L("Clear search", "清除搜索")} />
         <View role="button" testID="search-close" accessibilityLabel={L("Cancel", "取消")} onPress={props.close} activeStyle={{ opacity: 0.6 }} focusStyle={focusRing()} style={{ height: 44, minWidth: 44, paddingHorizontal: 8, alignItems: "center", justifyContent: "center", borderRadius: 22 }}><T w={500}>{L("Cancel", "取消")}</T></View>
       </H>
       <Scroll testID="search-results" style={{ flex: 1 }} contentStyle={{ overflow: "hidden" }} keyboardShouldPersistTaps="handled">

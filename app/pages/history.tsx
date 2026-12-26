@@ -4,7 +4,7 @@ import { cleanup, computed, effect, Scroll, signal, untracked, View, type ViewRe
 import { Menu } from "nsh/base";
 import type { Desk, Waiting } from "../desk";
 import {
-  automationOf, automationTitle, dayKey, dayRangeLabel, doing, groupByDay, needsWords, type TaskInfo, timeOf, whyFailed,
+  automationOf, calledById, dayKey, dayRangeLabel, doing, groupByDay, needsWords, type TaskInfo, taskTitle, timeOf, whyFailed,
 } from "../hub";
 import { L } from "../i18n";
 import { askLine, shortGitHubRefs } from "../message";
@@ -524,12 +524,8 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
 
   // The runs of an earlier version are called by their automation's id. Its name is in the settings, asked for once: a server that cannot answer is not asked again with every status.
   let asked = false;
-  const idOf = (t: TaskInfo) => { const id = automationOf(t); return id && (t.title === id || t.title.startsWith(`${id} ·`)) ? id : ""; };
-  effect(() => { if (!asked && shownTasks().some(idOf)) untracked(() => { asked = true; if (!d.settings.view()) void d.settings.load(); }); });
-  const titleOf = (t: TaskInfo) => {
-    const id = idOf(t), a = id ? d.settings.view()?.effective?.routines?.find((r) => r.name === id) : undefined;
-    return a ? automationTitle(a) + t.title.slice(id.length) : shortGitHubRefs(t.title);
-  };
+  effect(() => { if (!asked && shownTasks().some(calledById)) untracked(() => { asked = true; if (!d.settings.view()) void d.settings.load(); }); });
+  const nameOf = (t: TaskInfo) => shortGitHubRefs(taskTitle(t, d.settings.view()?.effective?.routines));
 
   const mark = (t: TaskInfo) => (t.state === "active" ? <Ring size={dense() ? 17 : 20} /> : <TaskMark state={t.state} label={stateWord(t)} />);
   const when = (t: TaskInfo) => (t.state === "active" && t.started ? since(t.started) : dateOf(t) ? timeOf(dateOf(t)) : "");
@@ -544,7 +540,7 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
     return t.state === "blocked" ? <T t="subh" w={600} c={colors.youText} lines={1}>{line}</T> : line;
   };
   const row = (t: () => TaskInfo) => (
-    <ListItemRow testID="task-row" lead={mark(t())} title={titleOf(t())} lines={2} w={t().state === "active" ? 600 : undefined} sub={taskSub(t())} trail={when(t())} onPress={() => d.open({ name: "task", id: t().id })} />
+    <ListItemRow testID="task-row" lead={mark(t())} title={nameOf(t())} lines={2} w={t().state === "active" ? 600 : undefined} sub={taskSub(t())} trail={when(t())} onPress={() => d.open({ name: "task", id: t().id })} />
   );
 
   /** The folded rows that are open. */
@@ -559,7 +555,7 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
         <ListItemRow
           testID="task-fold"
           lead={mark(last())}
-          title={titleOf(last())}
+          title={nameOf(last())}
           lines={2}
           sub={[times(), isOpen() ? "" : resultLine(last().summary)].filter(Boolean).join(" · ")}
           trail={when(last())}

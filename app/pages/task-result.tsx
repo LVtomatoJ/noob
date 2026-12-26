@@ -2,7 +2,7 @@
 import { computed, openUrl, signal, View } from "nsh";
 import { type Block, readBlocks } from "../blocks";
 import { attachmentName, isDoc } from "../files";
-import { automationOf, automationTitle, cliName, isAsk, isHub, mediaUrl, type Pull, skillsOf } from "../hub";
+import { automationOf, automationTitle, cliName, isAsk, isHub, mediaUrl, type Pull, skillsOf, taskTitle } from "../hub";
 import { L } from "../i18n";
 import { roomOf, shortGitHubRefs } from "../message";
 import { clock } from "../parts";
@@ -174,6 +174,8 @@ export const automationName = (m: TaskModel) => {
   const id = automationOf(m.task() ?? {}), a = id && m.d.settings.view()?.effective?.routines.find((r) => r.name === id);
   return a ? automationTitle(a) : id;
 };
+/** Its title, as the lists show it. */
+export const named = (m: TaskModel) => taskTitle(m.task() ?? {}, m.d.settings.view()?.effective?.routines);
 /** The task it goes on from. */
 export const parentOf = (m: TaskModel) => m.task()?.source?.match(/^(?:approved:)?followup:(T-[A-Z]?\d{4,})$/)?.[1];
 export const host = (m: TaskModel) => m.task()?.host || m.task()?.runs?.at(-1)?.host || "";

@@ -15,7 +15,7 @@ import {
 import type { Machine } from "./machines";
 import { lasted, Plan, stepCount, TaskLog, Track } from "./task-log";
 import { type TaskModel, taskModel } from "./task-model";
-import { automationName, Details, Findings, host, Next, parentOf, Products, Proof, Questions, runner, SkillsUsed, Updates } from "./task-result";
+import { automationName, Details, Findings, host, named, Next, parentOf, Products, Proof, Questions, runner, SkillsUsed, Updates } from "./task-result";
 
 type Tab = "progress" | "talk" | "log";
 const label = (state?: string) => state === "failed" ? L("Went wrong", "出了问题") : state === "done" ? L("Done", "已完成") : stateText(state) || L("Task", "任务");
@@ -91,7 +91,7 @@ type Controls = ReturnType<typeof controls>;
 
 export function TaskPage(props: { desk: Desk; id: string }) {
   const m = taskModel(props.desk, props.id), c = controls(m), d = m.d;
-  const title = () => m.task()?.title || m.id;
+  const title = () => named(m) || m.id;
   const sub = () => d.wide() ? joined(m.id, m.active() && m.task()?.started ? L(`Running for ${lasted(m.task()!.started!)}`, `已运行 ${lasted(m.task()!.started!)}`) : ago(m.task()?.updated)) : title() === m.id ? "" : joined(m.id, project(m));
   let asked = false; // for the automation's name, once
   effect(() => { if (!asked && automationOf(m.task() ?? {})) { asked = true; if (!untracked(d.settings.view)) d.settings.load(); } });
@@ -280,7 +280,7 @@ function Summary(props: { c: Controls }) {
   const stopped = () => m.plan().findIndex((x) => x.state === "active") + 1;
   const end = () => t().finished ?? t().runs?.at(-1)?.ts ?? t().updated;
   const took = () => { const s = duration(t()); return s && L(`Took ${s}`, `用时 ${s}`); };
-  const machine = () => joined(project(m), automationName(m) === t().title ? undefined : automationName(m), m.active() && t().started ? L(`Started ${clock(t().started!)}`, `${clock(t().started!)} 开始`) : took(), host(m), cliName(runner(m)));
+  const machine = () => joined(project(m), automationName(m) === named(m) ? undefined : automationName(m), m.active() && t().started ? L(`Started ${clock(t().started!)}`, `${clock(t().started!)} 开始`) : took(), host(m), cliName(runner(m)));
   const when = () => { const at = end() ? clock(end()!) : ""; return !at ? "" : done() ? L(`Finished ${at}`, `${at} 完成`) : c.failed() ? L(`Stopped ${at}`, `${at} 停下`) : m.state() === "cancelled" ? L(`Cancelled ${at}`, `${at} 取消`) : L(`Updated ${at}`, `${at} 更新`); };
   const why = (): ReturnType<typeof whyFailed> => result() ? whyFailed(result()) : { text: L("No reason was recorded.", "没有留下原因。") };
   /** Not a reason, but what the agent said last before the run ended without a result. */
@@ -293,14 +293,14 @@ function Summary(props: { c: Controls }) {
         <H gap={16} style={{ alignItems: "flex-start" }}>
           <If when={c.failed()}><View style={{ padding: 10, backgroundColor: tints.warn, borderRadius: 14 }}><Icon name="warning" tint={colors.warn} size={24} /></View></If>
           <V gap={6} style={{ flex: 1 }}>
-            <T t="title" header select testID="task-title">{headline() || t().title || m.id}</T>
-            <If when={headline()}><T t="body" select testID="task-name">{t().title}</T></If>
+            <T t="title" header select testID="task-title">{headline() || named(m) || m.id}</T>
+            <If when={headline()}><T t="body" select testID="task-name">{named(m)}</T></If>
             <T t="body" c={colors.muted} select>{machine()}</T>
           </V>
         </H>
       </If>
       {/* the bar of a phone cuts a long title */}
-      <If when={!wide() && m.active() && roomOf(t().title) > 24}><T t="subh" c={colors.muted} lines={3} testID="task-title" style={{ marginBottom: -12 }}>{t().title}</T></If>
+      <If when={!wide() && m.active() && roomOf(named(m)) > 24}><T t="subh" c={colors.muted} lines={3} testID="task-title" style={{ marginBottom: -12 }}>{named(m)}</T></If>
       <If when={m.active()}><Running c={c} /></If>
       <If when={!wide() && !m.active()}>
         <V gap={7}>
@@ -309,7 +309,7 @@ function Summary(props: { c: Controls }) {
             <T t="subh" w={600} c={colors.muted} style={{ flex: 1 }}>{c.failed() && stopped() ? L(`Stopped at step ${stopped()}`, `停在第 ${stopped()} 步`) : when() || m.id}</T>
             <T t="title3" num>{c.failed() && stopped() ? end() ? clock(end()!) : "" : done() || c.failed() ? duration(t()) : ""}</T>
           </H>
-          <If when={roomOf(t().title) > 24}><T t="subh" c={colors.muted} lines={3} testID="task-title">{t().title}</T></If>
+          <If when={roomOf(named(m)) > 24}><T t="subh" c={colors.muted} lines={3} testID="task-title">{named(m)}</T></If>
           <T t={roomOf(title()) > 18 ? "title" : "huge"} testID="task-state" header select>{title()}</T>
           <If when={c.failed() && m.plan().length}><V style={{ paddingTop: 11 }}><Track items={m.plan()} failed /></V></If>
         </V>

@@ -516,12 +516,14 @@ describe("tasks page", () => {
 
   test("all tasks: a run called by its automation's id gets the automation's name, and a long title has two lines", async () => {
     let reads = 0;
+    const run = { ...ended(1, 5), title: "inbox-watch · Tuesday", source: "routine:inbox-watch" };
     const long = "Compare the three delivery services on price, speed and returns, and say which one the shop should use from January on";
     const app = await open("./App.tsx", {
       ...phone, clock: { time: NOON },
       network: {
-        ...big([{ ...ended(1, 5), title: "inbox-watch · Tuesday", source: "routine:inbox-watch" }, { ...ended(2, 9), title: long }, { ...ended(3, 12), title: "Merge https://github.com/acme/shop/pull/1042" }], COUNTS),
+        ...big([run, { ...ended(2, 9), title: long }, { ...ended(3, 12), title: "Merge https://github.com/acme/shop/pull/1042" }], COUNTS),
         [`GET ${URL}/api/settings`]: () => { reads++; return { body: { current: {}, effective: { routines: [{ name: "inbox-watch", desc: "Watch the support inbox" }] } } }; },
+        [`GET ${URL}/api/tasks/get?*`]: { body: { ...run, runs: [] } },
       },
     });
     await toAllTasks(app);
@@ -530,6 +532,11 @@ describe("tasks page", () => {
     expect(app.shows("Merge shop#1042")).toBe(true);
     const one = app.layout("text:Merge shop#1042")!.height;
     expect(app.layout(`text:${long}`)!.height).toBe(one * 2);
+    // its own page is called the same
+    await app.press("text:Watch the support inbox · Tuesday");
+    await app.waitFor("id:task-page");
+    expect(app.shows("Watch the support inbox · Tuesday")).toBe(true);
+    expect(app.shows("inbox-watch · Tuesday")).toBe(false);
   });
 
   test("all tasks: settings that cannot be read are asked for once, not again with every status or page", async () => {
