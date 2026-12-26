@@ -56,7 +56,7 @@ function named(m: Meta, rel: string): boolean {
   const name = new RegExp(`(?<![\\w./-])(?:policies/)?${basename(rel).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\.?[\\w-])`);
   // what is only drawn on the card (its `blocks:` line) names nothing: the owner's yes is to the words
   return !!m.gate_override && ["closed", "open"].some((d) =>
-    name.test(read(P("decisions", d, `${m.gate_override}.md`))?.replace(/^blocks: .*$/m, "").replaceAll(P(rel), rel).replaceAll(P(rel).replace(homedir(), "~"), rel) ?? ""));
+    name.test(read(P("decisions", d, `${m.gate_override}.md`))?.replace(/^blocks: .*$/gm, "").replaceAll(P(rel), rel).replaceAll(P(rel).replace(homedir(), "~"), rel) ?? ""));
 }
 /** By its source, not `origin`: the Slack watch and what follows from it carry the owner's origin, but others wrote the text. */
 const asked = (m: Meta, rel: string, before: string | null, after: string | null) => /^owner/.test(m.source ?? "") && onlyRoutines(rel, before, after);

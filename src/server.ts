@@ -48,7 +48,7 @@ export type Event = {
   /** In the owner's Briefing (src/briefing.ts): why this conclusion is worth reading. */
   brief?: Brief;
   /** What the app draws under the text (app/blocks.ts). Everything a reader needs is in `text` too. */
-  blocks?: Block[];
+  blocks?: (Block | null)[];
 };
 
 export const MEDIA = join(DATA, "..", "media");

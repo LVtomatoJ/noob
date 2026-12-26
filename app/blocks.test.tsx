@@ -65,3 +65,10 @@ test("what cannot be read is left out and said so; a card gets no suggestions be
   expect(app.shows("id:opt-D-0802-A")).toBe(true);
   expect(app.shows("text:最后一条")).toBe(true);
 });
+
+test("suggested lines go once the task says more or has a question open", async () => {
+  const more = said("b9", undefined, { ts: ts(50), text: "又查了一遍" });
+  const app = await open("./App.tsx", { storage: STORAGE, network: hub([], [said("b1", [next]), more]), width: 1200, height: 900, platform: "macos" });
+  await app.waitFor("text:又查了一遍");
+  expect(app.shows("id:block-next")).toBe(false);
+});

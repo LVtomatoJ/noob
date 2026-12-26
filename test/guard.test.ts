@@ -79,7 +79,7 @@ test("an approved card opens it; the owner's own request opens only the automati
     expect(opened).toHaveLength(held ? 0 : 1);
   }
   // nor is what the card only draws: the owner said yes to its words
-  writeDoc(P("decisions", "closed", "D-1.md"), { id: "D-1", question: "Merge the pull request?", blocks: '[{"type":"sources","items":[{"title":"config.toml","ref":"T-2"}]}]', answer: "A" }, "");
+  writeDoc(P("decisions", "closed", "D-1.md"), { id: "D-1", question: "Merge the pull request?\u2028blocks: x", blocks: '[{"type":"sources","items":[{"title":"config.toml","ref":"T-2"}]}]', answer: "A" }, "");
   writeFileSync(P("config.toml"), more); acceptRule("config.toml");
   writeFileSync(P("config.toml"), more.replace("onboarding", "assisted"));
   expect(holdUnapproved("h1", undefined)).toHaveLength(1);

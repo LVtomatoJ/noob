@@ -28,7 +28,7 @@ function CompareBlock(props: { block: Of<"compare"> }) {
       <View>
         <View style={{ flexDirection: "row", gap: 12, paddingBottom: 4 }}><View style={{ flex: 1.3 }} />{head(b.from)}{head(b.to)}</View>
         {b.rows.map((r) => {
-          const by = change(r.from, r.to, r.unit);
+          const by = change(r.from, r.to, r.unit, L("points", "个百分点"));
           return (
             <View style={{ flexDirection: "row", gap: 12, paddingVertical: 7, borderTopWidth: 0.5, borderTopColor: alpha(colors.text, 0.1) }}>
               <Text style={{ flex: 1.3, minWidth: 0, fontSize: 14, lineHeight: 20, color: colors.text }}>{r.label}</Text>
@@ -105,7 +105,7 @@ export function Blocks(props: { event: HubEvent; ask: boolean; onTask: (id: stri
     <View testID={`blocks-${props.event.id}`} style={{ gap: 10 }}>
       {blocks.map((b) => (b.type === "compare" ? <CompareBlock block={b} /> : b.type === "bars" ? <BarsBlock block={b} /> : b.type === "sources" ? <SourcesBlock block={b} onTask={props.onTask} /> : null))}
       {blocks.some((b) => b.type !== "next") ? small("blocks-claim", L("Filled in by the agent, not checked by the system", "由 agent 填写，系统没有核对")) : null}
-      {dropped ? small("blocks-dropped", L("Part of this message can’t be shown in this version", "有一部分在这个版本里显示不了")) : null}
+      {dropped ? small("blocks-dropped", L("Part of this message can’t be shown", "有一部分没能显示")) : null}
       {props.onSay ? blocks.map((b) => (b.type === "next" ? <NextBlock block={b} onPick={props.onSay!} /> : null)) : null}
     </View>
   );

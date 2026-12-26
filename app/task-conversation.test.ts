@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { asksOf, cardText, recommended, sentAt, taskConversation, type TaskInfo, type HubEvent } from "./hub";
+import { asksOf, cardText, mediaUrl, recommended, sentAt, taskConversation, type TaskInfo, type HubEvent } from "./hub";
 
 test("task request, intervening results and follow-ups share chronological order", () => {
   const task: TaskInfo = { id: "T-1004", title: "Thread", agent: "lead", created: "2026-11-08T01:00:00Z", request: "Original request", runs: [
@@ -43,4 +43,11 @@ test("a refreshed card stands in for the one before it, and the mark comes from 
   expect(recommended(now)).toBe("B");
   expect(cardText(now.text)).toBe("Merge?\n\n建议：先备份\n还没试过线上");
   expect(cardText("Merge?\n\n建议：先备份")).toBe("Merge?\n\n建议：先备份"); // the agent's own words stay
+  const unsure = { ...now, text: "Merge?\n\nRecommended: *B (after the backup)*" };
+  expect([recommended(unsure), cardText(unsure.text)]).toEqual(["B", unsure.text]); // more than a letter: the condition stays readable
+});
+
+test("an attachment is only ever loaded from the hub: its address carries the owner's session", () => {
+  expect(mediaUrl("https://hub.example", "tok", "/media/a.png")).toBe("https://hub.example/media/a.png?token=tok");
+  for (const path of ["https://evil.example/a.png", "//evil.example/a.png", "@evil.example/a.png", ".evil.example/a.png"]) expect(new URL(mediaUrl("https://hub.example", "tok", path) || "https://hub.example").host).toBe("hub.example");
 });

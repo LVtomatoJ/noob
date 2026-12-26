@@ -9,7 +9,7 @@ import { appendEvent, type Event, forwardEvent, storeMedia, uploadMedia } from "
 export type NotifyOpts = { kind?: Event["kind"]; ref?: string; options?: string[]; attachments?: string[]; from?: string;
   /** Said inside this project, not in the main chat. */ channel?: string;
   /** Team channel only: no ntfy / Slack / Discord (agents' routine results). */ quiet?: boolean; brief?: Brief;
-  /** Drawn under the text in the app; the other channels get the text alone. */ blocks?: Block[] };
+  /** Drawn under the text in the app; the other channels get the text alone. */ blocks?: (Block | null)[] };
 
 
 async function slackUpload(n: Cfg, file: string, thread?: string) {

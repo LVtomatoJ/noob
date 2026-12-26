@@ -1963,6 +1963,8 @@ function Message(props: {
   const ask = isAsk(e);
   // an agent's message about a task can be replied to: the reply goes to that task
   const replyable = !ask && !isHub(e.from) && !!e.ref && /^T-[A-Z]?\d{4,}$/.test(e.ref);
+  // Suggested lines go with the task as it stood: once it said more, or has a question open, one of them could be taken as the answer.
+  const latest = computed(() => !props.hub.status()?.decisions.some((d) => d.task === e.ref) && ![...(props.among?.() ?? []), ...props.hub.events()].some((x) => x.ref === e.ref && x.ts > e.ts));
   const over = signal(false);
   const tag = TAGS()[e.kind];
   // what the message is about, for its bare "#746": the card's options, the task's title, the thread it belongs to
@@ -1976,7 +1978,7 @@ function Message(props: {
     <View selectable style={{ gap: 10 }}>
       <Rich text={ask ? cardText(e.text) : e.text} muted={e.kind === "system" && isHub(e.from)} context={about()} />
       <If when={e.blocks}>
-        <Blocks event={e} ask={ask} onTask={(id) => taskLink(id)} onSay={replyable && props.onSay ? (text) => props.onSay!(e.ref!, text, firstLine(e.text)) : undefined} />
+        <Blocks event={e} ask={ask} onTask={(id) => taskLink(id)} onSay={replyable && props.onSay && latest() ? (text) => props.onSay!(e.ref!, text, firstLine(e.text)) : undefined} />
       </If>
       <If when={e.attachments?.length}>
         <MediaRow hub={props.hub} paths={e.attachments ?? []} gap={10} />
@@ -7046,9 +7048,10 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
                   event={row.event}
                   answered={answered}
                   target={target}
+                  among={shown}
                   onAnswer={answer}
                   onReply={reply}
-                  onSay={(ref, line, note) => { reply(ref, note); draft.update((now) => under(now, line)); }}
+                  onSay={(ref, line, note) => { if (untracked(speech) !== "off") stopDictation(true); reply(ref, note); draft.update((now) => under(now, line)); }}
                   selection={proposalSelection}
                   taskRef
                   unread={() => reads.loaded() && !isRead(row.event, reads.state())}

@@ -3,7 +3,6 @@ import { existsSync, unlinkSync, appendFileSync, writeFileSync } from "node:fs";
 import {
   type Cfg, L, P, agentName, journal, list, newTask, nextId, now, precedents, readPolicies, readMemory, readDoc, readTail, today, writeDoc,
 } from "./core";
-import { readBlocks } from "../app/blocks";
 import { notify } from "./notify";
 import { ask, codexSkillNames, unmentionSkills, type Result } from "./runner";
 import { judgeMayDecide, retireParkedCopy } from "./autonomy";
@@ -79,7 +78,7 @@ export function openDecision(task: Record<string, string>, res: Result, host: st
 }
 
 /** What a card's front matter says to draw. The file may have come from any machine. */
-const cardBlocks = (meta: Record<string, string>) => { try { return readBlocks(JSON.parse(meta.blocks ?? "[]"), true).blocks; } catch { return []; } };
+const cardBlocks = (meta: Record<string, string>) => { try { return JSON.parse(meta.blocks ?? "[]") as Result["blocks"]; } catch { return []; } }; // read again by the app
 
 type Verdict = { verdict: "decided" | "sent_back" | "hold"; answer?: string; reason: string; cite?: string };
 
@@ -346,7 +345,7 @@ export async function routeDecision(id: string, cfg: Cfg, host: string, verdict?
   // hold → ask the human
   const opts = (meta.options ?? "").split(" | ").filter(Boolean);
   const menu = meta.kind === "menu";
-  const context = body.match(/## Context\n([\s\S]*?)(?=\n## Options\n|$)/)?.[1]?.trim() ?? "";
+  const context = body.match(/## Context\n([\s\S]*)\n## Options\n/)?.[1]?.trim() ?? body.match(/## Context\n([\s\S]*)/)?.[1]?.trim() ?? "";
   const text = menu ? [
     L(`*${id}* · ${agentName(meta.agent)}: the team is idle, what should come next?`, `*${id}* · ${agentName(meta.agent)}：团队空闲了，下一步做哪些？`),
     ...opts.map((o) => `${o}`),

@@ -17,7 +17,7 @@ const obj = (v: unknown): Obj => (v && typeof v === "object" ? (v as Obj) : {});
 /** One line, without the invisible characters that turn text around or hide it. A longer one shows that it was cut. */
 function line(v: unknown, max = 80): string {
   if (typeof v === "number" ? !Number.isFinite(v) : typeof v !== "string") return "";
-  const s = [...String(v).replace(/[\s\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/[\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, "").trim()];
+  const s = [...String(v).replace(/[\s\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/[\p{Default_Ignorable_Code_Point}\u061c\u2800]/gu, "").trim()];
   return s.length > max ? `${s.slice(0, max - 1).join("")}…` : s.join("");
 }
 const number = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && Math.abs(v) < 1e15;
@@ -57,7 +57,7 @@ function readBlock(v: unknown, ask: boolean): Block | null {
   // What the owner may say next. A card has its options for that. A message that names a card reads as its answer, and one
   // that starts with "/" as a command, so neither can be offered.
   if (b.type === "next" && !ask) {
-    const items = rows(b.items, 1, 4, (x) => (typeof x === "string" && x.trim().length <= 80 && !/\b[DLP]-[A-Z]?\d{4,}/i.test(x) && !/^\s*\//.test(x) && line(x) ? line(x) : null));
+    const items = rows(b.items, 1, 4, (x) => { const s = line(x, 999); return typeof x === "string" && s && s.length <= 80 && !/[DLP]-[A-Z]?\d{4,}/i.test(s) && !s.startsWith("/") ? s : null; });
     return items ? { type: "next", items } : null;
   }
   return null;
@@ -82,10 +82,11 @@ export function amount(v: number, unit = ""): string {
 }
 
 /** How `to` differs from `from`, worked out here and not taken from the agent; "" when they are the same, null when they are no numbers. */
-export function change(from: string | number, to: string | number, unit?: string): string | null {
+export function change(from: string | number, to: string | number, unit?: string, points = "points"): string | null {
   if (typeof from !== "number" || typeof to !== "number") return null;
   if (from === to) return "";
   const sign = to > from ? "+" : "−", by = Math.abs(to - from), pct = (by / Math.abs(from)) * 100;
+  if (/^[%‰]/.test(unit ?? "")) return `${sign}${amount(by)} ${unit!.startsWith("%") ? points : unit}`; // "+5%" beside two percentages reads as a wrong subtraction
   if (from <= 0 || to < 0) return `${sign}${amount(by, unit)}`;
   return pct < 0.1 ? `${sign}<0.1%` : `${sign}${amount(pct >= 10 ? Math.round(pct) : Math.round(pct * 10) / 10)}%`;
 }

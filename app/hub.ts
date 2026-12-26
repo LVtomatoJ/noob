@@ -174,13 +174,13 @@ const recommendLine = (text: string) => [...text.matchAll(/^(?:建议：|Recomme
 export function recommended(e: HubEvent): string | null {
   const text = e.text ?? "";
   const m = recommendLine(text) ?? [...text.matchAll(/(?:建议：|Recommended: )\*?([^*\s　]+)/g)].at(-1);
-  return m ? m[1].split(/[,，]/)[0].trim() : null;
+  return m?.[1].trim().match(/^(?:[A-Za-z]|\d+)(?=$|[\s:：.)、,，(（])/)?.[0] ?? null;
 }
 
-/** A card's text without the line that names the recommended option: the option carries a mark instead. */
+/** A card's text without the line that names the recommended option, which carries a mark instead. A line that says more than which one stays. */
 export function cardText(text: string): string {
   const m = recommendLine(text);
-  return (m ? text.slice(0, m.index!).trimEnd() + text.slice(m.index! + m[0].length) : text).trimEnd();
+  return (m && /^\s*(?:[A-Za-z]|\d+(?:\s*[,，]\s*\d+)*)\s*$/.test(m[1]) ? text.slice(0, m.index!).trimEnd() + text.slice(m.index! + m[0].length) : text).trimEnd();
 }
 
 export const choiceLabel = (c: string) => (c === "all" ? L("All", "全部") : c === "none" ? L("None", "都不要") : c);
@@ -326,10 +326,11 @@ export function normalizeUrl(url: string): string {
 export const wsUrl = (base: string, token: string) =>
   `${base.replace(/^http/i, "ws")}/api/stream?v=2&token=${encodeURIComponent(token)}`;
 
+/** Where an attachment is loaded from. Only the hub's own files: the address carries the owner's session, and events are stored as they come. */
 export const mediaUrl = (base: string, token: string, path: string) =>
   /^(blob|data):/i.test(path)
     ? path // a local preview of an image not sent yet
-    : `${/^https?:/i.test(path) ? path : base + path}${path.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}`;
+    : path.startsWith("/") ? `${base}${path}${path.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}` : "";
 
 // ---------------------------------------------------------------- attachments (images the owner sends with a message)
 
