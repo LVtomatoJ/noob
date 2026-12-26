@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { alertStatePath, allowedParallel, busyShare, canRunHeavy, cleanupLine, diskAlertDue, pressureOf, readAlertState, staleDerivedData, writeAlertState } from "../src/resources";
+import { alertStatePath, allowedParallel, busyShare, canRunHeavy, cleanupLine, diskAlertDue, hostSlots, pressureOf, readAlertState, staleDerivedData, writeAlertState } from "../src/resources";
 
 test("busyShare measures the busy fraction of a CPU tick delta", () => {
   expect(busyShare(null, { idle: 100, total: 200 })).toBeNull(); // no baseline
@@ -58,6 +58,38 @@ test("allowedParallel honours max_parallel = 0 even under high CPU pressure", ()
   expect(allowedParallel({ ...s, cpuBusyPct: 80 }, cfg, 0)).toBe(0);
   expect(allowedParallel({ ...s, cpuBusyPct: 95 }, cfg, 0)).toBe(0);
   expect(allowedParallel({ ...s, cpuBusyPct: 95 }, { host: { max_parallel: -1 } } as any, 0)).toBe(0);
+});
+
+test("hostSlots reports capacity and free headroom under pressure, limits and blocks, and flows through heartbeat", async () => {
+  const s = { cores: 24, load1: 2, loadRatio: 0.08, cpuBusyPct: 10, memFreePct: 60, diskFreeGB: 200, diskFreePct: 70, memTotalGB: 33 };
+  expect(hostSlots(s, {} as any, 2)).toEqual({ slots: 5, free: 3 });
+  expect(hostSlots(s, { host: { max_parallel: 4 } } as any, 1)).toEqual({ slots: 4, free: 3 });
+  expect(hostSlots(s, { host: { max_parallel: 0 } } as any, 0)).toEqual({ slots: 0, free: 0 });
+  expect(hostSlots({ ...s, cpuBusyPct: 80 }, { host: { max_parallel: 4 } } as any, 0)).toEqual({ slots: 4, free: 2 });
+  expect(hostSlots({ ...s, cpuBusyPct: 80 }, { host: { max_parallel: 4 } } as any, 2)).toEqual({ slots: 4, free: 0 });
+  expect(hostSlots({ ...s, cpuBusyPct: 95 }, { host: { max_parallel: 4 } } as any, 1)).toEqual({ slots: 4, free: 0 });
+  expect(hostSlots({ ...s, memFreePct: 8 }, { host: { max_parallel: 4 } } as any, 0)).toEqual({ slots: 4, free: 0 });
+  expect(hostSlots({ ...s, diskFreeGB: 3 }, { host: { max_parallel: 4 } } as any, 2)).toEqual({ slots: 4, free: 0 });
+  expect(hostSlots(s, { host: { max_parallel: 4 } } as any, 1, true)).toEqual({ slots: 4, free: 0 }); // draining / exclusive / lease
+
+  const { P, heartbeat, setBeatAccounts } = await import("../src/core");
+  const { status } = await import("../src/server");
+  const { accountsInfo } = await import("../src/accounts");
+  const cfg = { host: { name: "slot-box", max_parallel: 4 } } as any;
+  const f = P("fleet", "hosts", "slot-box.json");
+  try {
+    setBeatAccounts(() => [{ cli: "claude", name: "default", state: "ok", active: true }]);
+    heartbeat(cfg, 1, s, hostSlots(s, cfg, 1));
+    expect(JSON.parse(readFileSync(f, "utf8"))).toMatchObject({ slots: 4, free: 3 });
+    expect(status().hosts.find((h) => h.host === "slot-box")).toMatchObject({ slots: 4, free: 3 });
+    // no usable AI account on the machine → 0 free while slots still reports capacity
+    setBeatAccounts(() => [{ cli: "claude", name: "default", state: "cooldown", active: false }]);
+    heartbeat(cfg, 1, s, hostSlots(s, cfg, 1));
+    expect(JSON.parse(readFileSync(f, "utf8"))).toMatchObject({ slots: 4, free: 0 });
+  } finally {
+    setBeatAccounts(accountsInfo);
+    rmSync(f, { force: true });
+  }
 });
 
 test("canRunHeavy reads the same pressure signal", () => {

@@ -41,7 +41,7 @@ import { type McpServer, mcpProblem, mcpServers } from "../app/mcp-servers";
 
 export type Event = {
   id: string; ts: string; from: string; kind: "notice" | "decision" | "menu" | "proposals" | "login" | "owner" | "system";
-  text: string; ref?: string; client_id?: string; options?: string[]; items?: ProposalItem[]; attachments?: string[];
+  text: string; ref?: string; priority?: string; client_id?: string; options?: string[]; items?: ProposalItem[]; attachments?: string[];
   /** Said inside a task's own conversation: shown on the task page, not in the main channel. */
   thread?: boolean;
   /** Said in a channel (its slug): shown in that channel only, never in the main chat. */
@@ -50,6 +50,8 @@ export type Event = {
   brief?: Brief;
   /** What the app draws under the text (app/blocks.ts). Everything a reader needs is in `text` too. */
   blocks?: (Block | null)[];
+  /** Earlier owner-answered decisions like this one, best match first (at most 3). */
+  similar?: { id: string; question: string; answer: string; at: string }[];
 };
 
 export const MEDIA = join(DATA, "..", "media");

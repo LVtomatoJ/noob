@@ -10,11 +10,12 @@ const W = mkdtempSync(join(tmpdir(), "hub-decisions-"));
 let judgeReply: any = null;
 const sent: string[] = [];
 let drawn: unknown, items: unknown;
+let lastOpts: Record<string, any> | undefined;
 let onSent: (() => void) | undefined;
-const realRunner = await import("../src/runner");
+const realRunner = { ...(await import("../src/runner")) };
 mock.module("../src/runner", () => ({ ...realRunner, ask: async () => judgeReply }));
-const realNotify = await import("../src/notify");
-mock.module("../src/notify", () => ({ ...realNotify, openDecisionIds: () => new Set<string>(), pollReplies: async () => [], notify: async (t: string, _: unknown, o?: { blocks?: unknown; items?: unknown }) => { sent.push(t); drawn = o?.blocks; items = o?.items; onSent?.(); return ["test"]; } }));
+const realNotify = { ...(await import("../src/notify")) };
+mock.module("../src/notify", () => ({ ...realNotify, openDecisionIds: () => new Set<string>(), pollReplies: async () => [], notify: async (t: string, _: unknown, o?: Record<string, any>) => { sent.push(t); drawn = o?.blocks; items = o?.items; lastOpts = o; onSent?.(); return ["test"]; } }));
 
 let core: typeof import("../src/core"), dec: typeof import("../src/decisions"), auto: typeof import("../src/autonomy");
 beforeAll(async () => {
@@ -30,6 +31,8 @@ beforeAll(async () => {
     mkdirSync(join(core.DATA, d), { recursive: true });
 });
 afterAll(() => { // the data dir is shared with every other test file: leave the clean slate beforeAll took
+  mock.module("../src/runner", () => realRunner);
+  mock.module("../src/notify", () => realNotify);
   for (const d of ["decisions/open", "decisions/closed"]) rmSync(core.P(d), { recursive: true, force: true });
   rmSync(W, { recursive: true, force: true });
 });
@@ -386,4 +389,93 @@ test("the idle menu sends validated items to the app and the same choices in num
   expect(sent.at(-1)).not.toContain("0m");
   expect(sent.at(-1)).not.toContain("1,3");
   expect(existsSync(core.P("decisions/open", `${id}.md`))).toBe(true);
+});
+
+test("similar settled owner decisions attach to a held card (best first, max 3), and near misses return none", async () => {
+  for (const d of ["decisions/open", "decisions/closed"]) rmSync(core.P(d), { recursive: true, force: true });
+  mkdirSync(core.P("decisions", "open"), { recursive: true });
+  mkdirSync(core.P("decisions", "closed"), { recursive: true });
+  const put = (id: string, meta: Record<string, string>) => core.writeDoc(core.P("decisions", "closed", `${id}.md`), { id, ...meta }, "");
+  // owner-answered matches (EN + ZH), plus answers by judge/system/ignored/proposals/menu that must stay out
+  put("D-0010", { question: "Merge the fix of the flaky checkout test?", options: "A: Merge it | B: Close it and look for the cause", answer: "B", answered_by: "owner(app)", answered: "2026-12-20T10:00:00Z" });
+  put("D-0011", { question: "Merge the flaky login test fix?", options: "A: Merge it | B: Wait", answer: "A", answered_by: "owner(chat)", answered: "2026-12-21T10:00:00Z" });
+  put("D-0012", { question: "Flaky login test timeout fix — merge now?", options: "A: Merge it | B: Retry", answer: "A", answered_by: "owner(chat)", answered: "2026-12-22T10:00:00Z" });
+  put("D-0013", { question: `Flaky login test fix ${"with very long details ".repeat(10)}?`, options: "A: Yes | B: No", answer: "A", answered_by: "owner(chat)", answered: "2026-12-19T10:00:00Z" });
+  put("D-0014", { question: "Merge PR #42 (flaky login test fix)?", options: "A: Merge | B: Wait", answer: "A", answered_by: "judge", answered: "2026-12-23T10:00:00Z" });
+  put("D-0015", { question: "Merge PR #42 (flaky login test fix)?", options: "A: Merge | B: Wait", answer: "忽略", ignored: "yes", answered_by: "owner(chat)", answered: "2026-12-23T10:00:00Z" });
+  put("D-0016", { question: "Merge PR #42 (flaky login test fix)?", options: "A: Merge | B: Wait", answer: "superseded", answered_by: "system", superseded_by: "D-0017", answered: "2026-12-23T10:00:00Z" });
+  put("P-0001", { kind: "proposals", question: "Merge PR #42 (flaky login test fix)?", answer: "all", answered_by: "owner(chat)", answered: "2026-12-23T10:00:00Z" });
+  put("D-0018", { kind: "menu", question: "Merge PR #42 (flaky login test fix)?", answer: "1", answered_by: "owner(chat)", answered: "2026-12-23T10:00:00Z" });
+  put("D-0020", { question: "合并结账测试的修复吗？", options: "A: 合并 | B: 关掉，先找原因", answer: "B", answered_by: "owner(app)", answered: "2026-12-20T10:00:00Z" });
+  put("D-0021", { question: "现在合并这个 PR 吗？修复登录超时", options: "A: 合并 | B: 等等", answer: "A", answered_by: "owner(chat)", answered: "2026-12-20T10:00:00Z" });
+  put("D-0022", { question: "Rotate the Stripe webhook secret?", options: "A: Rotate | B: Keep", answer: "A", answered_by: "owner(chat)", answered: "2026-12-20T10:00:00Z" });
+  put("D-0023", { question: "把测试数据库迁到新主机吗？", options: "A: 迁移 | B: 暂缓", answer: "B", answered_by: "owner(chat)", answered: "2026-12-20T10:00:00Z" });
+
+  judgeReply = { verdict: "hold", reason: "taste" };
+  const id = dec.openDecision({ id: "T-0701", agent: "noob" }, { status: "needs_decision", summary: "ctx",
+    question: "Merge PR #42 (flaky login test fix)?", recommendation: "A", options: ["A: Merge it", "B: Wait"] }, "h");
+  await dec.routeDecision(id, cfg, "h");
+  expect(existsSync(core.P("decisions", "open", `${id}.md`))).toBe(true); // informs only, never answers
+  expect(lastOpts?.similar?.length).toBe(3);
+  expect(lastOpts?.similar?.map((s: any) => s.id)).toEqual(["D-0011", "D-0012", "D-0010"]);
+  expect(lastOpts?.similar?.[2]).toEqual({ id: "D-0010", question: "Merge the fix of the flaky checkout test?", answer: "B: Close it and look for the cause", at: "2026-12-20T10:00:00Z" });
+
+  // Chinese match + ranking + question truncation
+  const zhId = dec.openDecision({ id: "T-0702", agent: "noob" }, { status: "needs_decision", summary: "ctx",
+    question: "合并 PR #42（登录测试修复）吗？", options: ["A: 合并", "B: 等等"] }, "h");
+  await dec.routeDecision(zhId, cfg, "h");
+  expect(lastOpts?.similar?.map((s: any) => s.id)).toEqual(["D-0020", "D-0021"]);
+  expect(lastOpts?.similar?.[0]).toEqual({ id: "D-0020", question: "合并结账测试的修复吗？", answer: "B: 关掉，先找原因", at: "2026-12-20T10:00:00Z" });
+  const { similarDecisions } = await import("../src/recall");
+  const longHit = similarDecisions(`Flaky login test fix ${"with very long details ".repeat(10)}?`).find((s) => s.id === "D-0013");
+  expect(longHit?.question.length).toBeLessThanOrEqual(140);
+  expect(longHit?.question.endsWith("…")).toBe(true);
+
+  // Near misses: boilerplate merge cards, single shared word, generic question, unrelated ZH DB card
+  for (const miss of [
+    "Merge PR #99 (update footer colors)?",
+    "Merge PR #99 to fix the footer alignment?",
+    "现在合并这个 PR 吗？更新页脚颜色",
+    "Add a new pricing tier in Stripe?",
+    "清理生产数据库的旧日志表吗？",
+    "Merge?",
+  ]) expect(similarDecisions(miss)).toEqual([]);
+
+  // No matches or menu card → similar omitted
+  const missId = dec.openDecision({ id: "T-0703", agent: "noob" }, { status: "needs_decision", summary: "ctx",
+    question: "Add a new pricing tier in Stripe?", options: ["A: Yes", "B: No"] }, "h");
+  await dec.routeDecision(missId, cfg, "h");
+  expect(lastOpts?.similar).toBeUndefined();
+  const menuId = dec.openDecision({ id: "T-0704", agent: "noob", kind: "menu" }, { status: "needs_decision", summary: "idle",
+    question: "Merge PR #42 (flaky login test fix)?", options: ["1. a"] }, "h");
+  await dec.routeDecision(menuId, cfg, "h");
+  expect(lastOpts?.similar).toBeUndefined();
+});
+
+test("a decision of an urgent task goes out with priority urgent; normal tasks and menus do not", async () => {
+  judgeReply = { verdict: "hold", reason: "owner call" };
+  const normal = dec.openDecision({ id: "T-0801", agent: "noob", priority: "high" }, { status: "needs_decision", summary: "ctx",
+    question: "Deploy docs?", options: ["A: Yes", "B: No"] }, "h");
+  await dec.routeDecision(normal, cfg, "h");
+  expect(lastOpts?.priority).toBeUndefined();
+
+  // urgent recorded on the task when opened
+  const urgent = dec.openDecision({ id: "T-0802", agent: "noob", priority: "urgent" }, { status: "needs_decision", summary: "ctx",
+    question: "Roll back production?", options: ["A: Roll back", "B: Keep"] }, "h");
+  await dec.routeDecision(urgent, cfg, "h");
+  expect(lastOpts?.priority).toBe("urgent");
+
+  // or raised to urgent on the blocked task file before routing
+  core.writeDoc(core.P("tasks", "blocked", "T-0803.md"), { id: "T-0803", agent: "noob", priority: "urgent" }, "outage");
+  const raised = dec.openDecision({ id: "T-0803", agent: "noob" }, { status: "needs_decision", summary: "ctx",
+    question: "Fail over database?", options: ["A: Yes", "B: No"] }, "h");
+  await dec.routeDecision(raised, cfg, "h");
+  expect(lastOpts?.priority).toBe("urgent");
+
+  // menus never carry urgent priority
+  const menu = dec.openDecision({ id: "T-0804", agent: "noob", kind: "menu", priority: "urgent" }, { status: "needs_decision", summary: "idle",
+    question: "What next?", options: ["1. a"] }, "h");
+  await dec.routeDecision(menu, cfg, "h");
+  expect(lastOpts?.priority).toBeUndefined();
+  rmSync(core.P("tasks", "blocked", "T-0803.md"), { force: true });
 });

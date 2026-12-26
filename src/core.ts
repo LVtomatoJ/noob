@@ -422,6 +422,7 @@ export const workerDisabled = (cfg: Cfg): boolean =>
   (cfg.host?.max_parallel ?? 1) <= 0;
 
 export type HostBeat = { host: string; caps: string[]; seen: string; busy: number; version: string; stats?: any;
+  /** How many tasks it may run at once, and how many more it would take now. */ slots?: number; free?: number;
   /** True when this host has disabled task execution; older heartbeats omit it. */ worker_disabled?: boolean;
   /** The noob code this host runs: its commit and that commit's page. */ rev?: string; rev_url?: string;
   /** Its private IPv4 address on the local network; absent when none can be found. */ lan?: string;
@@ -497,13 +498,15 @@ export const setBeatAccounts = (fn: (cfg: Cfg) => unknown[]) => { beatAccounts =
 
 /** The heartbeat's `seen` is stamped in the server's time: other machines judge "online" by it, and a machine with a
  *  wrong clock otherwise drops off the fleet while it runs (T-12561). */
-export function heartbeat(cfg: Cfg, busy: number, stats?: unknown) {
+export function heartbeat(cfg: Cfg, busy: number, stats?: unknown, cap?: { slots: number; free: number }) {
   let accounts: unknown[] | undefined;
   try { accounts = beatAccounts?.(cfg); } catch {}
   const host = hostName(cfg);
   const f = P("fleet", "hosts", `${host}.json`);
   mkdirSync(dirname(f), { recursive: true });
-  writeFileSync(f, JSON.stringify({ host, caps: hostCaps(cfg), seen: new Date(Date.now() + sync.clockSkewMs()).toISOString().replace(/\.\d+Z$/, "Z"), busy, version: "1", worker_disabled: workerDisabled(cfg) || undefined, stats, ...runningRev(), lan: lanAddress(), update: updateState(), activity: agentActivity.size ? Object.fromEntries(agentActivity) : undefined, accounts } satisfies HostBeat, null, 2));
+  const hasAccount = !accounts || accounts.some((a) => (a as { active?: boolean }).active);
+  const slots = cap ? { slots: cap.slots, free: hasAccount ? cap.free : 0 } : {};
+  writeFileSync(f, JSON.stringify({ host, caps: hostCaps(cfg), seen: new Date(Date.now() + sync.clockSkewMs()).toISOString().replace(/\.\d+Z$/, "Z"), busy, version: "1", worker_disabled: workerDisabled(cfg) || undefined, stats, ...slots, ...runningRev(), lan: lanAddress(), update: updateState(), activity: agentActivity.size ? Object.fromEntries(agentActivity) : undefined, accounts } satisfies HostBeat, null, 2));
 }
 
 /** Caps of every machine that has ever written a heartbeat. Offline hosts stay listed, so a routine pinned to a

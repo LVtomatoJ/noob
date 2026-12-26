@@ -49,3 +49,48 @@ test("a login code is typed first and Enter is pressed in a separate later write
   await Bun.sleep(60);
   expect(writes).toEqual(["abc#def", "\r"]);
 });
+
+test("startLogin sends the sign-in link with kind login and its L- id", async () => {
+  const { spyOn } = await import("bun:test");
+  const { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { startLogin } = await import("../src/accounts");
+  const { HOME_DIR, P } = await import("../src/core");
+  const notifications = await import("../src/notify");
+  const dir = join(HOME_DIR, "accounts"), stateFile = join(dir, "state.json");
+  mkdirSync(dir, { recursive: true });
+  mkdirSync(P("journal"), { recursive: true });
+  const prev = existsSync(stateFile) ? readFileSync(stateFile) : undefined;
+  const calls: { text: string; opts?: any }[] = [];
+  let finish!: (code: number) => void;
+  let notified!: () => void;
+  const gotLink = new Promise<void>((r) => { notified = r; });
+  const notifySpy = spyOn(notifications, "notify").mockImplementation(async (text, _cfg, opts) => {
+    calls.push({ text, opts });
+    if (opts?.kind === "login") notified();
+    return ["hub"];
+  });
+  const spawnSpy = spyOn(Bun, "spawn").mockImplementation(() => {
+    const out = new ReadableStream({
+      start(c) { c.enqueue(new TextEncoder().encode("Open https://auth.example.test/device and enter ABCD-1234\n")); c.close(); },
+    });
+    const err = new ReadableStream({ start(c) { c.close(); } });
+    const exited = new Promise<number>((r) => { finish = r; });
+    return { stdout: out, stderr: err, exited, kill() {} } as unknown as ReturnType<typeof Bun.spawn>;
+  });
+  try {
+    writeFileSync(stateFile, JSON.stringify({ seq: 0, accounts: {} }));
+    await startLogin({ cli: "codex", name: "default", dir: "", default: true }, { host: { name: "studio" } } as any);
+    await gotLink;
+    expect(calls[0].text).toContain("https://auth.example.test/device");
+    expect(calls[0].opts).toEqual({ kind: "login", ref: "L-0001" });
+    finish(0);
+    await Bun.sleep(20);
+  } finally {
+    finish?.(0);
+    notifySpy.mockRestore();
+    spawnSpy.mockRestore();
+    if (prev) writeFileSync(stateFile, prev);
+    else rmSync(stateFile, { force: true });
+  }
+});

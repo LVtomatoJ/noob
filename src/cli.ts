@@ -22,7 +22,7 @@ import { messageMark, splitReplies } from "./steer";
 import { maybeCompactMemory, writeRules } from "./rules";
 import { backoffMinutes, CHECKED_FALLBACK_MIN, isLocalCheck, isNoChangeRoutine, LOCAL_CHECK_MS, MAX_WAKES, sameWaitAgain, tooManyWakes, VERIFY_CAP, waitMeta } from "./waits";
 import { benchCmd, leaseHeld, recoverLease, resetAgents } from "./bench";
-import { allowedParallel, budget, canRunHeavy, ensureDisk, openTaskIds, pressureOf, sample } from "./resources";
+import { allowedParallel, budget, canRunHeavy, ensureDisk, hostSlots, openTaskIds, pressureOf, sample } from "./resources";
 import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
 import { init, install, selfUpdate, serviceState, startService, stopService } from "./setup";
@@ -842,7 +842,7 @@ async function drainAndExit(why: string, host: string) {
     if (u?.state === "waiting") setUpdateState({ at: u.at, state: "restarting", from: u.from });
     await locked(async () => {
       await _pull();
-      if (u?.state === "waiting") heartbeat(loadConfig(), running, sample(loadConfig()));
+      if (u?.state === "waiting") beat(loadConfig());
       journal(host, `🔄 daemon ${why}: all running work finished, exiting`);
       await _commitPush(`[${host}] ${why}`, { force: true });
     });
@@ -851,6 +851,12 @@ async function drainAndExit(why: string, host: string) {
   // cover the gap until the service manager has started the next daemon and it holds its own block
   bridgeRestart();
   process.exit(0);
+}
+
+function beat(cfg: Cfg) {
+  const s = sample(cfg);
+  const blocked = draining || (running > 0 && !!exclusiveRunning(hostName(cfg), runningIds)) || !!leaseHeld();
+  heartbeat(cfg, running, s, hostSlots(s, cfg, running, blocked));
 }
 
 const UPDATE_DONE = () => P("..", "update-handled");
@@ -868,7 +874,7 @@ async function ownerUpdate(c: Cfg, host: string) {
   // each step goes out in the heartbeat at once, so the owner watches it in Settings › 版本
   const report = async (state: UpdateState["state"], detail?: string) => {
     setUpdateState({ at, state, detail, from });
-    await locked(async () => { await _pull(); heartbeat(c, running, sample(c)); await _commitPush(`[${host}] update: ${state}`, { force: true }); }).catch(() => {});
+    await locked(async () => { await _pull(); beat(c); await _commitPush(`[${host}] update: ${state}`, { force: true }); }).catch(() => {});
   };
   await report("updating", L("Pulling and testing the new code", "拉取并测试新代码"));
   const updated = await selfUpdate({ force: true, deploy: true }).catch(() => false);
@@ -1213,7 +1219,7 @@ export async function tick(cfg: Cfg, background = false) {
   await locked(async () => {
     const synced = await _pull();
     try { writeRules(); } catch (e) { console.error(`rules.md: ${e}`); }
-    heartbeat(cfg, running, sample(cfg));
+    beat(cfg);
     warnClockSkew(host);
     const back = takeBack(host);
     // Every host runs its own per-host routines (scheduler = "each", e.g. learn and security-check);
@@ -1619,7 +1625,7 @@ async function daemon(cfg: Cfg) {
     if (reply && TASK_ID.test(reply) && (await appendFollowUp(cfg, reply, text, { direct: true, message, running, sentAt }) || running)) return;
     const got = Date.now();
     const room = channel ? channels().find((c) => c.slug === channel) : undefined;
-    const m = { text, replyTo: reply, answered, chat: recentChat(text, { channel }), sentAt, ...(room ? { channel: { slug: room.slug, name: room.name, goal: room.goal } } : {}) };
+    const m = { text, replyTo: reply, answered, chat: recentChat(text, { channel }), sentAt, ...(room ? { channel: { slug: room.slug, name: room.name, goal: room.goal, ...(room.due ? { due: room.due } : {}) } } : {}) };
     const post = (r: string, ref?: string) => appendEvent({ from: "hub", kind: "system", text: r.slice(0, 2000), ...(ref ? { ref } : {}), ...(thread ? { thread } : {}), ...(room ? { channel: room.slug } : {}) });
     const here = { message, text, chat: m.chat, reply, thread, channel: room?.slug };
     let out: BrainOut;

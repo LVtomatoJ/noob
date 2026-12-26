@@ -4,6 +4,7 @@ import {
   type Cfg, L, P, agentName, journal, list, newTask, nextId, now, precedents, readPolicies, readMemory, readDoc, readTail, today, writeDoc,
 } from "./core";
 import { notify } from "./notify";
+import { similarDecisions } from "./recall";
 import { ask, codexSkillNames, unmentionSkills, type Result } from "./runner";
 import { judgeMayDecide, resolveProposals, retireParkedCopy } from "./autonomy";
 import { cardOffers, howToPick, offers, proposalLine, publicItems } from "./proposals";
@@ -36,15 +37,18 @@ function supersedeOlderMenus(newTaskId: string, keep: string) {
 /** The same question text across runs differs only in spacing or the final mark ("…改哪几项？" / "…改哪几项?"). */
 const questionKey = (s?: string) => (s ?? "").replace(/\s+/g, "").replace(/[?？!！。.]+$/, "");
 
-/** Where a card's task came from, for cards opened before the card itself recorded it (D-0201, D-0001). */
-const taskSource = (task?: string) => {
-  if (!task) return "";
+/** Metadata of a card's task, wherever it currently lives. */
+const taskMeta = (task?: string) => {
+  if (!task) return null;
   for (const state of ["inbox", "active", "waiting", "blocked", "proposed", "done", "rejected"]) {
     const p = P("tasks", state, `${task}.md`);
-    if (existsSync(p)) return readDoc(p).meta.source ?? "";
+    if (existsSync(p)) return readDoc(p).meta;
   }
-  return "";
+  return null;
 };
+
+/** Where a card's task came from, for cards opened before the card itself recorded it (D-0201, D-0001). */
+const taskSource = (task?: string) => taskMeta(task)?.source ?? "";
 
 export function openDecision(task: Record<string, string>, res: Result, host: string): string {
   const items = offers(res.items).slice(0, 7);
@@ -70,6 +74,7 @@ export function openDecision(task: Record<string, string>, res: Result, host: st
   writeDoc(P("decisions", "open", `${id}.md`), {
     id, task: task.id, tasks: tasks.length > 1 ? tasks.join(",") : undefined, agent: task.agent || AGENT, host,
     created: prior?.created ?? now(), source: task.source, channels: task.channels || undefined, gate_channels: task.gate_channels,
+    priority: task.priority === "urgent" || prior?.priority === "urgent" ? "urgent" : undefined,
     question: res.question ?? "", recommendation: res.recommendation ?? "", options: opts.join(" | "),
     owner_approval_required: items.length || res.owner_approval_required === true || prior?.owner_approval_required === "yes" ? "yes" : undefined,
     attachments: (res.attachments ?? []).join(" | ") || undefined,
@@ -372,9 +377,11 @@ export async function routeDecision(id: string, cfg: Cfg, host: string, verdict?
     // the app marks this option 推荐 (and drops the line); chat channels show it as written
     meta.recommendation ? L(`\nRecommended: *${meta.recommendation}*`, `\n建议：*${meta.recommendation}*`) : "",
   ].filter(Boolean).join("\n");
+  const similar = menu ? [] : similarDecisions(meta.question ?? "", { exclude: id, projects: (meta.channels ?? "").split(",") });
+  const urgent = !menu && (meta.priority === "urgent" || cardTasks(meta).some((t) => taskMeta(t)?.priority === "urgent"));
   const ids = await notify(text, cfg, { kind: menu ? "menu" : "decision", ref: id, options: opts,
     attachments: (meta.attachments ?? "").split(" | ").filter(Boolean), from: `${agentName(meta.agent)}@${meta.host}`,
-    ...(menu ? { items: visible } : { brief: { tag: "decide" as const }, blocks: cardBlocks(meta) }) });
+    ...(menu ? { items: visible } : { brief: { tag: "decide" as const }, blocks: cardBlocks(meta), ...(similar.length ? { similar } : {}), ...(urgent ? { priority: "urgent" } : {}) }) });
   if (!existsSync(P("decisions", "open", `${id}.md`))) return; // answered while the message went out: do not open it again
   writeDoc(P("decisions", "open", `${id}.md`), { ...meta, held: now(), notified: ids.join(",") }, body);
   journal(host, `📨 ${id} held for owner: ${meta.question}`);
