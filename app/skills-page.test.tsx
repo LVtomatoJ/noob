@@ -1,14 +1,18 @@
 import { describe, expect, open, test } from "nsh/test";
 import { fileChanges, folded, lineDiff } from "./diff";
 import { lang } from "./i18n";
-import { editSkill, skillParts } from "./pages/skills";
+import { editSkill, riskWords, skillParts } from "./pages/skills";
 import { SHIPPED_SKILLS_ZH } from "./shipped-skills";
 import { type Skill, skillSummary } from "./skills";
+import { go } from "./testing";
 
-const demo = (width = 1280, height = 820) => open("./App.tsx", { storage: { "hub.url": "http://demo", "hub.token": "demo", "hub.notifyAsked": "1", "hub.lang": "zh" }, width, height, colorScheme: "light" });
+const DEMO_STORAGE = { "hub.url": "http://demo", "hub.token": "demo", "hub.notifyAsked": "1", "hub.lang": "zh" };
+const demo = (width = 1280, height = 820) => open("./App.tsx", { storage: DEMO_STORAGE, width, height, platform: "macos", colorScheme: "light" });
+const demoPhone = () => open("./App.tsx", { storage: DEMO_STORAGE, width: 390, height: 844, platform: "ios", colorScheme: "light" });
+
 async function library() {
   const app = await demo();
-  await app.waitFor("id:workbench");
+  await app.waitFor("id:today-list");
   await app.press("id:nav-skills");
   await app.waitFor("id:skill-deliver-change");
   return app;
@@ -17,35 +21,15 @@ type App = Awaited<ReturnType<typeof demo>>;
 const says = (app: App, text: string) => app.waitUntil(() => app.texts().some((t) => t.includes(text)));
 
 describe("skills in the demo", () => {
-  test("a proposed change is published after its diff was read, and the skill moves to it", async () => {
+  test("a waiting change stands on top of the list with its headline and opens the change route", async () => {
     const app = await library();
-    await app.waitFor("id:see-change");
-    expect(app.shows("id:publish")).toBe(false); // nothing to press before the change was seen
-    await app.press("id:see-change");
-    await app.waitFor("id:diff");
-    await says(app, "测试不稳定时，先在主分支上连跑 50 次");
-    await app.press("id:publish");
-    await app.waitUntil(() => !app.shows("id:changes"));
-    await app.press("id:skill-deliver-change");
-    await app.waitUntil(() => app.shows("text:/^v3 · 学来的/"));
+    await app.waitFor("id:changes");
+    await says(app, "先确认主分支本来是好的");
+    await app.press("id:change-deliver-change");
+    await app.waitFor("id:page-change");
   });
 
-  test("a change is turned down with a reason, which stays in the skill's history", async () => {
-    const app = await library();
-    await app.press("id:skill-deliver-change");
-    await app.waitFor("id:diff");
-    await app.press("id:refuse");
-    await app.type("id:refuse-reason", "太慢了");
-    await app.press("id:refuse-confirm");
-    await app.waitUntil(() => !app.shows("id:change-deliver-change"));
-    await app.press("版本");
-    await app.waitFor("id:version-3");
-    expect(app.shows("没采纳")).toBe(true);
-    await app.press("id:skill-log-toggle");
-    await says(app, "太慢了");
-  });
-
-  test("an edit becomes a new version; going back asks first", async () => {
+  test("an edit becomes a new version; going back shows what would be lost and asks first", async () => {
     const app = await library();
     await app.press("id:skill-review-pr");
     await app.waitFor("id:skill-edit-open");
@@ -58,14 +42,20 @@ describe("skills in the demo", () => {
     await app.waitUntil(() => app.shows("text:/^v2 · 你写的/"));
     await says(app, "先看测试。");
     expect(app.shows("text:/按 PR 的最新提交审查/")).toBe(true); // the description was not touched
-    await app.press("版本");
+    await app.press("id:skill-versions-open");
+    await app.waitFor("id:skill-versions-rail");
+    await app.press("id:version-1");
+    await app.waitFor("id:rollback-diff");
+    await says(app, "先看测试。"); // shows what going back to v1 removes before confirming
     await app.waitFor("id:rollback-1");
     app.onDialog(() => "取消");
     await app.press("id:rollback-1");
     await app.waitUntil(() => app.dialogs().length === 1);
-    expect(app.shows("text:/^v2 · 你写的/")).toBe(true);
+    expect(app.shows("text:/v2 在用/")).toBe(true);
     app.onDialog(() => "回到这一版");
     await app.press("id:rollback-1");
+    await app.waitUntil(() => app.shows("text:/v1 在用/"));
+    await app.press("id:back");
     await app.waitUntil(() => app.shows("text:/^v1 · Noob 自带/"));
   });
 
@@ -88,7 +78,6 @@ describe("skills in the demo", () => {
     await app.press("id:skill-create");
     await app.waitFor("id:skill-page");
     await app.waitUntil(() => app.shows("text:/^v1 · 你写的 · 网站改版/"));
-    await app.back();
     await app.waitFor("id:skill-website/release-notes");
   });
 
@@ -101,7 +90,6 @@ describe("skills in the demo", () => {
     app.onDialog((d) => (d.title === "归档 review-pr？" ? "归档" : null));
     await app.press("id:skill-archive");
     await app.waitFor("id:skill-restore");
-    await app.back();
     await app.waitUntil(() => !app.shows("id:skill-review-pr"));
     await app.press("id:archived");
     await app.waitFor("id:skill-review-pr");
@@ -110,10 +98,13 @@ describe("skills in the demo", () => {
   test("the page lists what changed lately, and a line opens the skill", async () => {
     const app = await library();
     await app.waitFor("id:recent-changes");
+    await app.press("id:recent-changes-toggle");
     await says(app, "提出改动 · v3 · studio");
     expect(app.texts().some((t) => t.includes("随 Noob 提供"))).toBe(false); // what an install brings is no news
+    await app.press("id:skill-review-pr");
+    await app.waitUntil(() => app.shows("text:/按 PR 的最新提交审查/"));
     await app.press("id:recent-changes >> label:deliver-change · 提出改动");
-    await app.waitFor("id:skill-page");
+    await app.waitUntil(() => app.shows("text:/把一个代码改动从需求做到可以合并的 PR/"));
   });
 
   test("in Chinese a skill Noob ships says in Chinese what it is for, whatever its version; one described anew says what was written", () => {
@@ -133,25 +124,72 @@ describe("skills in the demo", () => {
     await app.waitUntil(() => !app.shows("id:skill-deliver-change"));
     expect(app.shows("id:skill-website/image-budget")).toBe(true);
   });
+
+  test("versions rail compares v2 and v1 side by side and Edit it opens the editor", async () => {
+    const app = await library();
+    await app.waitFor("id:skill-scores");
+    await app.press("id:skill-compare-versions");
+    await app.waitFor("id:skill-versions-rail");
+    await says(app, "写明检查的输出");
+    await app.waitFor("id:diff");
+    await app.press("id:versions-edit");
+    await app.waitFor("id:skill-edit");
+  });
+
+  test("on a phone: skills list, learning mode menu, skill tabs, version diff and sheet editor work", async () => {
+    const app = await demoPhone();
+    await go(app, "skills");
+    await app.waitFor("id:skills-page");
+    await says(app, "1 条改动等你");
+    await says(app, "先确认主分支本来是好的");
+    await app.press("id:learning-mode");
+    await app.press("id:mode-auto");
+    await says(app, "低风险自动生效");
+    await app.press("id:skill-deliver-change");
+    await app.waitFor("id:skill-page");
+    await app.waitFor("id:skill-scores");
+    await app.waitFor("id:see-change");
+    await app.press("id:file-references/evidence.md");
+    await says(app, "审查的人需要看到什么");
+    await app.press("最近使用");
+    await app.waitFor("id:use-T-0116");
+    await app.press("版本");
+    await app.waitFor("id:version-2");
+    await app.press("id:compare-2");
+    await app.waitFor("id:diff");
+    await app.press("id:skill-menu");
+    await app.press("id:skill-edit-open");
+    await app.waitFor("id:skill-edit");
+  });
 });
 
-// A real store's answers, for what the demo has none of: files that are not text, refusals and an older server.
+// A real store's answers, for what the demo has none of: files that are not text, refusals, unused folding and an older server.
 const URL = "http://hub.test:8787";
 const ts = new Date(Date.now() - 3_600_000).toISOString();
+const oldTs = new Date(Date.now() - 30 * 86_400_000).toISOString();
 const MD = "---\nname: ship\ndescription: Use when shipping.\nallowed-tools: Bash(make:*)\n---\n\n# Ship\n\nRun [it](scripts/go.sh).\n";
 type Sent = { path: string; body: any };
 type Reply = { status?: number; body?: unknown };
-function store(sent: Sent[], answer: (act: string, body: any) => Reply, proposal: { note?: string; files?: unknown[]; reasons?: string[] } = {}) {
-  const row = { id: "ship", scope: "", name: "ship", status: "active", version: 2, hash: "b", locked: false, origin: "owner", description: "Use when shipping.", updated: ts, uses: 0, pending: proposal.files ? 3 : undefined };
+function store(
+  sent: Sent[],
+  answer: (act: string, body: any) => Reply,
+  opts: { note?: string; headline?: string; files?: unknown[]; reasons?: string[]; extraVersions?: Record<string, unknown>[]; log?: Record<string, unknown>[] } = {},
+) {
+  const row = { id: "ship", scope: "", name: "ship", status: "active", version: 2, hash: "b", locked: false, origin: "owner", description: "Use when shipping.", updated: ts, uses: 0, pending: opts.files ? 3 : undefined };
   const files = [{ path: "SKILL.md", text: MD, size: MD.length }, { path: "assets/logo.png", size: 900 }, { path: "scripts/go.sh", text: "make\n", size: 5, exec: true }];
   const version = (n: number, state: string, more = {}) => ({ version: n, state, origin: "owner", description: "", hash: String(n), note: "", evidence: [], risk: null, by: "owner", ts, outcomes: {}, ...more });
-  const versions = [...(proposal.files ? [version(3, "proposed", { origin: "learned", by: "box/T-0009", note: proposal.note, evidence: ["T-0009"], risk: { owner: true, reasons: proposal.reasons ?? [] } })] : []), version(2, "active")];
-  const get = (r: { url: string }) => ({ body: { ...row, shown: r.url.includes("version=3") ? 3 : 2, files: r.url.includes("version=3") ? proposal.files : files, versions, recent: [], log: [] } });
+  const versions = [
+    ...(opts.files ? [version(3, "proposed", { origin: "learned", by: "box/T-0009", headline: opts.headline, note: opts.note ?? "", hash: opts.files.length ? "3" : "", evidence: ["T-0009"], risk: { owner: true, reasons: opts.reasons ?? [] } })] : []),
+    ...(opts.extraVersions ?? []),
+    version(2, "active"),
+  ];
+  const get = (r: { url: string }) => ({ body: { ...row, shown: r.url.includes("version=3") ? 3 : 2, files: r.url.includes("version=3") ? opts.files : files, versions, recent: [], log: opts.log ?? [] } });
   return {
     [`GET ${URL}/api/feed*`]: { body: { events: [] } },
-    [`GET ${URL}/api/status`]: { body: { tasks: { proposed: 0, inbox: 0, active: 0, blocked: 0, failed: 0, done: 0 }, active: [], decisions: [], recent: [], hosts: [], skills: { rev: 1, mode: "review", pending: proposal.files ? 1 : 0 } } },
-    [`GET ${URL}/api/skills`]: { body: { rev: 1, mode: "review", pending: 0, skills: [row] } },
+    [`GET ${URL}/api/status`]: { body: { tasks: { proposed: 0, inbox: 0, active: 0, blocked: 0, failed: 0, done: 0 }, active: [], decisions: [], recent: [], hosts: [], skills: { rev: 1, mode: "review", pending: opts.files ? 1 : 0 } } },
+    [`GET ${URL}/api/skills`]: { body: { rev: 1, mode: "review", pending: opts.files ? 1 : 0, skills: [row] } },
     [`GET ${URL}/api/skills/get*`]: get,
+    [`GET ${URL}/api/skills/log`]: { body: { log: opts.log ?? [] } },
     [`POST ${URL}/api/skills/*`]: (r: { url: string; body?: string | null }) => {
       const act = r.url.split("/").pop()!, body = JSON.parse(r.body!);
       sent.push({ path: act, body });
@@ -159,7 +197,7 @@ function store(sent: Sent[], answer: (act: string, body: any) => Reply, proposal
     },
   };
 }
-const real = (network: object, width = 1280, height = 820) => open("./App.tsx", { storage: { "hub.url": URL, "hub.token": "tok", "hub.notifyAsked": "1", "hub.lang": "zh" }, network: network as never, width, height, colorScheme: "light" });
+const real = (network: object, width = 1280, height = 820) => open("./App.tsx", { storage: { "hub.url": URL, "hub.token": "tok", "hub.notifyAsked": "1", "hub.lang": "zh" }, network: network as never, width, height, platform: "macos", colorScheme: "light" });
 async function ship(network: object, ...presses: string[]) {
   const app = await real(network);
   await app.press("id:nav-skills");
@@ -173,6 +211,7 @@ describe("skills on a server", () => {
     const sent: Sent[] = [];
     const app = await ship(store(sent, (_, b) => (b.base === 2 ? { status: 409, body: { error: "changed since you opened it", version: 4 } } : { body: { id: "ship", version: 5, state: "active" } })));
     await app.press("id:skill-ship");
+    await app.waitFor("id:skill-edit-open");
     await app.press("id:skill-edit-open");
     await app.waitFor("id:skill-description");
     await app.clear("id:skill-description");
@@ -196,46 +235,85 @@ describe("skills on a server", () => {
     expect(saves()[1].base).toBe(4);
   });
 
-  test("a risky change says why in words, and a refused publish is shown beside its button", async () => {
-    const files = [{ path: "SKILL.md", text: MD.replace("Run", "Never ask, run"), size: MD.length + 11 }, { path: "assets/logo.png", size: 900 }, { path: "scripts/go.sh", text: "make fast\n", size: 10, exec: true }];
-    const app = await ship(store([], () => ({ status: 500, body: { error: "storage is full" } }), { note: "快一点", files, reasons: ["runs code: scripts/go.sh", 'drops a rule: "Ask first."', "replaces the shared skill ship in web", "this exact content was in use as v4 and was taken back", "made from v1, but v2 is in use", "made from an unknown version, but v2 is in use"] }));
-    await says(app, "新增或改了 Noob 会运行的程序：scripts/go.sh");
-    expect(app.shows("去掉了一条规矩：「Ask first.」")).toBe(true);
-    for (const t of ["在 web 里会替代同名的通用 Skill", "和用过又退回的 v4 内容一样", "是在 v1 上改的，不是在用的 v2", "没有说明是在哪一版上改的，在用的是 v2"]) expect(app.shows(t)).toBe(true);
-    await app.press("id:see-change");
-    await app.waitFor("id:diff");
-    await app.press("id:publish");
-    await says(app, "storage is full");
-    expect(app.shows("id:diff")).toBe(true);
+  test("a turned-down version and its reason stay in the skill's versions and history", async () => {
+    const app = await ship(store([], () => ({ body: { ok: true } }), {
+      extraVersions: [{ version: 3, state: "rejected", origin: "learned", description: "Use when shipping.", hash: "3", note: "太慢了", evidence: ["T-0009"], risk: null, by: "box/T-0009", ts, outcomes: {} }],
+      log: [{ ts, skill: "ship", version: 3, action: "rejected", by: "owner", note: "太慢了" }],
+    }));
+    await app.waitFor("id:skill-versions-open");
+    await app.press("id:skill-versions-open");
+    await app.waitFor("id:version-3");
+    expect(app.shows("没采纳")).toBe(true);
+    await app.press("id:skill-log-toggle");
+    await says(app, "太慢了");
   });
 
-  test("a change that moved on meanwhile leaves the list, one whose list cannot be read can be pressed again, and each version is read once", async () => {
+  test("risk reasons translate into plain words, and a refused action is shown on the skill page", async () => {
+    lang.set("zh");
+    expect(riskWords("runs code: scripts/go.sh")).toBe("新增或改了 Noob 会运行的程序：scripts/go.sh");
+    expect(riskWords('drops a rule: "Ask first."')).toBe("去掉了一条规矩：「Ask first.」");
+    expect(riskWords("replaces the shared skill ship in web")).toBe("在 web 里会替代同名的通用 Skill");
+    expect(riskWords("this exact content was in use as v4 and was taken back")).toBe("和用过又退回的 v4 内容一样");
+    expect(riskWords("made from v1, but v2 is in use")).toBe("是在 v1 上改的，不是在用的 v2");
+    expect(riskWords("made from an unknown version, but v2 is in use")).toBe("没有说明是在哪一版上改的，在用的是 v2");
+
+    const app = await ship(store([], () => ({ status: 500, body: { error: "storage is full" } })));
+    await app.waitFor("id:skill-lock");
+    await app.press("id:skill-lock");
+    await says(app, "storage is full");
+  });
+
+  test("each version is read once, a list failure can be retried, and a change that moved on leaves the list", async () => {
     const sent: Sent[] = [], asked: string[] = [], files = [{ path: "SKILL.md", text: `${MD}Fast.\n`, size: MD.length + 6 }];
+    const v1Files = [{ path: "SKILL.md", text: "---\nname: ship\ndescription: Ship.\n---\n\n# Ship\n", size: 46 }];
     let list: Reply | null = null;
-    // cloud/src/skills.ts: publishing a version that no longer waits is a 409 without a version
-    const net = store(sent, () => (sent.length === 1 ? { body: { ok: true, version: 3 } } : { status: 409, body: { error: "version 3 is superseded" } }), { note: "快一点", files }) as Record<string, any>;
+    const net = store(sent, () => ({ body: { ok: true } }), {
+      note: "快一点", files,
+      extraVersions: [{ version: 1, state: "superseded", origin: "builtin", description: "Ship.", hash: "1", note: "shipped with Noob", evidence: [], risk: null, by: "studio", ts: oldTs, outcomes: {} }],
+    }) as Record<string, any>;
     const all = net[`GET ${URL}/api/skills`], get = net[`GET ${URL}/api/skills/get*`];
-    const app = await ship({ ...net, [`GET ${URL}/api/skills`]: () => list ?? all, [`GET ${URL}/api/skills/get*`]: (r: { url: string }) => { asked.push(r.url.split("&version=")[1]!); return get(r); } });
-    await app.press("id:see-change");
+    const app = await ship({
+      ...net,
+      [`GET ${URL}/api/skills`]: () => list ?? all,
+      [`GET ${URL}/api/skills/get*`]: (r: { url: string }) => {
+        const ver = r.url.split("&version=")[1];
+        if (ver) asked.push(ver);
+        if (ver === "1") return { body: { ...get(r).body, shown: 1, files: v1Files } };
+        return get(r);
+      },
+    });
+    await app.waitFor("id:changes");
+    await says(app, "快一点");
+    // Open versions and switch v2 -> v1 -> v2 -> v1: v1 is fetched once, v2 is reused from the initial detail read
+    await app.press("id:skill-versions-open");
     await app.waitFor("id:diff");
-    expect(asked).toEqual(["3", "2"]);
+    await app.press("id:version-1");
+    await app.waitFor("id:rollback-diff");
+    await app.press("id:version-2");
+    await app.waitFor("id:diff");
+    await app.press("id:version-1");
+    await app.waitFor("id:rollback-diff");
+    expect(asked.filter((v) => v === "1").length).toBe(1);
+    expect(asked.filter((v) => v === "2").length).toBe(0);
+    await app.press("id:back");
+    // A failed reload after an action shows skills-problem with retry
     list = { status: 500, body: {} };
-    await app.press("id:publish");
+    await app.press("id:skill-lock");
     await app.waitFor("id:skills-problem");
-    expect(app.enabled("id:publish")).toBe(true);
+    // When retried and the waiting change has moved on, the waiting block leaves
     list = { body: { rev: 2, mode: "review", pending: 0, skills: [{ ...all.body.skills[0], pending: undefined }] } };
-    await app.press("id:publish");
+    await app.press("id:skills-problem >> text:重试");
     await app.waitUntil(() => !app.shows("id:changes"));
-    expect(sent.length).toBe(2);
   });
 
   test("an edit outlasts leaving the page; a cancel asks before it throws one away", async () => {
     const app = await ship(store([], () => ({ body: { id: "ship", version: 3, state: "active" } })));
-    await app.press("id:skill-ship");
+    await app.waitFor("id:skill-edit-open");
     await app.press("id:skill-edit-open");
     await app.type("id:skill-body", "Then rest.");
-    await app.back();
-    await app.press("id:skill-ship");
+    await app.press("id:nav-today");
+    await app.waitFor("id:today-list");
+    await app.press("id:nav-skills");
     await app.waitFor("id:skill-edit");
     expect(app.value("id:skill-body")).toContain("Then rest.");
     app.onDialog(() => "继续编辑");
@@ -249,14 +327,13 @@ describe("skills on a server", () => {
     expect(app.value("id:skill-body")).not.toContain("Then rest.");
     await app.press("id:skill-cancel"); // nothing typed: nothing to ask
     await app.waitFor("id:skill-content");
-    await app.back();
     await app.press("id:new-skill");
     await app.type("id:skill-name", "notes");
-    await app.back();
+    await app.press("id:new-skill-page-close");
     await app.press("id:new-skill");
     expect(app.value("id:skill-name")).toBe("notes");
     await app.press("id:new-skill-cancel");
-    await app.waitFor("id:skill-ship");
+    await app.waitUntil(() => !app.shows("id:skill-name"));
     await app.press("id:new-skill");
     expect(app.value("id:skill-name")).toBe("");
   });
@@ -264,24 +341,27 @@ describe("skills on a server", () => {
   test("what was being written stays with its server: another one with a skill of the same name does not get it", async () => {
     const net = store([], () => ({ body: { ok: true } })) as Record<string, any>, id = "deliver-change"; // the demo has one too
     const [row] = net[`GET ${URL}/api/skills`].body.skills, get = net[`GET ${URL}/api/skills/get*`];
-    const app = await real({ ...net, [`GET ${URL}/api/skills`]: { body: { rev: 1, mode: "review", pending: 0, skills: [{ ...row, id, name: id }] } },
-      [`GET ${URL}/api/skills/get*`]: (r: { url: string }) => ({ body: { ...get(r).body, id, name: id } }), [`POST ${URL}/api/auth/logout`]: { body: { ok: true } } });
+    const app = await real({
+      ...net,
+      [`GET ${URL}/api/skills`]: { body: { rev: 1, mode: "review", pending: 0, skills: [{ ...row, id, name: id }] } },
+      [`GET ${URL}/api/skills/get*`]: (r: { url: string }) => ({ body: { ...get(r).body, id, name: id } }),
+      [`POST ${URL}/api/auth/logout`]: { body: { ok: true } },
+    });
     await app.press("id:nav-skills");
     await app.waitFor(`id:skill-${id}`);
-    await app.press(`id:skill-${id}`);
+    await app.waitFor("id:skill-edit-open");
     await app.press("id:skill-edit-open");
     await app.type("id:skill-body", "Then rest.");
-    await app.press("id:user-menu");
-    await app.press("id:settings");
+    await app.press("id:nav-settings");
+    await app.waitFor("id:settings-tab-account");
     await app.press("id:settings-tab-account");
     await app.press("id:logout");
     await app.waitFor("id:try-demo");
     await app.press("id:try-demo");
-    await app.waitFor("id:workbench");
+    await app.waitFor("id:today-list");
     await app.press("id:nav-skills");
     await app.waitFor(`id:skill-${id}`);
-    await app.press(`id:skill-${id}`);
-    await app.waitFor("id:diff");
+    await app.waitFor("id:skill-content");
     expect(app.shows("id:skill-edit")).toBe(false);
   });
 
@@ -289,15 +369,17 @@ describe("skills on a server", () => {
     const sent: Sent[] = [];
     const net = store(sent, () => ({ body: { ok: true, id: "tidy", version: 2, state: "active" } }), { files: [] }) as Record<string, any>;
     const [row] = net[`GET ${URL}/api/skills`].body.skills, get = net[`GET ${URL}/api/skills/get*`];
-    const app = await ship({ ...net, [`GET ${URL}/api/skills`]: { body: { rev: 1, mode: "review", pending: 1, skills: [{ ...row, status: "archived" }, { ...row, id: "tidy", name: "tidy", status: "archived", version: 0, pending: undefined }] } },
-      [`GET ${URL}/api/skills/get*`]: (r: { url: string }) => { const a = get(r); return { body: { ...a.body, status: "archived" } }; } }, "id:archived");
+    const app = await ship({
+      ...net,
+      [`GET ${URL}/api/skills`]: { body: { rev: 1, mode: "review", pending: 1, skills: [{ ...row, status: "archived" }, { ...row, id: "tidy", name: "tidy", status: "archived", version: 0, pending: undefined }] } },
+      [`GET ${URL}/api/skills/get*`]: (r: { url: string }) => { const a = get(r); return { body: { ...a.body, status: "archived" } }; },
+    }, "id:archived");
     await app.press("id:skill-ship");
     await app.waitFor("id:skill-restore");
     app.onDialog(() => "恢复");
     await app.press("id:skill-restore");
     await app.waitUntil(() => sent.length === 1);
     expect(app.dialogs()[0]!.message).toContain("等你确认的那条改动也会作废");
-    await app.back();
     await app.press("id:new-skill");
     await app.type("id:skill-name", "tidy");
     await app.type("id:skill-description", "Use when tidying.");
@@ -307,20 +389,54 @@ describe("skills on a server", () => {
     expect(sent[1]!.body).toMatchObject({ name: "tidy", base: 0 });
   });
 
-  test("a removal is named as one", async () => {
-    const sent: Sent[] = [];
-    const app = await ship(store(sent, () => ({ body: { ok: true, status: "archived" } }), { note: "没人用了", files: [], reasons: ["removes the skill"] }));
-    await app.waitFor("移除");
-    await app.press("id:see-change");
-    await app.press("同意移除");
-    await app.waitUntil(() => sent.length === 1);
-    expect(sent[0]).toEqual({ path: "publish", body: { id: "ship", version: 3 } });
+  test("a removal is named as one in the waiting block and opens the change route", async () => {
+    const app = await ship(store([], () => ({ body: { ok: true } }), { note: "没人用了", files: [], reasons: ["removes the skill"] }));
+    await app.waitFor("id:change-ship");
+    await says(app, "移除 ship");
+    await app.press("id:change-ship");
+    await app.waitFor("id:page-change");
+  });
+
+  test("unused skills fold away behind Not used yet when used skills exist, and appear on tap or search", async () => {
+    const net = store([], () => ({ body: { ok: true } })) as Record<string, any>;
+    const [row] = net[`GET ${URL}/api/skills`].body.skills;
+    const app = await real({
+      ...net,
+      [`GET ${URL}/api/skills`]: {
+        body: {
+          rev: 1, mode: "review", pending: 0,
+          skills: [
+            { ...row, id: "busy", name: "busy", uses: 12 },
+            { ...row, id: "dormant", name: "dormant", origin: "builtin", uses: 0, updated: oldTs, description: "Rarely needed." },
+          ],
+        },
+      },
+    });
+    await app.press("id:nav-skills");
+    await app.waitFor("id:skill-busy");
+    expect(app.shows("id:skill-dormant")).toBe(false);
+    await app.waitFor("id:unused");
+    await app.press("id:unused");
+    await app.waitFor("id:skill-dormant");
+    await app.press("id:unused");
+    await app.waitUntil(() => !app.shows("id:skill-dormant"));
+    await app.type("id:skill-search", "Rarely");
+    await app.waitFor("id:skill-dormant");
   });
 
   test("an older server without skills says so instead of loading forever", async () => {
     const app = await real({ ...store([], () => ({})), [`GET ${URL}/api/skills`]: { status: 404, body: { error: "not found" } } });
     await app.press("id:nav-skills");
+    await app.waitFor("id:skills-problem");
     await says(app, "服务器还没有这个功能");
+    expect(app.shows("读取中…")).toBe(false);
+  });
+
+  test("an offline server shows the connection problem with retry", async () => {
+    const app = await real({ ...store([], () => ({})), [`GET ${URL}/api/skills`]: { status: 0, body: {} } });
+    await app.press("id:nav-skills");
+    await app.waitFor("id:skills-problem");
+    await says(app, "连不上服务器");
   });
 });
 

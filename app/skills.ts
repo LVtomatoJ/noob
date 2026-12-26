@@ -31,11 +31,44 @@ export type SkillLog = { ts: string; skill?: string; version: number; action: st
 /** One skill in full; `files` are those of version `shown`. A proposal to remove a skill has no files. */
 export type SkillDetail = Skill & { shown: number; files: SkillFile[]; versions: SkillVersion[]; recent: SkillUse[]; log: SkillLog[] };
 
+export type PendingBrief = { version: number; headline?: string; note: string; ts: string; removal: boolean };
+export type DetailReply = { ok: true; data: SkillDetail } | { ok: false; status: number; data: Record<string, any> };
+
 export function createSkills(hub: { api: Api; status: () => Status | null }) {
   const list = signal<Skill[] | null>(null);
   const mode = signal<"review" | "auto">("review");
   const error = signal("");
+  /** Short facts of each waiting change, read once per (skill, version) so the list can name what waits. */
+  const pendingBriefs = signal<Record<string, PendingBrief>>({});
+  const versionCache = new Map<string, Promise<DetailReply>>();
   let rev = -1, generation = 0;
+  const recordPending = (d: SkillDetail) => {
+    const p = d.versions.find((v) => v.state === "proposed");
+    if (!p) return;
+    const prev = untracked(pendingBriefs)[d.id];
+    const next: PendingBrief = { version: p.version, headline: p.headline, note: p.note, ts: p.ts, removal: !p.hash };
+    if (prev && prev.version === next.version && prev.headline === next.headline && prev.note === next.note && prev.ts === next.ts && prev.removal === next.removal) return;
+    pendingBriefs.update((m) => ({ ...m, [d.id]: next }));
+  };
+  const remember = (d: SkillDetail) => {
+    versionCache.set(`${d.id}@${d.shown}`, Promise.resolve({ ok: true, data: d }));
+    recordPending(d);
+  };
+  const readVersion = (id: string, version: number): Promise<DetailReply> => {
+    const key = `${id}@${version}`, known = versionCache.get(key);
+    if (known) return known;
+    const asked = hub.api("GET", `/api/skills/get?id=${encodeURIComponent(id)}&version=${version}`).then((r): DetailReply => {
+      if (r.ok) { const d = r.data as SkillDetail; recordPending(d); return { ok: true, data: d }; }
+      versionCache.delete(key);
+      return { ok: false, status: r.status, data: r.data };
+    });
+    versionCache.set(key, asked);
+    return asked;
+  };
+  const peek = (id: string, version: number) => {
+    if (untracked(pendingBriefs)[id]?.version === version) return;
+    void readVersion(id, version);
+  };
   const load = async () => {
     const mine = ++generation;
     const r = await hub.api("GET", "/api/skills");
@@ -50,7 +83,7 @@ export function createSkills(hub: { api: Api; status: () => Status | null }) {
   effect(() => { const now = hub.status()?.skills?.rev; if (now !== undefined && now !== rev && untracked(list)) void load(); });
   cleanup(() => { generation++; });
   return {
-    list, mode, error, load,
+    list, mode, error, load, pendingBriefs, remember, readVersion, peek,
     open: () => { if (!untracked(list)) void load(); },
     /** Changes waiting for the owner, from the status every client is pushed (0 on an older server). */
     pending: () => hub.status()?.skills?.pending ?? 0,
