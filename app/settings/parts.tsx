@@ -77,5 +77,5 @@ export function SetSecretMark() {
 /** Pick one of a few: a radio set of rows, the chosen one checked. */
 export const Choices = SettingsChoices;
 
-/** In place of what the settings say, until they are read. */
-export const NotRead = (props: { settings: Settings }) => <T c={colors.muted}>{props.settings.error() ? L("Couldn’t load settings", "设置读取失败") : L("Loading…", "读取中…")}</T>;
+/** In place of what the settings say, until they are read. A failure is on top of the page (`settings-note`). */
+export const NotRead = (props: { settings: Settings }) => <If when={!props.settings.error()}><T c={colors.muted}>{L("Loading…", "读取中…")}</T></If>;

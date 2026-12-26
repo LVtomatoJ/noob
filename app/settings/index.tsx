@@ -108,7 +108,7 @@ export function SettingsPage(props: { desk: Desk }) {
   const row = (id: Id) => <Row testID={`settings-section-${id}`} icon={SECTIONS()[id][1]} title={titleOf(id)} trail={s.of(id)} label={[titleOf(id), s.of(id)].filter(Boolean).join(L(", ", "，"))} go onPress={() => d.open(to(id))} />;
   return (
     <Screen testID="phone-settings" title={L("Settings", "设置")} gap={20}>
-      <Problem testID="settings-note" text={d.settings.error()} />
+      <Problem testID="settings-note" text={d.settings.error()} again={d.settings.view() ? undefined : d.settings.load} />
       <Group>
         <Row testID="settings-section-account" minHeight={78} go onPress={() => d.open(to("account"))} label={[titleOf("account"), email(d) || hostText(d.hub.cfg.url), connLabel(d.hub.conn())].join(L(", ", "，"))}
           title={<T t="title2" lines={1}>{email(d) || hostText(d.hub.cfg.url)}</T>}
@@ -185,7 +185,7 @@ export function SettingPage(props: { desk: Desk; section: string }) {
   return (
     <Screen testID={d.wide() ? `settings-${id}` : `phone-settings-${id}`} title={titleOf(id)} head="small" width={620} gap={d.wide() ? 24 : 18}
       actions={id === "claude" ? <BarButton icon="plus" label={L("Add account", "添加账号")} testID="account-new" disabled={!d.settings.secrets()} onPress={() => d.settings.addAccount.set(true)} /> : undefined}>
-      <Problem testID="settings-note" text={d.settings.error()} />
+      <Problem testID="settings-note" text={d.settings.error()} again={d.settings.view() ? undefined : d.settings.load} />
       {body()}
     </Screen>
   );

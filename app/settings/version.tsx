@@ -135,14 +135,23 @@ function ThisApp(props: { desk: Desk }) {
     const u = appUpdate();
     if (testflight) return L("Updated by TestFlight", "由 TestFlight 更新");
     if (web) return L("A new version comes with the server: reload the page to use it", "新版本随服务器更新，刷新页面就能用上");
+    if (u.kind === "link") return L(`${u.version} is available.`, `新版本 ${u.version} 可以下载了。`);
+    if (u.kind === "installing") return L("Updating…", "正在更新…");
     if (u.kind === "failed") return L(`The update failed: ${u.message}`, `更新失败：${u.message}`);
     if (ready()) return phone ? L(`${ready()} is downloaded. Reopen Noob to use it.`, `${ready()} 已下载，重新打开 Noob 即可使用。`) : L(`${ready()} is downloaded. Restart to use it.`, `${ready()} 已下载，重启后使用。`);
     switch (checked()) {
-      case "shell": { const v = u.kind === "link" ? u.version : shellUpdate()?.version ?? ""; return L(`The code is up to date. A new app shell ${v} is available below.`, `代码已是最新；有新外壳 ${v}，可在下方更新。`); }
+      case "shell": { const v = shellUpdate()?.version ?? ""; return L(`The code is up to date. A new app shell ${v} is available below.`, `代码已是最新；有新外壳 ${v}，可在下方更新。`); }
       case "latest": return L("You’re up to date.", "已是最新版本。");
       case "failed": return L("Couldn’t check for updates. Check your network and try again.", "检查更新失败，请检查网络后重试。");
       default: return L("New versions are looked for every hour", "每小时自动检查一次");
     }
+  };
+  /** The one thing to do about this app now. */
+  const action = () => {
+    const u = appUpdate();
+    if (u.kind === "link") return <Button testID="download-update" size="sm" label={L("Download", "下载")} onPress={() => void openUrl(u.url).catch(() => {})} />;
+    if (u.kind === "ready" || u.kind === "failed" || u.kind === "installing") return <Button testID="restart-update" size="sm" label={u.kind === "failed" ? L("Try again", "重试") : L("Restart", "重启")} loading={u.kind === "installing"} onPress={() => void props.desk.restart()} />;
+    return <Button testID="check-update" size="sm" label={checking() ? L("Checking…", "检查中…") : L("Check for updates", "检查更新")} loading={checking()} disabled={checking()} onPress={() => void checkNow()} />;
   };
   const name = () => {
     if (platform.os === "web") return L("This web page", "这个网页");
@@ -152,9 +161,7 @@ function ThisApp(props: { desk: Desk }) {
   return (
     <Group title={name()}>
       <Row testID="version-client" lead={<Cap size={dense() ? 20 : 25} />} title={client} sub={<T testID="check-update-result" t="subh" lines={3} c={checked() === "failed" || appUpdate().kind === "failed" ? colors.warn : colors.muted}>{says()}</T>}
-        end={testflight || web ? undefined : ["ready", "failed"].includes(appUpdate().kind)
-          ? <Button testID="restart-update" size="sm" label={appUpdate().kind === "failed" ? L("Try again", "重试") : L("Restart", "重启")} onPress={() => void props.desk.restart()} />
-          : <Button testID="check-update" size="sm" label={checking() ? L("Checking…", "检查中…") : L("Check for updates", "检查更新")} loading={checking()} disabled={checking()} onPress={() => void checkNow()} />} />
+        end={testflight || web ? undefined : action()} />
       <If when={shell}>
         <Row testID="version-shell" icon="layers" title={L("App shell", "外壳")} trail={shell?.tone === "ok" ? shellText : undefined} sub={shell?.tone === "bad" ? <T t="subh" c={colors.warn}>{shellText}</T> : undefined}
           below={<ShellUpdate state={shellUpdate()} onUpdate={() => void (promptForUpdate ? askForUpdate(false) : updates.installShell())} />} />

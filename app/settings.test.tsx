@@ -107,10 +107,11 @@ describe("settings", () => {
   });
 
   for (const [name, look] of [["a window", desk], ["a phone", phone]] as const) test(`${name}: settings that cannot be read say so, and what needs none of them still works`, async () => {
-    const app = await open("./App.tsx", { ...look, network: noSettings() });
+    let up = false;
+    const app = await open("./App.tsx", { ...look, network: { ...noSettings(), [`GET ${URL}/api/settings`]: () => (up ? { body: settingsView() } : { status: 500 }), [`GET ${URL}/api/allow-ips`]: { status: 404 } } });
     await section(app, "permissions");
     await app.waitFor("id:settings-note");
-    expect(app.shows("Couldn’t load settings")).toBe(true);
+    expect(app.shows("text:/Couldn’t load settings/")).toBe(true);
     expect(app.shows("id:autonomy-assisted")).toBe(false);
     if (look === phone) await app.back();
     await press(app, "version");
@@ -118,7 +119,14 @@ describe("settings", () => {
     if (look === phone) await app.back();
     await press(app, "account");
     await app.waitFor("id:logout");
-    expect(app.shows("id:allow-ips")).toBe(false); // a server without the list
+    await app.wait(100);
+    expect(app.shows("text:IP allow-list")).toBe(false); // a server without the list
+    if (look === phone) await app.back();
+    await press(app, "permissions");
+    up = true;
+    await app.press("Try again");
+    await app.waitFor("id:autonomy-assisted");
+    expect(app.shows("id:settings-note")).toBe(false);
   });
 
   test("the AI accounts in a few words: each once, wherever it works best, and when the next is back", () => {
@@ -313,6 +321,18 @@ describe("account and connection", () => {
     expect(app.shows("id:allow-note")).toBe(false);
   });
 
+  test("an allow-list that cannot be read is no empty one: it says so and is read again", async () => {
+    let up = false;
+    const live = allow([]);
+    const app = await open("./App.tsx", { ...desk, network: { ...live, [`GET ${URL}/api/allow-ips`]: () => (up ? live[`GET ${URL}/api/allow-ips`]() : { status: 500 }) } });
+    await section(app, "account");
+    await app.waitFor("id:allow-failed");
+    expect(app.shows("id:allow-entry")).toBe(false);
+    up = true;
+    await app.press("Try again");
+    await app.waitFor("id:allow-row-203.0.113.7");
+  });
+
   test("the server address, email and IPs show as **** until the one privacy switch shows them", async () => {
     const at = "https://noob.example.io";
     const app = await open("./App.tsx", {
@@ -398,6 +418,7 @@ describe("version", () => {
     // The OTA is not hidden behind the shell: the sidebar and the page still restart into it.
     expect(app.shows("id:app-update")).toBe(true);
     expect(app.shows("id:restart-update")).toBe(true);
+    expect(app.shows("id:shell-update-dot")).toBe(true);
     await app.press("label:Update shell to 0.3.19");
     // NSH's window shows the notes, then downloads and installs; the button itself downloads nothing.
     await app.waitUntil(() => prompts.some((o) => (o as { quiet?: boolean }).quiet === false));
