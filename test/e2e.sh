@@ -103,6 +103,15 @@ for proposal in decisions/open/P-*.md; do
   hub decide "$(basename "$proposal" .md)" none
 done
 ls tasks/done/T-0004.md >/dev/null   # follow-up of an owner task ran without approval
+# the coach does not wait: it starts by itself, asks once, and comes with nothing new while that card is open
+printf '\n[[routine]]\nname = "workflow-coach"\ndesc = "ASKME"\nevery = "1m"\nprompt = "x"\n' >> config.toml
+coach() { grep -l '^source: routine:workflow-coach$' tasks/*/*.md; }
+tick_until "coach | grep -q ^tasks/blocked/"
+sed -i.bak '/"workflow-coach"/s/20[0-9][0-9]-/2000-/' logs/routine-state.json && rm logs/routine-state.json.bak
+hub tick >/dev/null
+grep -q '"workflow-coach": "2000-' logs/routine-state.json && exit 1 # it was due again
+test "$(coach | wc -l)" -eq 1
+sed -i.bak 's/^name = "workflow-coach"$/&\nenabled = false/' config.toml && rm config.toml.bak
 RT=$(bun -e "import {newTask,setApprovalGate} from '$SRC/src/core.ts'; import {needsApproval} from '$SRC/src/autonomy.ts'; import {loadConfig} from '$SRC/src/core.ts'; setApprovalGate(s=>needsApproval(loadConfig(),s)); console.log(newTask('routine job','x',{source:'routine:pr-review'}))")
 test -f tasks/proposed/$RT.md
 hub tick >/dev/null

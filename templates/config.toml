@@ -134,14 +134,13 @@ extra = []                            # more Claude Code tool patterns to hard-b
 # signal = a quick shell command: the AI runs only when its output changed since the last time
 # project = the slug of the project its tasks belong to; cli, repo, weight and priority work as on a task
 # skip_while_decision_open = true: while a previous copy of this routine waits on an unanswered decision, do not start
-# new copies (each would only repeat the same report); the parked copy resumes when the owner answers.
+# new copies (each would only repeat the same report); the parked copy resumes when the owner answers. workflow-coach does so by itself.
 # requires = hard capability (task waits for such a machine) ; prefer = soft (any machine takes it after a while)
 # Noob brings security-check, usage-report and discord-digest itself; a routine of the same name here replaces one.
 # More examples (PR review, CI, uptime, nightly builds): presets/routines.toml in the Noob code.
 
 [[routine]]
 name = "workflow-coach"
-skip_while_decision_open = true       # no second offer while one waits for your answer
 every = "weekdays 10:00"
 prompt = """Help a new Noob owner find the automations and skills that fit their real work (any job, not only engineering),
 one step at a time, in plain words.

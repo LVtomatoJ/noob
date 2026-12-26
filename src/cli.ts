@@ -152,7 +152,8 @@ function runRoutines(cfg: Cfg, host: string, primary: boolean) {
       continue;
     }
     // opt-in: a copy already parked on an unanswered decision would only be repeated by every later run
-    const parked = r.skip_while_decision_open ? routineParkedOnDecision(r.name, pin) : "";
+    // (the coach always: every run of it ends in an offer, and a config.toml from before it ran by itself does not say so)
+    const parked = r.skip_while_decision_open ?? r.name === "workflow-coach" ? routineParkedOnDecision(r.name, pin) : "";
     if (parked) {
       state[r.name] = new Date().toISOString();
       // once per parked copy, not once per skipped tick: a 10m routine would otherwise fill the journal with the same line
