@@ -3,7 +3,7 @@ import { rmSync } from "node:fs";
 import { DATA, P, writeDoc } from "../src/core";
 import { channelPrompt, channels, createChannel, resolveChannels, taskChannels, updateChannel } from "../src/channels";
 import { context, localStore } from "../src/brain";
-import { channelsView, slugify, writeOp } from "../cloud/src/tools";
+import { channelsView, listTasks, slugify, writeOp } from "../cloud/src/tools";
 
 const reset = () => { rmSync(P("channels"), { recursive: true, force: true }); rmSync(P("tasks"), { recursive: true, force: true }); rmSync(P("decisions"), { recursive: true, force: true }); };
 afterAll(reset); // later files share DATA: a leftover D-0001 card leaks into their searches
@@ -15,13 +15,13 @@ test("slugs: ascii names become kebab-case, CJK-only names get a stable id", () 
   expect(slugify("社区发展")).toMatch(/^ch-[a-z0-9]+$/);
 });
 
-test("results: existing channels by slug or name, new ones need a goal, archived ones get nothing", () => {
+test("results: active channels by slug or name; a run opens none and an archived one gets nothing", () => {
   reset();
   createChannel("Omamail", "omamail PRs and issues");
   createChannel("NSH i18n", "translations");
   updateChannel("nsh-i18n", { archived: true });
-  expect(resolveChannels(["omamail", "NSH i18n", "Typo channel", { name: "NSH community", goal: "contributors and showcases" }])).toEqual(["omamail", "nsh-community"]);
-  expect(channels().map((c) => c.slug).sort()).toEqual(["nsh-community", "nsh-i18n", "omamail"]);
+  expect(resolveChannels(["omamail", "NSH i18n", "Typo channel", { name: "NSH community", goal: "contributors and showcases" }])).toEqual(["omamail"]);
+  expect(channels().map((c) => c.slug).sort()).toEqual(["nsh-i18n", "omamail"]);
   expect(resolveChannels("x")).toEqual([]);
   expect(channelPrompt()).toContain("`omamail` Omamail: omamail PRs and issues");
   expect(channelPrompt()).not.toContain("nsh-i18n");
@@ -105,4 +105,14 @@ test("the standing Slack task never gets a channel from the planner or its resul
   createChannel("NSH releases", "nsh releases");
   expect(taskChannels({ source: "routine:slack-watch", channels: "own-prs-ci" }, ["own-prs-ci", "nsh-releases"])).toBe("");
   expect(taskChannels({ source: "owner@chat", channels: "own-prs-ci" }, ["nsh-releases"])).toBe("own-prs-ci,nsh-releases");
+  // an automation with a project reports there alone, one without goes where the run says
+  expect(taskChannels({ source: "routine:sweep", channels: "own-prs-ci" }, ["nsh-releases"])).toBe("own-prs-ci");
+  expect(taskChannels({ source: "routine:sweep" }, ["nsh-releases"])).toBe("nsh-releases");
+});
+
+test("ended tasks are listed by when they ended, not by when their file last changed", () => {
+  reset();
+  writeDoc(P("tasks", "done", "T-0002.md"), { id: "T-0002", title: "new", finished: "2026-11-08T02:00:00Z" }, "x");
+  writeDoc(P("tasks", "done", "T-0001.md"), { id: "T-0001", title: "old", finished: "2026-11-07T02:00:00Z", channels: "filed-today" }, "x");
+  expect(listTasks(store(), "done").map((t) => t.id)).toEqual(["T-0002", "T-0001"]);
 });

@@ -6,7 +6,7 @@ import { type Channel, slugify } from "../channels";
 import { type Desk, keepsWriting } from "../desk";
 import { activityLine, areaAutonomy, areaClis, dayKey, dayLabel, everyLabel, needsLabel, type TaskInfo } from "../hub";
 import { L } from "../i18n";
-import { ago, AutonomyPick, Block, Empty, failure, Field, FieldHint, FormDialog, Head, Line, MONO, Page, Problem, RunnerPick, TaskLine, TextArea } from "../parts";
+import { ago, AutonomyPick, Block, Empty, failure, Field, FieldHint, FormDialog, giveUp, Head, Line, MONO, Page, Problem, RunnerPick, TaskLine, TextArea } from "../parts";
 import { Badge, Button, colors, Indicator, SearchField } from "../ui";
 
 /** What stands in a block's place while it has nothing to list: why it could not be read, that it is on its way, or what will appear. */
@@ -30,9 +30,22 @@ function ProjectForm(props: { desk: Desk; form: Form | null; onChange: (form: Fo
   const error = signal("");
   const busy = signal(false);
   const open = computed(() => !!props.form); // steady while typing: a dialog told again that it is open takes the focus from the field
+  let before: Form | null = null;
+  effect(() => { before = open() ? untracked(() => props.form) : null; });
   const fresh = () => !props.form?.slug;
   const edit = (patch: Partial<Form>) => { error.set(""); props.onChange({ ...props.form!, ...patch }); };
-  const close = () => { error.set(""); props.onChange(null); };
+  let saves = 0;
+  const close = () => { saves++; busy.set(false); error.set(""); props.onChange(null); };
+  // Esc and a tap beside the dialog come here too
+  let asking = false;
+  const leave = async () => {
+    const f = props.form, typed = !!f && !!before && (f.name !== before.name || f.goal !== before.goal || f.repos !== before.repos);
+    if (asking) return;
+    asking = true;
+    const go = !typed || (await giveUp());
+    asking = false;
+    if (go) close();
+  };
   const save = async () => {
     const f = props.form, name = oneLine(f?.name ?? "");
     if (!f || !name || busy()) return;
@@ -48,17 +61,19 @@ function ProjectForm(props: { desk: Desk; form: Form | null; onChange: (form: Fo
     // a project and an automation of one name would share their runners and their autonomy
     if (!f.slug && d.settings.view()?.effective.routines.some((a) => a.name === slugify(name))) { error.set(L("An automation already has this name: pick another one", "已经有自动化用了这个名字，换一个")); return; }
     busy.set(true);
+    const mine = ++saves;
     const slug = await d.projects.save(f.slug, { name, goal, repos });
+    if (mine !== saves) return; // the owner did not wait for the answer
     busy.set(false);
     if (!slug) { error.set(notSaved()); return; }
     close();
     props.onSaved?.(slug);
   };
   return (
-    <FormDialog testID="project-form" open={open()} title={fresh() ? L("New project", "新建项目") : L("Edit project", "编辑项目")} onClose={close}
+    <FormDialog testID="project-form" open={open()} title={fresh() ? L("New project", "新建项目") : L("Edit project", "编辑项目")} onClose={() => void leave()}
       footer={<>
         <View style={{ flex: 1 }} />
-        <Button variant="ghost" label={L("Cancel", "取消")} onPress={close} />
+        <Button variant="ghost" label={L("Cancel", "取消")} onPress={() => void leave()} />
         <Button testID="project-save" variant="primary" label={fresh() ? L("Create", "新建") : L("Save", "保存")} loading={busy()} disabled={!props.form?.name.trim()} onPress={save} />
       </>}>
       <Field testID="project-name" label={L("Name", "名称")} value={props.form?.name ?? ""} autoFocus maxLength={60} onChange={(name) => edit({ name })} onSubmit={save} />
@@ -134,7 +149,7 @@ export function ProjectsPage(props: { desk: Desk }) {
 
 const PAGE = 30, MOST = 200; // the server's largest page
 /** What needs the owner first, then what runs, then what waits its turn. */
-const ORDER = ["blocked", "active", "waiting", "parked", "nohost", "inbox"];
+const ORDER = ["blocked", "proposed", "active", "waiting", "parked", "nohost", "inbox"];
 
 /** One line on how a task stands: its agent's last step, the machine it waits for, or its latest result. */
 const latest = (t: TaskInfo) => (t.activity ? activityLine(t.activity)?.text : t.state === "nohost" ? needsLabel(t.needs) : t.summary ?? t.runs?.at(-1)?.summary?.split("\n")[0]);
@@ -166,11 +181,12 @@ function Tasks(props: { desk: Desk; slug: string }) {
     rows.set(more ? [...have, ...page.filter((t) => !have.some((x) => x.id === t.id))] : page);
     total.set(Number(r.data.total ?? 0));
   };
-  // the pushed status holds every open task, however old
-  const open = computed(() => [...(d.hub.status()?.active ?? []), ...(d.hub.status()?.recent ?? [])].filter((t) => t.channels?.includes(slug) && ORDER.includes(t.state ?? "")).sort((a, b) => ORDER.indexOf(a.state!) - ORDER.indexOf(b.state!)));
+  // the pushed status holds every open task, however old, but those that wait for approval: it only counts them, they come with the list
+  const live = computed(() => [...(d.hub.status()?.active ?? []), ...(d.hub.status()?.recent ?? [])].filter((t) => t.channels?.includes(slug)));
+  const open = computed(() => [...live(), ...rows().filter((t) => t.state === "proposed" && !live().some((l) => l.id === t.id))].filter((t) => ORDER.includes(t.state ?? "")).sort((a, b) => ORDER.indexOf(a.state!) - ORDER.indexOf(b.state!)));
   const past = computed(() => rows().filter((t) => !open().some((o) => o.id === t.id)));
   // every read goes through all tasks on the server: only a task of this project that starts, moves on or ends asks for one
-  const change = computed(() => open().map((t) => `${t.id} ${t.state}`).sort().join("\n"));
+  const change = computed(() => [d.hub.status()?.tasks.proposed ?? 0, ...live().filter((t) => ORDER.includes(t.state ?? "")).map((t) => `${t.id} ${t.state}`).sort()].join("\n"));
   let timer: ReturnType<typeof setTimeout> | undefined;
   effect(() => { change(); clearTimeout(timer); timer = setTimeout(() => void load(false), 150); });
   cleanup(() => { clearTimeout(timer); asked++; });
@@ -179,7 +195,7 @@ function Tasks(props: { desk: Desk; slug: string }) {
   return (
     <Page testID="project-tasks" wide={d.wide()}>
       <If when={open().length}>
-        <Block testID="project-open" title={L("In progress", "进行中")} count={open().length}>
+        <Block testID="project-open" title={L("Open", "未完成")} count={open().length}>
           <View><Each of={open()} key={(t) => t.id}>{(t) => line(t)}</Each></View>
         </Block>
       </If>
@@ -205,8 +221,8 @@ function Tasks(props: { desk: Desk; slug: string }) {
 // ---------------------------------------------------------------- what a project is, and what the owner sets for it
 
 const NOTES_MAX = 8000, NOTES_READ = 3000; // what the server keeps (cloud/src/tools.ts channelEdit), and what a run is given (src/channels.ts)
-/** Notes being written, by project: another tab or project does not lose them. */
-const drafts = signal<Record<string, string>>({});
+/** Notes being written, by project, and the saved ones they began from: another tab or project does not lose them. */
+const drafts = signal<Record<string, { text: string; from: string }>>({});
 keepsWriting(() => drafts.set({}));
 
 export function ProjectAbout(props: { desk: Desk; slug: string }) {
@@ -230,8 +246,11 @@ function Details(props: { desk: Desk; project: Channel }) {
   const form = signal<Form | null>(null);
   const archived = () => c().status === "archived";
 
-  const notes = () => drafts()[slug] ?? c().notes ?? "";
-  const changed = () => slug in drafts() && notes().trim() !== (c().notes ?? "").trim();
+  const saved = () => c().notes ?? "";
+  // typed and taken back is no draft: it would stand over what is written on another device later
+  const draft = () => { const w = drafts()[slug]; return w && (w.from === saved() || w.text.trim() !== w.from.trim()) ? w.text : undefined; };
+  const notes = () => draft() ?? saved();
+  const changed = () => draft() !== undefined && notes().trim() !== saved().trim();
   const forget = () => drafts.update(({ [slug]: _, ...rest }) => rest);
   const notesState = signal<"" | "saving" | "saved" | "failed">("");
   const saveNotes = async () => {
@@ -293,7 +312,7 @@ function Details(props: { desk: Desk; project: Channel }) {
 
       <Block testID="project-notes" title={L("Notes", "说明")} hint={L("How to work on it and what to watch out for. Every run is given this.", "怎么做、要注意什么。每次运行都会看到。")}>
         <View style={{ gap: 10 }}>
-          <TextArea testID="notes" name={L("Notes", "说明")} value={notes()} minHeight={96} onChange={(v) => { notesState.set(""); drafts.update((all) => ({ ...all, [slug]: v })); }}
+          <TextArea testID="notes" name={L("Notes", "说明")} value={notes()} minHeight={96} onChange={(v) => { notesState.set(""); drafts.update((all) => ({ ...all, [slug]: { text: v, from: draft() === undefined ? saved() : all[slug].from } })); }}
             placeholder={L("e.g. Run npm test before a pull request. Never touch the billing pages.", "例如：提 PR 前先跑 npm test；不要动计费页面。")} />
           <If when={notes().length > NOTES_READ}>
             <Text testID="notes-length" style={{ fontSize: 13, lineHeight: 18, color: colors.warn }}>{notes().length > NOTES_MAX
@@ -319,6 +338,7 @@ function Details(props: { desk: Desk; project: Channel }) {
             </View>
           )}
         </If>
+        <Problem testID="project-running-error" text={d.settings.view() ? d.settings.error() : ""} />
       </Block>
 
       <Block testID="project-knowledge" title={L("Knowledge files", "知识文件")} count={files()?.length}

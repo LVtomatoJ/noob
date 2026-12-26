@@ -33,5 +33,6 @@ test("other platforms keep the original document and attachment behavior", () =>
 test("only complete task tag links navigate to a task", () => {
   expect(taskTagId("noob-task:T-H0001")).toBe("T-H0001");
   expect(taskTagId("noob-task:T-0005")).toBe("T-0005");
-  for (const url of ["https://example.com/T-0005", "noob-task:D-0001", "noob-task:T-0005/more", "noob-task:T-00055"]) expect(taskTagId(url)).toBeUndefined();
+  expect(taskTagId("noob-task:T-10000")).toBe("T-10000");
+  for (const url of ["https://example.com/T-0005", "noob-task:D-0001", "noob-task:T-0005/more", "noob-task:T-005"]) expect(taskTagId(url)).toBeUndefined();
 });

@@ -26,12 +26,12 @@ export const fadeBottom = () => `linear-gradient(to top, transparent, black ${ED
 export const linkColor = () => token("link");
 
 /** A task's state as a status dot: running blue, waiting yellow, done green, failed red, the rest grey. */
-export const TONE: Record<string, IndicatorStatus> = { active: "running", blocked: "waiting", failed: "error", done: "done", cancelled: "idle", inbox: "queued", waiting: "waiting", nohost: "waiting", parked: "waiting" };
+export const TONE: Record<string, IndicatorStatus> = { active: "running", blocked: "waiting", failed: "error", done: "done", cancelled: "idle", inbox: "queued", waiting: "waiting", nohost: "waiting", parked: "waiting", proposed: "waiting" };
 
 /** A task's state: its label, color (its dot's, `TONE`) and mark. */
 export const STATE_OF = (): Record<string, [string, string, string]> => ({
   active: [L("In progress", "进行中"), statusColor("running"), "●"], inbox: [L("Queued", "排队中"), statusColor("queued"), "○"], waiting: [L("Waiting on subtasks", "等子任务"), statusColor("waiting"), "○"], nohost: [L("Waiting for a machine", "等机器"), statusColor("waiting"), "○"], parked: [L("Waiting on external result", "等外部结果"), statusColor("waiting"), "○"],
-  blocked: [L("Needs your decision", "等你决定"), statusColor("waiting"), "!"], failed: [L("Failed", "失败"), statusColor("error"), "✕"], done: [L("Done", "完成"), statusColor("done"), "✓"], cancelled: [L("Cancelled", "已取消"), statusColor("idle"), "✕"],
+  blocked: [L("Needs your decision", "等你决定"), statusColor("waiting"), "!"], proposed: [L("Waiting for your approval", "等你批准"), statusColor("waiting"), "○"], failed: [L("Failed", "失败"), statusColor("error"), "✕"], done: [L("Done", "完成"), statusColor("done"), "✓"], cancelled: [L("Cancelled", "已取消"), statusColor("idle"), "✕"],
 });
 
 /** "11-02 16:34", or "16:34" today. */
@@ -256,7 +256,10 @@ export function FormDialog(props: {
       testID={props.testID}
       open={props.open}
       animation="fade"
-      onOpenChange={({ open }) => !open && props.onClose()}
+      // it would close itself, whatever onClose decides, and a press on what opened it would then do nothing
+      closeOnBackdropPress={false}
+      closeOnEscape={false}
+      onCancel={() => props.onClose()}
       backdropClass="bg-scrim"
       style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 16, pointerEvents: "box-none" }}
     >

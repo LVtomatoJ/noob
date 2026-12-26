@@ -22,7 +22,7 @@ import { type Cfg, DATA, JOURNAL_DAY, L, P, _commitPush, _pull, hm, isAgentCli, 
 import { mediaResponse, ownerAttachments, sniffImage, uploadId, uploadProblem } from "../cloud/src/uploads";
 import { timingSafeEqual } from "node:crypto";
 import { SEARCHED, editProblem, readable, searchFiles, validPath } from "../cloud/src/files";
-import { channelDigest, channelEdit, channelsView, historyQuery, parseTaskBody, taskHistory, taskInfo, taskOrigin } from "../cloud/src/tools";
+import { channelDigest, channelEdit, channelFeed, channelsView, feedLimit, historyQuery, parseTaskBody, TASK_ID, taskHistory, taskInfo, taskOrigin } from "../cloud/src/tools";
 import { channels, updateChannel } from "./channels";
 import { localStore } from "./brain";
 import { AREA, type Brief, briefFeedback } from "./briefing";
@@ -74,7 +74,7 @@ async function pushStatus(force = false) {
   statusPushed = s;
   for (const ws of watched()) try { ws.send(s); } catch { /* the socket is going away */ }
 }
-type Inbound = { id: string; answer: string; source: string };
+type Inbound = { id: string; answer: string; source: string; /** The project the owner answered in. */ channel?: string };
 /** Answers waiting for the daemon's next tick live on disk (primary-local, next to the feed): kept in memory, an answer
  * that came in just before a restart (self-update) was lost with no receipt, and its card stayed open. */
 const INBOUND = join(DATA, "..", "inbound.json");
@@ -113,10 +113,18 @@ export function feed(since?: string, limit = 300): Event[] {
  * The message being handled (the owner's last event, `text`) is left out. */
 export function recentChat(text = "", opts: { limit?: number; hours?: number; channel?: string } = {}): string[] {
   const since = new Date(Date.now() - (opts.hours ?? 6) * 3600_000).toISOString();
-  let evs = feed(since, 2000).filter((e) => e.kind !== "login" && e.text?.trim() && (e.channel ?? "") === (opts.channel ?? "")).slice(-200);
+  const all = feed(since, 2000).filter((e) => e.kind !== "login" && e.text?.trim()), st = taskStore();
+  // inside a project: what its page shows, so "this is wrong" finds the result it is about
+  let evs = opts.channel ? channelDigest(all, channelsView(st).channels.find((c) => c.slug === opts.channel)?.refs ?? [], opts.channel, 200) : all.filter((e) => !e.channel).slice(-200);
   const last = evs.at(-1);
   if (last?.from === "owner" && last.text.trim() === text.trim()) evs = evs.slice(0, -1);
-  return evs.slice(-(opts.limit ?? 12)).map((e) => {
+  // another machine sends its results to the Worker, never to this feed: the finished task has them. One the owner closed names no
+  // machine: it said what it had to before. In the main chat only what they asked for, or a busy fleet hides the conversation
+  const me = hostName(loadConfig());
+  const far = taskHistory(st, { limit: 100, channel: opts.channel }).tasks.filter((t) => t.host && t.host !== me && (t.state === "done" || (t.state === "failed" && /^owner/.test(t.source ?? ""))) && t.finished && Date.parse(t.finished) > Date.parse(since) && t.summary && !t.quiet
+    && (opts.channel || /^owner/.test(t.source ?? "")) && !all.some((e) => e.ref === t.id && e.from !== "owner" && Date.parse(e.ts) >= Date.parse(t.finished!)));
+  evs = [...evs.slice(-(opts.limit ?? 12)), ...far.slice(0, 5).map((t): Event => ({ id: t.id, ts: new Date(t.finished!).toISOString(), from: `Noob@${t.host}`, kind: "system", ref: t.id, text: `${t.title}\n${t.summary}` }))].sort((x, y) => x.ts.localeCompare(y.ts));
+  return evs.map((e) => {
     const who = e.from === "owner" ? "owner" : e.from;
     const t = e.text.length > 700 ? `${e.text.slice(0, 700)}…` : e.text;
     return `[${hm(e.ts)}] ${who}${e.ref ? ` (${e.ref})` : ""}: ${t.replace(/\n+/g, " ⏎ ")}`;
@@ -131,8 +139,8 @@ export function pendingInbound(): Inbound[] {
 }
 export const ackInbound = (n: number) => queue(pendingInbound().slice(n));
 /** A decision answer from the chat brain: an open card is answered; one answered minutes ago is amended. */
-export function answerFromChat(id: string, answer: string, amend: boolean) {
-  enqueue({ id, answer, source: amend ? "chat-amend" : "chat" });
+export function answerFromChat(id: string, answer: string, amend: boolean, channel?: string) {
+  enqueue({ id, answer, source: amend ? "chat-amend" : "chat", ...(channel ? { channel } : {}) });
   if (!amend) lastAnswer = { id, at: Date.now() };
 }
 
@@ -416,7 +424,7 @@ export async function saveSettings(patch: Record<string, unknown>) {
   return settingsView();
 }
 
-const ID = /^\s*([DLP]-[A-Z]?\d{4})\b[\s:：,，\-]*([\s\S]*)$/;
+const ID = /^\s*([DLP]-[A-Z]?\d{4,})\b[\s:：,，\-]*([\s\S]*)$/;
 
 /** Owner said something (local chat or via the cloud inbox): answer an open D-/P-/L- item, or hand it to lead. */
 let lastAnswer: { id: string; at: number } | null = null;
@@ -537,14 +545,14 @@ export async function handleOwnerMessage(
     text = withAttachments(text, files, att.paths.length - files.length);
   }
   const m = text.match(ID);
-  const id = m?.[1] ?? (reply_to && /^[DLP]-[A-Z]?\d{4}$/.test(reply_to) ? reply_to : null);
+  const id = m?.[1] ?? (reply_to && /^[DLP]-[A-Z]?\d{4,}$/.test(reply_to) ? reply_to : null);
   // a reply to an agent's message about a task (or a message on its page): it goes to that task, whatever came just before
-  const replyTask = !id && reply_to && /^T-\d{4,}$/.test(reply_to) ? reply_to : undefined;
+  const replyTask = !id && reply_to && TASK_ID.test(reply_to) ? reply_to : undefined;
   const answer = (m ? m[2] : text).trim();
   // a proposals card takes item numbers, all or none; words ("just the docs one", "1 no 2 yes") go to the brain, which sees the items
   const words = !!ownerTask && !!id?.startsWith("P-") && !/^(all|none)\b|^[\d\s,，]+$/i.test(answer);
   if (id && !words && !wordsToAnsweredCard(id, answer)) {
-    enqueue({ id, answer, source: "chat" });
+    enqueue({ id, answer, source: "chat", ...(att.channel ? { channel: att.channel } : {}) });
     if (id.startsWith("D-")) lastAnswer = { id, at: Date.now() };
   } else if (ownerTask && id?.startsWith("D-") && !words) {
     // words to a card that is already answered (a reply on an old card, or "D-0001 <sentence>"): not an answer, a new
@@ -689,10 +697,13 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
         if (!id || !/^T-[\w]*\d{4}$/.test(id)) return json({ error: "id required" }, 400);
         return json({ ok: true, result: await cancelTask(id, done === true) });
       }
-      if (url.pathname === "/api/channels" && req.method === "GET") return json(channelsView(taskStore()));
+      if (url.pathname === "/api/channels" && req.method === "GET") {
+        const last = new Map(feed("", 5000).flatMap((e) => (e.channel ? [[e.channel, e.ts] as const] : [])));
+        return json(channelsView(taskStore(), undefined, undefined, (slug) => last.get(slug)));
+      }
       if (url.pathname === "/api/channels/feed" && req.method === "GET") {
         const c = channelsView(taskStore()).channels.find((c) => c.slug === url.searchParams.get("slug"));
-        return c ? json({ events: channelDigest(feed("", 5000), c.refs ?? [], c.slug) }) : json({ error: "not found" }, 404);
+        return c ? json(channelFeed(feed("", 5000), c, feedLimit(url.searchParams.get("limit")))) : json({ error: "not found" }, 404);
       }
       if (url.pathname === "/api/channels" && req.method === "POST") {
         const e = channelEdit(await req.json().catch(() => null));

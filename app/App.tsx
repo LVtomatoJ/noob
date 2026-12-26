@@ -242,7 +242,7 @@ import { notificationFor, type NotifyRules } from "./notify";
 import { type McpServer, mcpServers, mcpProblem, mcpVars, formatPairs, parsePairs, splitCommand, joinCommand } from "./mcp-servers";
 import { PrimaryBadge, 
   ago, AUTONOMY_DETAIL, type DropdownOption, cliDetail, clock, dialogStack, Dropdown, EDGE_FADE, fadeBottom, fadeTop, failure, Field, FieldHint, FieldLabel, fieldHover, fieldLook,
-  FormDialog, linkColor, Meter, MONO, Section, SetRow, since, STATE_OF, TaskLine, TONE,
+  FormDialog, linkColor, Meter, MONO, Problem, Section, SetRow, since, STATE_OF, TaskLine, TONE,
 } from "./parts";
 import { DEMO_CODE, DEMO_EMAIL, DEMO_TOKEN, DEMO_TOTP, DEMO_URL, hubFetch, isDemo, openSocket, type Socket } from "./demo";
 // Email sign-in code length (cloud/src/index.ts CODE_LEN): letters and digits, case-insensitive.
@@ -250,7 +250,7 @@ const CODE_LEN = 8;
 
 type Config = { url: string; token: string };
 /** `token` holds the login session (sent as `Bearer`, and `?token=` on the WebSocket and media URLs). */
-const KEYS = { url: "hub.url", token: "hub.token", email: "hub.email", theme: "hub.theme", seen: "hub.lastSeen", notifyOff: "hub.notifyOff", draft: "hub.draft", home: "hub.home" };
+const KEYS = { url: "hub.url", token: "hub.token", email: "hub.email", theme: "hub.theme", seen: "hub.lastSeen", notifyOff: "hub.notifyOff", draft: "hub.draft", drafts: "hub.drafts", home: "hub.home" };
 /** iOS and Android draw the pages' headers (title, back, swipe back); the desktops and the web show the app's. */
 const systemHeader = platform.os === "ios" || platform.os === "android";
 
@@ -616,8 +616,8 @@ let taskState: (id: string) => string | undefined = () => undefined;
 /** The app's syntax in messages (`extensions`, `pattern`): task ids and decision / proposal ids, shown by `renderCustom`. */
 const EXTENSIONS: MarkdownExtension[] = [
   // ids minted on a non-primary host carry its letter (T-M0001, D-H0002)
-  { name: "task", pattern: "\\bT-[A-Z]?\\d{4}\\b" },
-  { name: "item", pattern: "\\b[DP]-[A-Z]?\\d{4}\\b" },
+  { name: "task", pattern: "\\bT-[A-Z]?\\d{4,}\\b" },
+  { name: "item", pattern: "\\b[DP]-[A-Z]?\\d{4,}\\b" },
 ];
 /**
  * An id inside a file path ("tasks/done/T-0930.md", "T-0930/notes") names the file, not the task: it stays plain
@@ -1744,7 +1744,7 @@ function ProposalList(props: { event: HubEvent; selection: Map<string, Signal<Se
 const IGNORE = "忽略";
 
 function answerText(t: string): string {
-  const [, ref, rest] = t.match(/^([DLP]-[A-Z]?\d{4}) (.+)$/) ?? [, "", t];
+  const [, ref, rest] = t.match(/^([DLP]-[A-Z]?\d{4,}) (.+)$/) ?? [, "", t];
   const a = rest.trim();
   if (ref.startsWith("P-") || /^\d+(\s*[,，]\s*\d+)+$/.test(a)) {
     if (/^(all|全部)$/i.test(a)) return L("Approve all", "全部批准");
@@ -1795,7 +1795,7 @@ function MsgActions(props: { text: string; show: () => boolean; onReply?: () => 
 function OwnerBubble(props: { hub: Hub; event: HubEvent; out?: Outgoing; onRetry?: () => void; onRecall?: () => void; onRef?: (ref: string) => void }) {
   const e = props.event;
   // an answer sent from the sidebar or a card ("D-0015 忽略") names its card in the text, not in `ref`
-  const ref = e.ref ?? e.text.match(/^([DLP]-[A-Z]?\d{4}) \S/)?.[1];
+  const ref = e.ref ?? e.text.match(/^([DLP]-[A-Z]?\d{4,}) \S/)?.[1];
   const over = signal(false);
   // a reply to an agent's message about a task quotes that message (the last one about it before this)
   const said = () => [...props.hub.events()].reverse().find((x) => x.ref === ref && x.ts <= e.ts && x.kind !== "owner" && !isHub(x.from));
@@ -1807,7 +1807,7 @@ function OwnerBubble(props: { hub: Hub; event: HubEvent; out?: Outgoing; onRetry
   // "选 A" alone says little: the option's own words go under it, without the "A:" it already shows
   const chosen = () => {
     const card = ref && props.hub.events().find((x) => x.ref === ref && isAsk(x));
-    const a = e.text.match(/^[DLP]-[A-Z]?\d{4} (\S+)$/)?.[1];
+    const a = e.text.match(/^[DLP]-[A-Z]?\d{4,} (\S+)$/)?.[1];
     if (!card || !a || !(card.options ?? []).length) return "";
     const t = optionText(card, a);
     return t === choiceLabel(a) ? "" : t.replace(new RegExp(`^\\s*${a}\\s*[:：.、)]?\\s*`, "i"), "");
@@ -1820,7 +1820,7 @@ function OwnerBubble(props: { hub: Hub; event: HubEvent; out?: Outgoing; onRetry
           else={
             <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
               <If when={e.text.trim()}>
-                <MsgActions id={e.id} text={/^[DLP]-[A-Z]?\d{4} \S/.test(e.text) && !e.text.includes("\n") ? answerText(e.text) : e.text} show={() => touch || over()} align="flex-end" />
+                <MsgActions id={e.id} text={/^[DLP]-[A-Z]?\d{4,} \S/.test(e.text) && !e.text.includes("\n") ? answerText(e.text) : e.text} show={() => touch || over()} align="flex-end" />
               </If>
               {/* only while it can still be taken back; the row keeps its height when this goes */}
               <If when={props.out?.state === "held"}>
@@ -1910,7 +1910,7 @@ function OwnerBubble(props: { hub: Hub; event: HubEvent; out?: Outgoing; onRetry
             overflow: "hidden",
           }}
         >
-          {/^[DLP]-[A-Z]?\d{4} \S/.test(e.text) && !e.text.includes("\n")
+          {/^[DLP]-[A-Z]?\d{4,} \S/.test(e.text) && !e.text.includes("\n")
             ? <>
                 <Text style={{ fontSize: size.text, lineHeight: size.line, fontWeight: "600", color: colors.text, userSelect: "text" }}>{answerText(e.text)}</Text>
                 <If when={chosen()}>
@@ -1946,7 +1946,7 @@ function Message(props: {
   const selection = props.selection ?? new Map<string, Signal<Set<string>>>();
   const ask = isAsk(e);
   // an agent's message about a task can be replied to: the reply goes to that task
-  const replyable = !ask && !isHub(e.from) && !!e.ref && /^T-\d{4,}$/.test(e.ref);
+  const replyable = !ask && !isHub(e.from) && !!e.ref && /^T-[A-Z]?\d{4,}$/.test(e.ref);
   const over = signal(false);
   const tag = TAGS()[e.kind];
   // what the message is about, for its bare "#746": the card's options, the task's title, the thread it belongs to
@@ -6000,17 +6000,25 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   const toChat = () => { if (!untracked(onChannel)) nav.popToRoot(); if (untracked(scope)) projectTab.set("chat"); else showHome("chat"); };
   effect(() => { const r = top(); readerAt.set(r.name === "task" ? `task:${r.id}` : r.name === "channel" ? `channel:${scope() ?? ""}` : r.name); });
   const scoped = () => { const slug = scope(); return slug ? channels.list().find((c) => c.slug === slug) : undefined; };
-  const openScope = (slug: string | null, tab: ProjectTab = "chat") => { drawer.set(false); nav.popToRoot(); projectTab.set(tab); scope.set(slug); };
+  const openScope = (slug: string | null, tab: ProjectTab = "chat") => { drawer.set(false); nav.popToRoot(); projectTab.set(tab); setScope(slug); };
   // a channel's history beyond what this device holds; what is said there arrives live like the main chat's
-  const channelFeed = signal<HubEvent[]>([]);
-  effect(() => {
-    const slug = scope();
-    scoped()?.last_activity;
-    if (!slug) { channelFeed.set([]); return; }
-    void hub.api("GET", `/api/channels/feed?slug=${encodeURIComponent(slug)}`).then((r) => {
-      if (untracked(scope) === slug && r?.ok && Array.isArray(r.data.events)) channelFeed.set(r.data.events as HubEvent[]);
-    }).catch(() => {});
-  });
+  type ChannelFeed = { slug: string | null; events: HubEvent[]; /** The server has earlier ones. */ more?: boolean; state: "loading" | "ready" | "failed" };
+  const channelFeed = signal<ChannelFeed>({ slug: null, events: [], state: "ready" });
+  let feedReads = 0;
+  const readChannel = async (slug: string | null, size: number) => {
+    const mine = ++feedReads;
+    if (untracked(channelFeed).slug !== slug) channelFeed.set({ slug, events: [], state: slug ? "loading" : "ready" });
+    if (!slug) return;
+    const r = await hub.api("GET", `/api/channels/feed?slug=${encodeURIComponent(slug)}&limit=${size}`).catch(() => null);
+    if (mine !== feedReads) return;
+    if (r?.ok && Array.isArray(r.data.events)) {
+      const read = r.data.events as HubEvent[], had = untracked(channelFeed);
+      // added to what is there: the newest page alone would take the oldest messages from under the reader, one for each new one
+      const further = !!had.events.length && !!read.length && had.events[0].ts < read[0].ts;
+      channelFeed.set({ slug, events: merge(had.events, read), more: further ? had.more : r.data.more === true, state: "ready" });
+    }
+    else channelFeed.update((f) => ({ ...f, state: r?.status === 404 ? "ready" : "failed" })); // 404: the server has no such project yet, so nothing was said there
+  };
   /** Shows a page over the channel, in place of the one shown (the sidebar's pages are siblings). */
   const show = (...routes: Route[]) => { drawer.set(false); nav.setRoutes([CHANNEL, ...routes]); };
   /** A task a page or a message links to: on top of that page (back returns to it), in place of another task. */
@@ -6033,6 +6041,24 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   const replyNote = signal<string | null>(null);
   const focused = signal(false);
   const inputHeight = signal(28);
+  /** What is being written elsewhere: the workbench ("") and every project keep their own words, reply and files. */
+  const written = new Map<string, { text: string; ref: string | null; note: string | null; files: Attachment[] }>();
+  function setScope(slug: string | null) {
+    const from = untracked(scope);
+    if (from === slug) return;
+    if (untracked(speech) !== "off") stopDictation(true); // what was heard is in the draft
+    written.set(from ?? "", { text: untracked(draft), ref: untracked(replyTo), note: untracked(replyNote), files: untracked(attachments) });
+    const w = written.get(slug ?? "");
+    scope.set(slug);
+    draft.set(w?.text ?? "");
+    caret = null; // it was the other conversation's
+    replyTo.set(w?.ref ?? null);
+    replyNote.set(w?.note ?? null);
+    attachments.set(w?.files ?? []);
+    viewing.set(null);
+    attachNote.set(null);
+    if (!w?.text) inputHeight.set(28);
+  }
   const outbox = signal<Outgoing[]>([]);
   const delivered = signal<Outgoing[]>([]);
   const atEnd = signal(true);
@@ -6060,12 +6086,17 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     if (slug) {
       const ch = untracked(scoped);
       const refs = scoped()?.refs ?? ch?.items.filter((i) => i.kind !== "report").map((i) => i.id) ?? [];
-      return merge(channelDigest(merge(channelFeed(), hub.events()), refs, slug, Infinity), outgoing);
+      return merge(channelDigest(merge(channelFeed().events, hub.events()), refs, slug, Infinity), outgoing);
     }
     return merge(hub.events().filter((e) => !e.thread && !e.channel && !(e.kind === "system" && e.text.startsWith("⚙️ 设置已更新"))), outgoing);
   });
   // one answer state for every view: the owner may answer a card in the main chat that a channel also shows
-  const answered = computed(() => answeredIds(merge(hub.events(), shown())));
+  const answered = computed(() => {
+    const here = shown(), held = hub.events(), done = answeredIds(merge(held, here)), open = hub.status()?.decisions, from = held[0]?.ts;
+    // of a card older than what this device holds the answer may be missing, one given in the main chat: the hub lists every open card
+    if (open && scope()) for (const e of here) if (isAsk(e) && (!from || e.ts < from) && !open.some((d) => d.id === e.ref)) done.add(e.ref!);
+    return done;
+  });
   // every view's pending replies, not just this one's: the sidebar lists cards from all channels
   const answeredAll = computed(() => answeredIds([...hub.events(), ...[...outbox(), ...delivered()].map((o) => ({ id: o.id, ts: o.ts, from: "owner", kind: "owner" as const, text: o.text, ref: o.ref ?? undefined }))]));
   /** The newest Markdown report in this conversation, and when its message was sent. */
@@ -6153,10 +6184,13 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   });
   // List diffs its items by identity: rebuilt rows would read as all replaced on every new message,
   // losing their measurements and the reader's place. Reuse each row while its event is the same.
-  type TimelineRow = Row | { key: string; unread: true } | { key: string; more: number } | { key: string; head: string };
+  type TimelineRow = Row | { key: string; unread: true } | { key: string; more: number; asks?: boolean } | { key: string; head: string };
   /** The newest messages shown; older ones wait behind 「加载更早的消息」 so the list stays short. */
   const PAGE = 200;
   const limit = signal(PAGE);
+  // read again when something happened there and when the reader asks for more; a read that failed, once the connection is back
+  effect(() => { scoped()?.last_activity; const slug = scope(), size = limit(); untracked(() => void readChannel(slug, size)); });
+  effect(() => { if (hub.conn() === "live" && untracked(channelFeed).state === "failed") untracked(() => void readChannel(scope(), limit())); });
   let built = new Map<string, TimelineRow>();
   let timelineWindow = createTimelineWindow(PAGE);
   const UNREAD: TimelineRow = { key: "unread", unread: true };
@@ -6174,9 +6208,10 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       next.set(key, head);
       out.push(head);
     }
-    if (hidden) {
+    const asks = !!slug && !!channelFeed().more; // the server has earlier ones than those
+    if (hidden || asks) {
       const old = built.get("more");
-      const more = old && "more" in old && old.more === hidden ? old : { key: "more", more: hidden };
+      const more = old && "more" in old && old.more === hidden && old.asks === asks ? old : { key: "more", more: hidden, asks };
       next.set("more", more);
       out.push(more);
     }
@@ -6194,9 +6229,11 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   const pending = computed(() => hub.events().filter((e) => isAsk(e) && !answered().has(e.ref!)));
   /** The badge and the tray count the hub's open cards, as the sidebar does (see badge.ts). */
   const waitingCount = computed(() => badgeCount(hub.status(), answeredAll(), pending().length));
+  /** The pending asks of the conversation on screen: a key or a bare "A" never answers a card of another project. */
+  const asksHere = computed(() => (scope() ? shown().filter((e) => isAsk(e) && !answered().has(e.ref!)) : pending()));
   /** The pending ask the keys act on: the one picked (J / K, the sidebar), else the newest. */
   const target = computed(() => {
-    const p = pending();
+    const p = asksHere();
     const c = chosen();
     return p.find((e) => e.ref === c)?.ref ?? p[p.length - 1]?.ref ?? null;
   });
@@ -6214,11 +6251,12 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   const AT_END = 24;
   // Only others' messages count: the owner's own send is followed by the status above the composer, and its
   // local copy and the hub's echo would otherwise count twice.
-  const incoming = () => shown().reduce((n, e) => n + (e.kind === "owner" ? 0 : 1), 0);
+  const incoming = (since = "") => shown().reduce((n, e) => n + (e.kind === "owner" || e.ts < since ? 0 : 1), 0);
+  let oldest = "";
   effect(() => {
-    const n = incoming();
-    const grew = n > count;
-    count = n;
+    const grew = incoming(oldest) > count; // earlier ones the reader asked for are not new
+    oldest = shown()[0]?.ts ?? "";
+    count = incoming();
     if (grew && !untracked(atEnd)) unseen.update((u) => u + 1);
   });
   /** What the floating composer covers at the bottom of the timeline. */
@@ -6290,7 +6328,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     built = new Map();
     limit.set(PAGE);
     headPassed.set(false);
-    atEnd.set(true); unseen.set(0); count = untracked(incoming); toEnd();
+    atEnd.set(true); unseen.set(0); count = untracked(() => incoming()); toEnd();
   });
   // Pages whose head has scrolled under the bar, which then carries a compact title instead; back at the head it unfolds.
   const taskFolds = signal<Record<string, Folded | null>>({});
@@ -6372,15 +6410,22 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   // An update restarts the app: what looks sent leaves first, and what is being typed comes back.
   async function restartToUpdate() {
     await Promise.allSettled(deliverHeld());
-    if (draft()) await Storage.setItem(KEYS.draft, draft());
+    const all = new Map([...written].map(([slug, w]) => [slug, w.text] as const)).set(untracked(scope) ?? "", draft()); // what stands here now, also when it is nothing
+    const kept = [...all].filter(([, text]) => text);
+    if (kept.length) await Storage.setItem(KEYS.drafts, JSON.stringify(kept));
     await updates.install();
-    await Storage.removeItem(KEYS.draft); // the install failed: this run still holds the draft
+    await Storage.removeItem(KEYS.drafts); // the install failed: this run still holds the draft
   }
-  Storage.getItem(KEYS.draft).then((v) => {
+  const restore = (slug: string, text: string) => {
+    if (slug !== (untracked(scope) ?? "")) { if (!written.get(slug)?.text) written.set(slug, { ref: null, note: null, files: [], ...written.get(slug), text }); }
+    else if (!untracked(draft)) draft.set(text);
+  };
+  void Storage.getItem(KEYS.drafts).then((v) => {
     if (!v) return;
-    if (!untracked(draft)) draft.set(v);
-    void Storage.removeItem(KEYS.draft);
+    for (const [slug, text] of JSON.parse(v) as [string, string][]) restore(slug, text);
+    void Storage.removeItem(KEYS.drafts);
   });
+  void Storage.getItem(KEYS.draft).then((v) => { if (v) { restore("", v); void Storage.removeItem(KEYS.draft); } }); // left by a version before 1.2.1605
   function undo(id?: string) {
     const o = id ? outbox().find((x) => x.id === id) : [...outbox()].reverse().find((x) => x.state === "held");
     if (!o || !holds.has(o.id)) return false;
@@ -6388,8 +6433,9 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     clearTimeout(holds.get(o.id));
     holds.delete(o.id);
     outbox.update((list) => list.filter((x) => x.id !== o.id));
-    if (!/^[DLP]-[A-Z]?\d{4} \S+$/.test(o.text) || o.ref || o.files.length) {
-      draft.set(o.text);
+    if (!/^[DLP]-[A-Z]?\d{4,} \S+$/.test(o.text) || o.ref || o.files.length) {
+      if ((o.channel ?? null) !== untracked(scope)) openScope(o.channel ?? null); // back to where it was said
+      draft.set([o.text, untracked(draft)].filter(Boolean).join("\n"));
       replyNote.set(null);
       replyTo.set(o.ref);
       attachments.update((a) => [...o.files, ...a]);
@@ -6586,7 +6632,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     jumping = ref;
     atEnd.set(false);
     const back = !untracked(chatOpen);
-    if (untracked(scope) && !untracked(shown).some((e) => e.ref === ref)) scope.set(null);
+    if (untracked(scope) && !untracked(shown).some((e) => e.ref === ref)) setScope(null);
     toChat();
     chosen.set(ref);
     clearNotification(ref);
@@ -6697,7 +6743,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   });
   /** J / K: the next or the previous pending ask, scrolled into view. */
   function step(by: number) {
-    const p = pending();
+    const p = untracked(asksHere).length ? untracked(asksHere) : untracked(pending); // none here: the next one anywhere
     if (!p.length) return;
     const at = p.findIndex((e) => e.ref === target());
     const next = p[Math.max(0, Math.min(p.length - 1, (at < 0 ? p.length - 1 : at) + by))];
@@ -6705,7 +6751,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   }
   function choose(n: number) {
     const ref = target();
-    const e = pending().find((x) => x.ref === ref);
+    const e = asksHere().find((x) => x.ref === ref);
     if (!e || !onChannel() || !composerShown()) return;
     const c = choicesOf(e)[n];
     if (c) answer(e.ref!, c);
@@ -6744,7 +6790,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     fleetUpdate: { line: () => fleetLine(hub), run: () => void updateAllMachines(hub) },
   };
   // The tray menu counts the decisions waiting and opens the one the keys act on, or the team settings.
-  effect(() => props.onTray?.({ pending: waitingCount(), review: () => { const ref = untracked(target); if (ref) pick(ref); }, settings: openTeam }));
+  effect(() => props.onTray?.({ pending: waitingCount(), review: () => { const ref = untracked(target) ?? untracked(pending).at(-1)?.ref; if (ref) pick(ref); }, settings: openTeam }));
   cleanup(() => props.onTray?.(null));
   // The application menu runs the same commands as the keys below (and names their keystrokes).
   effect(() => props.onMenu?.({
@@ -6764,7 +6810,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   cleanup(() => props.onMenu?.(null));
 
   // Shortcuts. Single keys never fire while typing (`notEditing`).
-  keymap.bind("mod+enter", submit, { when: "always" });
+  keymap.bind("mod+enter", () => { if (onChannel() && composerShown()) submit(); }, { when: "always" }); // never words that are out of sight
   keymap.bind("mod+k", compose, { when: "always" });
   // Mod+Z recalls a held message only while the draft is empty and one is held; otherwise the key stays with the
   // composer, whose own undo / redo must keep working.
@@ -6903,7 +6949,13 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
               return (
                 <View>
                   <ChannelHeader channels={channels} slug={row.head} />
-                  <If when={shown().length === 0}>
+                  <If when={channelFeed().state === "failed"}>
+                    <View style={{ paddingTop: 16 }}><Problem testID="channel-failed" text={L("Couldn’t load the earlier messages", "更早的消息没读出来")} again={() => readChannel(untracked(scope), untracked(limit))} /></View>
+                  </If>
+                  <If when={channelFeed().state === "loading" && shown().length === 0}>
+                    <Text testID="channel-loading" style={{ paddingVertical: 16, fontSize: 14, color: colors.muted }}>{L("Loading…", "读取中…")}</Text>
+                  </If>
+                  <If when={channelFeed().state === "ready" && shown().length === 0}>
                     <View testID="channel-empty" style={{ gap: 6, paddingVertical: 16 }}>
                       <Text style={{ fontSize: 16, fontWeight: "600", color: colors.text }}>{L(`This is the start of ${scoped()?.name ?? row.head}`, `这里是「${scoped()?.name ?? row.head}」的开始`)}</Text>
                       <Text style={{ fontSize: 14, lineHeight: 21, color: colors.muted }}>{L("This project’s results and decisions land here. What you say here stays with the project, out of the main chat.", "这个项目的结果和决策会出现在这里。在这里说的话只留在项目里，不进主对话。")}</Text>
@@ -6915,7 +6967,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
             if ("more" in row) {
               return (
                 <View style={{ alignItems: "center", marginTop: 16, marginBottom: 4 }}>
-                  <Button testID="timeline-more" label={L(`Load earlier messages (${row.more})`, `加载更早的消息（还有 ${row.more} 条）`)} variant="secondary" onPress={() => limit.set(untracked(limit) + PAGE)} />
+                  <Button testID="timeline-more" label={row.asks ? L("Load earlier messages", "加载更早的消息") : L(`Load earlier messages (${row.more})`, `加载更早的消息（还有 ${row.more} 条）`)} variant="secondary" onPress={() => limit.set(untracked(limit) + PAGE)} />
                 </View>
               );
             }
@@ -7321,7 +7373,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   /** Beside the navigation a place needs no way back: it was picked there. */
   const isPlace = (r: Route) => wide() && nav.routes().indexOf(r) === 1 && PLACES().some((p) => p[0] === r.name);
   /** From a project to the list of them. The workbench is below that list, not the project left. */
-  const toProjects = () => { scope.set(null); show({ name: "projects" }); };
+  const toProjects = () => { setScope(null); show({ name: "projects" }); };
   /** A folded page's compact title in its bar: pressing it scrolls back to the head. Centered in two lines in a phone's system header. */
   const FoldedTitle = (p: { folded: Folded; stacked?: boolean }) => (
     <View
@@ -7336,7 +7388,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
         ? { width: Math.max(0, chatRoom() - 160), minWidth: 0, alignItems: platform.os === "ios" ? "center" : "flex-start", overflow: "hidden" }
         : { flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8 }}
     >
-      <Text style={{ flexShrink: 1, minWidth: 0, maxWidth: "100%", fontSize: macHead() ? 14 : 16, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{p.folded.title}</Text>
+      <Text style={{ ...(p.stacked ? { flexShrink: 1, maxWidth: "100%" } : { flexShrink: 0, maxWidth: "100%" }), minWidth: 0, fontSize: macHead() ? 14 : 16, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{p.folded.title}</Text>
       <If when={p.folded.detail}>
         <Text testID="page-title-detail" style={{ flexShrink: 4, minWidth: 0, maxWidth: "100%", fontSize: p.stacked || macHead() ? 12.5 : 13.5, color: colors.muted, numberOfLines: 1 }}>{p.folded.detail}</Text>
       </If>

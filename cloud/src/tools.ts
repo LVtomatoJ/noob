@@ -25,6 +25,10 @@ export interface ToolStore {
   read(path: string): FileRow | null;
   /** Files directly or indirectly under `dir` ("tasks/active/"), newest path first. */
   list(dir: string): FileRow[];
+  /** Every task (`tasks/`) or card (`decisions/`) there is, as one line each. `list` stops at 2000 files and holds their whole
+   *  text, and a fleet ends more tasks than that in two weeks. */
+  lines(dir: "tasks/"): TaskLine[];
+  lines(dir: "decisions/"): CardLine[];
   /** The fleet dashboard (same shape as GET /api/status). */
   status(): any;
   /** Feed events with seq > after, oldest first. */
@@ -70,22 +74,29 @@ export function parseDoc(text: string): { meta: Record<string, string>; body: st
   return { meta, body: m[2] };
 }
 
+const TASK_PATH = /^tasks\/[^/]+\/T-[^/]*\.md$/;
+const folderOf = (path: string) => path.split("/")[1]!;
 export type TaskRow = { id: string; title: string; state: string; agent?: string; host?: string; priority?: string; repo?: string; created?: string; updated?: string };
+/** Among equal times, which are whole seconds: the later number first, T-10000 before T-9999. */
+const laterId = (a: { id: string }, b: { id: string }) => b.id.localeCompare(a.id, undefined, { numeric: true });
 const taskRow = (path: string, text: string, updated: string): TaskRow => {
   const { meta } = parseDoc(text);
   return { id: meta.id || path.split("/").pop()!.replace(/\.md$/, ""), title: meta.title ?? "", state: path.split("/")[1],
-    agent: meta.agent, host: meta.claimed_by || meta.host, priority: meta.priority, repo: meta.repo, created: meta.created, updated };
+    agent: meta.agent, host: meta.claimed_by || meta.host, priority: meta.priority, repo: meta.repo, created: meta.created,
+    updated: /^tasks\/(?:done|failed)\//.test(path) ? meta.finished ?? updated : updated }; // filing an ended task elsewhere is no news
 };
 export function listTasks(st: ToolStore, state = "open", query = "", limit = 50, offset = 0): TaskRow[] {
   const states = state === "all" ? TASK_STATES : state === "open" ? TASK_STATES.filter((s) => s !== "done" && s !== "failed") : [state];
   const q = query.toLowerCase();
-  return states.flatMap((s) => st.list(`tasks/${s}/`).filter((f) => /^tasks\/[^/]+\/T-[^/]*\.md$/.test(f.path)).map((f) => taskRow(f.path, f.text, f.updated)))
+  const ended: string[] = states.filter((s) => s === "done" || s === "failed");
+  return [...states.filter((s) => !ended.includes(s)).flatMap((s) => st.list(`tasks/${s}/`).filter((f) => TASK_PATH.test(f.path)).map((f) => taskRow(f.path, f.text, f.updated))),
+    ...(ended.length ? st.lines("tasks/") : []).filter((t) => ended.includes(folderOf(t.path))).map((t): TaskRow => ({ id: t.id, title: t.title, state: folderOf(t.path), agent: t.agent, host: t.host, priority: t.priority, repo: t.repo, created: t.created, updated: t.updated }))]
     .filter((t) => !q || `${t.id} ${t.title} ${t.repo ?? ""} ${t.agent ?? ""}`.toLowerCase().includes(q))
-    .sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? "")).slice(Math.max(0, offset), Math.max(0, offset) + Math.max(1, Math.min(limit, 200)));
+    .sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? "") || laterId(a, b)).slice(Math.max(0, offset), Math.max(0, offset) + Math.max(1, Math.min(limit, 200)));
 }
 /** Names that pin a task to one thing: hyphenated project names (gpui-fast), repo names, PR/issue numbers (#2913). */
 const entities = (text: string) => new Set([
-  ...(text.toLowerCase().match(/[a-z0-9]+(?:[-_][a-z0-9]+)+/g) ?? []).filter((w) => !/^\d+(-\d+)*$/.test(w) && !/^(t|d|p)-\d+$/.test(w)),
+  ...(text.toLowerCase().match(/[a-z0-9]+(?:[-_][a-z0-9]+)+/g) ?? []).filter((w) => !/^\d+(-\d+)*$/.test(w) && !/^(t|d|p)-[a-z]?\d+$/.test(w)),
   ...(text.match(/#\d{2,}/g) ?? []),
 ]);
 /** Open tasks that look like the same work as a new one: they name the same project or PR. A routine run and the owner's
@@ -114,8 +125,8 @@ export function parseTaskBody(title: string | undefined, body: string) {
 export const taskOrigin = (m: Record<string, string>, state: string, summary = "") => ({
   source: m.source, channels: m.channels ? taskChannels(m) : undefined, skills: m.skills_used, quiet: (state === "done" && isNoChangeRoutine(m.source, summary)) || undefined });
 
-/** A task as the app shows it. Cancelled tasks live in rejected/, next to routine copies nobody approved. */
-const HISTORY_STATES = [...TASK_STATES, "rejected"] as const;
+/** A task as the app shows it: also one that waits for the owner's approval. Cancelled tasks live in rejected/, next to routine copies nobody approved. */
+const HISTORY_STATES = [...TASK_STATES, "proposed", "rejected"] as const;
 const historyRow = (f: FileRow, folder: string) => {
   const { meta: m } = parseDoc(f.text);
   const state = folder === "waiting" && m.wake_at ? "parked" : folder === "inbox" && m.parked && m.requires ? "nohost" : folder === "rejected" ? "cancelled" : folder;
@@ -139,10 +150,34 @@ function lastRunSummary(text: string): string | undefined {
   return last ? last.trim().slice(0, 200) : undefined;
 }
 
+/** One task as every list needs it, without its text: what the stores keep per file (`lines`). */
+export type TaskLine = ReturnType<typeof historyRow> & { path: string; priority?: string; repo?: string; reports?: string[] };
+export type CardLine = { path: string; id: string; task?: string; title: string; updated: string };
+/** Raise it when a line gets another field: the Worker then reads its files again (mcp.ts listLines). */
+export const LINES_VERSION = 1;
+export function taskLine(f: FileRow): TaskLine | null {
+  if (!TASK_PATH.test(f.path)) return null;
+  const folder = folderOf(f.path), { meta, body } = parseDoc(f.text);
+  if (!(HISTORY_STATES as readonly string[]).includes(folder) || (folder === "rejected" && !meta.cancelled)) return null; // rejected: a routine copy nobody approved is no work
+  const reports = [...new Set([...body.matchAll(/\breports\/[\w./-]+\.md\b/g)].map((m) => m[0]))].filter((p) => !p.split("/").includes(".."));
+  return { ...historyRow(f, folder), path: f.path, ...(meta.priority ? { priority: meta.priority } : {}), ...(meta.repo ? { repo: meta.repo } : {}), ...(reports.length ? { reports } : {}) };
+}
+export function cardLine(f: FileRow): CardLine | null {
+  const { meta } = parseDoc(f.text);
+  return /^decisions\/(open|closed)\/[^/]+\.md$/.test(f.path) && meta.id
+    ? { path: f.path, id: meta.id, ...(meta.task ? { task: meta.task } : {}), title: meta.question ?? meta.id, updated: meta.answered ?? meta.created ?? f.updated } : null;
+}
+/** The tasks, each once: one copied in two folders mid-sync counts where it is furthest from done. */
+function historyLines(st: ToolStore): TaskLine[] {
+  const at = (t: TaskLine) => (HISTORY_STATES as readonly string[]).indexOf(folderOf(t.path)), by = new Map<string, TaskLine>();
+  for (const t of st.lines("tasks/")) { const old = by.get(t.id); if (!old || at(t) < at(old)) by.set(t.id, t); }
+  return [...by.values()];
+}
+
 /** Every task the fleet has, newest first, a page at a time. */
 /** The history's status filter: each choice and the task states it covers. */
 export const HISTORY_FILTERS: Record<string, string[]> = {
-  active: ["active"], waiting: ["inbox", "waiting", "nohost", "parked"], blocked: ["blocked"], done: ["done"], failed: ["failed", "cancelled"],
+  active: ["active"], waiting: ["inbox", "waiting", "nohost", "parked", "proposed"], blocked: ["blocked"], done: ["done"], failed: ["failed", "cancelled"],
 };
 
 /** The history's query, as GET /api/tasks takes it. `routine` and `channel` narrow it to one automation or project. */
@@ -151,17 +186,13 @@ export function taskHistory(st: ToolStore, opts: { query?: string; offset?: numb
   const key = opts.sort === "created" ? "created" : "updated"; // newest last change, or newest first created
   const q = (opts.query ?? "").trim().toLowerCase();
   const states = HISTORY_FILTERS[opts.state ?? ""];
-  const seen = new Set<string>();
-  const all = HISTORY_STATES.flatMap((s) => st.list(`tasks/${s}/`)
-    .filter((f) => /^tasks\/[^/]+\/T-[^/]*\.md$/.test(f.path) && (s !== "rejected" || /^cancelled:/m.test(f.text)))
-    .map((f) => historyRow(f, s)))
-    .filter((t) => !seen.has(t.id) && !!seen.add(t.id)) // a task copied in two folders mid-sync shows once
+  const all = historyLines(st)
     .filter((t) => !q || `${t.id} ${t.title} ${t.agent ?? ""}`.toLowerCase().includes(q))
     .filter((t) => !states || states.includes(String(t.state ?? "")))
     .filter((t) => (!opts.routine || t.source === `routine:${opts.routine}` || t.source === `approved:routine:${opts.routine}`) && (!opts.channel || !!t.channels?.includes(opts.channel)))
-    .sort((a, b) => String(b[key] ?? b.updated ?? "").localeCompare(String(a[key] ?? a.updated ?? "")));
+    .sort((a, b) => String(b[key] ?? b.updated ?? "").localeCompare(String(a[key] ?? a.updated ?? "")) || laterId(a, b));
   const offset = Math.max(0, Number(opts.offset) || 0), limit = Math.max(1, Math.min(Number(opts.limit) || 50, 200));
-  return { tasks: all.slice(offset, offset + limit), total: all.length };
+  return { tasks: all.slice(offset, offset + limit).map(({ path: _, reports: _r, repo: _o, priority: _p, ...t }) => t), total: all.length };
 }
 
 /** One task for the app's task page, wherever it is. */
@@ -170,7 +201,7 @@ export function taskInfo(st: ToolStore, id: string) {
     const f = st.read(`tasks/${s}/${id}.md`);
     if (!f) continue;
     // the cards it asked: they belong to its conversation
-    const decisions = ["open", "closed"].flatMap((w) => st.list(`decisions/${w}/`)).map((d) => parseDoc(d.text).meta).filter((m) => m.task === id && m.id).map((m) => String(m.id));
+    const decisions = st.lines("decisions/").filter((d) => d.task === id).map((d) => d.id);
     const { meta, body } = parseDoc(f.text);
     return { ...historyRow(f, s), ...parseTaskBody(meta.title, body), decisions };
   }
@@ -317,7 +348,7 @@ export const TOOLS: Tool[] = [
   { name: "create_task", title: "Create a task", annotations: RW, write: true,
     inputSchema: obj({ title: str("Short imperative title"), details: str("Goal, context and acceptance criteria — everything the agent needs, in the owner's words"),
       repo: str("Optional repo, e.g. longbridge/nsh"),
-      channels: { type: "array", description: "Work topics matched by goal: existing slugs, or {name, goal} for a new channel; empty for none", items: { anyOf: [{ type: "string" }, { type: "object", properties: { name: { type: "string" }, goal: { type: "string" } }, required: ["name", "goal"], additionalProperties: false }] }, maxItems: 3 },
+      channels: { type: "array", description: "Projects matched by goal: existing slugs; empty for none", items: { type: "string" }, maxItems: 3 },
       follows: str("Optional: the task (T-…) this continues or corrects; the new task reads its result"),
       new_work: { type: "boolean", description: "Set only when an open task about the same project/PR exists and this is clearly separate work, not a step of it" } }, ["title"]),
     description: "Hand a piece of work to the fleet. An agent picks it up, does it and reports back in the feed. Use for anything that takes more than a quick answer (code, reviews, releases, research)." },
@@ -532,41 +563,38 @@ export function listChannelRows(st: ToolStore): ChannelRow[] {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** Every channel with its items (tasks + the cards they asked), newest first; `stale` = no activity for STALE_DAYS. */
-export function channelsView(st: ToolStore, nowMs = Date.now(), limit = 100) {
+/** Every channel with its items (tasks + the cards they asked), newest first; `stale` = no activity for STALE_DAYS.
+ *  `said`: when something was last written inside a channel, which counts as activity too. */
+export function channelsView(st: ToolStore, nowMs = Date.now(), limit = 100, said: (slug: string) => string | undefined = () => undefined) {
   const chans = listChannelRows(st);
   const items = new Map<string, ChannelItem[]>(chans.map((c) => [c.slug, []]));
-  const taskOf = new Map<string, string[]>(); const seen = new Set<string>();
-  const reportExists = new Map<string, boolean>();
-  for (const s of HISTORY_STATES) for (const f of st.list(`tasks/${s}/`)) {
-    if (!/^tasks\/[^/]+\/T-[^/]*\.md$/.test(f.path)) continue;
-    const { meta, body } = parseDoc(f.text);
-    const cs = taskChannels(meta).filter((c) => items.has(c));
-    const id = meta.id || f.path.split("/").pop()!.replace(/\.md$/, "");
-    if (!cs.length || seen.has(id)) continue;
-    seen.add(id); taskOf.set(id, cs);
-    const row = historyRow(f, s);
-    for (const c of cs) {
-      items.get(c)!.push({ id, kind: "task", title: row.title, state: s, updated: String(row.updated ?? "") });
-      for (const path of new Set([...body.matchAll(/\breports\/[\w./-]+\.md\b/g)].map((m) => m[0]))) {
-        if (path.split("/").some((s) => s === "..")) continue;
-        if (!reportExists.has(path)) reportExists.set(path, !!st.read(path));
-        if (!reportExists.get(path)) continue;
-        if (!items.get(c)!.some((i) => i.id === path)) items.get(c)!.push({ id: path, kind: "report", title: path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/, ""), state: "done", updated: String(row.updated ?? ""), task: id });
-      }
-    }
+  const taskOf = new Map<string, string[]>();
+  for (const t of historyLines(st)) {
+    const cs = (t.channels ?? []).filter((c) => items.has(c));
+    if (!cs.length) continue;
+    taskOf.set(t.id, cs);
+    const updated = String(t.updated ?? "");
+    for (const c of cs) items.get(c)!.push({ id: t.id, kind: "task", title: t.title, state: folderOf(t.path), updated },
+      ...(t.reports ?? []).map((path): ChannelItem => ({ id: path, kind: "report", title: path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/, ""), state: "done", updated, task: t.id })));
   }
-  for (const w of ["open", "closed"]) for (const d of st.list(`decisions/${w}/`)) {
-    const { meta } = parseDoc(d.text);
-    const cs = meta.task ? taskOf.get(meta.task) : undefined;
-    if (!cs || !meta.id) continue;
-    for (const c of cs) items.get(c)!.push({ id: meta.id, kind: "decision", title: meta.question ?? meta.id, state: w, updated: meta.answered ?? meta.created ?? d.updated, task: meta.task });
-  }
+  for (const d of st.lines("decisions/")) for (const c of (d.task && taskOf.get(d.task)) || [])
+    items.get(c)!.push({ id: d.id, kind: "decision", title: d.title, state: folderOf(d.path), updated: d.updated, task: d.task });
+  const there = new Map<string, boolean>(), exists = (path: string) => { if (!there.has(path)) there.set(path, !!st.read(path)); return there.get(path)!; };
   return { channels: chans.map((c) => {
-    const list = items.get(c.slug)!.sort((a, b) => b.updated.localeCompare(a.updated));
-    const last = list[0]?.updated ?? c.created;
+    const list = items.get(c.slug)!.sort((a, b) => b.updated.localeCompare(a.updated)), refs = list.filter((i) => i.kind !== "report").map((i) => i.id);
+    const last = [list[0]?.updated ?? c.created, said(c.slug) ?? ""].sort().at(-1)!;
     const stale = !last || nowMs - Date.parse(last) > STALE_DAYS * 86_400_000;
-    return { ...c, last_activity: last, stale, count: list.length, refs: list.filter((i) => i.kind !== "report").map((i) => i.id), items: list.slice(0, limit) };
+    const seen = new Set<string>(), top: ChannelItem[] = [];
+    for (const i of list) {
+      if (top.length >= limit) break;
+      if (i.kind === "report") {
+        if (seen.has(i.id) || seen.size >= limit) continue; // one read each to see that it is still there: not for every report there ever was
+        seen.add(i.id);
+        if (!exists(i.id)) continue;
+      }
+      top.push(i);
+    }
+    return { ...c, last_activity: last, stale, count: refs.length + top.filter((i) => i.kind === "report").length, refs, items: top };
   }) };
 }
 
@@ -575,5 +603,12 @@ export function channelsView(st: ToolStore, nowMs = Date.now(), limit = 100) {
 export function channelDigest<E extends { ref?: string; from: string; thread?: boolean; kind?: string; channel?: string }>(events: readonly E[], refs: readonly string[], slug?: string, limit = 80): E[] {
   const want = new Set(refs);
   // what was said in the channel itself (the owner, the team's replies) plus the main chat's results and cards about its work
-  return events.filter((e) => !e.thread && (e.channel ? e.channel === slug : !!e.ref && want.has(e.ref) && !/^hub/.test(e.from) && e.kind !== "system")).slice(-limit);
+  return events.filter((e) => !e.thread && (e.channel ? e.channel === slug : !!e.ref && want.has(e.ref) && !/^hub/.test(e.from))).slice(-limit);
+}
+/** GET /api/channels/feed: the newest `limit` lines of the digest, and whether there are earlier ones to ask for. */
+const FEED_MOST = 5000; // shortcut: a page grows from the newest line and ends here; page by position once a project has said more
+export const feedLimit = (limit: string | null) => Math.max(1, Math.min(Number(limit) || 200, FEED_MOST));
+export function channelFeed<E extends Parameters<typeof channelDigest>[0][number]>(events: readonly E[], c: { slug: string; refs?: string[] }, n: number): { events: E[]; more: boolean } {
+  const all = channelDigest(events, c.refs ?? [], c.slug, Infinity);
+  return { events: all.slice(-n), more: n < FEED_MOST && all.length > n };
 }

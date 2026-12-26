@@ -34,7 +34,7 @@ test("cloud retries return one event and queue one task; identical new messages 
 test("cloud channel feeds use indexed channel and reference lookups", async () => {
   const source = await Bun.file(new URL("../cloud/src/index.ts", import.meta.url)).text();
   const index = source.match(/CREATE INDEX IF NOT EXISTS events_channel[^"\n]+/)![0];
-  const query = source.match(/SELECT json FROM events WHERE ref IN \(SELECT value[^"\n]+/)![0];
+  const about = source.match(/SELECT seq, json FROM events WHERE ref IN \(SELECT value[^"\n]+/)![0], said = source.match(/SELECT seq, json FROM events WHERE json_extract\(json, '\$.channel'\) = [^"\n]+/)![0];
   const db = new Database(":memory:");
   try {
     db.run("CREATE TABLE events (seq INTEGER PRIMARY KEY, ref TEXT, json TEXT)");
@@ -44,10 +44,13 @@ test("cloud channel feeds use indexed channel and reference lookups", async () =
     insert.run(1, "T-1", JSON.stringify({ id: "result", ref: "T-1" }));
     insert.run(2, null, JSON.stringify({ id: "talk", channel: "nsh" }));
     insert.run(3, "T-2", JSON.stringify({ id: "other", channel: "mail" }));
-    expect(db.query(query).all('["T-1"]', "nsh").map((r: any) => JSON.parse(r.json).id)).toEqual(["talk", "result"]);
-    const plan = JSON.stringify(db.query(`EXPLAIN QUERY PLAN ${query}`).all('["T-1"]', "nsh"));
-    expect(plan).toContain("USING INDEX events_ref");
-    expect(plan).toContain("USING INDEX events_channel");
-    expect(plan).not.toContain("SCAN events");
+    const ids = (q: string, ...a: (string | number)[]) => db.query(q).all(...a).map((r: any) => JSON.parse(r.json).id), plan = (q: string, ...a: (string | number)[]) => JSON.stringify(db.query(`EXPLAIN QUERY PLAN ${q}`).all(...a));
+    expect(ids(about, '["T-1"]')).toEqual(["result"]);
+    expect(ids(said, "nsh", 10)).toEqual(["talk"]);
+    expect(plan(about, '["T-1"]')).toContain("USING INDEX events_ref");
+    expect(plan(said, "nsh", 10)).toContain("USING INDEX events_channel");
+    // what was said in a project is kept for good: read newest first and no further than asked, so nothing may sort it
+    for (const p of ["SCAN events", "TEMP B-TREE"]) expect(plan(said, "nsh", 10)).not.toContain(p);
+    expect(plan(about, '["T-1"]')).not.toContain("SCAN events");
   } finally { db.close(); }
 });

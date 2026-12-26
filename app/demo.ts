@@ -4,7 +4,7 @@
 // `scripts/demo-server.ts` serves the same hub over HTTP and WebSocket for local development of the real network path.
 import { L } from "./i18n";
 import type { Automation, HubEvent, Status, TaskInfo, SettingsView } from "./hub";
-import { type Channel, slugify } from "./channels";
+import { type Channel, channelDigest, slugify } from "./channels";
 import { createDemoSkills } from "./demo-skills";
 
 /** normalizeUrl("demo"): the address that selects the demo. */
@@ -239,7 +239,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
 
   function work(owner: HubEvent) {
     const text = owner.text.trim();
-    const m = text.match(/^\s*([DLP]-[A-Z]?\d{4})\s+(.+)$/s);
+    const m = text.match(/^\s*([DLP]-[A-Z]?\d{4,})\s+(.+)$/s);
     if (m) return answer(m[1], m[2].trim(), owner.ref);
     if (owner.ref && /^[DLP]-/.test(owner.ref)) return answer(owner.ref, text, owner.ref);
     if (owner.thread && owner.ref) {
@@ -334,7 +334,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       }
       case "GET /api/tasks": {
         const needle = q("q").toLowerCase(), offset = Number(q("offset")) || 0, limit = Number(q("limit")) || 30;
-        const states = ({ active: ["active"], waiting: ["inbox", "waiting", "nohost", "parked"], blocked: ["blocked"], done: ["done"], failed: ["failed", "cancelled"] } as Record<string, string[]>)[q("state")];
+        const states = ({ active: ["active"], waiting: ["inbox", "waiting", "nohost", "parked", "proposed"], blocked: ["blocked"], done: ["done"], failed: ["failed", "cancelled"] } as Record<string, string[]>)[q("state")];
         const all = tasks.filter((t) => !needle || `${t.id} ${t.title}`.toLowerCase().includes(needle))
           .filter((t) => (!q("routine") || t.source === `routine:${q("routine")}` || t.source === `approved:routine:${q("routine")}`) && (!q("channel") || !!t.channels?.includes(q("channel"))))
           .filter((t) => !states || states.includes(String(t.state ?? "")))
@@ -361,7 +361,8 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       case "GET /api/channels/feed": {
         const c = channelsView().channels.find((x) => x.slug === q("slug"));
         if (!c) return notFound;
-        return ok({ events: events.filter((e) => !e.thread && (e.channel === c.slug || (!!e.ref && (c.refs ?? []).includes(e.ref) && !/^hub/.test(e.from)))) });
+        const all = channelDigest(events, c.refs ?? [], c.slug, Infinity), n = Number(q("limit")) || 200;
+        return ok({ events: all.slice(-n), more: all.length > n });
       }
       case "POST /api/channels": {
         const name = String(b.name ?? "").trim();

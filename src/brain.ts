@@ -17,13 +17,15 @@ import { skillStore } from "./skills";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
 import { type AgentCli, type Cfg, DATA, HOME_DIR, L, P, cliName, isAgentCli, loadConfig, _commitPush, _pull, journal, localTimeZone, locked, now, promptStdin, readDoc, today, unshim, writeDoc } from "./core";
-import { type Ev, type FileRow, type ToolStore, type WriteOp, isWrite, listDecisions, parseDoc, listRoutines, listTasks, similarOpenTasks, editMemoryEntry, runTool, toolsFor, writeOp } from "../cloud/src/tools";
+import { type CardLine, type Ev, type FileRow, type TaskLine, type ToolStore, type WriteOp, cardLine, taskLine, isWrite, listDecisions, parseDoc, listRoutines, listTasks, similarOpenTasks, editMemoryEntry, runTool, toolsFor, writeOp } from "../cloud/src/tools";
 
 // ---------------------------------------------------------------- the local tool store (the data repo on this machine)
 
 /** What the daemon does for each write; injected so tests (and the cloud) can stand in. */
 export type Acts = { [K in WriteOp["tool"]]?: (op: Extract<WriteOp, { tool: K }>) => Promise<Record<string, unknown>> };
 
+/** What `lines` read last, per file: a list needs the text of the few files that changed since, not of thousands. */
+const lineCache = new Map<string, { mtime: number; size: number; line: TaskLine | CardLine | null }>();
 export function localStore(o: { acts: Acts; status: () => any; feed: () => { ts: string; [k: string]: any }[]; root?: string; github?: ToolStore["github"] }): ToolStore {
   const root = o.root ?? DATA;
   const row = (abs: string): FileRow => ({ path: relative(root, abs).replaceAll("\\", "/"), text: readFileSync(abs, "utf8"), updated: statSync(abs).mtime.toISOString() });
@@ -35,6 +37,16 @@ export function localStore(o: { acts: Acts; status: () => any; feed: () => { ts:
   return {
     read: (p) => (safe(p) && existsSync(join(root, p)) && statSync(join(root, p)).isFile() ? row(join(root, p)) : null),
     list: (d) => (safe(d) ? walk(join(root, d)).sort().reverse().slice(0, 2000).map(row) : []),
+    lines: ((dir: "tasks/" | "decisions/") => {
+      const parse = dir === "tasks/" ? taskLine : cardLine;
+      return walk(join(root, dir)).flatMap((abs) => {
+        const st = statSync(abs, { throwIfNoEntry: false });
+        if (!st) return []; // moved to its next folder since the listing
+        let hit = lineCache.get(abs);
+        if (!hit || hit.mtime !== st.mtimeMs || hit.size !== st.size) try { lineCache.set(abs, hit = { mtime: st.mtimeMs, size: st.size, line: parse(row(abs)) }); } catch { return []; }
+        return hit.line ? [hit.line] : [];
+      });
+    }) as ToolStore["lines"],
     status: o.status,
     events: (after, limit) => o.feed().map((ev, i) => ({ seq: i + 1, ev: ev as Ev })).filter((r) => r.seq > after).slice(0, limit),
     lastSeq: () => o.feed().length,
@@ -578,7 +590,7 @@ export function context(st: ToolStore, m: BrainIn): string {
   const open = listTasks(st, "open", "", 40);
   const done = listTasks(st, "done", "", 8);
   const dec = listDecisions(st, "open", 15);
-  const ids = [...new Set([...(m.chat ?? []).join("\n").matchAll(/\bT-\d{4}\b/g)].map((x) => x[0]))];
+  const ids = [...new Set([...(m.chat ?? []).join("\n").matchAll(/\bT-[A-Z]?\d{4,}\b/g)].map((x) => x[0]))];
   // relevant memory: lines of memory/*.md that share a word with the message (latin words ≥ 4 letters, CJK bigrams)
   const words = [...new Set([...(m.text.toLowerCase().match(/[a-z][a-z0-9-]{3,}/g) ?? []),
     ...[...m.text.matchAll(/[一-鿿]{2,}/g)].flatMap((x) => [...x[0]].slice(0, -1).map((c, i) => c + x[0][i + 1]))])].slice(0, 30);
@@ -587,7 +599,7 @@ export function context(st: ToolStore, m: BrainIn): string {
   return [
     `Now: ${localStamp()}`,
     channelPrompt(),
-    "When calling create_task, set channels by these goals. Existing slugs or {name, goal} for a new work topic; [] for none.",
+    "When calling create_task, set channels by these goals. Existing slugs only; [] for none. The owner opens a new project on the Projects page.",
     `Routines: ${listRoutines(st).map((r) => `${r.name} (${r.every ?? r.at ?? "?"}${r.enabled ? "" : ", off"})`).join("; ") || "(none)"}`,
     `Machines online: ${(s.hosts ?? []).filter((h: any) => h.online !== false).map((h: any) => h.host).join(", ") || "unknown"}`,
     `Open tasks:\n${open.map((t) => `- ${t.id} [${t.state}${t.host ? ` on ${t.host}` : ""}${t.priority ? `, ${t.priority}` : ""}] ${t.title}${liveness(s, t.id)}`).join("\n") || "(none)"}`,
@@ -727,8 +739,8 @@ export async function routeWithoutModel(st: ToolStore, o: { text: string; reply?
   const r = await st.act({ tool: "create_task", title: o.text.split("\n")[0].slice(0, 80), details });
   const id = typeof r.id === "string" ? r.id : undefined;
   if (!r.ok) return { ok: false, amended: false, why, note: L("The chat assistant is unavailable and this message could not be saved as a task; please send it again.", "聊天助手暂时不可用，这句话没能保存成任务，请再发一次。") };
-  if (silent) return { ok: true, id, amended: false, why, note: L(`The chat assistant did not act on this, so I handed it to the lead as ${id}.`, `聊天助手没有处理这句话，已交总负责人 ${id}。`) };
-  return { ok: true, id, amended: false, why, note: L(`The chat assistant is unavailable right now, so I handed this to the lead as ${id}.`, `聊天助手暂时不可用，已交总负责人 ${id}。`) };
+  if (silent) return { ok: true, id, amended: false, why, note: L(`The chat assistant did not act on this, so I made it task ${id}.`, `聊天助手没有处理这句话，已建成任务 ${id}。`) };
+  return { ok: true, id, amended: false, why, note: L(`The chat assistant is unavailable right now, so I made this task ${id}.`, `聊天助手暂时不可用，已建成任务 ${id}。`) };
 }
 
 export function logBrain(m: BrainIn, out: BrainOut, receivedAt: number) {

@@ -1,9 +1,8 @@
 // Channels on the hub side: the files (channels/<slug>.md), what agents are told, and what their results assign.
 import { existsSync, readFileSync } from "node:fs";
 import { P, list, now, readDoc, writeDoc } from "./core";
+import { routineOf } from "./work";
 import { CHANNEL_SLUG, type ChannelEdit, type ChannelRow, parseChannel, slugify } from "../cloud/src/tools";
-
-export type ChannelPick = string | { name: string; goal?: string };
 
 export function channels(): ChannelRow[] {
   return list(P("channels")).map((f) => parseChannel(`channels/${f.split(/[\\/]/).pop()}`, readFileSync(f, "utf8"))).filter((c): c is ChannelRow => !!c);
@@ -34,20 +33,20 @@ export function updateChannel(slug: string, patch: Partial<Record<keyof ChannelE
   return parseChannel(`channels/${slug}.md`, readFileSync(file(slug), "utf8"))!;
 }
 
-/** What the agent picked → slugs on the task. Existing active channels by slug or name; an object (or an unknown name
- *  with a goal) opens a new one; archived channels never get new items. */
+/** What the agent picked → slugs on the task: active channels by slug or name. Any other pick is dropped, because only the
+ *  owner opens a project: runs that could made one per fix and per chore, until the list was nobody's. */
 export function resolveChannels(picks: unknown): string[] {
   if (!Array.isArray(picks)) return [];
   const all = channels();
+  // a name with other than Latin letters loses them in its slug: "App 文档" must not land in "App 翻译" (both `app`)
+  const find = (name: string) => all.find((c) => c.slug === name) ?? all.find((c) => c.name.toLowerCase() === name.toLowerCase())
+    ?? (/^[\x20-\x7e]+$/.test(name) ? all.find((c) => c.slug === slugify(name)) : undefined);
   const out = new Set<string>();
   for (const p of picks.slice(0, 4)) {
     const name = typeof p === "string" ? p : p && typeof p === "object" && typeof (p as any).name === "string" ? (p as any).name : "";
     if (!name.trim()) continue;
-    const hit = all.find((c) => c.slug === name.trim() || c.slug === slugify(name) || c.name.toLowerCase() === name.trim().toLowerCase());
-    if (hit) { if (hit.status === "active") out.add(hit.slug); continue; }
-    const goal = typeof p === "object" ? String((p as any).goal ?? "") : "";
-    if (!goal.trim()) continue; // a new channel needs its goal, so a typo doesn't open one
-    out.add(createChannel(name, goal).slug);
+    const hit = find(name.trim());
+    if (hit?.status === "active") out.add(hit.slug);
   }
   return [...out];
 }
@@ -55,9 +54,21 @@ export function resolveChannels(picks: unknown): string[] {
 /** The standing Slack task (T-12667) carries whatever messages arrived, so its content says nothing about a work topic:
  *  neither the planner nor its result may tag it (T-12666 landed in own-prs-ci and nsh-releases and was cancelled). */
 export const SLACK_SOURCE = "routine:slack-watch";
-export function taskChannels(meta: { source?: string; channels?: string }, picked: unknown): string {
+export function taskChannels(meta: { source?: string; channels?: string; gate_channels?: string }, picked: unknown): string {
   if (meta.source === SLACK_SOURCE) return "";
-  return [...new Set([...(meta.channels ?? "").split(",").filter(Boolean), ...resolveChannels(picked)])].join(",");
+  const own = (meta.channels ?? "").split(",").filter(Boolean);
+  // an automation reports to the project the owner gave it alone: a sweep over five projects is not news in each of them.
+  // `gate_channels` is what the task had before its own runs named any (cli.ts), so one without a project can still choose
+  const named = resolveChannels(picked);
+  if (routineOf(meta.source)) return ((meta.gate_channels ?? meta.channels) || !named.length ? own : named).join(","); // its newest report, not all it ever named
+  return [...new Set([...own, ...named])].join(",");
+}
+/** What the planner's pick adds: only a task nobody filed yet gets one. An automation's is filed by what its run reports, and
+ *  a follow-up the planner knows no place for stays with the task it came from. */
+export function plannedChannels(meta: { source?: string; channels?: string; gate_channels?: string }, picked: unknown): string {
+  if (meta.channels || routineOf(meta.source)) return meta.channels ?? "";
+  const from = resolveChannels((meta.gate_channels ?? "").split(","));
+  return taskChannels(meta, picked) || (from.length === 1 && meta.source !== SLACK_SOURCE ? from[0] : "");
 }
 
 /** What a run is told about projects: its own in full, the others by name, which is enough to file the result. */
@@ -67,15 +78,15 @@ export function projectPrompt(slugs = ""): string {
     `${c.name} (\`${c.slug}\`): ${c.goal}${c.repos.length ? `\nRepositories: ${c.repos.join(", ")}` : ""}${c.notes ? `\n${c.notes.slice(0, 3000)}` : ""}`);
   const rest = act.filter((c) => !mine.includes(c.slug)).map((c) => `\`${c.slug}\` (${c.name})`);
   return `# Projects
-${own.length ? `This task belongs to:\n${own.join("\n\n")}\n` : ""}${rest.length ? `${own.length ? "Others" : "Known projects"}: ${rest.join(", ")}.\n` : ""}In the result, "channels" names the projects this work belongs to: slugs from here, or {"name", "goal"} for a new one when none fits. A project is a topic of work, not a repo. Zero to three; none for the fleet's own chores. Name one only when the result is news for it: the whole report shows up there, so a project you merely looked at and found fine is not named. A run that covers several projects writes one short summary line for each, starting with its name.`;
+${own.length ? `This task belongs to:\n${own.join("\n\n")}\n` : ""}${rest.length ? `${own.length ? "Others" : "Known projects"}: ${rest.join(", ")}.\n` : ""}In the result, "channels" names the projects this work belongs to, by the slugs above. Only the owner opens a project: when none fits, name none. Zero to three; none for the fleet's own chores. Name one only when the result is news for it: the whole report shows up there, so a project you merely looked at and found fine is not named. A run that covers several projects writes one short summary line for each, starting with its name.`;
 }
 
 /** For the planner and the chat, which file work: every active channel with its goal. */
 export function channelPrompt(): string {
   const act = channels().filter((c) => c.status === "active");
   const lines = act.map((c) => `- \`${c.slug}\` ${c.name}: ${c.goal}`).join("\n");
-  return `# Channels (work topics the owner can drill into)
+  return `# Channels (the owner's projects)
 ${lines || "(none yet)"}
-In the result JSON, set "channels" to the topics this task's work belongs to: existing slugs from the list, or {"name": "...", "goal": "one sentence: what this channel is for"} to open a new one when no goal fits. A channel is a topic like a team in a company (e.g. "NSH i18n", "Omamail", "GPUI Kit releases"), not one per repo. Zero to three; [] for fleet-internal chores. When a run covers several projects (PR review, CI sweeps), write the summary as one short line per project, each starting with the project name, so nothing is buried.`;
+In the result JSON, set "channels" to the projects this task's work belongs to, by the goals above: slugs from the list and nothing else, because only the owner opens a project. Zero to three; [] when none fits. When a run covers several projects (PR review, CI sweeps), write the summary as one short line per project, each starting with the project name, so nothing is buried.`;
 }
 

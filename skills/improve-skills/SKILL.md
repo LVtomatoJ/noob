@@ -64,6 +64,7 @@ noob skill propose <id> --remove --note "why" --evidence <task id>
 - One change per proposal, so the owner can take one and leave another. But a skill holds only one open proposal, and yours
   replaces the waiting one. Read that first (`noob skill show <id> --version 4`) and carry over what is still right.
 - Edits in the skill folder a run was given do not last; it is restored before the next run.
+- Write in the language of the owner's messages and of the skill you change. Only the shipped ones in the Noob repository stay English.
 - The owner approves proposals. If they let harmless wording go live by itself, removals, code, dropped prohibitions, big cuts and
   wording about approvals or credentials still wait. So do an edit that does not start from a fresh `noob skill get`, a project's
   skill that replaces a shared one, and text that was taken back before. Do not reword to get past that filter; it exists to

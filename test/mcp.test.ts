@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { initFilesSchema } from "../cloud/src/files";
 import { Mcp, type McpHost, okRedirect, pkceChallenge } from "../cloud/src/mcp";
-import { taskHistory, taskInfo } from "../cloud/src/tools";
+import { taskHistory, taskInfo, taskLine } from "../cloud/src/tools";
 
 function sqlOf() {
   const db = new Database(":memory:");
@@ -374,6 +374,7 @@ test("task history: every task in pages, newest first, and any one of them on it
   const st = {
     read: (p: string) => (files[p] ? { path: p, text: files[p], updated: "2026-01-01T00:00:00Z" } : null),
     list: (d: string) => Object.keys(files).filter((p) => p.startsWith(d)).map((p) => ({ path: p, text: files[p], updated: "2026-01-01T00:00:00Z" })),
+    lines: (d: string) => Object.keys(files).filter((p) => p.startsWith(d)).flatMap((p) => taskLine({ path: p, text: files[p], updated: "2026-01-01T00:00:00Z" }) ?? []),
   } as any;
   const first = taskHistory(st, { limit: 50 });
   expect(first.total).toBe(123); // 120 + T-0200 once + cancelled T-0201 + T-0204; the superseded copy stays out
@@ -384,6 +385,12 @@ test("task history: every task in pages, newest first, and any one of them on it
   expect(taskHistory(st, { query: "T-0204" }).tasks.map((t) => t.id)).toEqual(["T-0204"]);
   expect(taskInfo(st, "T-0204")).toMatchObject({ state: "done", request: "fix it", runs: [{ status: "done", summary: "fixed" }] });
   expect(taskInfo(st, "T-9999")).toBeNull();
+  // one that waits for the owner's approval is work of its project like any other, and has a page
+  files["tasks/proposed/T-0205.md"] = doc("T-0205", "created: 2026-05-01T00:00:00Z\nchannels: shop", "> tidy up");
+  expect(taskHistory(st, { channel: "shop" }).tasks).toMatchObject([{ id: "T-0205", state: "proposed" }]);
+  expect(taskHistory(st, { state: "waiting" }).tasks.map((t) => t.id)).toEqual(["T-0205"]);
+  expect(taskInfo(st, "T-0205")).toMatchObject({ state: "proposed", request: "tidy up" });
+  delete files["tasks/proposed/T-0205.md"];
   // sort=created puts the newest task first, whatever changed last
   files["tasks/done/T-0300.md"] = doc("T-0300", "created: 2026-12-01T00:00:00Z\nfinished: 2026-07-01T00:00:00Z");
   expect(taskHistory(st, { sort: "created", limit: 1 }).tasks[0].id).toBe("T-0300");
@@ -407,4 +414,18 @@ test("task listings patch changed rows instead of re-reading the directory", () 
   expect(rows.length).toBe(51);
   expect(rows.find((r) => r.path === "tasks/active/T-0184.md")?.text).toContain("renamed");
   expect(rows.map((r) => r.path)).toEqual([...rows.map((r) => r.path)].sort().reverse());
+});
+
+test("the lists see every task past 2000 and past T-9999, and an object that wakes up reads only what changed", () => {
+  const { sql, mcp, file } = hub();
+  const done = (n: number, title = `t${n}`) => file(`tasks/done/T-${String(n).padStart(4, "0")}.md`, `---\nid: T-${String(n).padStart(4, "0")}\ntitle: ${title}\nfinished: 2026-10-01T00:00:00Z\nchannels: ${n % 1000 ? "other" : "shop"}\n---\n`);
+  for (let n = 7900; n <= 10100; n++) done(n);
+  expect(taskHistory(mcp.store(), { channel: "shop" }).tasks.map((t) => t.id).sort()).toEqual(["T-10000", "T-8000", "T-9000"]);
+  // awake again: a new object over the same storage
+  const read: string[] = [], again = new Proxy(sql, { get: (o, k) => (k === "exec" ? (q: string, ...b: any[]) => { read.push(q); return sql.exec(q, ...b); } : (o as any)[k]) });
+  done(9000, "renamed");
+  sql.exec("UPDATE files SET deleted = 1, rev = rev + 100000 WHERE path = 'tasks/done/T-8000.md'");
+  const store = new Mcp({ ...(mcp as any).host, sql: again } as McpHost).store();
+  expect(taskHistory(store, { channel: "shop" }).tasks.map((t) => [t.id, t.title]).sort()).toEqual([["T-10000", "t10000"], ["T-9000", "renamed"]]);
+  expect(read.filter((q) => /SELECT path, content/.test(q) && /ORDER BY path/.test(q))).toEqual([]); // not every file's text again
 });

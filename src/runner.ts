@@ -83,11 +83,11 @@ End your final reply with EXACTLY one fenced \`\`\`json block; leave out what do
   "wait_check": "a quick read-only shell command whose exit code changes when the wait is over; the daemon runs it and wakes you",
   "wait_minutes": 15,   // ci: wake you by then at the latest (5-120)
   "wait_until": "event: ISO date it is expected",
-  "followups": [{"title": "...", "body": "the goal, what done means and how to check it", "repo": "...", "requires": "only when it cannot run elsewhere: os:macos, ios, android, os:windows|windows-vm, bench", "priority": "normal", "difficulty": "hard if it needs deep engineering or design", "channels": ["existing-slug: its own project, when this task covers several"]}],
+  "followups": [{"title": "...", "body": "the goal, what done means and how to check it", "repo": "...", "requires": "only when it cannot run elsewhere: os:macos, ios, android, os:windows|windows-vm, bench", "priority": "normal", "difficulty": "hard if it needs deep engineering or design", "channels": ["existing-slug: the project it belongs to, when that is not simply this task's own"]}],
   "lessons": ["what a later run needs and cannot find in the code or the docs: the trap, when it applies, what to do instead. Most runs have none"],
   "attachments": ["/abs/path/screenshot.png", "/abs/path/report.md"],   // shown to the owner; a long report goes here, never as \"see file\"
   "attention": {"reason": "risk" | "milestone" | "blocker", "why": "one sentence"},   // rare, see below
-  "channels": ["existing-slug", {"name": "New project", "goal": "what it is for"}]   // see # Projects
+  "channels": ["existing-slug"]   // see # Projects
 }
 Write summary, question and options in the owner's language (${L("English", "Simplified Chinese")} unless the owner writes otherwise), plain text, no emoji; keep identifiers, links and code as they are.
 needs_decision: only after all preparation that does not depend on the answer. delegated: the followups are pieces of this task and you are woken with their results. A check only another machine can do is a followup with \`requires\`; say in the summary that it is open.

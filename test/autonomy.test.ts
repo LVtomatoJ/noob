@@ -281,6 +281,10 @@ test("a copy parked in tasks/blocked by needs_decision counts while its decision
   // the standard path most routine copies take: returning needs_decision parks the task in tasks/blocked with
   // meta.decision, not a waiting_on string. Missing it made skip_while_decision_open a no-op for those copies.
   writeDoc(P("decisions", "open", "D-0009.md"), { id: "D-0009", question: "q" }, "x");
+  writeDoc(P("decisions", "open", "D-O0009.md"), { id: "D-O0009", question: "q" }, "x"); // asked on another machine: its ids carry a letter
+  writeDoc(P("tasks", "blocked", "T-O0013.md"), { id: "T-O0013", source: "routine:nightly", status: "needs_decision", decision: "D-O0009" }, "");
+  expect(A.routineParkedOnDecision("nightly")).toBe("T-O0013");
+  unlinkSync(P("tasks", "blocked", "T-O0013.md")); unlinkSync(P("decisions", "open", "D-O0009.md"));
   writeDoc(P("tasks", "blocked", "T-0211.md"), { id: "T-0211", source: "routine:pr-review", status: "needs_decision", decision: "D-0009" }, "");
   expect(A.routineParkedOnDecision("pr-review")).toBe("T-0211");
   expect(A.routineParkedOnDecision("pr-review", "linux")).toBe(""); // per-machine routine: another host's copy
@@ -542,16 +546,16 @@ test("a run that names a freer project gains nothing by it, not after a wait, on
       };
       await run("inbox", { status: "waiting", summary: "started", waiting_on: "CI", wait_kind: "ci", wait_minutes: 60 });
       const parked = readDoc(P("tasks", "waiting", "T-0001.md")).meta;
-      assert.equal(parked.channels, own ? "site,playground" : "playground"); // it is filed there all the same
+      assert.equal(parked.channels, own ?? "playground"); // an automation of a project reports there alone
       assert.equal(level(cfg, parked), want);
       await run("waiting", { status: "needs_decision", summary: "s", question: "Go on?", options: ["A: yes", "B: no"], recommendation: "A" });
       assert.equal(level(cfg, readDoc(P("decisions", "open", at("../decisions/open")[0])).meta), want);
       await run("blocked", { status: "done", summary: "s", followups: [{ title: "next" }, { title: "own", channels: ["site"] }] });
       const [kid, named] = (at("proposed").length ? at("proposed") : at("inbox")).sort(), next = readDoc(P("tasks", at("proposed").length ? "proposed" : "inbox", kid)).meta;
       assert.deepEqual([at("proposed").length, next.source, level(cfg, next)], [own ? 0 : 2, "followup:T-0001", want]);
-      // filed under the project it names, else under its parent's only one: with several the planner reads its text
+      // filed under the project it names, else under the only one the run named
       const other = readDoc(P("tasks", own ? "inbox" : "proposed", named)).meta;
-      assert.deepEqual([next.channels, other.channels, level(cfg, other)], [own ? undefined : "playground", "site", want]);
+      assert.deepEqual([next.channels, other.channels, level(cfg, other)], ["playground", "site", want]);
     }
   `], { cwd: join(import.meta.dir, ".."), stdout: "pipe", stderr: "pipe", timeout: 90_000 });
   expect(proc.stderr.toString()).toBe("");

@@ -139,8 +139,8 @@ export const skillsOf = (t: { skills?: string }): { id: string; version: number 
 export const automationOf = (t: { source?: string }): string | undefined => t.source?.match(/^(?:approved:)?routine:(.+)$/)?.[1];
 
 /** An item id the owner answers: decisions, proposals (lists to approve) and logins. */
-export const ITEM_ID = /^[DLP]-[A-Z]?\d{4}$/;
-const LEADING_ID = /^\s*([DLP]-[A-Z]?\d{4})\b/;
+export const ITEM_ID = /^[DLP]-[A-Z]?\d{4,}$/;
+const LEADING_ID = /^\s*([DLP]-[A-Z]?\d{4,})\b/;
 
 /** Events that ask the owner something, shown as a card with buttons. */
 export function isAsk(e: HubEvent): boolean {
