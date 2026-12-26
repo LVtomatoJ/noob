@@ -122,6 +122,97 @@ export function parseTaskBody(title: string | undefined, body: string) {
   return { request, runs };
 }
 
+export type TaskChanges = { files: number; added?: number; removed?: number };
+export type PullState = "draft" | "open" | "merged" | "closed";
+export type TaskPull = { url: string; title: string; state: PullState };
+export const MAX_PULLS = 6, MAX_PULL_TITLE = 120;
+const PULL_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/i;
+const PULL_STATES = new Set<PullState>(["draft", "open", "merged", "closed"]);
+
+/** Worktree change counts stored in task front matter. */
+export function parseChanges(raw?: string): TaskChanges | undefined {
+  if (!raw) return undefined;
+  try {
+    const v = JSON.parse(raw);
+    if (!v || typeof v !== "object" || !Number.isInteger(v.files) || v.files < 0) return undefined;
+    const added = Number.isInteger(v.added) && v.added >= 0 ? v.added : undefined;
+    const removed = Number.isInteger(v.removed) && v.removed >= 0 ? v.removed : undefined;
+    return { files: v.files, ...(added !== undefined ? { added } : {}), ...(removed !== undefined ? { removed } : {}) };
+  } catch { return undefined; }
+}
+
+/** Confirmed GitHub pull requests stored in task front matter. */
+export function parsePulls(raw?: string): TaskPull[] | undefined {
+  if (!raw) return undefined;
+  try {
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return undefined;
+    const seen = new Set<string>(), out: TaskPull[] = [];
+    for (const item of arr) {
+      if (!item || typeof item !== "object") continue;
+      const url = typeof item.url === "string" ? item.url.trim() : "";
+      const m = url.match(PULL_URL);
+      if (!m || !PULL_STATES.has(item.state)) continue;
+      const key = `${m[1].toLowerCase()}#${m[2]}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const rawTitle = typeof item.title === "string" ? item.title.replace(/\s+/g, " ").trim() : "";
+      const title = rawTitle.length > MAX_PULL_TITLE ? `${rawTitle.slice(0, MAX_PULL_TITLE - 1).trimEnd()}…` : rawTitle || `#${m[2]}`;
+      out.push({ url, title, state: item.state });
+      if (out.length >= MAX_PULLS) break;
+    }
+    return out.length ? out : undefined;
+  } catch { return undefined; }
+}
+
+/** Update already-recorded pulls from PR states the daemon learned elsewhere (e.g. supervisor `readPrState`). Pure. */
+export function applyLearnedPulls(raw: string | undefined, learned: Iterable<[string, string]>): string | undefined {
+  const cur = parsePulls(raw);
+  if (!cur?.length) return raw;
+  const byKey = new Map<string, string>();
+  for (const [ref, state] of learned) {
+    const m = ref.match(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/i) ?? ref.match(/^([\w.-]+\/[\w.-]+)#(\d+)$/);
+    if (m && state) byKey.set(`${m[1].toLowerCase()}#${m[2]}`, state.toUpperCase());
+  }
+  if (!byKey.size) return raw;
+  let changed = false;
+  const next = cur.map((p) => {
+    const m = p.url.match(PULL_URL);
+    const gh = m ? byKey.get(`${m[1].toLowerCase()}#${m[2]}`) : undefined;
+    if (!gh) return p;
+    const state: PullState = gh === "MERGED" ? "merged" : gh === "CLOSED" ? "closed" : gh === "OPEN" ? (p.state === "draft" ? "draft" : "open") : p.state;
+    if (state === p.state) return p;
+    changed = true;
+    return { ...p, state };
+  });
+  return changed ? JSON.stringify(next) : raw;
+}
+
+/** What a task produced (its checkout diff and pull requests) and the owner message it came from. */
+export function taskProducts(m: Record<string, string>): { changes?: TaskChanges; pulls?: TaskPull[]; message?: string } {
+  const changes = parseChanges(m.changes);
+  const pulls = parsePulls(m.pulls);
+  const message = m.message?.trim() || undefined;
+  return { ...(changes ? { changes } : {}), ...(pulls?.length ? { pulls } : {}), ...(message ? { message } : {}) };
+}
+
+/** Where a cancelled task returns on restore: the state it had before cancelling, else the queue (`inbox`). */
+export function restoreTarget(
+  meta: Record<string, string>,
+  hasCard: boolean,
+): { folder: "inbox" | "waiting" | "blocked" | "proposed" | "failed"; state: string } {
+  const from = meta.cancelled_from;
+  if (from === "failed" || (!from && meta.status === "failed")) return { folder: "failed", state: "failed" };
+  if (from === "proposed") return { folder: "proposed", state: "proposed" };
+  if (from === "waiting") {
+    const parked = !!(meta.cancelled_wake_at || meta.wake_at || meta.wait_kind);
+    return { folder: "waiting", state: parked ? "parked" : "waiting" };
+  }
+  if (from === "blocked" && hasCard) return { folder: "blocked", state: "blocked" };
+  const state = meta.parked && meta.requires ? "nohost" : "inbox";
+  return { folder: "inbox", state };
+}
+
 /** Where a task came from and what it used: its automation or request, projects, skills, and whether it found nothing to do. */
 export const taskOrigin = (m: Record<string, string>, state: string, summary = "") => ({
   source: m.source, channels: m.channels ? taskChannels(m) : undefined, skills: m.skills_used, quiet: (state === "done" && isNoChangeRoutine(m.source, summary)) || undefined });
@@ -133,7 +224,7 @@ const historyRow = (f: FileRow, folder: string) => {
   const state = folder === "waiting" && m.after_run ? "inbox" : folder === "waiting" && m.wake_at ? "parked" : folder === "inbox" && m.parked && m.requires ? "nohost" : folder === "rejected" ? "cancelled" : folder;
   const summary = lastRunSummary(f.text);
   return { id: m.id || f.path.split("/").pop()!.replace(/\.md$/, ""), title: m.title ?? "", agent: m.agent, host: m.claimed_by, state, needs: state === "nohost" ? m.requires : undefined,
-    started: m.started, created: m.created, finished: m.finished ?? m.cancelled, updated: m.finished ?? m.cancelled ?? m.started ?? m.created ?? f.updated, attempt: m.attempt, cli: m.cli_used, model: m.model, summary, ...taskOrigin(m, state, summary) };
+    started: m.started, created: m.created, finished: m.finished ?? m.cancelled, updated: m.finished ?? m.cancelled ?? m.started ?? m.created ?? f.updated, attempt: m.attempt, cli: m.cli_used, model: m.model, summary, ...taskOrigin(m, state, summary), ...taskProducts(m) };
 };
 
 /** Clauses that say what did not happen, and words that say something did: "Merged #1; no schema changes" is news. */
@@ -155,7 +246,7 @@ function lastRunSummary(text: string): string | undefined {
 export type TaskLine = ReturnType<typeof historyRow> & { path: string; priority?: string; repo?: string; reports?: string[]; files_used?: string };
 export type CardLine = { path: string; id: string; task?: string; title: string; updated: string };
 /** Raise it when a line gets another field: the Worker then reads its files again (mcp.ts listLines). */
-export const LINES_VERSION = 1;
+export const LINES_VERSION = 2;
 export function taskLine(f: FileRow): TaskLine | null {
   if (!TASK_PATH.test(f.path)) return null;
   const folder = folderOf(f.path), { meta, body } = parseDoc(f.text);

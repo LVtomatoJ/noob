@@ -28,7 +28,7 @@ import { timingSafeEqual } from "node:crypto";
 import { EDITABLE, READABLE, SEARCHED, b64enc, editProblem, pageTitle, prefixEnd, readable, searchFiles, taskOfMsg, validPath } from "../cloud/src/files";
 import { REPORT_INDEX_BYTES, type SearchMessage, type SearchReport, type SearchResult, isSearchableEvent, isTextReport, matchLine, queryWords, reportSample, textHasAll } from "../cloud/src/search";
 import { attachmentName, docTitle } from "../app/files";
-import { channelDigest, channelEdit, channelFeed, channelsView, feedLimit, historyQuery, parseTaskBody, TASK_ID, taskHistory, taskInfo, taskOrigin, taskPlan } from "../cloud/src/tools";
+import { channelDigest, channelEdit, channelFeed, channelsView, feedLimit, historyQuery, parseTaskBody, TASK_ID, taskHistory, taskInfo, taskOrigin, taskPlan, taskProducts } from "../cloud/src/tools";
 import { channels, updateChannel } from "./channels";
 import { localStore } from "./brain";
 import { AREA, type Brief, briefFeedback } from "./briefing";
@@ -249,7 +249,7 @@ export function taskView(path: string, state: string, log = new Map<string, stri
   if (needs) state = "nohost";
   return { id: m.id, title: m.title, agent: m.agent, host: m.claimed_by, state, needs, waiting_on: m.waiting_on, wake_at: m.wake_at, started: m.started, created: m.created, cli: m.cli_used, model: m.model,
     plan: state === "failed" || state === "blocked" ? taskPlan(m) : undefined,
-    finished: m.finished, updated: m.finished ?? m.started ?? m.created, attempt: m.attempt, decision: m.decision, ...taskOrigin(m, state, runs.at(-1)?.summary), request, runs, steps };
+    finished: m.finished, updated: m.finished ?? m.started ?? m.created, attempt: m.attempt, decision: m.decision, ...taskOrigin(m, state, runs.at(-1)?.summary), ...taskProducts(m), request, runs, steps };
 }
 
 type TaskView = ReturnType<typeof taskView>;
@@ -470,6 +470,14 @@ export const setCancelTask = (fn: (tid: string, done?: boolean) => Promise<strin
 /** The owner cancels a task (queued, waiting, blocked, proposed or running). */
 /** done: the owner finished it himself (merged by hand, …): it ends as done, not cancelled. */
 export const cancelTask = async (tid: string, done = false) => (cancelHook ? cancelHook(tid, done) : "not available");
+let retryHook: ((tid: string, cli?: string) => Promise<"ok" | "not failed">) | null = null;
+export const setRetryTask = (fn: (tid: string, cli?: string) => Promise<"ok" | "not failed">) => { retryHook = fn; };
+/** The owner retries a failed task, optionally pinned to one runner for that run only. */
+export const retryTask = async (tid: string, cli?: string): Promise<"ok" | "not failed" | "not available"> => (retryHook ? retryHook(tid, cli) : "not available");
+let restoreHook: ((tid: string) => Promise<{ ok: true; state: string } | { error: string }>) | null = null;
+export const setRestoreTask = (fn: (tid: string) => Promise<{ ok: true; state: string } | { error: string }>) => { restoreHook = fn; };
+/** The owner undoes a cancel: puts a cancelled task back to its prior state (or the queue). */
+export const restoreTask = async (tid: string): Promise<{ ok: true; state: string } | { error: string }> => (restoreHook ? restoreHook(tid) : { error: "not available" });
 let opHook: ((op: any) => Promise<unknown>) | null = null;
 export const setApplyOp = (fn: (op: any) => Promise<unknown>) => { opHook = fn; };
 /** A write the cloud MCP server handed over (create/amend/cancel a task, remember, …): performed here, where the data lives. */
@@ -596,7 +604,7 @@ export async function handleOwnerMessage(
   } else if (ownerTask && id?.startsWith("D-") && !words) {
     // words to a card that is already answered (a reply on an old card, or "D-0001 <sentence>"): not an answer, a new
     // message about that card's work. As an answer it was dropped ("already answered"), and the owner's request with it.
-    await ownerTask(answer, { reply: id, sentAt: att.sentAt, ...(att.channel ? { channel: att.channel } : {}) });
+    await ownerTask(answer, { reply: id, sentAt: att.sentAt, ...(att.channel ? { channel: att.channel } : {}), ...(att.key ? { message: att.key } : {}) });
   } else if (ownerTask) {
     // everything else goes to the chat brain: it answers, looks things up, and creates or adjusts work through the tools
     const answered = !words && !noAmend && !replyTask && lastAnswer && Date.now() - lastAnswer.at < AMEND_MS ? lastAnswer.id : undefined;
@@ -958,6 +966,18 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
         const { id, done } = (await req.json().catch(() => ({}))) as { id?: string; done?: boolean };
         if (!id || !/^T-[\w]*\d{4}$/.test(id)) return json({ error: "id required" }, 400);
         return json({ ok: true, result: await cancelTask(id, done === true) });
+      }
+      if (url.pathname === "/api/tasks/retry" && req.method === "POST") {
+        const { id, cli } = (await req.json().catch(() => ({}))) as { id?: unknown; cli?: unknown };
+        if (typeof id !== "string" || !TASK_ID.test(id)) return json({ error: "id required" }, 400);
+        const r = await retryTask(id, isAgentCli(cli) ? cli : undefined);
+        return r === "ok" ? json({ ok: true }) : json({ error: r }, r === "not failed" ? 409 : 503);
+      }
+      if (url.pathname === "/api/tasks/restore" && req.method === "POST") {
+        const { id } = (await req.json().catch(() => ({}))) as { id?: unknown };
+        if (typeof id !== "string" || !TASK_ID.test(id)) return json({ error: "id required" }, 400);
+        const r = await restoreTask(id);
+        return "ok" in r ? json(r) : json(r, r.error === "not cancelled" ? 409 : 503);
       }
       if (url.pathname === "/api/channels" && req.method === "GET") {
         const last = new Map(feed("", 5000).flatMap((e) => (e.channel ? [[e.channel, e.ts] as const] : [])));

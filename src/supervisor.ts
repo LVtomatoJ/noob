@@ -4,6 +4,7 @@
 // Gates are never touched: a supervisor card never sets gate_override, so merge/release/external messages stay gated.
 import { existsSync, unlinkSync } from "node:fs";
 import { type Cfg, type HostBeat, L, P, journal, list, nextId, now, onlineHosts, readDoc, writeDoc } from "./core";
+import { applyLearnedPulls } from "../cloud/src/tools";
 import { AGENT } from "./work";
 
 export type Meta = Record<string, string>;
@@ -265,8 +266,15 @@ export function supervise(cfg: Cfg, host: string, t = Date.now(), readPrState = 
     if (task.folder === "blocked" && ctx.decision(task.meta.decision ?? "") !== "open") {
       const read = prs.map((r) => readPrState(r).split(" "));
       const states = read.map(([s]) => s);
-      if (!states.every((x) => x === "MERGED" || x === "CLOSED") || settledBeforeTask(task.meta, read.map(([, at]) => at))) continue;
-      writeDoc(P("tasks", "done", `${task.meta.id}.md`), { ...task.meta, status: "done", finished: new Date(t).toISOString(), wake_at: undefined, claimed_by: undefined },
+      const pulls = applyLearnedPulls(task.meta.pulls, prs.map((r, i) => [r, states[i] ?? ""] as [string, string]));
+      if (!states.every((x) => x === "MERGED" || x === "CLOSED") || settledBeforeTask(task.meta, read.map(([, at]) => at))) {
+        if (pulls && pulls !== task.meta.pulls) {
+          task.meta = { ...task.meta, pulls };
+          writeDoc(task.path, task.meta, task.body ?? "");
+        }
+        continue;
+      }
+      writeDoc(P("tasks", "done", `${task.meta.id}.md`), { ...task.meta, ...(pulls !== undefined ? { pulls } : {}), status: "done", finished: new Date(t).toISOString(), wake_at: undefined, claimed_by: undefined },
         `${task.body ?? ""}\n\n> Supervisor (${now()}): ${prs.join(", ")} ${states.join("/").toLowerCase()} while this task was blocked; closed without further work or notices.\n`);
       unlinkSync(task.path);
       tasks.splice(tasks.indexOf(task), 1);
@@ -279,7 +287,8 @@ export function supervise(cfg: Cfg, host: string, t = Date.now(), readPrState = 
     // the PR is done, so extra checks become a recorded verification gap instead of another wait.
     if (task.meta.supervisor_merged_prs === signature && task.folder === "waiting") {
       const gap = task.meta.waiting_on ? ` Unfinished verification recorded as a gap: ${task.meta.waiting_on}` : "";
-      writeDoc(P("tasks", "done", `${task.meta.id}.md`), { ...task.meta, status: "done", finished: new Date(t).toISOString(), wake_at: undefined, wait_kind: undefined, claimed_by: undefined, verification_gap: task.meta.waiting_on },
+      const pulls = applyLearnedPulls(task.meta.pulls, prs.map((r) => [r, "MERGED"] as [string, string]));
+      writeDoc(P("tasks", "done", `${task.meta.id}.md`), { ...task.meta, ...(pulls !== undefined ? { pulls } : {}), status: "done", finished: new Date(t).toISOString(), wake_at: undefined, wait_kind: undefined, claimed_by: undefined, verification_gap: task.meta.waiting_on },
         `${task.body ?? ""}\n\n> Supervisor (${now()}): ${prs.join(", ")} already merged and the task waited again; closed as done.${gap}\n`);
       unlinkSync(task.path);
       tasks.splice(tasks.indexOf(task), 1);
@@ -288,8 +297,15 @@ export function supervise(cfg: Cfg, host: string, t = Date.now(), readPrState = 
     }
     if (task.meta.supervisor_merged_prs === signature) continue;
     const read = prs.map((r) => readPrState(r).split(" "));
-    if (!read.every(([s]) => s === "MERGED") || settledBeforeTask(task.meta, read.map(([, at]) => at))) continue;
-    writeDoc(P("tasks", "inbox", `${task.meta.id}.md`), { ...task.meta, status: undefined, finished: undefined, resumed: "yes", supervisor_merged_prs: signature, wake_at: undefined, wait_kind: undefined, claimed_by: undefined },
+    const pulls = applyLearnedPulls(task.meta.pulls, prs.map((r, i) => [r, read[i]?.[0] ?? ""] as [string, string]));
+    if (!read.every(([s]) => s === "MERGED") || settledBeforeTask(task.meta, read.map(([, at]) => at))) {
+      if (pulls && pulls !== task.meta.pulls) {
+        task.meta = { ...task.meta, pulls };
+        writeDoc(task.path, task.meta, task.body ?? "");
+      }
+      continue;
+    }
+    writeDoc(P("tasks", "inbox", `${task.meta.id}.md`), { ...task.meta, ...(pulls !== undefined ? { pulls } : {}), status: undefined, finished: undefined, resumed: "yes", supervisor_merged_prs: signature, wake_at: undefined, wait_kind: undefined, claimed_by: undefined },
       `${task.body ?? ""}\n\n> Supervisor (${now()}): ${prs.join(", ")} merged while this task waited. Check remaining acceptance criteria and follow-ups; return done if the goal is met, otherwise continue the unfinished work. Do not wait for these PRs to merge again. After a merge only acceptance prerequisites remain: record any extra verification you cannot finish now (screenshots, device checks) as a verification gap in the summary and return done; returning waiting again closes this task automatically.\n`);
     unlinkSync(task.path);
     tasks.splice(tasks.indexOf(task), 1);

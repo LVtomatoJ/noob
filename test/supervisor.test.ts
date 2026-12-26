@@ -502,3 +502,33 @@ test("an answered card does not resume a blocked task that already resumed on it
   expect(classify({ folder: "blocked", meta: { id: "T-x", decision: "D-1", resumes: "D-1" } }, ctx)?.action).not.toBe("resume");
   expect(classify({ folder: "blocked", meta: { id: "T-x", decision: "D-1" } }, ctx)?.action).toBe("resume");
 });
+
+test("supervise updates recorded pulls from PR states it already reads", () => {
+  const id = "T-9910-test";
+  const waiting = P("tasks", "waiting", `${id}.md`);
+  const inbox = P("tasks", "inbox", `${id}.md`);
+  const pulls = JSON.stringify([
+    { url: "https://github.com/acme/website/pull/42", title: "Fix cookie", state: "open" },
+    { url: "https://github.com/acme/website/pull/43", title: "Draft followup", state: "draft" },
+  ]);
+  try {
+    writeDoc(waiting, { id, title: "Land website PRs", waiting_on: "merge", wait_kind: "human", created: new Date(NOW - H).toISOString(), pulls },
+      "PRs https://github.com/acme/website/pull/42 and https://github.com/acme/website/pull/43");
+    // partial merge: #42 merged, #43 still open (must keep draft since readPrState only sees OPEN)
+    supervise({}, "test", NOW, (r) => r.endsWith("#42") ? `MERGED ${new Date(NOW).toISOString()}` : "OPEN", () => false);
+    expect(existsSync(waiting)).toBe(true);
+    expect(JSON.parse(readDoc(waiting).meta.pulls!)).toEqual([
+      { url: "https://github.com/acme/website/pull/42", title: "Fix cookie", state: "merged" },
+      { url: "https://github.com/acme/website/pull/43", title: "Draft followup", state: "draft" },
+    ]);
+    // once #43 also merges, task resumes to inbox with both pulls marked merged
+    supervise({}, "test", NOW, () => `MERGED ${new Date(NOW).toISOString()}`, () => false);
+    expect(existsSync(inbox)).toBe(true);
+    expect(JSON.parse(readDoc(inbox).meta.pulls!)).toEqual([
+      { url: "https://github.com/acme/website/pull/42", title: "Fix cookie", state: "merged" },
+      { url: "https://github.com/acme/website/pull/43", title: "Draft followup", state: "merged" },
+    ]);
+  } finally {
+    for (const p of [waiting, inbox]) rmSync(p, { force: true });
+  }
+});

@@ -405,9 +405,11 @@ export function fleetClis(caps: string[][]): string[] {
   return [...AGENT_CLIS].filter((c) => caps.some((cs) => cs.includes(`cli:${c}`)));
 }
 
-/** May quota/login failover switch this task to `cli`? Not when the owner's list for this work leaves that CLI out: work
- *  set to ["claude"] waits for Claude instead of silently running on Codex. Without a list any CLI may take over. */
+/** May quota/login failover switch this task to `cli`? Not when the owner pinned one runner for this retry, or when the
+ *  owner's list for this work leaves that CLI out: work set to ["claude"] waits for Claude instead of silently running on
+ *  Codex. Without a list any CLI may take over. */
 export function failoverAllowed(meta: Record<string, string>, cfg: Cfg): (cli: string) => boolean {
+  if (meta.cli_restore !== undefined && meta.cli && meta.cli !== "auto") return (cli) => cli === meta.cli;
   const set = clisFor(meta, cfg);
   return (cli) => !set || set.includes(cli);
 }

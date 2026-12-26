@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { $ } from "bun";
 import { WORK_DIR } from "../src/core";
 import { workspaceNote } from "../src/runner";
-import { localCheckout, strayWorkspaces, taskWorkspace, workspaceName } from "../src/workspaces";
+import { localCheckout, strayWorkspaces, taskWorkspace, workspaceName, worktreeChanges } from "../src/workspaces";
 
 const tmp = (prefix: string) => realpathSync(mkdtempSync(join(tmpdir(), prefix)));
 
@@ -105,4 +105,44 @@ test("the prompt points the agent at its worktree and keeps it out of the owner'
   mkdirSync(join(bare, ".git")); // the agent cloned it there itself
   expect(bareNote()).not.toContain("your own git worktree");
   expect(workspaceNote({ id: "T-8" }, "/h/.noob/data").startsWith("/h/.noob/data")).toBe(true);
+});
+
+test("worktreeChanges counts committed, uncommitted and untracked changes against the start branch", async () => {
+  const home = tmp("noob-ws-");
+  const repo = await repoIn(join(home, "work", "app"));
+  writeFileSync(join(repo, ".gitignore"), "ignored.log\n");
+  writeFileSync(join(repo, "keep.txt"), "one\ntwo\n");
+  await $`git -C ${repo} add .gitignore keep.txt && git -C ${repo} -c user.email=t@t -c user.name=t commit -q --no-gpg-sign -m base`.quiet();
+  const cfg = { resources: { workspace_dir: join(home, ".noob", "work") } };
+  const dir = await taskWorkspace({ id: "T-10", repo }, cfg, "/hub");
+  // clean worktree: 0 files
+  expect(await worktreeChanges(dir)).toEqual({ files: 0 });
+
+  // advance the base branch on the main checkout: task changes must not include main's later commits
+  writeFileSync(join(repo, "upstream.txt"), "u1\nu2\nu3\n");
+  await $`git -C ${repo} add upstream.txt && git -C ${repo} -c user.email=t@t -c user.name=t commit -q --no-gpg-sign -m upstream`.quiet();
+
+  // committed change + unstaged change + untracked text file + gitignored file
+  await $`git -C ${dir} checkout -q -b agent/T-10`.quiet();
+  writeFileSync(join(dir, "keep.txt"), "one\nTWO\nthree\n"); // +2 -1
+  await $`git -C ${dir} add keep.txt && git -C ${dir} -c user.email=t@t -c user.name=t commit -q --no-gpg-sign -m edit`.quiet();
+  writeFileSync(join(dir, "README.md"), "x\ny\n"); // unstaged: +2 -1 (README.md had "x" without newline)
+  writeFileSync(join(dir, "new.txt"), "a\nb\nc\n"); // untracked: +3
+  writeFileSync(join(dir, "ignored.log"), "skip me\n"); // ignored
+  expect(await worktreeChanges(dir)).toEqual({ files: 3, added: 7, removed: 2 });
+
+  // binary-only change in a separate worktree: files only, no line counts
+  const binDir = await taskWorkspace({ id: "T-11", repo }, cfg, "/hub");
+  writeFileSync(join(binDir, "img.bin"), new Uint8Array([0, 1, 2, 3]));
+  expect(await worktreeChanges(binDir)).toEqual({ files: 1 });
+
+  // not a linked worktree (main checkout, plain directory, broken .git): undefined
+  expect(await worktreeChanges(repo)).toBeUndefined();
+  const plain = tmp("noob-plain-");
+  expect(await worktreeChanges(plain)).toBeUndefined();
+  writeFileSync(join(plain, ".git"), "gitdir: /nonexistent/path");
+  expect(await worktreeChanges(plain)).toBeUndefined();
+
+  // expired budget returns undefined rather than throwing
+  expect(await worktreeChanges(dir, 0)).toBeUndefined();
 });
