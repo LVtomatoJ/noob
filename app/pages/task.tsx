@@ -445,7 +445,7 @@ function Transcript(props: { c: Controls; bottom: number; alone: boolean }) {
       </V>;
     }
     const why = e.id.startsWith("run:") ? whyFailed(e.text) : { text: e.text };
-    return <><Message hub={d.hub} event={{ ...e, text: why.text }} answered={m.settled} target={() => null} among={m.conversation}
+    return <><Message hub={d.hub} event={{ ...e, text: why.text }} answered={m.settled} among={m.conversation}
       onAnswer={(ref, choice) => { if (!m.settled().has(ref)) c.onSent(d.sender.send({ text: `${ref} ${choice}`, ref, box: m.box })); }}
       onReply={(ref, note) => {
         const box = d.boxes.of(m.box);
