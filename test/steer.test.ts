@@ -2,9 +2,10 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { classify } from "../src/accounts";
 import { addFollowUp } from "../src/brain";
 import { agentActivity, DATA, HOME_DIR, readDoc, writeDoc } from "../src/core";
-import { agentProcs, cliCommand, runAgent, RUN_LIMIT } from "../src/runner";
+import { agentProcs, cliCommand, parseResult, runAgent, RUN_LIMIT } from "../src/runner";
 import { splitReplies } from "../src/steer";
 import * as sync from "../src/sync";
 
@@ -48,6 +49,9 @@ test("Claude takes local and synced replies once, only the ones its result names
       const a = await next();
       assert.match(a.message.content, /> D-0001 A\\n> \\/second line/);
       assert.equal(a.client_composed, true);
+      assert.equal(a.priority, "now");
+      assert.equal(a.origin.kind, "human");
+      send({ type: "result", subtype: "error_during_execution", num_turns: 1, user_message_uuid: prompt.uuid, queued_turn_count: 1 });
       send({ ...a, isReplay: true });
       const b = await next(), c = await next();
       assert.match(b.message.content, /> second/);
@@ -69,7 +73,7 @@ test("Claude takes local and synced replies once, only the ones its result names
     expect(await sync.commitPush("replies")).toBe(true);
     at(host);
     expect(await sync.pull()).toBe(true);
-    expect(await work).toBe("both\n\nbackground");
+    expect((await work).trim()).toBe("both\n\nbackground");
     expect(readFileSync(log, "utf8")).not.toContain("x".repeat(100));
     expect(agentActivity.has(id)).toBe(false);
     const doc = readDoc(path);
@@ -85,6 +89,27 @@ test("Claude takes local and synced replies once, only the ones its result names
     sync.setSyncData(DATA, HOME_DIR);
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("quota on a reply queued during startup still reaches account failover, even after an earlier result", async () => {
+  const root = mkdtempSync(join(tmpdir(), "steer-")), path = join(root, "T-9003.md");
+  try {
+    const host = "studio", started = "2026-01-01T00:00:00Z";
+    writeDoc(path, { claimed_by: host, started }, "task");
+    const body = readDoc(path).body, answered = new Set<string>();
+    addFollowUp(path, "also the docs", false, "extra");
+    const cfg = fake(`
+      const reply = await next();
+      send({ type: "result", result: JSON.stringify({ status: "done", summary: "first" }), queued_turn_count: 1 });
+      send({ ...reply, isReplay: true });
+      send({ type: "result", subtype: "success", num_turns: 1, user_message_uuid: reply.uuid, is_error: true, result: "Usage limit reached" });
+      assert.ok((await input.next()).done);
+    `);
+    const out = await runAgent("claude", "task", root, cfg, join(root, "run.log"), false, {}, true, undefined, { path, host, started, body, answered });
+    expect(parseResult(out).status).toBe("failed");
+    expect(classify(out)).toBe("quota");
+    expect(answered.size).toBe(0);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test("Claude closes streamed stdin on an empty turn, retries once and still obeys the work deadline", async () => {

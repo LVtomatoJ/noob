@@ -21,7 +21,7 @@ export function splitReplies(tail: string, answered: Set<string>) {
   return { handled, pending: pending + tail.slice(at) };
 }
 
-/** Claude reads more user frames between tool calls. A replay is enough to show receipt, but only
+/** Claude can take a user frame while a tool is busy. A replay is enough to show receipt, but only
  * a result naming the input can retire the corresponding request from the daemon's rerun path. */
 export function claudeInput(stdin: import("bun").FileSink, prompt: string, run?: Steering) {
   let watcher: FSWatcher | undefined, closed = false, heard: string | undefined;
@@ -35,7 +35,7 @@ export function claudeInput(stdin: import("bun").FileSink, prompt: string, run?:
   const send = (content: string, uuid: string, follow = false) => {
     try {
       stdin.write(JSON.stringify({ type: "user", uuid, parent_tool_use_id: null, message: { role: "user", content },
-        ...(follow ? { client_composed: true, origin: { kind: "human" } } : {}) }) + "\n");
+        ...(follow ? { client_composed: true, priority: "now", origin: { kind: "human" } } : {}) }) + "\n");
       void Promise.resolve(stdin.flush()).catch(close);
     } catch { close(); } // a broken pipe leaves the message on the task for the next run
   };
@@ -71,19 +71,21 @@ export function claudeInput(stdin: import("bun").FileSink, prompt: string, run?:
     event(e: any) {
       if (e.type === "user" && e.isReplay) {
         heard = sent.get(e.uuid)?.id ?? heard;
-        return true; // don't log the whole prompt
+        return "replay"; // don't log the whole prompt
       }
-      if (e.type === "result") {
-        if (run && e.subtype === "success" && !e.is_error && e.num_turns > 0 && typeof e.result === "string" && e.result.trim()) {
-          for (const uuid of Array.isArray(e.user_message_uuids) ? e.user_message_uuids : [e.user_message_uuid]) {
-            const reply = sent.get(uuid);
-            if (reply) { heard = reply.id; run.answered.add(reply.quote); }
-          }
+      if (e.type !== "result") return;
+      // An open input stream keeps -p alive. Drain stdout even after EOF: background work can still answer.
+      if (!e.queued_turn_count) close();
+      if (!run || typeof e.result !== "string" || !e.result.trim()) return;
+      for (const uuid of Array.isArray(e.user_message_uuids) ? e.user_message_uuids : [e.user_message_uuid]) {
+        const reply = sent.get(uuid);
+        if (!reply) continue;
+        if (e.is_error) return "failed";
+        if (e.subtype === "success" && e.num_turns > 0) {
+          heard = reply.id;
+          run.answered.add(reply.quote);
         }
-        // An open input stream keeps -p alive. Drain stdout even after EOF: background work can still answer.
-        if (!e.queued_turn_count) close();
       }
-      return false;
     },
   };
 }

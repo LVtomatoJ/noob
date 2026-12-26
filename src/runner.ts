@@ -437,7 +437,9 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   const onLine = (line: string) => {
     let e: any;
     try { e = JSON.parse(line); } catch { return line; }
-    if (stream?.event(e)) return "";
+    const inputEvent = stream?.event(e);
+    if (inputEvent === "replay") return "";
+    if (inputEvent === "failed") resultText = undefined; // an earlier result mustn't hide a quota wall on the owner's next turn
     if (cli === "claude") {
       const field = e.type === "result" && e.num_turns === 0 ? "result"
         : e.type === "system" && e.subtype === "informational" && e.level === "warning" ? "content" : undefined;
