@@ -732,11 +732,14 @@ export function DocPage(props: { desk: Desk; path: string }) {
       title={pageTitle()}
       sub={subLine()}
       actions={
-        <If when={editable() && doc() && !draft()}>
-          <If when={d.wide()} else={<BarButton testID="doc-edit" text={L("Edit", "编辑")} label={L("Edit", "编辑")} onPress={edit} />}>
-            <Button testID="doc-edit" size="sm" icon="pencil" label={L("Edit", "编辑")} onPress={edit} />
+        <>
+          <If when={editable() && doc() && !draft()}>
+            <If when={d.wide()} else={<BarButton testID="doc-edit" text={L("Edit", "编辑")} label={L("Edit", "编辑")} onPress={edit} />}>
+              <Button testID="doc-edit" size="sm" icon="pencil" label={L("Edit", "编辑")} onPress={edit} />
+            </If>
           </If>
-        </If>
+          <If when={d.wide() && !draft()}><BarButton primary icon="compose" text={L("Hand over a job", "交代一件事")} label={L("Hand over a job", "交代一件事")} onPress={() => d.ask()} /></If>
+        </>
       }
       foot={draft() ? editFoot() : undefined}
     >
