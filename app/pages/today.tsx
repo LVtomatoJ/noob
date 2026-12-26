@@ -133,7 +133,7 @@ export function WaitingGroup(props: { desk: Desk; more?: boolean }) {
   );
 }
 
-/** The keys of a suggestion: they stand beside the row, which opens the task it came from. */
+/** The keys of a suggestion: they stand beside the row, which opens the task it came from and shows all of the words that are handed over. */
 const nextKeys = (d: Desk, f: FollowUp) => (
   <H gap={2} style={{ flexShrink: 0, marginRight: -6 }}>
     <Button testID={`next-go-${f.task.id}`} size="sm" disabled={d.hub.offline()} label={L("Do it", "去做")} accessibilityLabel={L(`Do it: ${f.line}`, `去做：${f.line}`)} onPress={() => d.next.go(f)} />
@@ -156,7 +156,7 @@ export function TodayPage(props: { desk: Desk }) {
       </If>
       <If when={d.next.list().length}>
         <Group title={nextTitle()} testID="could-follow">
-          <Each of={d.next.list()} key={(f) => f.id}>{(f) => <Row testID={`next-${f().task.id}`} title={f().line} lines={3} sub={f().task.title} beside={nextKeys(d, f())} onPress={() => d.pick({ name: "task", id: f().task.id })} />}</Each>
+          <Each of={d.next.list()} key={(f) => f.id}>{(f) => <Row testID={`next-${f().task.id}`} title={f().line} lines={0} sub={f().task.title} beside={nextKeys(d, f())} onPress={() => d.pick({ name: "task", id: f().task.id })} />}</Each>
         </Group>
       </If>
       <If when={m.running().length || m.queued().length}>
@@ -206,7 +206,7 @@ export function TodayList(props: { desk: Desk }) {
       </If>
       <If when={d.next.list().length}>
         <ListGroup title={nextTitle()} testID="could-follow">
-          <Each of={d.next.list()} key={(f) => f.id}>{(f) => <ListRow testID={`next-${f().task.id}`} title={f().line} lines={2} sub={f().task.title} beside={nextKeys(d, f())} {...row({ name: "task", id: f().task.id })} />}</Each>
+          <Each of={d.next.list()} key={(f) => f.id}>{(f) => <ListRow testID={`next-${f().task.id}`} title={f().line} lines={0} sub={f().task.title} beside={nextKeys(d, f())} {...row({ name: "task", id: f().task.id })} />}</Each>
         </ListGroup>
       </If>
       <If when={m.running().length || m.queued().length}>

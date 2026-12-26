@@ -1,6 +1,6 @@
 // Asking and handing over: words said to Noob only ask, the button under an answer hands the work over, and Today shows what finished tasks say could follow.
 import { describe, expect, open, test } from "nsh/test";
-import type { HubEvent, Status } from "./hub";
+import { type HubEvent, type Status, unanswered } from "./hub";
 import { followUps } from "./today";
 import { STORAGE, URL, go, hub, status, ts } from "./testing";
 
@@ -59,6 +59,35 @@ describe("chat", () => {
       expect([posts[0].mode, posts[0].model]).toEqual([undefined, undefined]);
       app.dispose();
     }
+  });
+
+  test("the picked model stays picked when the app is opened again, and the usual one answers where the fleet lost it", async () => {
+    const ask = async (s: object) => {
+      const posts: Post[] = [], app = await open("./App.tsx", { ...wide, storage: { ...STORAGE, "hub.model": deep.id }, network: net(posts, s) });
+      await go(app, "chat");
+      await app.waitFor("id:chat-model");
+      const name = app.shows("id:chat-model >> text:Large");
+      await app.type("id:composer", "Hello there");
+      await app.press("id:send");
+      await app.waitUntil(() => posts.length === 1);
+      app.dispose();
+      return [name, posts[0].model];
+    };
+    expect(await ask(able)).toEqual([true, deep.id]);
+    expect(await ask({ ...able, chat: [usual, { ...deep, id: "claude:other", name: "Other" }] })).toEqual([false, undefined]);
+  });
+
+  test("a message waits for its answer for as long as its model may take, and for none that will not come", () => {
+    const at = Date.parse(ts(60)), said = (e: object = {}) => ({ id: "m", ts: ts(60), from: "owner", kind: "owner", text: "Which one is faster?", ...e }) as HubEvent;
+    const waits = (e: HubEvent, min: number, events: object[] = [], s: object = able) => !!unanswered([e], events as HubEvent[], s as Status, at + min * 60_000);
+    expect([waits(said(), 1), waits(said(), 3)]).toEqual([true, false]);
+    expect([waits(said({ model: deep.id }), 7), waits(said({ model: deep.id }), 9)]).toEqual([true, false]);
+    expect(waits(said(), 1, [{ id: "a", re: "m" }])).toBe(false);
+    expect(waits(said({ text: "ok" }), 1)).toBe(false);
+    expect(waits(said({ mode: "do" }), 1)).toBe(false);
+    expect(waits(said({ text: "D-0001 A" }), 1)).toBe(false);
+    expect(waits(said(), 1, [], { ...able, hub: { online: false, asks: true } })).toBe(false);
+    expect(waits(said(), 1, [], status)).toBe(false);
   });
 });
 
@@ -130,6 +159,7 @@ test("on an iPad the bar of a page stands below the clock and the battery, and a
   const app = await open("./App.tsx", { width: 834, height: 1194, platform: "ios", storage: STORAGE, safeArea: { top: 32, bottom: 20 }, network: { ...hub([]), [`GET ${URL}/api/feed`]: { body: { events: [card] } }, [`GET ${URL}/api/status`]: { body: { ...able, decisions: [{ id: "D-0009", kind: "decision", held: true, question: "Merge the change?" }] } } } });
   await app.waitFor("id:sidebar");
   await app.waitFor("id:card-D-0009");
-  for (const id of ["search", "compose"]) if (app.shows(`id:${id}`)) expect(app.layout(`id:${id}`)!.y).toBeGreaterThanOrEqual(32);
+  // in the bar of the list and, at the far right under the battery, in the bar of the card
+  for (const what of ["id:today-list >> id:search", "id:card-D-0009 >> label:Hand over a job", "id:card-D-0009 >> id:page-title"]) expect(app.layout(what)!.y).toBeGreaterThanOrEqual(32);
   expect(app.layout("id:opt-D-0009-A")!.width).toBeGreaterThan(200);
 });
