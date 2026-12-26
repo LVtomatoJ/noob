@@ -21,7 +21,15 @@ export type HubEvent = {
   attachments?: string[];
   /** What the agent asked to have drawn under the text: anything at all until readBlocks (blocks.ts) has read it. */
   blocks?: unknown;
+  /** A decision: earlier ones like it that are settled, best match first (at most 3), found by the words they share. */
+  similar?: { id: string; question: string; answer: string; at: string }[];
+  /** A list to approve: what each number stands for. Absent on older lists, which only have their text. */
+  items?: ProposalItem[];
 };
+/** One thing Noob offers to do. With `every` it is an automation, approved into Settings; without, a task. */
+export type ProposalItem = { n: number; title: string; why?: string; project?: string; every?: string;
+  /** The automation it switches on or changes, when there is one already; after the approval, the one it became. */
+  automation?: string };
 
 export type HostInfo = {
   host: string;
@@ -46,12 +54,22 @@ export type HostInfo = {
   rev_url?: string;
   /** Its progress on the owner's latest "update every machine". */
   update?: { at: string; ts: string; state: string; detail?: string; from?: string };
+  /** How many tasks it may run at once, and how many more it would take now. */
+  slots?: number; free?: number;
 };
 
 /** A running agent's latest sign of life, and (Claude) the step it took. */
 export type Activity = { at: string; step?: string; steps?: number; model?: string;
-  /** Claude's plan for the run (its latest TodoWrite), in order. */
-  plan?: { text: string; state: "done" | "active" | "todo" }[] };
+  /** The agent's plan for the run, in order. */
+  plan?: PlanItem[];
+  /** The command behind `step`, when it runs one; `step` is then what the agent says it is for. */
+  command?: string;
+  /** The owner's latest message the agent has taken in while it runs (HubEvent.id). */
+  heard?: string };
+export type PlanItem = { text: string; state: "done" | "active" | "todo"; /** When it became done. */ at?: string };
+/** One line of a run's log: what was done, the command if there was one, and the plan item it belongs to. */
+export type LogLine = { at: string; text: string; command?: string; item?: string; /** Which run, counted from 0. */ run?: number };
+export type Pull = { url: string; title: string; state: "draft" | "open" | "merged" | "closed" };
 
 /** "最近：Bash · gh pr checks 814 · 2 分钟前"; quiet for 10+ minutes reads as such (the fleet stops it at 20 and runs it again). */
 export function activityLine(a: Activity | undefined, now = Date.now()): { text: string; quiet: boolean } | null {
@@ -79,6 +97,18 @@ export type TaskInfo = {
   quiet?: boolean;
   runs?: { ts: string; host: string; cli: string; status: string; summary: string }[];
   steps?: { day?: string; time?: string; host?: string; kind?: string; text: string }[];
+  /** The owner's message it was made from (HubEvent.id). */
+  message?: string;
+  /** What it has produced so far: files changed in its checkout, and its pull requests. */
+  changes?: { files: number; added?: number; removed?: number }; pulls?: Pull[];
+  /** The last plan of its latest run, kept after the run. */
+  plan?: PlanItem[];
+  /** What the agent found while still at work, oldest first. */
+  findings?: { at: string; text: string }[];
+  /** A follow-up in an automation's history (`followups=1`): the run it came from. */
+  parent?: string;
+  /** GET /api/tasks/get only: every step of its runs, oldest first. `log_more`: older ones were left out. */
+  log?: LogLine[]; log_more?: boolean;
 };
 
 const ATTACHED = /\n*Attached images from the owner \(absolute paths[^\n]*\n((?:- [^\n]*(?:\n|$))+)/;
@@ -418,6 +448,8 @@ export type SettingsView = {
     clis?: string[];
     routines: Automation[];
     max_parallel: number | null;
+    /** The time zone schedules are read in, the primary's ("Asia/Shanghai"). */
+    tz?: string;
     media_days?: number;
     /** Machines and their task priority (higher takes tasks first; 0 by default). */
     hosts?: { host: string; priority: number; primary?: boolean; tags?: string[]; caps?: string[] }[];
