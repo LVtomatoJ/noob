@@ -15,6 +15,7 @@ cat > "$W/bin/agent.ts" <<'F'
 import { existsSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const cli = process.argv[2], args = process.argv.slice(3);
+if (args[0] === "app-server") { console.error("error: unrecognized subcommand 'app-server'"); process.exit(2); } // an older Codex: the task goes on with exec
 // Streamed task input stays open until our result. Judge and planner prompts still end at EOF.
 const p = args.includes("--input-format") ? JSON.parse((await createInterface({ input: process.stdin })[Symbol.asyncIterator]().next()).value).message.content : await Bun.stdin.text();
 const say = (o: unknown) => console.log(JSON.stringify(o));

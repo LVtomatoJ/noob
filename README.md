@@ -124,7 +124,7 @@ Say what you need, in your own words. Noob makes it a task, works on it and repo
 | Machines | Which computers are online and how work is spread over them |
 | Chat | Where you ask and discuss, with the model you pick, and hand over work |
 
-On a task's page you can ask about it at any time, and one press hands it what should change. Claude Code takes that in while it works; Codex and Antigravity get it when their current run ends. A failed task can run again, and a cancelled one can come back. One search finds tasks, projects, reports and what was said.
+On a task's page you can ask about it at any time, and one press hands it what should change. The agent takes that in while it works: Claude Code and Codex at their next step, Antigravity as soon as it has finished what it is doing. A failed task can run again, and a cancelled one can come back. One search finds tasks, projects, reports and what was said.
 
 How much it does without asking is up to you, for everything or for a single automation or project:
 
