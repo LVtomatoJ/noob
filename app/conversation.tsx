@@ -25,9 +25,9 @@ const UNREAD: TimelineRow = { key: "unread", unread: true };
 const proposalSelection = new Map<string, Signal<Set<string>>>();
 
 type Shown = { /** The newest card that waits in it, of those that `fit`. */ pending: (fit?: (e: HubEvent) => boolean) => HubEvent | undefined; reply: (ref: string) => void; toEnd: () => void; atEnd: () => boolean; shows: (id: string) => boolean; shown: () => boolean };
-const mounted: Shown[] = [];
+const mounted = signal<Shown[]>([]);
 /** The conversation on screen, for the keys and for the note about what was just sent. */
-export const conversationNow = () => mounted.findLast((c) => c.shown());
+export const conversationNow = () => mounted().findLast((c) => c.shown());
 /** The card a bare choice typed there answers ("B", "1,3", "全部"): it never becomes a new job. */
 export const cardFor = (text: string, files: unknown[]) => (files.length ? undefined : conversationNow()?.pending((e) => offers(e, text))?.ref);
 
@@ -79,7 +79,7 @@ export function Conversation(props: {
   const answered = computed(() => {
     const here = shown(), done = new Set([...d.answered(), ...(slug ? answeredIds(here) : [])]), s = hub.status(), open = s?.decisions;
     // the hub lists every open card but the sign-ins: one it no longer has was settled elsewhere. A new one may be here before that list is.
-    if (open) for (const e of here) if (isAsk(e) && (e.kind === "login" ? !loginOpen(e, s) : Date.now() - Date.parse(e.ts) > SETTLED_MS && !open.some((x) => x.id === e.ref))) done.add(e.ref!);
+    for (const e of here) if (isAsk(e) && (e.kind === "login" ? !loginOpen(e, s) : open && Date.now() - Date.parse(e.ts) > SETTLED_MS && !open.some((x) => x.id === e.ref))) done.add(e.ref!);
     return done;
   });
 
@@ -193,8 +193,8 @@ export function Conversation(props: {
     b.ref.set(ref);
   };
   const me: Shown = { pending: (fit) => asksOf(shown()).findLast((e) => !answered().has(e.ref!) && (!fit || fit(e))), reply, toEnd, atEnd, shown: frame.top, shows: (id) => untracked(shown).some((e) => e.id === id) };
-  mounted.push(me);
-  cleanup(() => mounted.splice(mounted.indexOf(me), 1));
+  mounted.update((l) => [...l, me]);
+  cleanup(() => mounted.update((l) => l.filter((c) => c !== me)));
 
   /** The card the keys act on in here: the newest that waits. */
   const target = () => me.pending()?.ref ?? null;

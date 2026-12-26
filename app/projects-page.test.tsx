@@ -516,6 +516,11 @@ describe("a project's conversation", () => {
     await app.waitFor("id:reply-chip", { state: "gone" });
     await app.keyboard.press("alt+r");
     await app.waitFor("id:reply-chip");
+    await app.press("About"); // Escape there is not about the reply
+    await app.waitFor("id:notes");
+    await app.keyboard.press("escape");
+    await app.press("Activity");
+    await app.waitFor("id:reply-chip");
     await app.type("id:composer", "先等一周");
     await app.press("id:send");
     await sent();

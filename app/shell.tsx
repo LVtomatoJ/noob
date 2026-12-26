@@ -126,7 +126,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
     const s = hub.status(), done = sender.answered(), open = pending();
     const alone = (event: HubEvent) => ({ id: event.ref!, kind: event.kind as string, event });
     if (!s) return open.map(alone);
-    return [...s.decisions.filter((d) => isWaiting(d) && !done.has(d.id)).map((d) => ({ id: d.id, question: d.question, task: d.task, kind: d.kind, event: open.find((e) => e.ref === d.id) })), ...open.filter((e) => e.kind === "login").map(alone)];
+    return [...s.decisions.filter((d) => isWaiting(d) && !done.has(d.id)).map((d) => ({ id: d.id, question: d.question, task: d.task, kind: d.kind, event: open.find((e) => e.ref === d.id) })), ...open.filter((e) => e.kind === "login" && !s.decisions.some((d) => d.id === e.ref)).map(alone)];
   });
   /** The badge counts the hub's open cards (see badge.ts), as the server's pushes do. */
   const count = computed(() => badgeCount(hub.status(), sender.answered(), pending().length));
@@ -328,10 +328,10 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
     const bind = (run: () => void, when: "always" | "notEditing" = "always") => cleanup(keymap.bind("escape", run, { when }));
     const layer = layers().at(-1);
     if (layer) { if (layer.appCloses && layer.close) bind(layer.close); return; }
-    const t = top(), box = t.name === "chat" ? boxes.of("") : t.name === "project" ? boxes.of(`project:${t.slug}`) : null;
-    if (box && (t.name === "chat" || box.ref()) && slashQuery(box.text()) != null) return; // the list of commands has the key
-    if (news()) return bind(() => fresh.set(null));
-    if (box?.ref()) return bind(() => { if (conversationNow()) box.ref.set(null); }); // not from a project's other tabs
+    const t = top(), box = !conversationNow() ? null : boxes.of(t.name === "project" ? `project:${t.slug}` : ""); // none on a project's other tabs
+    if (box && slashQuery(box.text()) != null) return; // the list of commands has the key
+    if (news() && !refused() && !sent()) return bind(() => fresh.set(null)); // while it is the one shown
+    if (box?.ref()) return bind(() => box.ref.set(null));
     if (replying()) return bind(() => replying.set(null));
     if (touch) { // with a hardware keyboard, which leaves neither a field nor a page by itself
       bind(() => Keyboard.dismiss());
