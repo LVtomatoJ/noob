@@ -281,8 +281,8 @@ export function AutomationsPage(props: { desk: Desk }) {
           <Each of={b.enabled()} key={(a) => a.name}>{(a) => <Due board={b} a={a()} />}</Each>
           <If when={b.sources().length}>
             <View testID="automation-events"><Each of={b.sources()} key={(e) => e.id}>{(e) =>
-              <Row testID={`event-${e().id}`} icon="bubble" iconTint={e().warn ? colors.warn : colors.text} title={L("Started by events", "有事发生时开始")}
-                sub={[`${e().title} ${e().state}`, e().connected ? e().detail : ""].filter(Boolean).join(L(" · ", "，"))} subLines={2} go onPress={() => d.openSettings(e().id)} />}
+              <Row testID={`event-${e().id}`} icon="bubble" iconTint={e().warn ? colors.warn : colors.text} title={L(`Started from ${e().title}`, `${e().title} 来消息时开始`)}
+                sub={[e().state, e().connected ? e().detail : ""].filter(Boolean).join(L(" · ", "，"))} subLines={2} go onPress={() => d.openSettings(e().id)} />}
             </Each></View>
           </If>
         </Group>
