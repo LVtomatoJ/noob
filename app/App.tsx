@@ -80,7 +80,6 @@ function App() {
   const email = signal("");
   const notice = signal("");
   let openRef: string | null = null;
-  // Analytics: a screen view per page (login, chat, a task...), flushed in batches and when the app goes to the background.
   loadConfig().then((r) => {
     openRef = r.ref;
     config.set(r.config);

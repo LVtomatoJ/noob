@@ -1,19 +1,14 @@
 // The language and the theme.
-// MenuButton and SegmentedControl through the namespaces: runtimes before NSH's native iOS controls (longbridge/nsh#1736)
-// lack these exports, and a missing named import would fail to link. Without them iOS keeps the drawn menu and choices.
-import * as nshBase from "nsh/base";
+// SegmentedControl through the namespace: a runtime before NSH's native iOS controls lacks the export, and a missing named
+// import would fail to link. Without it iOS keeps the drawn choices.
 import * as nshMobile from "nsh/mobile";
-import { type ViewStyle, type JSX, Storage, signal, setColorScheme, colorScheme, View } from "nsh";
+import { type JSX, Storage, signal, setColorScheme, colorScheme, View } from "nsh";
 import { createHub, KEYS } from "./connect";
 import { lang, LANG_KEY, L, LANGS } from "./i18n";
 import { Choices } from "./settings/parts";
 import { colors } from "./ui";
 
-/** One row of the system menu `MenuButton` shows: an action, a submenu (`items`) or an inline group (`inline`). */
-type MenuButtonItem = { id: string; label: string; icon?: string; disabled?: boolean; checked?: boolean; inline?: boolean; items?: MenuButtonItem[] };
-type MenuButtonProps = { testID?: string; accessibilityLabel?: string; title?: string; items: MenuButtonItem[]; onSelect: (event: { id: string }) => void; style?: ViewStyle; children?: JSX.Element };
 type SegmentedControlProps = { testID?: string; items: { title: string }[]; selectedIndex: number; onChange: (event: { index: number }) => void };
-const MenuButton = (nshBase as { MenuButton?: (props: MenuButtonProps) => JSX.Element }).MenuButton;
 export const SegmentedControl = (nshMobile as { SegmentedControl?: (props: SegmentedControlProps) => JSX.Element }).SegmentedControl;
 export type Hub = ReturnType<typeof createHub>;
 

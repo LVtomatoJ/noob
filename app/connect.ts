@@ -13,9 +13,6 @@ export const CODE_LEN = 8;
 export type Config = { url: string; token: string };
 /** `token` holds the login session (sent as `Bearer`, and `?token=` on the WebSocket and media URLs). */
 export const KEYS = { url: "hub.url", token: "hub.token", email: "hub.email", theme: "hub.theme", seen: "hub.lastSeen", notifyOff: "hub.notifyOff", draft: "hub.draft", drafts: "hub.drafts", home: "hub.home" };
-/** iOS and Android draw the pages' headers (title, back, swipe back); the desktops and the web show the app's. */
-export const systemHeader = platform.os === "ios" || platform.os === "android";
-
 
 // ---------------------------------------------------------------- settings & connection
 

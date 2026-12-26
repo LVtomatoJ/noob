@@ -120,7 +120,7 @@ function here(d: Desk, words: string[]): Hit[] {
   if (words.length) for (const e of d.hub.events().toReversed()) if (!["system", "login", "daemon"].includes(e.kind) && has(words, e.text)) out.push(saidHit(d, e, words));
   for (const p of PAGES()) if (has(words, p.title, p.id)) out.push(p);
   if (words.length) {
-    for (const [id, name, more] of SETTINGS()) if (has(words, name, id, more)) out.push(page(id, "settings", name, { name: "setting", section: id }, placeName("settings")));
+    for (const [id, name, more] of SETTINGS()) if (has(words, name, id, more, placeName("settings"))) out.push(page(id, "settings", name, { name: "setting", section: id }, placeName("settings")));
     for (const h of s?.hosts ?? []) if (has(words, h.host)) out.push(page(h.host, "machine", h.host, { name: "host", host: h.host }, placeName("machines")));
   }
   for (const c of COMMANDS(d)) if (has(words, c.title, c.sub)) out.push(c);
@@ -342,7 +342,7 @@ function Large(props: { desk: Desk; m: Model; close: () => void; composing: (on:
 /** What is picked in the list: enough of it to know whether it is the one. */
 function Beside(props: { desk: Desk; h: Hit; words: string[]; onOpen: () => void; close: () => void }) {
   const h = () => props.h;
-  const body = () => { const t = h().text ?? ""; return t.length > 700 ? `${t.slice(0, 700)}…` : t; };
+  const body = () => { const t = h().kind === "talk" ? h().text ?? "" : (h().text ?? "").split("\n").map(plain).join("\n"); return t.length > 700 ? `${t.slice(0, 700)}…` : t; };
   return (
     <View testID="search-beside" style={{ flex: 1, paddingTop: 20, paddingHorizontal: 20, paddingBottom: 18, gap: 14 }}>
       <Scroll style={{ flex: 1 }}>

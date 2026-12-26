@@ -181,5 +181,10 @@ describe("shortcuts", () => {
     for (const text of ["Search", "Hand over a job", "Switch light / dark", "Pick an option of the decision"]) expect(app.shows(`id:help >> text:${text}`)).toBe(true);
     await app.keyboard.press("escape");
     await app.waitUntil(() => !app.shows("id:help"));
+    await app.keyboard.press("mod+n");
+    await app.type("id:ask >> id:composer", "Is it done");
+    await app.keyboard.press("shift+/");
+    await app.wait(100);
+    expect(app.shows("id:help")).toBe(false);
   });
 });
