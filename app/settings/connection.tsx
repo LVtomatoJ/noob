@@ -158,7 +158,7 @@ export function ReplyField(props: { st: Settings; id: Service | "keywords"; valu
   return (
     <V gap={10} style={{ paddingHorizontal: 16, paddingVertical: 12 }}>
       <Field label={keywords ? L("Only follow messages containing", "只跟进包含这些关键词的消息") : L("Shown under each reply", "附在每条回复下")}
-        testID={keywords ? "discord-keywords" : `${id}-signature`} value={draft() ?? props.value} placeholder={props.placeholder}
+        testID={keywords ? "discord-keywords" : `${id}-signature`} value={draft() ?? props.value} placeholder={keywords ? props.placeholder : L("Noob’s default signature", "Noob 的默认署名")}
         onChange={draft.set} onSubmit={() => void save()} maxLength={keywords ? undefined : 120}
         hint={keywords ? L("Separate with commas. Case doesn’t matter. Mentions count as @name. Clear to follow every message.", "用逗号分隔，不分大小写。提及按 @名字 匹配。清空则跟进所有消息。")
           : L("Leave blank for Noob’s own signature.", "留空则用 Noob 的默认署名。")} />

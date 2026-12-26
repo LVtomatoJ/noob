@@ -360,4 +360,122 @@ describe("integrations", () => {
     await app.waitUntil(() => puts.length === 5);
     expect(puts[4]).toEqual({ slack: { signature: "Sent by my assistant" } });
   });
+
+  test("settings connects Discord: turn it on, paste the bot token, invite it, and pick the channels to watch", async () => {
+    const puts: any[] = [], sent: any[] = [];
+    let keys: { name: string; updated: string }[] = [];
+    const G = "1100000000000000001", HELP = "2200000000000000001", FORUM = "2200000000000000002";
+    let discord: any = { state: "off", received: 0, replied: 0, waiting: 0, permissions: "274877991936", rules: { enabled: false, guilds: [], daily_limit: 20, signature: "" } };
+    const view = () => ({ current: {}, effective: { agents: [], autonomy: "onboarding", routines: [], max_parallel: 2, discord }, options: { clis: [], autonomy: [] } });
+    const app = await open("./App.tsx", { ...wide, network: {
+      ...hub([]),
+      [`GET ${URL}/api/settings`]: () => ({ body: view() }),
+      [`PUT ${URL}/api/settings`]: (r: { body?: string | null }) => {
+        const p = JSON.parse(r.body!); puts.push(p);
+        discord = { ...discord, rules: { ...discord.rules, ...p.discord }, state: p.discord?.enabled ? "setup" : discord.state };
+        return { body: view() };
+      },
+      [`GET ${URL}/api/secrets`]: () => ({ body: { secrets: keys } }),
+      [`PUT ${URL}/api/secrets`]: (r: { body?: string | null }) => {
+        const b = JSON.parse(r.body!); sent.push(b);
+        keys = keys.filter((k) => k.name !== b.name);
+        if (b.value) keys.push({ name: b.name, updated: "2026-12-16T00:00:00Z" });
+        return { body: { secrets: keys } };
+      },
+    } });
+    await go(app, "settings");
+    await app.press("id:settings-tab-discord");
+    await app.waitFor("id:discord-status");
+    await app.press("id:discord-enabled");
+    await app.waitUntil(() => puts.length === 1);
+    expect(puts[0]).toEqual({ discord: { enabled: true } });
+    await app.waitFor("text:Waiting for the bot token");
+    await app.waitFor("id:discord-step-intent");
+    await app.waitFor("id:discord-no-servers");
+    await app.press("id:discord-key-set");
+    await app.waitFor("id:secret-editor");
+    await app.type("id:secret-value", "MTIz.bot.token");
+    await app.press("id:secret-save");
+    await app.waitUntil(() => sent.length === 1);
+    expect(sent[0]).toEqual({ name: "DISCORD_BOT_TOKEN", value: "MTIz.bot.token" });
+    expect(app.shows("text:MTIz.bot.token")).toBe(false);
+    // the primary connects: the bot's servers and channels appear (the next settings answer carries them)
+    discord = { ...discord, state: "connected", bot: "noob-bot", app: "123", received: 4, replied: 1,
+      guilds: [{ id: G, name: "Acme", channels: [{ id: HELP, name: "help" }, { id: FORUM, name: "questions", forum: true }, { id: "2200000000000000003", name: "general" }] }] };
+    await app.press("id:discord-limit-menu");
+    await app.press("id:discord-limit-0");
+    await app.waitUntil(() => puts.length === 2);
+    expect(puts[1]).toEqual({ discord: { daily_limit: 0 } });
+    await app.waitFor("text:@noob-bot · 1 server");
+    await app.press(`id:discord-add-${G}`);
+    await app.press(`id:discord-add-${HELP}`);
+    await app.waitUntil(() => puts.length === 3);
+    expect(puts[2]).toEqual({ discord: { guilds: [{ id: G, name: "Acme", channels: [HELP] }] } });
+    await app.press(`id:discord-add-${G}`);
+    await app.press(`id:discord-add-${FORUM}`);
+    await app.waitUntil(() => puts.length === 4);
+    expect(puts[3].discord.guilds[0].channels).toEqual([HELP, FORUM]);
+    await app.waitFor(`id:discord-channel-${FORUM}`);
+    await app.press(`id:discord-channel-remove-${HELP}`);
+    await app.waitUntil(() => puts.length === 5);
+    expect(puts[4].discord.guilds[0].channels).toEqual([FORUM]);
+  });
+
+  test("a missing Discord section offers the fleet update and waits for confirmation", async () => {
+    let updates = 0;
+    const app = await open("./App.tsx", { ...wide, network: {
+      ...server([]),
+      [`POST ${URL}/api/fleet/update`]: () => { updates++; return { body: { ok: true } }; },
+    } });
+    await go(app, "settings");
+    await app.press("id:settings-tab-discord");
+    await app.waitFor("id:discord-update");
+    expect(app.shows("id:discord-enabled")).toBe(false);
+    app.onDialog(() => "Cancel");
+    await app.press("id:discord-update");
+    await app.waitUntil(() => app.dialogs().length === 1);
+    expect(updates).toBe(0);
+    app.onDialog(() => "Update");
+    await app.press("id:discord-update");
+    await app.waitUntil(() => updates === 1);
+    await app.waitFor("text:Updating…");
+  });
+
+  test("Discord opens the failed setup step and keeps a signature on failure, separately from keywords", async () => {
+    const puts: any[] = [];
+    const discord = { state: "error", error: "intents", received: 0, replied: 0, waiting: 0, permissions: "0",
+      rules: { enabled: true, guilds: [{ id: "1100000000000000001", name: "Acme", channels: ["2200000000000000001"] }], daily_limit: 20, signature: "", keywords: [] } };
+    const snapshot = () => ({ ...view([]), effective: { ...view([]).effective, discord } });
+    const app = await open("./App.tsx", { ...wide, network: {
+      ...server(puts),
+      [`GET ${URL}/api/settings`]: () => ({ body: snapshot() }),
+      [`PUT ${URL}/api/settings`]: (r: { body?: string | null }) => {
+        const body = JSON.parse(r.body!);
+        puts.push(body);
+        if (puts.length === 1) return { status: 500 };
+        discord.rules = { ...discord.rules, ...body.discord };
+        return { body: snapshot() };
+      },
+    } });
+    await go(app, "settings");
+    await app.press("id:settings-tab-discord");
+    await app.waitFor("text:/Privileged Gateway Intents/");
+    await app.press("id:discord-step-create");
+    await app.waitFor("text:/In the Developer Portal/");
+    expect(app.shows("text:/Privileged Gateway Intents/")).toBe(false);
+    await app.type("id:discord-keywords", "docs, help");
+    await app.type("id:discord-signature", "Noob for Acme");
+    await app.press("id:discord-save");
+    await app.waitUntil(() => puts.length === 1);
+    expect(app.value("id:discord-signature")).toBe("Noob for Acme");
+    await app.press("id:discord-save");
+    await app.waitUntil(() => puts.length === 2 && !app.shows("id:discord-save"));
+    expect(puts[1]).toEqual({ discord: { signature: "Noob for Acme" } });
+    await app.press("id:discord-keywords-save");
+    await app.waitUntil(() => puts.length === 3);
+    expect(puts[2]).toEqual({ discord: { keywords: ["docs", "help"] } });
+    await app.press("id:discord-channel-remove-2200000000000000001");
+    await app.waitUntil(() => puts.length === 4);
+    expect(puts[3]).toEqual({ discord: { guilds: [] } });
+  });
 });
