@@ -409,11 +409,22 @@ export function networkBlocked(output: string): boolean {
   return NETWORK.test(output.slice(-4000));
 }
 
+// A transcript can quote a tool's HTTP error, sometimes on the next line. Discard only that error so an
+// independent Claude, Codex or agy login/quota failure elsewhere in the same run still reaches failover.
+const TOOL_SOURCE = /\bmcp(?:\b|_|error\b)|\b(?:tools\/call|tool[ _-](?:call|error|result|use_error|returned|response|failed)|error calling tool)\b/i;
+const HTTP_AUTH = /^\s*(?:error:\s*)?(?:HTTP(?:\/\d(?:\.\d)?)?\s+)?(?:401\b|unauthorized\b|token_expired\b)/i;
+const AGENT_REPORT = /"summary"\s*:|"(?:type|role)"\s*:\s*"(?:agent_message|assistant)"/i;
+
 export function classify(output: string): Failure {
   const tail = output.slice(-4000);
   if (NETWORK.test(tail)) return null; // the same network carries every account: no login, cooldown or failover helps
-  if (AUTH.test(tail)) return "auth";
-  if (QUOTA.test(tail)) return "quota";
+  const provider = tail.split("\n").filter((line, i, lines) => {
+    if (!AUTH.test(line) || /"api_error_status"\s*:\s*401\b/.test(line)) return true;
+    if (TOOL_SOURCE.test(line) || (HTTP_AUTH.test(line) && i > 0 && TOOL_SOURCE.test(lines[i - 1]))) return false;
+    return !(AGENT_REPORT.test(line) && /\btoken_expired\b/i.test(line));
+  }).join("\n");
+  if (AUTH.test(provider)) return "auth";
+  if (QUOTA.test(provider)) return "quota";
   return null;
 }
 

@@ -7,30 +7,42 @@
 // back to the Worker, which exchanges it.
 //
 // Tokens live where the shared keys live (secrets.ts): AES-GCM sealed in the Worker's storage, never in the data
-// repo or settings. The owner's app sees only "signed in, until when"; machines receive the current access token with
+// repo or settings. The owner's app sees only sign-in status and identity; machines receive the current access token with
 // the shared keys. The Worker alone holds the refresh token and refreshes before expiry, so machines never race over a
 // rotating refresh token.
+import { b64u, unb64u } from "./push";
 
-export type OAuthMeta = { authorization_endpoint: string; token_endpoint: string; registration_endpoint?: string; scopes_supported?: string[] };
+export type OAuthMeta = { authorization_endpoint: string; token_endpoint: string; registration_endpoint?: string; revocation_endpoint?: string; scopes_supported?: string[] };
 export type OAuthClient = { client_id: string; client_secret?: string };
-export type OAuthTokens = { access_token: string; refresh_token?: string; expires_at?: number; scope?: string };
+export type OAuthTokens = { access_token: string; refresh_token?: string; expires_at?: number; ttl_ms?: number; scope?: string };
 /** Everything kept per server (sealed). */
 export type OAuthState = { meta: OAuthMeta; client: OAuthClient; resource: string; tokens?: OAuthTokens };
 
-/** A token that ends within this is refreshed before it is handed out (agent runs last up to an hour). */
+/** Upper bound on how early to refresh. Short-lived tokens use a third of their lifetime. */
 export const REFRESH_EARLY_MS = 15 * 60_000;
 /** A started sign-in that is not finished within this is dropped. */
 export const PENDING_TTL_MS = 10 * 60_000;
 
 export { oauthVar } from "../../app/mcp-servers";
 
-const b64url = (u: Uint8Array) => btoa(String.fromCharCode(...u)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-export const randomToken = (n = 32) => b64url(crypto.getRandomValues(new Uint8Array(n)));
+export const randomToken = (n = 32) => b64u(crypto.getRandomValues(new Uint8Array(n)));
 export async function pkceChallenge(verifier: string) {
-  return b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
+  return b64u(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
 }
 
-type F = typeof fetch;
+/** Unverified JWT claims for display only. Opaque tokens are valid too. Never return the whole payload. */
+export function displayClaims(token: string) {
+  const out: { sub?: string; scope?: string; client_id?: string } = {};
+  const payload = token.match(/^[\w-]+\.([\w-]+)\.[\w-]+$/)?.[1];
+  if (!payload) return out;
+  try {
+    const j = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(unb64u(payload)));
+    for (const key of ["sub", "scope", "client_id"] as const) if (typeof j?.[key] === "string") out[key] = j[key];
+  } catch { /* not a JWT */ }
+  return out;
+}
+
+type F = (url: string, init: RequestInit) => Promise<Response>;
 const getJson = async (f: F, url: string): Promise<Record<string, unknown> | null> => {
   const r = await f(url, { headers: { Accept: "application/json", "MCP-Protocol-Version": "2025-06-18" }, signal: AbortSignal.timeout(10_000) }).catch(() => null);
   return r?.ok ? ((await r.json().catch(() => null)) as Record<string, unknown> | null) : null;
@@ -62,12 +74,17 @@ export async function discover(f: F, serverUrl: string): Promise<{ meta: OAuthMe
     if ((as = await getJson(f, m))) break;
   }
   if (!as || !httpsOnly(as.authorization_endpoint) || !httpsOnly(as.token_endpoint)) return null;
+  // One issuer can serve disjoint resources. Its full set of scopes may be invalid for any one of them.
+  const offered = prm?.scopes_supported;
+  const scopes = Array.isArray(offered) && offered.length && offered.every((s) => typeof s === "string" && s.trim())
+    ? offered : Array.isArray(as.scopes_supported) ? as.scopes_supported.filter((s): s is string => typeof s === "string") : undefined;
   return {
     resource,
     meta: {
       authorization_endpoint: as.authorization_endpoint, token_endpoint: as.token_endpoint,
       ...(httpsOnly(as.registration_endpoint) ? { registration_endpoint: as.registration_endpoint } : {}),
-      ...(Array.isArray(as.scopes_supported) ? { scopes_supported: as.scopes_supported.filter((s): s is string => typeof s === "string") } : {}),
+      ...(httpsOnly(as.revocation_endpoint) ? { revocation_endpoint: as.revocation_endpoint } : {}),
+      ...(scopes?.length ? { scopes_supported: scopes } : {}),
     },
   };
 }
@@ -98,31 +115,53 @@ export function authorizeUrl(s: OAuthState, redirectUri: string, state: string, 
   return u.toString();
 }
 
-/** POST to the token endpoint; null on any failure. Keeps the old refresh token when the server does not rotate it. */
-export async function tokenRequest(f: F, s: OAuthState, params: Record<string, string>, now = Date.now()): Promise<OAuthTokens | null> {
+/** A rejected grant (undefined) must be forgotten. Other failures (null) leave the grant available for retry. */
+export async function tokenRequest(f: F, s: OAuthState, params: Record<string, string>, now = Date.now()): Promise<OAuthTokens | null | undefined> {
   const body = new URLSearchParams({ ...params, client_id: s.client.client_id, resource: s.resource });
   if (s.client.client_secret) body.set("client_secret", s.client.client_secret);
   const r = await f(s.meta.token_endpoint, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" }, body, signal: AbortSignal.timeout(15_000) }).catch(() => null);
-  const j = r?.ok ? ((await r.json().catch(() => null)) as Record<string, unknown> | null) : null;
-  if (!j || typeof j.access_token !== "string") return null;
+  const j = r && (r.ok || r.status === 400) ? ((await r.json().catch(() => null)) as Record<string, unknown> | null) : null;
+  if (r?.status === 400 && j?.error === "invalid_grant") return undefined;
+  if (!r?.ok || !j || typeof j.access_token !== "string") return null;
+  const ttl = typeof j.expires_in === "number" ? j.expires_in * 1000 : NaN;
+  // Only an actual refresh can keep a non-rotating refresh token. A new sign-in may be a different account.
+  const refresh = typeof j.refresh_token === "string" ? j.refresh_token : params.refresh_token;
   return {
     access_token: j.access_token,
-    ...(typeof j.refresh_token === "string" ? { refresh_token: j.refresh_token } : s.tokens?.refresh_token ? { refresh_token: s.tokens.refresh_token } : {}),
-    ...(typeof j.expires_in === "number" ? { expires_at: now + j.expires_in * 1000 } : {}),
+    ...(refresh ? { refresh_token: refresh } : {}),
+    ...(Number.isFinite(ttl) ? { expires_at: now + ttl } : {}),
+    ...(Number.isFinite(ttl) && ttl > 0 ? { ttl_ms: ttl } : {}),
     ...(typeof j.scope === "string" ? { scope: j.scope } : {}),
   };
 }
 
-/** The tokens to hand out now: as they are, refreshed when they end soon, or null when they ended and cannot be renewed. */
-export async function freshTokens(f: F, s: OAuthState, now = Date.now()): Promise<{ tokens: OAuthTokens | null; changed: boolean }> {
+type FreshTokens = { tokens: OAuthTokens | null; changed: false; revoked?: false }
+  | { tokens: OAuthTokens; changed: true; revoked?: false }
+  | { tokens: undefined; changed: true; revoked: true };
+
+/** Only a successful rotation or an explicitly revoked grant changes the stored tokens. */
+export async function freshTokens(f: F, s: OAuthState, now = Date.now()): Promise<FreshTokens> {
   const t = s.tokens;
   if (!t) return { tokens: null, changed: false };
-  if (!t.expires_at || t.expires_at - now > REFRESH_EARLY_MS) return { tokens: t, changed: false };
+  const early = Math.min(REFRESH_EARLY_MS, Math.floor((t.ttl_ms ?? 3_600_000) / 3));
+  if (t.expires_at === undefined || t.expires_at - now > early) return { tokens: t, changed: false };
   if (t.refresh_token) {
     const n = await tokenRequest(f, s, { grant_type: "refresh_token", refresh_token: t.refresh_token }, now);
+    if (n === undefined) return { tokens: undefined, changed: true, revoked: true };
     if (n) return { tokens: n, changed: true };
   }
   return { tokens: t.expires_at > now ? t : null, changed: false };
+}
+
+/** RFC 7009. A missing or unreachable revocation endpoint must never prevent local sign-out. */
+export async function revoke(f: F, s: OAuthState) {
+  const url = s.meta.revocation_endpoint, token = s.tokens?.refresh_token;
+  if (!httpsOnly(url) || !token) return;
+  const body = new URLSearchParams({ token, token_type_hint: "refresh_token", client_id: s.client.client_id });
+  try {
+    await f(url, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body, redirect: "manual", signal: AbortSignal.timeout(3_000) });
+  } catch { /* best effort */ }
 }
 
 /** The small page the browser lands on after signing in. */

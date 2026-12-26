@@ -9,7 +9,7 @@ import { readState, replyCmd, sendCmd, slackStatus, superviseSlack } from "../sr
 
 const OWNER = "U1", PEER = "U2";
 const threads: Record<string, { ts: string; user: string; text: string }[]> = {};
-const posted: { channel: string; thread: string; text: string; ts: string }[] = [];
+const posted: { channel: string; thread: string; text: string; ts: string; unfurl_links: string; unfurl_media: string }[] = [];
 let sockets: any[] = [];
 let acks: string[] = [];
 let server: ReturnType<typeof Bun.serve>;
@@ -53,7 +53,7 @@ beforeAll(async () => {
     if (method === "conversations.replies") return ok({ messages: threads[`${p.channel}:${p.ts}`] ?? [] });
     if (method === "chat.postMessage") {
       const ts = `${++n}.0`;
-      posted.push({ channel: p.channel, thread: p.thread_ts, text: p.text, ts });
+      posted.push({ channel: p.channel, thread: p.thread_ts, text: p.text, ts, unfurl_links: p.unfurl_links, unfurl_media: p.unfurl_media });
       (threads[`${p.channel}:${p.thread_ts}`] ??= []).push({ ts, user: OWNER, text: p.text });
       // Slack echoes the owner-token post back as the owner's own message event
       for (const ws of sockets) ws.send(JSON.stringify({ type: "events_api", envelope_id: `e${ts}`, payload: { event: { type: "message", channel: p.channel, ts, thread_ts: p.thread_ts, user: OWNER, text: p.text } } }));
@@ -98,6 +98,7 @@ test("Slack end to end: connected, DM and @ become one task, one fact reply per 
   // 3) a fact with evidence goes out once in a DM, with the signature; a second reply in that thread is refused
   await replyCmd({ slack: { channels: ["C1"], daily_limit: 5 } }, { channel: "D9", thread: dm, kind: "fact", evidence: "https://github.com/o/r/pull/12", text: "PR #12 was merged this morning." }, "test-host");
   expect(posted).toHaveLength(1);
+  expect(posted[0]).toMatchObject({ unfurl_links: "false", unfurl_media: "false" });
   expect(posted[0]!.text).toContain("PR #12 was merged this morning.");
   expect(posted[0]!.text).toContain("github.com/LVtomatoJ/noob|Noob>");
   expect(posted[0]!.text).toContain("acting for <@U1>");
@@ -151,7 +152,7 @@ test("noob slack send opens a DM with a listed contact and posts once, signed; a
   const ts = await sendCmd(cfg, { to: "猪猪bond", text: "NSH 0.9.0 is being packaged: crates.io is out, macOS builds are running." }, "test-host");
   expect(posted).toHaveLength(before + 1);
   const p = posted.at(-1)!;
-  expect(p).toMatchObject({ channel: "U0PIGGY1", ts }); // Slack posts it in the owner's DM with that person
+  expect(p).toMatchObject({ channel: "U0PIGGY1", ts, unfurl_links: "false", unfurl_media: "false" }); // Slack posts it in the owner's DM with that person
   expect(p.thread).toBeUndefined(); // a new message, not a thread reply
   expect(p.text).toContain("NSH 0.9.0 is being packaged");
   expect(p.text).toContain("acting for <@U1>");

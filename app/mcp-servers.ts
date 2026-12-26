@@ -104,12 +104,17 @@ export function mcpVars(s: McpServer): string[] {
 /** The variable a machine receives a signed-in server's access token in (cloud/src/mcp-oauth.ts signs in). Machines and
  *  Worker of different versions must agree on it, so it keeps the product's old name. */
 export const oauthVar = (server: string) => `NOOP_OAUTH_${server.replace(/\W/g, "_").toUpperCase()}`;
+export const canSignIn = (s: McpServer) => s.type === "http" && !Object.keys(s.headers ?? {}).some((k) => k.toLowerCase() === "authorization");
 
-/** Remote servers without their own Authorization header use the shared sign-in when there is one. */
-export function withOAuth(list: McpServer[], env: Record<string, string | undefined>): McpServer[] {
+/** Remote servers without their own Authorization header use the shared sign-in when there is one.
+ *  The runner can substitute a per-run endpoint and bearer variable for the direct connection. */
+export type OAuthRoute = (url: string, key: string) => { url: string; key: string };
+export function withOAuth(list: McpServer[], env: Record<string, string | undefined>, route?: OAuthRoute): McpServer[] {
   return list.map((s) => {
-    if (s.type !== "http" || !env[oauthVar(s.name)] || Object.keys(s.headers ?? {}).some((k) => k.toLowerCase() === "authorization")) return s;
-    return { ...s, headers: { ...s.headers, Authorization: `Bearer \${${oauthVar(s.name)}}` } };
+    const key = oauthVar(s.name);
+    if (!env[key] || !canSignIn(s)) return s;
+    const via = route?.(fill(s.url!, env), key);
+    return { ...s, url: via?.url ?? s.url, headers: { ...s.headers, Authorization: `Bearer \${${via?.key ?? key}}` } };
   });
 }
 

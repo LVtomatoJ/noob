@@ -40,6 +40,33 @@ test("login problems stay auth, and unrelated failures stay unclassified", () =>
   expect(classify("tests failed: 3 of 40")).toBeNull();
 });
 
+test("an MCP server refusing a tool call does not park the model account", () => {
+  for (const output of [
+    "MCP error: HTTP 401 Unauthorized (token_expired)",
+    "McpError: request failed\nError: HTTP 401 Unauthorized",
+    "Failed to call mcp__tape_strategy__history: 401",
+    "tools/call returned 401: authentication required",
+    "Tool returned HTTP 401: token_expired",
+    "Error calling tool: MCP request failed\nHTTP 401 Unauthorized: token_expired",
+    JSON.stringify({ status: "failed", summary: 'Tape MCP returned 401 {"error":"token_expired"}' }),
+    JSON.stringify({ status: "failed", summary: "The export endpoint returned HTTP 401 token_expired." }),
+    JSON.stringify({ type: "agent_message", text: 'The tool returned 401 {"error":"token_expired"}' }),
+    JSON.stringify({ type: "tool_result", is_error: true, content: "401 Unauthorized" }),
+    JSON.stringify({ type: "mcp_tool_call", error: { message: "authentication_error: token_expired" } }),
+  ]) expect(classify(output)).toBeNull();
+});
+
+test("a separate provider failure still counts alongside an MCP error", () => {
+  const tool = "tape-mcp: 401 token_expired";
+  expect(classify(`${tool}\nAPI Error: 401 unauthorized`)).toBe("auth");
+  expect(classify(`ERROR: authentication required\n${tool}`)).toBe("auth");
+  expect(classify(`${tool}\nNot logged in · Please run /login`)).toBe("auth");
+  expect(classify(`${tool}\nYou've hit your usage limit`)).toBe("quota");
+  expect(classify('ERROR: unexpected status 401 Unauthorized: {"code":"token_expired"}, url: https://api.openai.com/v1/responses')).toBe("auth");
+  expect(classify('{"type":"result","is_error":true,"api_error_status":401,"result":"token_expired"}')).toBe("auth");
+  expect(classify('{"type":"result","is_error":true,"api_error_status":401,"result":"API Error: 401 unauthorized","mcp_servers":[]}')).toBe("auth");
+});
+
 test("Claude's expired OAuth session enters the auth failover path", () => {
   const message = "Failed to authenticate: OAuth session expired and could not be refreshed";
   expect(classify(message)).toBe("auth");

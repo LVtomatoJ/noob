@@ -315,6 +315,8 @@ type Msg = { ts: string; user: string; text: string };
 
 // ------------------------------------------------------------------ talking to Slack
 const API = "https://slack.com/api";
+/** A preview fetch could consume a one-time export link before the owner opens it. */
+export const NO_UNFURL = { unfurl_links: false, unfurl_media: false } as const;
 
 /** The team's shared keys the app stores the two tokens under. */
 export const APP_KEY = "SLACK_APP_TOKEN", USER_KEY = "SLACK_USER_TOKEN";
@@ -324,7 +326,7 @@ export function slackTokens(cfg: Cfg, keys: Record<string, string> = cachedSecre
 }
 
 /** One Web API call, form-encoded (every method accepts that; read methods do not take JSON). */
-export async function slackApi(token: string, method: string, params: Record<string, string | number | undefined> = {}): Promise<any> {
+export async function slackApi(token: string, method: string, params: Record<string, string | number | boolean | undefined> = {}): Promise<any> {
   const body = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v !== undefined) body.set(k, String(v));
   const r = await fetch(`${API}/${method}`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body });
@@ -342,7 +344,7 @@ function client(cfg: Cfg) {
     thread: async (channel: string, ts: string): Promise<Msg[]> =>
       ((await slackApi(user, "conversations.replies", { channel, ts, limit: 200 })).messages ?? []).map((m: any) => ({ ts: m.ts, user: m.user ?? m.bot_id ?? "", text: m.text ?? "" })),
     send: async (channel: string, m: { text: string; blocks: unknown[] }, thread?: string) =>
-      (await slackApi(user, "chat.postMessage", { channel, text: m.text, blocks: JSON.stringify(m.blocks), thread_ts: thread })).ts as string,
+      (await slackApi(user, "chat.postMessage", { channel, text: m.text, blocks: JSON.stringify(m.blocks), thread_ts: thread, ...NO_UNFURL })).ts as string,
   };
 }
 

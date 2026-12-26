@@ -240,7 +240,7 @@ import {
   type TaskInfo,
 } from "./hub";
 import { notificationFor, type NotifyRules } from "./notify";
-import { type McpServer, mcpServers, mcpProblem, mcpVars, formatPairs, parsePairs, splitCommand, joinCommand } from "./mcp-servers";
+import { type McpServer, canSignIn, mcpServers, mcpProblem, mcpVars, formatPairs, parsePairs, splitCommand, joinCommand } from "./mcp-servers";
 import { PrimaryBadge, 
   ago, AUTONOMY_DETAIL, type DropdownOption, cliDetail, clock, dialogStack, Dropdown, EDGE_FADE, fadeBottom, fadeTop, failure, Field, FieldHint, FieldLabel, fieldHover, fieldLook,
   FormDialog, linkColor, Meter, MONO, Problem, Section, SetRow, since, STATE_OF, TaskLine, TONE,
@@ -4634,8 +4634,6 @@ function McpRows(props: { settings: Settings }) {
   const missingKeys = (s: McpServer) => { const have = new Set((props.settings.secrets() ?? []).map((k) => k.name)); return mcpVars(s).filter((v) => !have.has(v)); };
   const st = props.settings;
   void st.loadOAuth();
-  // a remote server with its own Authorization header does not sign in
-  const canSignIn = (s: McpServer) => s.type === "http" && !Object.keys(s.headers ?? {}).some((k) => k.toLowerCase() === "authorization");
   const signedIn = (name: string) => (st.oauth() ?? []).find((o) => o.name === name && o.signed_in);
   return (
     <>

@@ -18,6 +18,11 @@ const INDEX_FACTOR = 3;
 const CHANNEL_REQUESTS = (HOSTS.length * TASKS_PER_HOST * 2 + 1) * 3; // three owner clients, pushed membership changes only
 /** Skills: before a run a machine asks for the catalogue (at most once a minute), and downloads a version once. */
 const SKILL_REQUESTS = HOSTS.length * TASKS_PER_HOST * 2 + HOSTS.length * 10;
+/** MCP: allow continuous use (one shared secrets lookup per machine per minute), a fresh launch and a 401
+ *  recheck per task. Idle proxies make no requests. Reads write nothing unless a grant rotates: each of two
+ *  10-minute grants is updated at most once per 400 seconds across the whole fleet, one row per grant. */
+const MCP_REQUESTS = HOSTS.length * (DAY_MIN + TASKS_PER_HOST * 2);
+const MCP_ROTATIONS = 2 * Math.ceil(DAY_MIN * 60 / 400);
 const OTHER_REQUESTS = SKILL_REQUESTS + CHANNEL_REQUESTS + (HOSTS.length * TASKS_PER_HOST * 2 + 96) + 50 * 3 + Math.ceil(DAY_MIN / 20) + 50;
 /** Three guest workers running as services all day (src/guest.ts): one request per idle ask, and the Worker rewrites
  *  each guest's last_seen (no index on it) at most once a minute, so at most one row per ask. */
@@ -73,8 +78,8 @@ test("a fleet day stays under the free-plan target", async () => {
   }
 
   expect((await t("/api/skills"))!.json.skills[0].uses).toBe(HOSTS.length * TASKS_PER_HOST); // the day did record its skill use
-  const requests = t.meter!.requests + OTHER_REQUESTS + GUEST_ASKS;
-  const rowsWritten = t.meter!.rowsWritten * INDEX_FACTOR + OTHER_ROWS + GUEST_ASKS;
+  const requests = t.meter!.requests + OTHER_REQUESTS + GUEST_ASKS + MCP_REQUESTS;
+  const rowsWritten = t.meter!.rowsWritten * INDEX_FACTOR + OTHER_ROWS + GUEST_ASKS + MCP_ROTATIONS;
   console.log(`fleet day: ${requests} requests (target ${TARGET.requests}), ~${rowsWritten} rows written (target ${TARGET.rowsWritten})`);
   expect(requests).toBeLessThanOrEqual(TARGET.requests);
   expect(rowsWritten).toBeLessThanOrEqual(TARGET.rowsWritten);

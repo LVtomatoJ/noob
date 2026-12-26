@@ -30,7 +30,7 @@ import { EmailMessage } from "cloudflare:email";
 import { handleSkills, initSkillsSchema, learningMode, pendingSkills, recordUses, skillsRev } from "./skills";
 import { GUEST_TOKEN, guestApi, guestJoin, guestWho, guestsAdmin, initGuestSchema } from "./guests";
 import { ACCOUNT_SECRET, seal, secretProblem, unseal } from "./secrets";
-import { type OAuthState, PENDING_TTL_MS, authorizeUrl, callbackPage, discover, freshTokens, oauthVar, pkceChallenge, randomToken, register, tokenRequest } from "./mcp-oauth";
+import { type OAuthState, PENDING_TTL_MS, authorizeUrl, callbackPage, discover, displayClaims, freshTokens, oauthVar, pkceChallenge, randomToken, register, revoke, tokenRequest } from "./mcp-oauth";
 import { mcpServers } from "../../app/mcp-servers";
 
 const b64 = (t: string) => btoa(String.fromCharCode(...new TextEncoder().encode(t)));
@@ -641,29 +641,53 @@ export class Hub extends DurableObject<Env> {
   mcpOAuthNames(): string[] {
     return this.sql.exec("SELECT name FROM mcp_oauth").toArray().map((r) => r.name as string);
   }
-  async mcpOAuthRead(name: string): Promise<OAuthState | null> {
-    const r = this.sql.exec("SELECT sealed FROM mcp_oauth WHERE name = ?", name).toArray()[0];
-    const v = r ? await unseal(this.env.HUB_TOKEN, `mcp-oauth:${name}`, r.sealed as string) : null;
+  private mcpOAuthSealed(name: string) {
+    return this.sql.exec("SELECT sealed FROM mcp_oauth WHERE name = ?", name).toArray()[0]?.sealed as string | undefined;
+  }
+  async mcpOAuthRead(name: string, sealed = this.mcpOAuthSealed(name)): Promise<OAuthState | null> {
+    const v = sealed ? await unseal(this.env.HUB_TOKEN, `mcp-oauth:${name}`, sealed) : null;
     try { return v ? (JSON.parse(v) as OAuthState) : null; } catch { return null; }
   }
-  async mcpOAuthWrite(name: string, s: OAuthState) {
-    this.sql.exec("INSERT OR REPLACE INTO mcp_oauth (name, sealed, updated) VALUES (?, ?, ?)", name, await seal(this.env.HUB_TOKEN, `mcp-oauth:${name}`, JSON.stringify(s)), new Date().toISOString());
+  async mcpOAuthWrite(name: string, s: OAuthState, previous?: string) {
+    const sealed = await seal(this.env.HUB_TOKEN, `mcp-oauth:${name}`, JSON.stringify(s)), now = new Date().toISOString();
+    // The owner can sign out or sign in again during a token exchange. Never restore the old grant.
+    if (previous !== undefined) return !!this.sql.exec("UPDATE mcp_oauth SET sealed = ?, updated = ? WHERE name = ? AND sealed = ? RETURNING name", sealed, now, name, previous).toArray().length;
+    this.sql.exec("INSERT OR REPLACE INTO mcp_oauth (name, sealed, updated) VALUES (?, ?, ?)", name, sealed, now);
+    return true;
   }
-  /** The access token to hand a machine now (refreshed when it ends soon), or null. */
-  async mcpOAuthToken(name: string): Promise<string | null> {
-    const s = await this.mcpOAuthRead(name);
+  /** Requests can interleave at any await. Share the entire read/rotate/write, starting before the first unseal. */
+  private mcpRefreshInFlight = new Map<string, Promise<string | null>>();
+  mcpOAuthToken(name: string): Promise<string | null> {
+    const active = this.mcpRefreshInFlight.get(name);
+    if (active) return active;
+    const refresh = this.mcpOAuthRefresh(name).finally(() => this.mcpRefreshInFlight.delete(name));
+    this.mcpRefreshInFlight.set(name, refresh);
+    return refresh;
+  }
+  private async mcpOAuthRefresh(name: string): Promise<string | null> {
+    const previous = this.mcpOAuthSealed(name);
+    if (!previous) return null;
+    const s = await this.mcpOAuthRead(name, previous);
     if (!s?.tokens) return null;
-    const { tokens, changed } = await freshTokens(fetch, s);
-    if (changed && tokens) await this.mcpOAuthWrite(name, { ...s, tokens });
+    const { tokens, changed, revoked } = await freshTokens(fetch, s);
+    if (changed && !await this.mcpOAuthWrite(name, { ...s, tokens }, previous)) return null;
+    if (revoked) this.append({ from: "hub", kind: "notice", text: L(
+      `MCP server ${name} rejected its refresh token. Sign in again in Settings → MCP.`,
+      `MCP 服务 ${name} 的刷新令牌已失效。请在设置 → MCP 中重新登录。`,
+    ) });
     return tokens?.access_token ?? null;
   }
-  /** What the app shows: signed in or not, until when; never a token. */
+  /** Sign-in status and identity, never a token. */
   async mcpOAuthList() {
-    const out: { name: string; signed_in: boolean; expires_at?: number; renewable: boolean; updated: string }[] = [];
-    for (const r of this.sql.exec("SELECT name, updated FROM mcp_oauth ORDER BY name").toArray()) {
-      const s = await this.mcpOAuthRead(r.name as string);
+    const out = [];
+    for (const r of this.sql.exec("SELECT name, sealed, updated FROM mcp_oauth ORDER BY name").toArray()) {
+      const s = await this.mcpOAuthRead(r.name as string, r.sealed as string);
       const t = s?.tokens;
-      out.push({ name: r.name as string, signed_in: !!t && (!t.expires_at || t.expires_at > Date.now() || !!t.refresh_token), ...(t?.expires_at ? { expires_at: t.expires_at } : {}), renewable: !!t?.refresh_token, updated: r.updated as string });
+      out.push({
+        name: r.name as string, signed_in: !!t && (t.expires_at === undefined || t.expires_at > Date.now() || !!t.refresh_token),
+        ...(t?.expires_at !== undefined ? { expires_at: t.expires_at } : {}), renewable: !!t?.refresh_token, updated: r.updated as string,
+        ...(t ? displayClaims(t.access_token) : {}),
+      });
     }
     return out;
   }
@@ -674,10 +698,11 @@ export class Hub extends DurableObject<Env> {
     const found = await discover(fetch, server.url);
     if (!found) return json({ error: L("This server does not support signing in with OAuth", "这个服务不支持 OAuth 登录") }, 422);
     const prev = await this.mcpOAuthRead(name);
-    // reuse the registered client while the server's endpoints are unchanged
-    const client = prev && prev.meta.token_endpoint === found.meta.token_endpoint ? prev.client : await register(fetch, found.meta, redirect);
+    // A registered client can serve multiple resources. A grant belongs to its own resource.
+    const sameIssuer = prev && prev.meta.token_endpoint === found.meta.token_endpoint;
+    const client = sameIssuer ? prev.client : await register(fetch, found.meta, redirect);
     if (!client) return json({ error: L("This server does not allow registering Noob as a client", "这个服务不允许 Noob 自动注册为客户端") }, 422);
-    const s: OAuthState = { meta: found.meta, resource: found.resource, client, ...(prev?.tokens ? { tokens: prev.tokens } : {}) };
+    const s: OAuthState = { ...found, client, ...(sameIssuer && prev.resource === found.resource ? { tokens: prev.tokens } : {}) };
     await this.mcpOAuthWrite(name, s);
     const state = randomToken(), verifier = randomToken(48);
     this.sql.exec("DELETE FROM mcp_oauth_pending WHERE created < ?", Date.now() - PENDING_TTL_MS);
@@ -693,11 +718,13 @@ export class Hub extends DurableObject<Env> {
     const name = row.name as string;
     const code = url.searchParams.get("code");
     if (!code) return fail(url.searchParams.get("error_description") ?? url.searchParams.get("error") ?? L("No authorization code", "没有收到授权码"));
-    const s = await this.mcpOAuthRead(name);
-    if (!s) return fail(L("Start again from Noob.", "请回到 Noob 重新开始。"));
+    const previous = this.mcpOAuthSealed(name);
+    const s = previous && await this.mcpOAuthRead(name, previous);
+    const restart = () => fail(L("Start again from Noob.", "请回到 Noob 重新开始。"));
+    if (!s) return restart();
     const tokens = await tokenRequest(fetch, s, { grant_type: "authorization_code", code, redirect_uri: `${url.origin}/api/mcp-oauth/callback`, code_verifier: row.verifier as string });
     if (!tokens) return fail(L("The server did not issue a token.", "服务没有签发令牌。"));
-    await this.mcpOAuthWrite(name, { ...s, tokens });
+    if (!await this.mcpOAuthWrite(name, { ...s, tokens }, previous)) return restart();
     this.append({ from: "hub", kind: "notice", text: L(`Signed in to MCP server ${name}; every machine uses it from its next task.`, `已登录 MCP 服务 ${name}，各机器下一个任务起即可使用。`) });
     return callbackPage(true, L(`Signed in to ${name}`, `已登录 ${name}`), L("Every machine can use it now. You can close this page.", "所有机器都可以使用了，可以关闭这个页面。"));
   }
@@ -977,7 +1004,10 @@ export class Hub extends DurableObject<Env> {
     }
     if (p === "/api/mcp-oauth" && m === "DELETE") {
       if (who === "machine") return json({ error: "forbidden" }, 403);
-      this.sql.exec("DELETE FROM mcp_oauth WHERE name = ?", url.searchParams.get("name") ?? "");
+      const name = url.searchParams.get("name") ?? "";
+      const s = await this.mcpOAuthRead(name);
+      if (s) await revoke(fetch, s);
+      this.sql.exec("DELETE FROM mcp_oauth WHERE name = ?", name);
       return json({ servers: await this.mcpOAuthList() });
     }
     if (p === "/api/settings" && m === "GET") return json(this.get("settings") ?? { current: {}, effective: {}, options: {} });

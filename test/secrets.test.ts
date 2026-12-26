@@ -32,8 +32,25 @@ describe("shared secrets", () => {
     const ok = (async (u: string, init: any) => { seen.push(`${u} ${init.headers.Authorization}`); return Response.json({ values: { K: "v" } }); }) as any;
     expect(await sharedSecrets(cfg, ok)).toEqual({ K: "v" });
     expect(seen).toEqual(["https://hub.example/api/secrets/values Bearer tok"]);
+    expect(await sharedSecrets(cfg, (async () => new Response("", { status: 500 })) as any, 0)).toEqual({ K: "v" });
     _resetSecretCache();
     expect(await sharedSecrets(cfg, (async () => new Response("", { status: 500 })) as any)).toEqual({});
+  });
+  test("overlapping MCP reads share a secrets fetch, including a forced refresh, only for the same machine key and Worker", async () => {
+    _resetSecretCache();
+    const cfg = { cloud: { url: "https://hub.example" }, server: { token: "key-a" } };
+    let calls = 0;
+    const fetcher = (async (_url: string) => Response.json({ values: { NOOP_OAUTH_DESK: `access-${++calls}` } })) as typeof fetch;
+    try {
+      const read = (age?: number) => sharedSecrets(cfg, fetcher, age);
+      for (const values of await Promise.all([read(), read(), read()])) expect(values).toEqual({ NOOP_OAUTH_DESK: "access-1" });
+      for (const values of await Promise.all([read(0), read(), read(0)])) expect(values).toEqual({ NOOP_OAUTH_DESK: "access-2" });
+      expect(await read()).toEqual({ NOOP_OAUTH_DESK: "access-2" });
+      const offline = (async (_url: string) => new Response(null, { status: 503 })) as typeof fetch;
+      expect(await sharedSecrets({ ...cfg, server: { token: "key-b" } }, offline)).toEqual({});
+      expect(await sharedSecrets({ ...cfg, cloud: { url: "https://other.example" } }, offline)).toEqual({});
+      expect(calls).toBe(2);
+    } finally { _resetSecretCache(); }
   });
   test("Claude reads keys from a private file, never from argv", async () => {
     const cfg = { mcp_servers: [{ name: "gh", type: "stdio", command: "npx", env: { T: "${SHARED_T}" } }] } as any;
