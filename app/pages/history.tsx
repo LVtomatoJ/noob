@@ -423,7 +423,7 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
 
   const taskTrail = (t: TaskInfo, singleDay: boolean): string => {
     if (t.state === "active" && t.started) return since(t.started);
-    if (t.state === "inbox" || t.state === "proposed") return L("Queued", "排队");
+    if ((t.state === "inbox" || t.state === "proposed") && (t.summary || projectName(t.channels?.[0]))) return L("Queued", "排队");
     const iso = dateOf(t);
     if (!iso) return "";
     return singleDay ? timeOf(iso) : clock(iso);
@@ -433,9 +433,10 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
     const open = openByTask().get(t.id);
     if (open) {
       return (
-        <T t="subh" w={600} c={colors.youText} lines={1}>
-          {`${asks(open).title}${L(" · Waiting for you", " 等你决定")}`}
-        </T>
+        <H gap={6}>
+          <T t="subh" w={600} c={colors.youText} style={{ flexShrink: 0 }}>{L("Needs your decision", "等你决定")}</T>
+          <T t="subh" w={600} c={colors.youText} lines={1} style={{ flex: 1 }}>{`· ${asks(open).title}`}</T>
+        </H>
       );
     }
     if (t.state === "active") {
@@ -472,6 +473,9 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
       );
     }
     const detail = summary || proj;
+    if ((t.state === "inbox" || t.state === "proposed") && detail) {
+      return <T t="subh" c={colors.muted} lines={1}>{detail}</T>;
+    }
     return (
       <H gap={6}>
         <T t="subh" c={colors.muted} style={{ flexShrink: 0 }}>{stateWord(t)}</T>
@@ -493,7 +497,7 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
       head="huge"
       title={L("All tasks", "全部任务")}
       heading={heading()}
-      sub={subLine()}
+      sub={d.wide() ? undefined : subLine()}
       actions={<SortButton value={sort()} onPick={pickSort} wide={d.wide()} />}
       onScroll={(y, e) => { if (e.contentSize.height - y - e.size.height < 240) loadMore(); }}
     >
@@ -598,7 +602,6 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
                     w={t().state === "active" ? 600 : undefined}
                     sub={taskSub(t())}
                     trail={taskTrail(t(), singleDay())}
-                    go={!dense()}
                     onPress={() => d.open({ name: "task", id: t().id })}
                   />
                 )}
