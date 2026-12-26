@@ -823,37 +823,40 @@ function Rich(props: { text: string; muted?: boolean; quiet?: boolean; context?:
   );
 }
 
+/** Says that copying or saving an image failed: the menu it was asked from has closed, so nothing else would show it. */
+const imageFailed = (title: string) => void AlertDialog.show({ title, actions: [{ id: "ok", label: L("OK", "好"), role: "cancel" }] });
+
 /** Puts an image (by URL) on the system clipboard as an image, not as its link. */
 async function copyImage(src: string): Promise<void> {
   try {
     const r = await fetch(src);
-    if (!r.ok) return;
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const bytes = new Uint8Array(await r.arrayBuffer());
     let bin = "";
     for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     const type = r.headers.get("content-type")?.split(";")[0] || "image/png";
     await Clipboard.writeImage(`data:${type};base64,${btoa(bin)}`);
   } catch {
-    // nothing to show: the menu has closed and the clipboard keeps what it had
+    imageFailed(L("Couldn’t copy the image", "图片复制失败"));
   }
 }
 
 /**
- * Saves an image (by URL) where the user picks in the system's save dialog. Runtimes without `pickSavePath` (and the
- * web) open the image's link instead, which the browser or the default app downloads.
+ * Saves an image (by URL) where the user picks in the system's save dialog. Runtimes without `pickSavePath` open the
+ * image's link instead, which the browser or the default app downloads; so does a dialog or a write that failed.
  */
 async function saveImage(src: string, name: string): Promise<void> {
   const pick = (nshDesktop as { pickSavePath?: (o: { fileName?: string }) => Promise<string | null> }).pickSavePath;
   try {
-    if (!pick) return void (await openUrl(src));
+    if (!pick) throw new Error("no save dialog");
     const path = await pick({ fileName: name });
     if (!path) return;
     const r = await fetch(src);
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     await fs.writeFile(path, new Uint8Array(await r.arrayBuffer()));
   } catch {
-    // the dialog failed or the file could not be written: hand the link to the system, which downloads it
-    await openUrl(src).catch(() => {});
+    const opened = await openUrl(src).then((o) => o.opened, () => false);
+    if (!opened) imageFailed(L("Couldn’t save the image", "图片保存失败"));
   }
 }
 

@@ -98,6 +98,18 @@ describe("images", () => {
     await app.waitFor("id:image-viewer");
   });
 
+  test("an image that cannot be copied or saved says so", async () => {
+    const shot = { id: "i1", ts: ts(8), from: "lead@mac", kind: "notice", text: "截图", attachments: ["/media/1-a.png"] };
+    const app = await open("./App.tsx", { ...desk, network: { ...hub([], [shot]), [`GET ${URL}/media/1-a.png?*`]: { status: 404 } } });
+    for (const [row, title] of [["id:copy-image", "Couldn’t copy the image"], ["id:save-image", "Couldn’t save the image"]]) {
+      await app.waitFor("label:View full size");
+      await app.rightClick("label:View full size");
+      await app.waitFor(row);
+      await app.press(row);
+      await app.waitUntil(() => app.dialogs().some((d) => d.title === title));
+    }
+  });
+
   test("on a phone the zoomed images page by swipe, without side arrows", async () => {
     const shots = { id: "i1", ts: ts(8), from: "lead@mac", kind: "notice", text: "截图", attachments: ["/media/1-a.png", "/media/2-b.png"] };
     const app = await open("./App.tsx", { storage: STORAGE, width: 390, height: 844, platform: "ios", network: { ...hub([], [shots]) } });
