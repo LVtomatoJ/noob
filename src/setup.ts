@@ -15,12 +15,15 @@ const STATE_DIRS = [
 ];
 
 /** Copy template files that don't exist yet (never overwrite what the owner and the fleet made of them). */
-function seedTemplates() {
+export function seedTemplates() {
   const walk = (rel: string) => {
     for (const e of readdirSync(join(CODE, "templates", rel), { withFileTypes: true })) {
       const r = join(rel, e.name);
       if (e.isDirectory()) { mkdirSync(P(r), { recursive: true }); walk(r); }
-      else if (!existsSync(P(r))) cpSync(join(CODE, "templates", r), P(r));
+      else if (!existsSync(P(r))) {
+        cpSync(join(CODE, "templates", r), P(r));
+        if (rel === "policies") acceptRule(`${rel}/${e.name}`); // tasks may be running: src/guard.ts would take it for a run's change
+      }
     }
   };
   walk("");

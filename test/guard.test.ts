@@ -233,6 +233,22 @@ test("a command tried on another data folder leaves this machine's record of the
   expect(readFileSync(join(user, ".noob", "rules-seen", "config.toml"), "utf8")).toBe(CONFIG);
 });
 
+test("a policy that comes with an update while a run goes on is not taken for the run's", () => {
+  const f = fleet("update"), src = (m: string) => JSON.stringify(join(import.meta.dir, "..", "src", m));
+  const code = `const { seedTemplates } = await import(${src("setup")}); const { holdUnapproved } = await import(${src("guard")}); seedTemplates(); console.log(JSON.stringify(holdUnapproved("my-box", undefined)));`;
+  const r = Bun.spawnSync([process.execPath, "-e", code], { stdout: "pipe", stderr: "pipe", env: { ...process.env, NOOB_HOME: dirname(f.data), HUB_DATA: f.data, HUB_HOST: undefined, NOOB_TASK: "", NOOP_TASK: "" } });
+  expect(r.stdout.toString().trim() || r.stderr.toString()).toBe("[]");
+  expect(existsSync(join(f.data, "policies", "autonomy.md"))).toBe(true);
+});
+
+test("a rule accepted before there is a record does not make the others look like a run's", () => {
+  rmSync(join(STATE, "rules-seen"), { recursive: true, force: true });
+  run("T-1");
+  acceptRule("policies/autonomy.md");
+  expect(holdUnapproved("h1", undefined)).toEqual([]);
+  expect(get("config.toml")).toBe(CONFIG);
+});
+
 test("the owner's edit lands while a run goes on; one that cannot be read, or came second, is kept aside", async () => {
   run("T-9");
   const typing = (text: string) => async (copy: string) => { expect(readFileSync(copy, "utf8")).toBe(get("config.toml")); writeFileSync(copy, text); };
