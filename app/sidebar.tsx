@@ -1,5 +1,5 @@
 // The sidebar of a window: the places, the projects last worked on, settings. Folded, it keeps the icons, each a target of its own.
-import { type JSX, platform, safeArea, Scroll, View } from "nsh";
+import { type JSX, safeArea, Scroll, View } from "nsh";
 import { ContextMenu } from "nsh/base";
 import { isAvailable as hasWindow, titleBar } from "nsh/desktop";
 import { type Desk, type Place, PLACES } from "./desk";
@@ -9,8 +9,8 @@ import { appUpdate, UpdateRow } from "./updates-view";
 
 /** How many projects it lists: the last worked on, and every one with something unread. */
 const PROJECTS = 5;
-/** The window's own buttons stand over its top left corner. */
-const lights = () => (hasWindow && platform.os === "macos" ? titleBar().left : 0);
+/** The window's own buttons stand over its top left corner: on a Mac, and on a Linux desktop set up that way. */
+const lights = () => (hasWindow ? titleBar().left : 0);
 export const railWidth = () => Math.max(size.rail, lights());
 
 function Item(props: { icon: IconName; label: string; on: boolean; rail: boolean; end?: JSX.Element; menu?: JSX.Element; onPress: () => void; testID: string }) {

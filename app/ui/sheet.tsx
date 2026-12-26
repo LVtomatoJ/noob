@@ -3,6 +3,7 @@
 import type { JSX } from "nsh";
 import { keyboardFrame, Overlay, safeArea, Scroll, View, windowSize } from "nsh";
 import { Dialog, Sheet } from "nsh/base";
+import { isAvailable as hasWindow, titleBar } from "nsh/desktop";
 import { IconButton } from "./controls";
 import { Icon, type IconName } from "./icons";
 import { dialogLayer } from "./layers";
@@ -66,7 +67,7 @@ function Middle(props: PanelProps) {
 }
 
 function Below(props: PanelProps) {
-  const most = () => windowSize().height - safeArea().top - 8 - keyboardFrame().height;
+  const most = () => windowSize().height - Math.max(safeArea().top, hasWindow ? titleBar().height : 0) - 8 - keyboardFrame().height;
   const bottom = () => (keyboardFrame().height ? 10 : Math.max(16, safeArea().bottom));
   return (
     <Sheet

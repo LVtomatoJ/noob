@@ -54,7 +54,7 @@ function Connected(props: { config: Config; openRef: string | null; onExpired: (
 function App() {
   if (hasWindow) {
     // macOS: the traffic lights in line with the sidebar's icons, centred on the bar
-    currentWindow().set({ title: "Noob", titleBar: { style: "hidden", height: size.bar, ...(platform.os === "macos" ? { controlsOffset: { x: 18, y: (size.bar - 14) / 2 } } : {}) } });
+    currentWindow().set({ title: "Noob", minSize: { width: 380, height: 480 }, titleBar: { style: "hidden", height: size.bar, ...(platform.os === "macos" ? { controlsOffset: { x: 18, y: (size.bar - 14) / 2 } } : {}) } });
     keepMainWindow();
   }
   Scrollbar.setTheme(scrollbarTheme);

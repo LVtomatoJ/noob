@@ -16,6 +16,8 @@ import { alpha, colors, focusRing, H, hovered, Icon, type IconName, Input, isDar
 export const TRAY_BOX = "tray";
 /** Rows it lists of each kind; the rest is a press away. */
 const ROWS = 4;
+/** The field's row. */
+const FOOT = 54;
 
 /** The answers one press may give to a waiting card, as the card itself offers them: a decision's options. What needs a choice of several, a sign-in, or a card whose words have not arrived is opened instead. */
 export const answersOf = (w: Waiting) => { const e = w.event; return e?.kind === "decision" ? choicesOf(e).slice(0, 9).map((id) => ({ id, label: answerLabel(e, id), best: id === recommended(e) })) : []; };
@@ -45,18 +47,14 @@ export function TrayPanel(props: { desk: Desk; frame: TrayFrame; says: (o: Outgo
     d.boxes.clear(box);
   };
   // the list scrolls once the whole is higher than the screen has room for
-  const list = signal(0), ends = signal(120);
-  const listRoom = () => Math.max(120, f.room - ends());
-  const tall = () => f.onHeight(Math.ceil(untracked(ends) + Math.min(untracked(list), untracked(listRoom))));
+  const list = signal(0), listHeight = () => Math.min(list(), f.room - FOOT);
   const clear = platform.os === "macos";
   return (
     <Small.Provider value={true}>
       <View testID="tray-window" style={{ flex: 1, borderCurve: "continuous", overflow: "hidden", ...(clear ? { borderRadius: 28, backgroundColor: isDark() ? "rgba(28,28,31,0.96)" : "rgba(249,249,251,0.96)", borderWidth: 0.5, borderColor: alpha(colors.text, 0.16) } : { ...sheet(), boxShadow: undefined }) }}>
-        <View onLayout={({ bounds }) => { ends.set(bounds.size.height + 58); tall(); }} style={{ paddingTop: 14, paddingBottom: 10, paddingHorizontal: 24 }}>
-          <T header testID="tray-title" lines={2} style={{ fontSize: 34, lineHeight: 40, fontWeight: 700, letterSpacing: -0.4 }}>{s() ? headline(d.waits(), problems(s()).length) : L("Loading…", "读取中…")}</T>
-        </View>
-        <Scroll style={{ height: Math.min(list(), listRoom()), flexShrink: 0 }}>
-          <View onLayout={({ bounds }) => { list.set(bounds.size.height); tall(); }} style={{ width: "100%", paddingHorizontal: 10, paddingBottom: 10, gap: 10 }}>
+        <Scroll style={{ height: listHeight(), flexShrink: 0 }}>
+          <View onLayout={({ bounds }) => { list.set(bounds.size.height); f.onHeight(untracked(listHeight) + FOOT); }} style={{ width: "100%", paddingTop: 14, paddingHorizontal: 10, paddingBottom: 10, gap: 10 }}>
+            <T header lines={2} style={{ paddingHorizontal: 14, fontSize: 34, lineHeight: 40, fontWeight: 700, letterSpacing: -0.4 }}>{s() ? headline(d.waits(), problems(s()).length) : L("Loading…", "读取中…")}</T>
             <If when={d.waits()}>
               <View testID="tray-waits" style={{ ...slab(), borderRadius: 22, borderCurve: "continuous" }}>
                 <View style={{ borderRadius: 22, borderCurve: "continuous", overflow: "hidden" }}>
@@ -97,7 +95,7 @@ export function TrayPanel(props: { desk: Desk; frame: TrayFrame; says: (o: Outgo
             </If>
           </View>
         </Scroll>
-        <H gap={8} style={{ paddingHorizontal: 10, paddingTop: 6, paddingBottom: 10 }}>
+        <H gap={8} style={{ height: FOOT, paddingHorizontal: 10, paddingTop: 6, paddingBottom: 10 }}>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Input testID="tray-field" value={box.text()} onChange={(v) => box.text.set(v)} onSubmit={send} placeholder={L("Hand over a job…", "交代一件事…")} style={{ minHeight: 38, height: 38, borderRadius: 19, paddingLeft: 16, paddingRight: 44 }} />
             <View role="button" testID="tray-send" accessibilityLabel={L("Send", "发送")} accessibilityState={box.text().trim() ? undefined : { disabled: true }} onPress={send} activeStyle={{ opacity: 0.7 }} focusStyle={focusRing()}
@@ -124,7 +122,7 @@ function Lead(props: { w: Waiting; onOpen: () => void; onAnswer: (n: number) => 
         <If when={proof()}>
           {(p) => (
             <V style={{ alignItems: "flex-end", flexShrink: 0, maxWidth: "45%" }}>
-              <H gap={4} style={{ alignItems: "baseline" }}>
+              <H gap={5} style={{ alignItems: "baseline" }}>
                 <T c={colors.onYou} num lines={1} style={{ fontSize: 30, lineHeight: 34, fontWeight: 700, letterSpacing: -0.8 }}>{p().now.n}</T>
                 <If when={p().now.rest}><T c={colors.onYou} num lines={1} style={{ fontSize: 15, lineHeight: 20, fontWeight: 500 }}>{p().now.rest}</T></If>
               </H>
