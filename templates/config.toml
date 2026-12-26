@@ -32,7 +32,6 @@ disk_min_gb = 30                      # below this → tiered cleanup
 disk_min_pct = 10
 disk_hard_min_gb = 5                  # below this → stop starting new agents
 mem_min_pct = 10                      # available memory below this → stop starting new agents
-mem_low_pct = 20                      # below this → add no agent to the ones already running
 mem_per_agent_gb = 6                  # the default for host.max_parallel also stays within total memory / this
 load_mid = 0.7                        # share of the CPU in use → halve parallelism
 load_high = 0.9                       # → stop adding agents

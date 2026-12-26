@@ -100,7 +100,6 @@ export function allowedParallel(s: Stats, cfg: Cfg, running: number): number {
   // GUI app, so a Mac at two thirds idle reads 2-4x its core count and used to pin the fleet to one agent forever.
   const pressure = pressureOf(s);
   if (s.memFreePct < (r.mem_min_pct ?? 10) || s.diskFreeGB < (r.disk_hard_min_gb ?? 5)) return Math.min(running, 1) || 0;
-  if (s.memFreePct < (r.mem_low_pct ?? 20)) return Math.max(1, Math.min(running, max)); // keep what runs, add nothing
   if (pressure > (r.load_high ?? 0.9)) return Math.max(1, Math.min(running, max - 1));
   if (pressure > (r.load_mid ?? 0.7)) return Math.max(1, Math.ceil(max / 2));
   return max;
