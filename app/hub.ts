@@ -19,6 +19,8 @@ export type HubEvent = {
   channel?: string;
   options?: string[];
   attachments?: string[];
+  /** What the agent asked to have drawn under the text: anything at all until readBlocks (blocks.ts) has read it. */
+  blocks?: unknown;
 };
 
 export type HostInfo = {

@@ -3,6 +3,7 @@ import { existsSync, unlinkSync, appendFileSync, writeFileSync } from "node:fs";
 import {
   type Cfg, L, P, agentName, journal, list, newTask, nextId, now, precedents, readPolicies, readMemory, readDoc, readTail, today, writeDoc,
 } from "./core";
+import { readBlocks } from "../app/blocks";
 import { notify } from "./notify";
 import { ask, codexSkillNames, unmentionSkills, type Result } from "./runner";
 import { judgeMayDecide, retireParkedCopy } from "./autonomy";
@@ -71,10 +72,14 @@ export function openDecision(task: Record<string, string>, res: Result, host: st
     question: res.question ?? "", recommendation: res.recommendation ?? "", options: opts.join(" | "),
     owner_approval_required: res.owner_approval_required === true || prior?.owner_approval_required === "yes" ? "yes" : undefined,
     attachments: (res.attachments ?? []).join(" | ") || undefined,
+    blocks: res.blocks?.length ? JSON.stringify(res.blocks) : undefined, // this run's: a refreshed card keeps none of the old ones
     kind: task.kind === "menu" ? "menu" : undefined,
   }, `## Context\n${res.summary}\n\n## Options\n${opts.map((o) => `- ${o}`).join("\n")}\n`);
   return id;
 }
+
+/** What a card's front matter says to draw. The file may have come from any machine. */
+const cardBlocks = (meta: Record<string, string>) => { try { return readBlocks(JSON.parse(meta.blocks ?? "[]"), true).blocks; } catch { return []; } };
 
 type Verdict = { verdict: "decided" | "sent_back" | "hold"; answer?: string; reason: string; cite?: string };
 
@@ -358,7 +363,7 @@ export async function routeDecision(id: string, cfg: Cfg, host: string, verdict?
   ].filter(Boolean).join("\n");
   const ids = await notify(text, cfg, { kind: menu ? "menu" : "decision", ref: id, options: opts,
     attachments: (meta.attachments ?? "").split(" | ").filter(Boolean), from: `${agentName(meta.agent)}@${meta.host}`,
-    ...(menu ? {} : { brief: { tag: "decide" as const } }) });
+    ...(menu ? {} : { brief: { tag: "decide" as const }, blocks: cardBlocks(meta) }) });
   if (!existsSync(P("decisions", "open", `${id}.md`))) return; // answered while the message went out: do not open it again
   writeDoc(P("decisions", "open", `${id}.md`), { ...meta, held: now(), notified: ids.join(",") }, body);
   journal(host, `📨 ${id} held for owner: ${meta.question}`);

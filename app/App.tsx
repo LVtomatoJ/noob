@@ -5,6 +5,7 @@
 import { composerBeam } from "./ui/composer-beam";
 import { type Desk, type PageRoute, type Place, PLACES, type ProjectPatch, type ProjectTab, signedInTo } from "./desk";
 import { createSkills } from "./skills";
+import { Blocks } from "./blocks-view";
 import { Workbench } from "./pages/workbench";
 import { ProjectAbout, ProjectsPage, ProjectTasks } from "./pages/projects";
 import { AutomationPage, AutomationsPage } from "./pages/automations";
@@ -1933,6 +1934,9 @@ function OwnerBubble(props: { hub: Hub; event: HubEvent; out?: Outgoing; onRetry
   );
 }
 
+/** A suggested line goes under what already stands in the box, never in its place. */
+const under = (now: string, line: string) => (now.trim() ? `${now.trimEnd()}\n${line}` : line);
+
 function Message(props: {
   hub: Hub;
   event: HubEvent;
@@ -1941,6 +1945,8 @@ function Message(props: {
   target: () => string | null;
   onAnswer: (ref: string, choice: string) => void;
   onReply: (ref: string, note?: string) => void;
+  /** Puts a line the agent suggested into the message box, about this task. Nothing is sent. */
+  onSay?: (ref: string, text: string, note: string) => void;
   selection?: Map<string, Signal<Set<string>>>;
   /** Unread on this device; the dot by the name and the action under the message. */
   unread?: () => boolean;
@@ -1969,6 +1975,9 @@ function Message(props: {
   const body = (
     <View selectable style={{ gap: 10 }}>
       <Rich text={ask ? cardText(e.text) : e.text} muted={e.kind === "system" && isHub(e.from)} context={about()} />
+      <If when={e.blocks}>
+        <Blocks event={e} ask={ask} onTask={(id) => taskLink(id)} onSay={replyable && props.onSay ? (text) => props.onSay!(e.ref!, text, firstLine(e.text)) : undefined} />
+      </If>
       <If when={e.attachments?.length}>
         <MediaRow hub={props.hub} paths={e.attachments ?? []} gap={10} />
       </If>
@@ -2634,7 +2643,8 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onSkill: (id: 
     if (e.from === "owner") return <OwnerBubble hub={props.hub} event={e} />;
     return <Message hub={props.hub} event={e} answered={settled} target={() => null} among={conversation}
       onAnswer={(ref, choice) => void props.hub.send(`${ref} ${choice}`, ref, [], true).catch((err) => note.set(String((err as Error)?.message ?? err)))}
-      onReply={() => hint.set(L("Write your instructions in the box below.", "在下面的输入框继续说。"))} />;
+      onReply={() => hint.set(L("Write your instructions in the box below.", "在下面的输入框继续说。"))}
+      onSay={(_, line) => { text.update((now) => under(now, line)); taskComposer?.focus(); }} />;
   };
   return (
     <View style={{ flex: 1 }}>
@@ -7038,6 +7048,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
                   target={target}
                   onAnswer={answer}
                   onReply={reply}
+                  onSay={(ref, line, note) => { reply(ref, note); draft.update((now) => under(now, line)); }}
                   selection={proposalSelection}
                   taskRef
                   unread={() => reads.loaded() && !isRead(row.event, reads.state())}

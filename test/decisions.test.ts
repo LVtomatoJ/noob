@@ -9,11 +9,12 @@ import { choice } from "../src/waits";
 const W = mkdtempSync(join(tmpdir(), "hub-decisions-"));
 let judgeReply: any = null;
 const sent: string[] = [];
+let drawn: unknown;
 let onSent: (() => void) | undefined;
 const realRunner = await import("../src/runner");
 mock.module("../src/runner", () => ({ ...realRunner, ask: async () => judgeReply }));
 const realNotify = await import("../src/notify");
-mock.module("../src/notify", () => ({ ...realNotify, openDecisionIds: () => new Set<string>(), pollReplies: async () => [], notify: async (t: string) => { sent.push(t); onSent?.(); return ["test"]; } }));
+mock.module("../src/notify", () => ({ ...realNotify, openDecisionIds: () => new Set<string>(), pollReplies: async () => [], notify: async (t: string, _: unknown, o?: { blocks?: unknown }) => { sent.push(t); drawn = o?.blocks; onSent?.(); return ["test"]; } }));
 
 let core: typeof import("../src/core"), dec: typeof import("../src/decisions"), auto: typeof import("../src/autonomy");
 beforeAll(async () => {
@@ -349,4 +350,22 @@ test("the owner reads all of the agent's account, headings included", async () =
   await dec.routeDecision(id, cfg, "h");
   expect(sent.at(-1)).toContain("It drops a column.");
   expect(sent.at(-1)).not.toContain("- A: yes"); // the options are the card's buttons
+});
+
+test("a card carries what the agent wants drawn, and a refreshed one none of the old", async () => {
+  judgeReply = { verdict: "hold", reason: "taste" };
+  const bars = { type: "bars", items: [{ label: "a", value: 1 }, { label: "b", value: 2 }] } as const;
+  const ask = (blocks?: any) => dec.openDecision({ id: "T-0602", agent: "noob" }, { status: "needs_decision", summary: "ctx", question: "Which?", options: ["A: a", "B: b"], blocks }, "h");
+  const id = ask([bars]);
+  await dec.routeDecision(id, cfg, "h");
+  expect(drawn).toEqual([bars]);
+  expect(sent.at(-1)).not.toContain("bars"); // the other channels get the words alone
+  expect(ask()).toBe(id);
+  await dec.routeDecision(id, cfg, "h");
+  expect(drawn).toEqual([]);
+  // the file may come from another machine
+  const p = core.P("decisions", "open", `${id}.md`), { meta, body } = core.readDoc(p);
+  core.writeDoc(p, { ...meta, blocks: '[{"type":"next","items":["Merge it"]}, {' }, body);
+  await dec.routeDecision(id, cfg, "h");
+  expect(drawn).toEqual([]);
 });

@@ -57,6 +57,7 @@ The repository was `LVtomatoJ/noop` until 2026-12-25. GitHub forwards the old ad
 ## The app
 
 - The demo runs entirely on the device (`app/demo.ts`): "Try the demo" on the sign-in screen, `demo@example.com` as the email, or `demo` as the server address with code `DEMO2026` and 2FA `000000`. Use it for screenshots and reviewers, never a real server. Keep it working when the API changes; `app/demo.test.tsx` covers it.
+- An agent may have a few things drawn under its words (`app/blocks.ts`): it picks a kind and fills in the data; the look, the links and what a press does are the app's. Keep to a few general kinds. The words are complete without them (chat apps, notifications, the judge and older apps get only those), nothing in a block approves anything, and blocks keep plain colours, because they are the agent's claims and not something the system measured.
 - An iPhone build must be linked against an SDK with Liquid Glass. Run `scripts/check-ios-sdk.sh` on the packaged executable: NSH may use a prebuilt runtime, so the installed Xcode proves nothing. The script wants SDK 27 unless `IOS_SDK_MIN` says otherwise.
 
 ## Client releases
