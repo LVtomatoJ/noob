@@ -521,7 +521,7 @@ export class Hub extends DurableObject<Env> {
     const jwt = await (this.apnsToken ??= this.keptApnsToken(a).finally(() => { this.apnsToken = undefined; }));
     const answers = letters(options), { title, body, ref, tag, badge } = payload as { title: string; body: string; ref?: string; tag: string; badge: number };
     return sendApns((row.endpoint as string).slice(IPHONE.length), jwt, {
-      aps: { alert: { title, body: [body, ...options].join("\n") }, badge, "thread-id": tag, ...(answers ? { category: `noob.${answers}` } : {}) },
+      aps: { alert: { title, body: answers ? [body, ...options].join("\n") : body }, badge, "thread-id": tag, ...(answers ? { category: `noob.${answers}` } : {}) },
       ref, tag,
       ...(answers ? { answer: { url: `${row.p256dh}/api/push/answer`, token: await cardToken(a.key, row.session as string, ref!, answers), failed: L("Your answer didn’t arrive. Open Noob to answer.", "你的回答没有送到，请打开 Noob 再答一次。") } } : {}),
     }, { urgency, tag });

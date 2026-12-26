@@ -1,6 +1,7 @@
 // Pushes to the owner's iPhone app through Apple (APNs), with a token-based key: the secrets APNS_KEY (the .p8 file's
 // text), APNS_KEY_ID and APNS_TEAM_ID. docs/ios-push.md says how the owner makes them. No secrets, no pushes.
-// Apple speaks HTTP/2 only. Cloudflare's fetch agrees on it when deployed; `wrangler dev` cannot.
+// Apple speaks HTTP/2 only. A deployed Worker's fetch is reported to agree on it, though Cloudflare's documentation does
+// not say so; `wrangler dev` cannot. POST /api/push/test shows what Apple answers.
 import { b64u, hmac } from "./push";
 
 export interface Apns { key: string; keyId: string; team: string }

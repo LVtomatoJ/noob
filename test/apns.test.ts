@@ -70,6 +70,8 @@ test("the longest card stays under Apple's 4096 bytes", async () => {
   await card(h, { text: "长".repeat(5000), options: [long("A"), long("B"), long("C")] }); await settle();
   expect(sent[0].body.aps.category).toBe("noob.ABC");
   expect(Buffer.byteLength(JSON.stringify(sent[0].body))).toBeLessThan(4096);
+  await card(h, { ref: "D-0002", text: "Which one?", options: [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"].map(long) }); await settle();
+  expect(sent[1].body.aps).toEqual({ alert: { title: "Needs your call", body: "Which one?" }, badge: 0, "thread-id": "D-0002" }); // too many for buttons: the app shows them
 });
 
 test("only two or three lettered options get buttons", () => {
