@@ -78,7 +78,7 @@ function states(d: Desk) {
     claude: () => { const a = accounts(); return a ? L(`${a.ok} usable`, `${a.ok} 个可用`) : undefined; },
     slack: () => (view() ? slackShort(view()!.effective.slack) ?? L("Update first", "要先更新") : undefined),
     discord: () => (view() ? discordShort(view()!.effective.discord) : undefined),
-    general: () => [themeTitle(themePref()), LANGS.find((l) => l.id === lang())?.label].join(L(", ", "，")),
+    general: () => L(themeTitle(themePref()), `${themeTitle(themePref())}，${LANGS.find((l) => l.id === lang())?.label}`), // no room for both in English
     storage: () => (view() ? L(`${mediaDaysOf(view())} days`, `${mediaDaysOf(view())} 天`) : undefined),
     version: () => (fleetLine(d.hub)?.busy ? L("Updating…", "正在更新…") : revLine(d.hub.status()?.hosts)),
     account: () => hostText(d.hub.cfg.url),

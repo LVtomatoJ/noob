@@ -237,7 +237,7 @@ export function NotifySettings(props: { desk: Desk }) {
     : push.remote() === "on" ? L("They arrive with the app closed, too. Press and hold one with two or three options to answer it there.", "App 关着也会推送。有两三个选项的，长按通知就能直接答复。")
     : L("While Noob is running, what needs your call appears as a system notification. A press opens it.", "Noob 运行时，需要你拍板的事会发系统通知，点开直接到这一条。"));
   const night = () => L("Sign-ins and urgent decisions are sent all the same.", "登录提醒和紧急决定照样推送。");
-  const enable = (variant?: "primary") => <Button testID="push-enable" label={L("Turn on notifications", "开启通知")} icon="bell" variant={variant} size={variant ? "lg" : "md"} loading={push.busy()} disabled={!push.canAsk()} onPress={push.enable} />;
+  const enable = (ink?: boolean) => <Button testID="push-enable" label={L("Turn on notifications", "开启通知")} icon="bell" variant={ink && push.canAsk() && !blocked() ? "primary" : undefined} size={ink ? "lg" : "md"} loading={push.busy()} disabled={!push.canAsk()} onPress={push.enable} />;
   const kinds = () => NOTIFY_KINDS().map(([k, title]) => (
     <Row title={title} sub={d.wide() ? KIND_DETAIL()[k] : undefined} end={<Switch testID={`notify-${k}`} label={title} checked={prefs().kinds[k]} onChange={(v) => setPrefs({ kinds: { ...prefs().kinds, [k]: v } })} />} />
   ));
@@ -246,7 +246,7 @@ export function NotifySettings(props: { desk: Desk }) {
     <>
       <Problem testID="push-note" text={push.note() ?? ""} />
       <If when={on() && push.remote() === "unset"}><T testID="push-unset" t="subh" c={colors.muted}>{state()}</T></If>
-      <If when={blocked()}><T t="subh" c={colors.muted}>{web ? L("Allow Noob in the browser’s site settings (or System Settings → Notifications), then reload and turn them on.", "在浏览器的网站设置（或系统设置 → 通知）里允许 Noob，然后刷新页面再开启。") : L("Allow Noob in System Settings → Notifications, then come back and turn them on.", "在系统设置 → 通知里允许 Noob，再回来开启。")}</T></If>
+      <If when={blocked() && !push.note()}><T t="subh" c={colors.muted}>{web ? L("Allow Noob in the browser’s site settings (or System Settings → Notifications), then reload and turn them on.", "在浏览器的网站设置（或系统设置 → 通知）里允许 Noob，然后刷新页面再开启。") : L("Allow Noob in System Settings → Notifications, then come back and turn them on.", "在系统设置 → 通知里允许 Noob，再回来开启。")}</T></If>
       <If when={push.needsHomeScreen()}>
         <Group title={L("Turn on notifications on iPhone", "在 iPhone 上开启通知")}>
           {[L("In Safari, tap the Share button at the bottom", "在 Safari 里点底部的「分享」按钮"), L("Choose “Add to Home Screen”, then tap “Add”", "选「添加到主屏幕」，再点「添加」"), L("Open Noob from the Home Screen, sign in, and tap “Turn on notifications” here", "从主屏幕打开 Noob，登录后回到这里点「开启通知」")]
@@ -268,7 +268,7 @@ export function NotifySettings(props: { desk: Desk }) {
           }><Arrives answers={web} /></If>
         </View>
         <Help />
-        <If when={!on()}>{enable("primary")}</If>
+        <If when={!on()}>{enable(true)}</If>
         <If when={view()} else={<NotRead settings={d.settings} />}>
           <Group title={L("What is sent", "推送哪些")} foot={on() ? how() : undefined}>{kinds()}</Group>
           <Group foot={prefs().quiet_hours ? night() + L(` Time zone: ${prefs().tz}.`, `按 ${prefs().tz} 的时间。`) : undefined}>

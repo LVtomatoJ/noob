@@ -538,6 +538,7 @@ describe("notifications", () => {
     await app.press("id:quiet-22:00-08:00");
     await app.waitUntil(() => log.puts.length === 2);
     expect((log.puts[1] as typeof p).notify_prefs).toMatchObject({ quiet_hours: { start: "22:00", end: "08:00" }, kinds: { result: false } });
+    await app.waitUntil(() => !app.shows("id:settings-toast") && !app.shows("id:quiet-22:00-08:00")); // both lie over the buttons
     await app.press("id:push-disable");
     await app.waitUntil(() => log.unsubs.length === 1);
     expect(log.unsubs[0]).toEqual({ endpoint: "https://push.test/e1" });

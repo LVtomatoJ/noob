@@ -87,11 +87,12 @@ function Steps(props: Pick) {
         <Each of={props.levels} key={(l) => l}>
           {(l, i) => {
             const on = () => l() === props.level, ink = () => (on() ? colors.onAccent : colors.text);
+            const long = () => autonomyLabel(l()).length > 6; // an English name, a third of a phone wide
             return (
               <Radio testID={`autonomy-${l()}`} checked={on()} onChange={() => props.pick(l())} accessibilityLabel={[autonomyLabel(l()), AUTONOMY_DETAIL()[l()]].filter(Boolean).join(L(", ", "，"))} activeStyle={{ opacity: 0.8 }} focusStyle={focusRing()}
-                style={{ flex: 1, minWidth: 0, height: height(i()), justifyContent: "flex-end", paddingVertical: 12, paddingHorizontal: 12, borderRadius: 18, borderCurve: "continuous", ...(on() ? key() : well()) }}>
+                style={{ flex: 1, minWidth: 0, height: height(i()), justifyContent: "flex-end", paddingVertical: 12, paddingHorizontal: long() ? 9 : 12, borderRadius: 18, borderCurve: "continuous", ...(on() ? key() : well()) }}>
                 <If when={on()}><View style={{ position: "absolute", top: 12, right: 12 }}>{check(l(), ink())}</View></If>
-                <T t="head" lines={1} c={ink()}>{autonomyLabel(l())}</T>
+                <T t="head" lines={1} c={ink()} style={long() ? { fontSize: 14 } : undefined}>{autonomyLabel(l())}</T>
                 <T t="foot" lines={2} c={on() ? ink() : colors.muted}>{LEVEL_SHORT()[l()]}</T>
               </Radio>
             );
