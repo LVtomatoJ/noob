@@ -3,7 +3,7 @@
 import type { JSX, ScrollEvent, ViewStyle } from "nsh";
 import { cleanup, context, createAnimatedValue, effect, keyboardFrame, platform, safeArea, Scroll, type ScrollRef, signal, untracked, View, windowSize } from "nsh";
 import { isAvailable as hasWindow, titleBar } from "nsh/desktop";
-import { Icon as TabIcon, TabBar as SystemTabBar } from "nsh/mobile";
+import * as mobile from "nsh/mobile";
 import { IconButton } from "./controls";
 import type { IconName } from "./icons";
 import { Icon, iconMarkup } from "./icons";
@@ -233,6 +233,8 @@ export const TabBar = <P extends string>(props: TabsProps<P>) => (iosGlass ? <Sy
 
 /** iOS's own bar: Liquid Glass over the page, a finger slides along it from tab to tab. The system places the capsule in it, 21 points from its sides, as high as the button beside it. */
 function SystemTabs<P extends string>(props: TabsProps<P>) {
+  // Web runtimes can omit these iOS exports entirely.
+  const { Icon: TabIcon, TabBar: SystemTabBar } = mobile;
   const high = signal(83), tall = 62;
   effect(() => tabRoom.set(high() + 8));
   return (

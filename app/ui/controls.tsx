@@ -75,8 +75,8 @@ export function Button(props: {
         flexShrink: 1,
         ...(props.grow ? { flexGrow: 1, flexBasis: 0 } : { flexGrow: 0 }),
         flexDirection: "row",
-        // top-aligned, so a label that wraps (an answer that is a sentence) keeps its first line beside the icon
-        alignItems: "flex-start",
+        // An icon lines up with the first line. Plain answers centre even if a neighbour wraps.
+        alignItems: props.icon || props.loading || props.kbd || props.checked ? "flex-start" : "center",
         justifyContent: "center",
         gap: m().gap,
         paddingHorizontal: props.grow ? 12 : m().padX, // one that shares a row has room beside its words already

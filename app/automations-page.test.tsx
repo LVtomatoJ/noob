@@ -395,6 +395,106 @@ describe("a switch that was not saved", () => {
 });
 
 describe("what starts next", () => {
+  test("the ruler groups one minute, keeps adjacent minutes apart and never runs or saves while browsing", async () => {
+    const time = new Date(2026, 11, 26, 10, 27).getTime();
+    const at = (min: number, sec = 0) => new Date(time + min * 60_000 + sec * 1000).toISOString();
+    const first = Math.floor(time / 60_000) + 6;
+    const { s, network } = server({
+      routines: [
+        routine({ name: "off", next: at(6), enabled: false }), routine({ name: "own", next: at(6), task: false }),
+        routine({ name: "backup", next: at(7) }), routine({ name: "links", next: at(6) }),
+        routine({ name: "build", next: at(6, 39) }), routine({ name: "audit", next: at(6, 2) }),
+        ...[12, 25, 30, 50].map((min) => routine({ name: `m${min}`, next: at(min) })),
+      ],
+      active: [run("T-0042", "audit", 3, { state: "active" })],
+    });
+    const app = await open("./App.tsx", { ...phone, width: 402, storage: STORAGE, network, clock: { time } });
+    await go(app, "automations");
+    await app.waitFor("id:running-T-0042");
+    const reads = s.reads;
+    expect(app.accessibility(`id:time-${first}`)!.label).toBe("Today 10:33, 3 scheduled");
+    const a = app.layout(`id:time-${first}`)!, b = app.layout(`id:time-${first + 1}`)!;
+    expect(a.width).toBeGreaterThanOrEqual(44);
+    expect(b.x).toBeGreaterThanOrEqual(a.x + a.width - 1);
+    await app.drag("id:time-ruler", { x: -76, y: 0 });
+    await app.waitFor("id:scheduled-links");
+    expect(["audit", "build", "off", "own", "backup"].map((name) => app.shows(`id:scheduled-${name}`))).toEqual([true, true, false, false, false]);
+    await app.press(`id:time-${first + 1}`);
+    await app.waitFor("id:scheduled-backup");
+    expect(app.shows("id:scheduled-links")).toBe(false);
+    await app.drag("id:time-ruler", { x: -150, y: 0 });
+    await app.waitFor("id:scheduled-m25");
+    await app.drag("id:time-ruler", { x: 76, y: 0 });
+    await app.waitFor("id:scheduled-m12");
+    await app.press("id:time-now");
+    await app.waitFor("id:running-T-0042");
+    await app.press("id:time-later");
+    await app.waitFor("id:scheduled-m30");
+    await app.press("id:time-earlier");
+    await app.waitFor("id:scheduled-backup");
+    expect([s.reads, s.asked, s.puts, s.limits]).toEqual([reads, [], [], []]);
+    await app.press(`id:time-${first}`);
+    await app.press("id:scheduled-build");
+    await app.waitFor("id:page-automation");
+    expect(s.asked).toEqual([]);
+  });
+
+  test("the ruler uses the primary's day, expands a busy minute and returns to an idle present", async () => {
+    const time = Date.parse("2026-12-26T15:58:00Z");
+    const next = (min: number) => new Date(time + min * 60_000).toISOString();
+    const { s, network } = server({ effective: { tz: "Asia/Shanghai" }, routines: [
+      ...[1, 2, 3, 4].map((i) => routine({ name: `job${i}`, next: next(1) })),
+      routine({ name: "midnight", next: next(2) }), routine({ name: "another", next: next(1441) }),
+    ] });
+    const app = await open("./App.tsx", { ...phone, width: 320, fontScale: 1.45, storage: STORAGE, network, clock: { time } });
+    await go(app, "automations");
+    await app.waitFor("id:scheduled-all");
+    expect(app.shows("id:scheduled-job4")).toBe(false);
+    await app.press("id:scheduled-all");
+    await app.waitFor("id:scheduled-job4");
+    await app.drag("id:time-ruler", { x: -76, y: 0 });
+    await app.waitFor("id:scheduled-midnight");
+    expect(app.shows("text:/Tomorrow 00:00 · 1 scheduled/")).toBe(true);
+    await app.drag("id:time-ruler", { x: -76, y: 0 });
+    await app.waitFor("id:scheduled-another");
+    expect(app.shows("Tomorrow 23:59")).toBe(true);
+    await app.press("id:time-now");
+    await app.waitFor("Idle now");
+    expect(s.asked).toEqual([]);
+  });
+
+  test("the ruler follows time, keeps a picked start through new reports and lets the keyboard switch it", async () => {
+    const time = new Date(2026, 11, 26, 10, 27).getTime();
+    const at = (min: number) => new Date(time + min * 60_000).toISOString();
+    const jobs = [routine({ name: "links", next: at(10) }), routine({ name: "build", next: at(12) })];
+    const o: Parameters<typeof server>[0] = { routines: jobs };
+    const { s, network } = server(o);
+    const app = await open("./App.tsx", { ...wide, platform: "linux", storage: STORAGE, network, clock: { time } });
+    await go(app, "automations");
+    await app.waitFor("id:scheduled-links");
+    await app.press(`id:time-${Math.floor(time / 60_000) + 10}`);
+    await app.keyboard.press("right");
+    await app.waitFor("id:scheduled-build");
+    jobs.push(routine({ name: "daily", next: at(8) }));
+    o.active = [run("T-0042", "daily", 1, { state: "active" })];
+    const before = s.reads;
+    await app.clock!.runFor(125_000);
+    await app.waitUntil(() => s.reads > before);
+    await app.waitFor("id:time-now >> text:10:29");
+    expect(app.shows("id:scheduled-build")).toBe(true);
+    await app.keyboard.press("home");
+    await app.waitFor("id:running-T-0042");
+    expect(s.asked).toEqual([]);
+  });
+
+  test("the ruler still shows the clock when the next start is unknown", async () => {
+    const { network } = server({ routines: [routine({ name: "elsewhere", every: "1h" })] });
+    const app = await visit(phone, network);
+    await app.waitFor("No next run yet");
+    expect(app.shows("id:time-now")).toBe(true);
+    expect(app.count("id:time-ruler >> role:button")).toBe(0);
+  });
+
   test("the next start moves on after a run, and is asked for again while it is overdue", async () => {
     const links = routine({ name: "links", next: iso(-1) }), o: Parameters<typeof server>[0] = { routines: [links] };
     const { s, network } = server(o);
@@ -405,7 +505,7 @@ describe("what starts next", () => {
     links.next = iso(-32);
     o.active = [run("T-0100", "links", 0, { state: "active" })];
     await app.clock!.runFor(125_000); // no socket here: the status is read every two minutes
-    await app.waitFor("text:/^In 3[01] min$/");
+    await app.waitFor("text:/^Up next .*1 scheduled · In 3[01] min/");
     expect(s.reads).toBe(before + 1);
     // one that leaves no run (nothing changed, no machine): every five minutes, not with every tick
     await app.clock!.fastForward(34 * 60_000);
@@ -423,11 +523,11 @@ describe("what starts next", () => {
       active: [audit, run("T-0005", "old", 1, { state: "active", activity: { step: "Reading README.md" } })],
     });
     const app = await visit(phone, network);
-    await app.waitFor("In 25 min");
+    await app.waitFor("text:/^Up next .*1 scheduled · In 25 min/");
     expect([app.shows("Running a command"), app.shows("npm outdated"), app.shows("Reading README.md")]).toEqual([true, false, true]);
     await app.press("id:run-links");
     await app.waitUntil(() => s.asked.length === 1);
-    expect(app.enabled("id:timeline-next")).toBe(false);
+    expect(app.enabled("id:run-links")).toBe(false);
     expect([s.asked, s.puts, s.limits]).toEqual([["links"], [], []]);
     await app.press("id:running-T-0004");
     await app.waitFor("id:page-task");
@@ -505,9 +605,10 @@ describe("a fleet with many automations", () => {
   const long = (i: number) => `检查第 ${i} 个仓库里新开的 issue，能修的直接修好，其余的问我`;
   test("nothing past is called next; what runs says so; one no other machine reports on makes no claim", async () => {
     const later = timeOf(iso(-300)); // far enough from now not to be the nearest
+    const last = iso(75), next = iso(45);
     const quiet = { state: "active", started: iso(37), activity: { at: iso(31), step: "Reading the monitoring dashboards of every service" } };
     const { s, network } = server({
-      routines: [...Array(9)].map((_, i) => routine({ name: `w${i}`, desc: long(i), every: "30m", last: iso(75), next: iso(45), on_change: true, project: "website" })).concat([
+      routines: [...Array(9)].map((_, i) => routine({ name: `w${i}`, desc: long(i), every: "30m", last, next, on_change: true, project: "website" })).concat([
         routine({ name: "learn", desc: "Learn from your chats", every: `daily ${later}`, each: true, prompt: undefined, last: iso(30_000), next: iso(28) }),
         routine({ name: "pinned", desc: "Restock the shop", every: "2h", next: iso(28) }),
         routine({ name: "backups", desc: "Check every backup", every: "12h", last: iso(38), next: iso(-682) })]),
@@ -515,7 +616,7 @@ describe("a fleet with many automations", () => {
       effective: { slack: { state: "connected", received: 6, replied: 2, waiting: 0, rules: { enabled: true, channels: [], daily_limit: 10, signature: "" } }, discord: { state: "off", received: 0, replied: 0, waiting: 0, guilds: [], permissions: "", rules: { enabled: false, guilds: [], daily_limit: 10, signature: "" } } },
     });
     const app = await visit(phone, network);
-    await app.waitFor("text:/^In 1[45] min$/");
+    await app.waitFor("text:/^Up next .*9 scheduled · In 1[45] min/");
     expect(app.count("id:automations-on >> text:/^Every 30 min · Website$/")).toBe(9);
     expect([app.shows("id:automations-on >> text:/^Running/"), app.shows("Quiet for 31 min"), app.shows("text:/monitoring dashboards/")]).toEqual([true, true, false]);
     expect([app.shows(`id:automation-learn >> ${later}`), app.shows("id:automation-pinned >> —")]).toEqual([true, true]);

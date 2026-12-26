@@ -5,8 +5,8 @@ import { type Desk, keepsWriting, type Route } from "../desk";
 import { areaAutonomy, type Automation, automationOf, automationTitle, autonomyLabel, cliKey, cliLabel, doing, everyLabel, needsLabel, patches, type TaskInfo } from "../hub";
 import { L } from "../i18n";
 import { ago, AutonomyPick, Dropdown, Field, FieldLabel, giveUp, RunnerPick, since, TextArea } from "../parts";
-import { BarButton, Button, colors, dense, Dot, fieldFocus, float, focusRing, Frame, Group, H, hovered, Icon, IconButton, ListColumn, ListGroup, ListRow, Live, menuBox, menuEnter, MenuPanel, MenuRow, Note, Nothing, Panel, Para, Ring, Row, RowLine, Screen, showAlert, Switch, T, V, well } from "../ui";
-import { canRun, lastSeen, manual, RunButton, RunMessage, running, Runs } from "./automation-runs";
+import { BarButton, Button, colors, dense, fieldFocus, float, focusRing, Frame, Group, H, hovered, Icon, IconButton, ListColumn, ListGroup, ListRow, Live, menuBox, menuEnter, MenuPanel, MenuRow, Note, Nothing, Panel, Para, Ring, Row, RowLine, Screen, showAlert, Switch, T, TimeRuler, V, well } from "../ui";
+import { lastSeen, RunButton, RunMessage, running, Runs } from "./automation-runs";
 import { byPrimary, Days, reads, Schedule, zoneNote } from "./automation-schedule";
 import { type FleetClock, fleetClock, everyOf, type Plan, planOf, skipsDays, UNITS } from "./automation-time";
 
@@ -118,19 +118,50 @@ function board(d: Desk) {
   const enabled = computed(() => on(d, next));
   const off = () => routines(d).filter((a) => !a.enabled && a.task !== false);
   const own = () => routines(d).filter((a) => a.task === false);
-  const active = () => (d.hub.status()?.active ?? []).filter((t) => !!automationOf(t));
-  const first = () => enabled().find((a) => next(a));
+  const active = computed(() => (d.hub.status()?.active ?? []).filter((t) => !!automationOf(t)));
+  // Show each enabled automation's next known start once. Match by absolute minute, including across midnight.
+  const starts = computed(() => {
+    const groups: { minute: number; at: number; items: Automation[] }[] = [];
+    for (const a of enabled()) {
+      const at = next(a);
+      if (!at || (at <= now() && running(d, a.name).length)) continue;
+      // Several overdue starts can be waiting for the same update from the primary.
+      const minute = Math.floor(Math.max(at, now()) / 60_000), prev = groups.at(-1);
+      if (prev?.minute === minute) prev.items.push(a);
+      else groups.push({ minute, at, items: [a] });
+    }
+    return groups;
+  });
+  // Keep the selected time when another start appears ahead of it. Return to live work when it disappears.
+  const picked = signal<number | "now" | null>(null);
+  const index = computed(() => {
+    if (picked() === "now") return 0;
+    const i = starts().findIndex((s) => s.minute === picked());
+    if (i >= 0) return i + 1;
+    return active().length || !starts().length ? 0 : 1;
+  });
+  const pick = (i: number) => picked.set(starts()[i - 1]?.minute ?? "now");
+  const slot = () => starts()[index() - 1];
   const headline = () => {
     if (!d.settings.view()) return d.settings.error() ? title() : loading();
-    const a = first();
-    if (!a) return enabled().length || !off().length ? title() : L("All off", "都关着");
-    const at = next(a)!;
-    return at - now() < 3_600_000 ? until(at - now()) : clock().at(at, now()).label;
+    const s = slot();
+    if (s) return s.at - now() < 3_600_000 ? until(s.at - now()) : clock().at(s.at, now()).label;
+    if (active().length) return L(`${active().length} running`, `${active().length} 项运行中`);
+    if (starts().length) return L("Idle now", "当前空闲");
+    return enabled().length || !off().length ? title() : L("All off", "都关着");
   };
   const sub = () => {
-    const a = first(), left = a ? next(a)! - now() : 0;
-    // The headline has the time itself, unless it counts the minutes.
-    return [a && (left > 0 && left < 3_600_000 ? L(`${automationTitle(a)} at ${clock().at(next(a)!, now()).time}`, `${automationTitle(a)}，${clock().at(next(a)!, now()).time} 开始`) : automationTitle(a)), zoneNote(clock())].filter(Boolean).join(" · ");
+    const browsing = slot(), s = browsing ?? starts()[0];
+    const words: string[] = [];
+    if (s) {
+      const at = clock().at(s.at, now()), left = s.at - now();
+      const soon = left > 0 && left < 3_600_000;
+      if (!browsing) words.push(L("Up next", "接下来"));
+      if (!browsing || soon) words.push(left <= 0 ? until(left) : at.today ? at.time : at.label);
+      words.push(L(`${s.items.length} scheduled`, `${s.items.length} 项自动化`));
+      if (!browsing && soon) words.push(until(left));
+    } else if (enabled().length) words.push(L("No next run yet", "暂无下次运行时间"));
+    return [...words, zoneNote(clock())].filter(Boolean).join(" · ");
   };
   const sources = () => {
     const e = d.settings.view()?.effective;
@@ -140,7 +171,7 @@ function board(d: Desk) {
       { id: "discord" as const, title: "Discord", status: e?.discord?.state, detail: L("Questions in watched channels", "关注的频道里有人提问时") },
     ].flatMap(({ status, ...x }) => status ? [{ ...x, state: state[status], off: status === "off", connected: status === "connected", warn: status === "error" }] : []);
   };
-  return { d, now, clock, next, save, enabled, off, own, first, active, headline, sub, sources };
+  return { d, now, clock, next, save, enabled, off, own, starts, active, index, pick, slot, headline, sub, sources };
 }
 type Board = ReturnType<typeof board>;
 function NewButton(props: { desk: Desk }) {
@@ -188,8 +219,8 @@ function Due(props: { board: Board; a: Automation; list?: boolean }) {
           <View testID={`automation-${id}`} role="button" accessibilityLabel={label()} onPress={() => d.pick(r)} hoverStyle={hovered()} activeStyle={{ backgroundColor: colors.press }} focusStyle={focusRing(-2)}
             style={{ flex: 1, minWidth: 0, paddingLeft: 16, paddingVertical: 9, gap: 8, minHeight: 64, flexDirection: "row", alignItems: "center" }}>
             <V style={{ width: 56 }}>
-              <T t="head" num w={a().enabled ? 700 : 500} c={a().enabled ? colors.text : colors.muted}>{time()}</T>
-              <If when={day()}><T t="cap" lines={1} c={colors.muted}>{day()}</T></If>
+              <T t="head" num lines={1} fit w={a().enabled ? 700 : 500} c={a().enabled ? colors.text : colors.muted}>{time()}</T>
+              <If when={day()}><T t="cap" lines={1} fit c={colors.muted}>{day()}</T></If>
             </V>
             <V gap={1} style={{ flex: 1 }}>
               <T t="row" lines={2}>{automationTitle(a())}</T>
@@ -209,71 +240,42 @@ function Due(props: { board: Board; a: Automation; list?: boolean }) {
   );
 }
 
-/** On the phone the clock marks now, with work in progress to its left and the next start on its right. */
+/** The ruler only browses. Starting a run takes an explicit press on the list or detail page. */
 function Timeline(props: { board: Board }) {
-  const b = props.board, d = b.d, current = () => b.active()[0], nextOne = () => b.first();
+  const b = props.board, d = b.d;
   const name = (t: TaskInfo) => {
     const a = routines(d).find((r) => r.name === automationOf(t));
     return a ? automationTitle(a) : t.title;
   };
-  const time = (ms: number) => b.clock().at(ms, b.now()).time;
-  const marks = computed(() => {
-    const mm = Number(time(b.now()).slice(-2));
-    // Ten minutes between marks. Keep the hour labels centred on the ticks, clear of the current time.
-    return Array.from({ length: 24 }, (_, i) => {
-      const minutes = i * 10 - 60 - mm % 10;
-      const left = 32 + minutes * 0.4, hour = (mm + minutes) % 60 === 0;
-      return { left, hour, label: hour && minutes >= 32 && left <= 94 ? time(b.now() + minutes * 60_000) : "" };
-    }).filter((t) => t.left >= 4 && t.left <= 96);
+  const stops = computed(() => {
+    const clock = b.clock(), now = b.now(), time = clock.at(now, now).time;
+    return [{ id: "now", time, day: "", badge: L("Now", "现在"), label: L(`Now, ${time}, ${b.active().length} running`, `现在 ${time}，${b.active().length} 项运行中`) },
+      ...b.starts().map(({ minute, at, items }) => {
+        const when = at <= now ? { today: true, day: "", time: L("Soon", "即将"), label: until(0) } : clock.at(at, now), n = items.length;
+        return { id: String(minute), time: when.time, day: when.today ? "" : when.day, badge: String(n),
+          label: L(`${when.label}, ${n} scheduled`, `${when.label}，${n} 项自动化`) };
+      })];
   });
-  const marker = () => nextOne() ? (b.next(nextOne()!)! - b.now()) / 60_000 : 0;
+  const expanded = signal<number | undefined>(undefined);
+  const more = () => (b.slot()?.items.length ?? 0) > 3 && expanded() !== b.slot()?.minute;
   return (
     <Group testID="automation-timeline">
-      <View style={{ height: 118, paddingHorizontal: 14 }}>
-        <H style={{ height: 76, paddingTop: 12 }}>
-          <View style={{ width: "31%", paddingRight: 8 }}>
-            <If when={current()}>{(t) =>
-              <View role="button" testID={`running-${t().id}`} accessibilityLabel={`${name(t())} · ${doing(t().activity)}`} onPress={() => d.open({ name: "task", id: t().id })}
-                activeStyle={{ opacity: 0.7 }} focusStyle={focusRing()} style={{ minHeight: 44, justifyContent: "center", gap: 2 }}>
-                <H gap={4}><T t="foot" w={500} lines={2} style={{ flex: 1 }}>{name(t())}</T><Ring size={15} /></H>
-                <Live t="cap">{doing(t().activity) || since(t().started)}</Live>
-              </View>}
-            </If>
-          </View>
-          <View style={{ flex: 1, paddingLeft: 16, alignItems: "flex-start" }}>
-            <If when={nextOne()} else={<T t="subh" c={colors.muted}>{L("No next run yet", "暂无下次运行时间")}</T>}>
-              {(a) => <NextStart desk={d} a={a()} />}
-            </If>
-          </View>
-        </H>
-        <Each of={marks()} key={(_, i) => i}>{(m) => (
-          <View style={{ position: "absolute", top: 76, left: `${m().left}%`, marginLeft: -22, width: 44, alignItems: "center" }}>
-            <View style={{ width: 1.5, borderRadius: 1, height: m().hour ? 14 : 8, backgroundColor: colors.faint, opacity: m().hour ? 0.7 : 0.35 }} />
-            <If when={m().label}><T t="cap" align="center" c={colors.muted} num style={{ marginTop: 2 }}>{m().label}</T></If>
-          </View>
-        )}</Each>
-        <If when={marker() > 2 && marker() <= 160}>
-          <View style={{ position: "absolute", top: 66, left: `${32 + marker() * 0.4}%`, width: 2, height: 20, backgroundColor: colors.muted }} />
-        </If>
-        <View style={{ position: "absolute", left: "32%", top: 8, alignItems: "center", width: 52, marginLeft: -26, pointerEvents: "none" }}>
-          <Dot c={colors.text} size={10} /><View style={{ width: 2, height: 74, backgroundColor: colors.text }} /><T t="cap" w={700} num>{time(b.now())}</T>
-        </View>
-      </View>
-      <Each of={b.active().slice(1)} key={(t) => t.id}>{(t) => <Row lead={<Ring />} title={name(t())} sub={<Live>{doing(t().activity) || t().host || L("Running", "正在运行")}</Live>} go onPress={() => d.open({ name: "task", id: t().id })} />}</Each>
+      <TimeRuler stops={stops()} index={b.index()} pick={b.pick} />
+      <If when={b.slot()} else={
+        <Each of={b.active()} key={(t) => t.id}>{(t) =>
+          <Row testID={`running-${t().id}`} lead={<Ring />} title={name(t())} lines={2}
+            sub={<Live>{doing(t().activity, b.now()) || t().host || L("Running", "正在运行")}</Live>} trail={since(t().started)}
+            go onPress={() => d.open({ name: "task", id: t().id })} />}
+        </Each>
+      }>{(s) => <>
+        <Each of={more() ? s().items.slice(0, 3) : s().items} key={(a) => a.name}>{(a) =>
+          <Row testID={`scheduled-${a().name}`} title={automationTitle(a())} lines={2} go onPress={() => d.pick(route(a().name))} />}
+        </Each>
+        <If when={more()}><Row testID="scheduled-all" title={L(`Show all ${s().items.length}`, `查看全部 ${s().items.length} 项`)} c={colors.muted}
+          end={<Icon name="chevron-down" size={16} tint={colors.muted} />} onPress={() => expanded.set(s().minute)} /></If>
+      </>}</If>
     </Group>
   );
-}
-function NextStart(props: { desk: Desk; a: Automation }) {
-  const d = props.desk, a = () => props.a;
-  const action = () => manual(d, a().name);
-  const play = () => canRun(a()) && !action().unavailable();
-  const short = () => {
-    const letters = [...automationTitle(a())];
-    return letters.length > 20 ? letters.slice(0, 19).join("") + "…" : letters.join("");
-  };
-  return <Button testID="timeline-next" icon={play() && !action().disabled() ? "play" : "clock"} label={short()}
-    accessibilityLabel={play() ? `${action().label()} · ${automationTitle(a())}` : automationTitle(a())} disabled={play() && action().disabled()}
-    onPress={() => play() ? void action().run() : d.pick(route(a().name))} />;
 }
 export function AutomationsPage(props: { desk: Desk }) {
   const d = props.desk, b = board(d);
@@ -288,7 +290,7 @@ export function AutomationsPage(props: { desk: Desk }) {
       <UndoNote desk={d} />
       <Problem desk={d} />
       <If when={d.settings.view()}>
-        <If when={b.first() || b.active().length}><Timeline board={b} /></If>
+        <Timeline board={b} />
         <Group testID="automations-on" title={onTitle()} trailing={String(b.enabled().length)}>
           <If when={!b.enabled().length}><Para><T c={colors.muted}>{empty()}</T></Para></If>
           <Each of={b.enabled()} key={(a) => a.name}>{(a) => <Due board={b} a={a()} />}</Each>
@@ -310,6 +312,7 @@ export function AutomationsList(props: { desk: Desk }) {
       <UndoNote desk={d} />
       <Problem desk={d} />
       <If when={d.settings.view()}>
+        <Timeline board={b} />
         <ListGroup title={L("On a schedule", "到了时间自己做")} testID="automations-on">
           <If when={!b.enabled().length}><Para><T t="subh" c={colors.muted}>{empty()}</T></Para></If>
           <Each of={b.enabled()} key={(a) => a.name}>{(a) => <Due board={b} a={a()} list />}</Each>

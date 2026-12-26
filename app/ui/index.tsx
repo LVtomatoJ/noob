@@ -5,6 +5,7 @@ export * from "./icons";
 export * from "./motion";
 export * from "./controls";
 export * from "./segmented";
+export * from "./time-ruler";
 export * from "./popup";
 export * from "./menu";
 export * from "./tooltip";

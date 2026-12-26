@@ -317,7 +317,7 @@ function Summary(props: { d: Desk }) {
           <T t="large" header>{L(`${m.today()} finished today`, `今天做完了 ${m.today()} 件`)}</T>
           <T c={colors.muted}>{[running() && L(`${running()} running`, `${running()} 件在做`), next()[0] && L(`Next automation · ${when(next()[0].next!)}`, `下一次自动运行：${when(next()[0].next!)}`)].filter(Boolean).join(" · ")}</T>
         </V>
-        <Composer desk={d} box={box} commands placeholder={L("Hand over a job, like reviewing open pull requests", "交代一件事，例如：审查一遍待处理的 PR")}
+        <Composer desk={d} box={box} commands placeholder={L("Hand over a job…", "交代一件事…")}
           send={(text, files) => d.sender.send({ text, files, box })} />
         <H gap={8} style={{ flexWrap: "wrap" }}>
           <Each of={jobs()}>{(line) => <Button testID="suggest-job" label={line()} size={dense() ? "sm" : "md"} onPress={() => fill(line())} />}</Each>
