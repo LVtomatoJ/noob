@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { scopeCommand, scopePrefix, scoped, startScopes, stopScope } from "../src/scope";
+import { scopeCommand, scopePrefix, scoped, startScopes, stopScope, stopScopes } from "../src/scope";
 
 const ok = () => ({ exitCode: 0 });
 afterEach(() => { startScopes(ok, "darwin"); }); // off again for the other test files in this process
@@ -8,6 +8,7 @@ test("agents run unwrapped until the daemon turns scopes on, and always outside 
   expect(scoped(["claude", "-p"], "T-1")).toEqual(["claude", "-p"]);
   expect(startScopes(ok, "darwin")).toBe(false);
   expect(scoped(["claude", "-p"], "T-1")).toEqual(["claude", "-p"]);
+  stopScopes(() => { throw new Error("no systemctl here"); }); // the daemon's last step before it exits, on every system
 });
 
 test.skipIf(!Bun.which("systemd-run"))("the daemon ends agents left by a killed one, then probes; no user manager means no scopes", () => {
@@ -16,6 +17,8 @@ test.skipIf(!Bun.which("systemd-run"))("the daemon ends agents left by a killed 
   expect(ran[0]).toEqual(["systemctl", "--user", "stop", `${scopePrefix()}*.scope`]);
   expect(ran[1].at(-1)).toBe("true");
   expect(scoped(["claude", "-p"], "T-1").slice(-3)).toEqual(["--", "claude", "-p"]);
+  stopScopes((c) => { ran.push(c); throw new Error("the user manager is gone"); });
+  expect(ran[2]).toEqual(ran[0]);
   expect(startScopes((c) => ({ exitCode: c[0] === "systemd-run" ? 1 : 0 }), "linux")).toBe(false);
   expect(scoped(["claude", "-p"], "T-1")).toEqual(["claude", "-p"]);
 });

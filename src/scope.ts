@@ -34,8 +34,11 @@ export async function stopScope(id: string): Promise<void> {
 type Run = (cmd: string[]) => { exitCode: number | null };
 const spawn: Run = (cmd) => Bun.spawnSync(cmd, { stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 10_000 });
 
-/** Ends every run of this install that is still there. */
-export const stopScopes = (run: Run = spawn) => { run(["systemctl", "--user", "stop", `${scopePrefix()}*.scope`]); };
+const stopAll = () => ["systemctl", "--user", "stop", `${scopePrefix()}*.scope`];
+/** Ends every run of this install that is still there. Never throws: the daemon calls it on its way out. */
+export function stopScopes(run: Run = spawn): void {
+  if (enabled) try { run(stopAll()); } catch {}
+}
 
 /** Called once when the daemon starts. Agents of a daemon that was killed outlive it in their scopes, and their tasks
  *  are about to be queued again: stop them first, so no task runs twice. */
@@ -43,7 +46,7 @@ export function startScopes(run: Run = spawn, platform: string = process.platfor
   enabled = false;
   if (platform !== "linux" || !Bun.which("systemd-run")) return false;
   try {
-    stopScopes(run);
+    run(stopAll());
     enabled = run([...SYSTEMD_RUN, RAW_ARGS, STOP, OOM, "--", "true"]).exitCode === 0; // no user manager (container, plain ssh) → no scopes
   } catch { enabled = false; }
   return enabled;
