@@ -307,20 +307,26 @@ function Project(props: { desk: Desk; project: Channel }) {
       const choice = card && !files.length && choicesOf(card).some((x) => x.toLowerCase() === text.toLowerCase());
       d.sender.send({ box, channel: slug, text, files, ref: d.boxes.of(box).ref() ?? (choice ? card?.ref : undefined) });
     }} />;
-  const column = (children: JSX.Element) => <V gap={16} style={{ width: "100%", maxWidth: size.column + 64, alignSelf: "center", paddingHorizontal: 32, paddingTop: 22 }}>{children}</V>;
+  const column = (children: JSX.Element) => <V gap={16} style={{ width: "100%", maxWidth: size.column + 64, alignSelf: "center", paddingHorizontal: 32, paddingTop: 18 }}>{children}</V>;
+  const last = () => m().done[0];
+  const figures = computed(() => last() && comparison(d, slug, last().id));
+  const current = () => column(<>
+    <If when={figures()}>{(f) => (
+      <Card>
+        <Row testID="project-result" icon="check" title={last().title} lines={2} trail={ago(last().updated)} go
+          onPress={() => d.open({ name: "task", id: last().id })} below={<Figures data={f()} />} />
+      </Card>
+    )}</If>
+    <If when={m().running[0]}>{(t) => <Card><Running desk={d} task={t()} /></Card>}</If>
+  </>);
   return (
     <If when={d.wide() && tab() === "about"} else={
       <If when={d.wide() && tab() === "tasks"} else={
         <Screen testID="channel-page" title={d.wide() || scrolled() ? c().name : ""} head="small"
           actions={<If when={d.wide()} else={<BarButton testID="project-details" text={L("About", "资料")} label={L("About", "资料")} onPress={() => d.open({ name: "about", slug })} />}>{tabs()}</If>}
           foot={composer()} fill={(under) => <>
-            <If when={d.wide()}>
-              {column(<>
-                <Summary project={c()} work={m()} />
-                <If when={m().running[0]}>{(t) => <Card><Running desk={d} task={t()} /></Card>}</If>
-              </>)}
-            </If>
-            <Conversation desk={d} slug={slug} under={under} header={d.wide() ? undefined : phone} scrolled={d.wide() ? undefined : scrolled} />
+            <If when={d.wide()}>{column(<Summary project={c()} work={m()} />)}</If>
+            <Conversation desk={d} slug={slug} under={under} header={d.wide() ? undefined : phone} scrolled={d.wide() ? undefined : scrolled} footer={d.wide() ? current : undefined} />
           </>} />
       }>
         <Screen title={c().name} actions={tabs()}>

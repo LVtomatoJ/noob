@@ -34,6 +34,7 @@ export function Conversation(props: {
   /** A project on a phone starts with its tasks, in the same scroll as its messages. */
   header?: () => import("nsh").JSX.Element;
   scrolled?: Signal<boolean>;
+  footer?: () => import("nsh").JSX.Element;
   /** What covers its top and bottom (`Screen`'s `fill`). */
   under: { top: number; bottom: number };
   /** The message to show first instead of the end. */
@@ -237,6 +238,7 @@ export function Conversation(props: {
         keyExtractor={(r) => r.key}
         ref={(r) => { list = r; }}
         header={props.header}
+        footer={props.footer}
         alignment={slug ? "top" : "bottom"}
         maintainVisibleContentPosition={{ autoscrollToBottomThreshold: AT_END }}
         estimatedItemSize={120}

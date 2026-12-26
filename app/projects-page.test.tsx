@@ -94,6 +94,7 @@ describe("projects", () => {
     expect(app.shows("id:project-shop >> text:1+ done")).toBe(true);
     expect(app.shows("id:project-other >> text:Due today")).toBe(true);
     expect(app.shows("id:project-old >> text:1 day overdue")).toBe(true);
+    expect(app.shows("id:channel-page >> text:Task T-0301")).toBe(true);
     expect(app.shows("id:channel-page >> text:Task T-0302")).toBe(false);
   });
 
@@ -341,6 +342,7 @@ describe("a project's tasks", () => {
     const app = await demo({ clock: {} });
     await app.waitFor("id:side-project-website");
     await app.press("id:side-project-website");
+    await app.waitFor("id:project-result >> text:3.1 MB");
     await app.type("id:composer", "检查死链");
     await app.press("id:send");
     await app.press("任务");
