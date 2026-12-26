@@ -3,7 +3,7 @@
 // `noob recall "<words>"` asks the same question by hand.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
-import { MEMORY_LOGS, P, asText, isMemoryArchive, list, readDoc, today } from "./core";
+import { MEMORY_LOGS, P, asText, fileId, isMemoryArchive, list, readDoc, today } from "./core";
 import { answerText, choice, isMergeCard } from "./waits";
 
 export type Hit = { text: string; src: string; score: number };
@@ -73,6 +73,70 @@ export function recall(query: string, o: { projects?: string[]; chars?: number; 
     out.push({ text, src: h.src, score: h.score, set });
   }
   return out.map(({ set, ...h }) => h);
+}
+
+export type SimilarDecision = { id: string; question: string; answer: string; at: string };
+
+const SIMILAR_STOP = new Set([
+  "the", "a", "an", "to", "of", "in", "on", "for", "is", "are", "was", "were", "be", "been",
+  "it", "its", "or", "and", "with", "this", "that", "these", "those", "by", "from", "at", "as",
+  "do", "does", "did", "we", "you", "our", "your", "should", "can", "could", "will", "would", "may",
+  "now", "not", "no", "yes", "if", "so", "but", "about", "into", "out", "up", "how", "what", "which",
+  "pr", "prs", "issue", "issues", "pull", "request", "merge", "merging", "merged", "keep", "wait",
+  "use", "using", "new", "make", "get", "set", "run",
+]);
+const ZH_BOILER = /现在|这个|那个|这些|那些|是否|需要|可以|应该|怎么|如何|处理|一下|还是|合并|吗|呢|吧|的|了|把|给|在|和|与|或/g;
+const SIMILAR_MIN = 0.35;
+const cut = (s: string, max: number) => { const t = s.replace(/\s+/g, " ").trim(); return t.length > max ? `${t.slice(0, max - 1)}…` : t; };
+
+/** Content terms of a decision question: `words()` without stopwords, boilerplate, numbers, URLs, or compound wrappers. */
+function questionTerms(text: string): Set<string> {
+  const clean = text.replace(/https?:\/\/\S+/g, " ").replace(ZH_BOILER, " ");
+  const out = new Set<string>();
+  for (const w of words(clean)) {
+    if (w.length < 2 || SIMILAR_STOP.has(w) || /^\d+$/.test(w)) continue;
+    if (/^[a-z0-9]/.test(w) && /[_.-]/.test(w) && w.split(/[_.-]+/).some((x) => x.length > 1)) continue;
+    out.add(w);
+  }
+  return out;
+}
+
+/** Earlier settled decisions the owner answered that share enough content words with `question`, best first (at most `max`).
+ *  Informs the owner only; never answers anything. */
+export function similarDecisions(question: string, o: { exclude?: string; projects?: string[]; max?: number } = {}): SimilarDecision[] {
+  const want = questionTerms(question);
+  if (want.size < 2) return [];
+  const docs: { id: string; question: string; answer: string; at: string; terms: Set<string>; channels: string[] }[] = [];
+  for (const p of list(P("decisions", "closed"))) {
+    const m = readDoc(p).meta;
+    const id = m.id || fileId(p);
+    if (id === o.exclude || !m.question || !m.answer || m.superseded_by || m.ignored === "yes") continue;
+    if (!/^owner/.test(m.answered_by ?? "") || m.kind === "proposals" || m.kind === "menu") continue;
+    const terms = questionTerms(m.question);
+    if (terms.size < 2) continue;
+    docs.push({
+      id, question: cut(m.question, 140), answer: cut(answerText(m, m.answer), 200),
+      at: m.answered || m.created || "", terms, channels: (m.channels ?? "").split(",").map((c) => c.trim()).filter(Boolean),
+    });
+  }
+  if (!docs.length) return [];
+  const df = new Map<string, number>();
+  for (const d of docs) for (const w of d.terms) df.set(w, (df.get(w) ?? 0) + 1);
+  const idf = (w: string) => Math.log(1 + (docs.length + 1) / (Math.max(1, df.get(w) ?? 0) + 1));
+  const weight = (set: Set<string>) => { let s = 0; for (const w of set) s += idf(w); return s; };
+  const qWeight = weight(want);
+  const mine = new Set((o.projects ?? []).filter(Boolean));
+  return docs.map((d) => {
+    let shared = 0, overlap = 0;
+    for (const w of want) if (d.terms.has(w)) { shared++; overlap += idf(w); }
+    const dice = shared >= 2 ? (2 * overlap) / (qWeight + weight(d.terms)) : 0;
+    const sameProject = mine.size && d.channels.some((c) => mine.has(c)) ? 1 : 0;
+    return { ...d, dice, rank: dice * (sameProject ? 1.1 : 1) };
+  })
+    .filter((h) => h.dice >= SIMILAR_MIN)
+    .sort((a, b) => b.rank - a.rank || b.at.localeCompare(a.at) || b.id.localeCompare(a.id))
+    .slice(0, o.max ?? 3)
+    .map(({ id, question, answer, at }) => ({ id, question, answer, at }));
 }
 
 /** Past this a file's oldest lessons move to memory/archive/, verbatim. Recall only reads it, so it costs no prompt. */
