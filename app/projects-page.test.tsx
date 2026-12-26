@@ -30,6 +30,76 @@ const hub = (projects: object[], more: Record<string, unknown> = {}) => open("./
 const shop = project("shop", { name: "Shop", refs: ["T-0301", "T-0303", "T-0304", "D-0009"], notes: "Old notes" });
 
 describe("projects", () => {
+  test("a phone shows the current step and only the last result's comparison, which opens that task", async () => {
+    const app = await demo({ platform: "ios", width: 390, height: 844 });
+    await visit(app, "projects");
+    await app.waitFor("id:last-website >> text:14.2 MB");
+    expect(app.shows("id:last-website >> text:3.1 MB")).toBe(true);
+    expect(app.shows("id:projects-active >> text:/posts.launch.md/")).toBe(true);
+    expect(app.count("id:counts-website >> text:1")).toBe(3);
+    await app.press("id:last-website >> text:压缩网站图片");
+    await app.waitFor("id:page-task");
+  });
+
+  test("an empty project on a phone keeps tasks, conversation and composer together", async () => {
+    const posts: { text: string; channel?: string }[] = [];
+    const app = await open("./App.tsx", { ...phone, clock: {}, network: {
+      ...network(posts), [`GET ${URL}/api/channels`]: { body: { channels: [project("empty")] } },
+      [`GET ${URL}/api/channels/feed?*`]: { body: { events: [] } },
+    } });
+    await visit(app, "projects");
+    await app.waitFor("id:project-empty");
+    await app.press("id:project-empty");
+    await app.waitFor("id:conversation-empty");
+    expect(app.shows("id:project-tasks >> text:/No tasks yet/")).toBe(true);
+    await app.type("id:composer", "Check links");
+    await app.press("id:send");
+    await app.clock!.runFor(6500);
+    expect(posts.length).toBe(1);
+    expect(posts[0]).toMatchObject({ text: "Check links", channel: "empty" });
+  });
+
+  test("the busiest active project opens first, with calendar days and a lower bound when the server caps its items", async () => {
+    const app = await open("./App.tsx", { ...desk, clock: { time: new Date(2026, 11, 31, 12) }, network: {
+      ...network([]), [`GET ${URL}/api/status`]: { body: status }, [`GET ${URL}/api/channels/feed?*`]: { body: { events: [] } },
+      [`GET ${URL}/api/channels`]: { body: { channels: [
+        project("old", { last_activity: ago(80), due: "2026-12-30" }), project("other", { last_activity: ago(65), due: "2026-12-31" }),
+        { ...shop, due: "2027-01-01", count: 12, items: [task("T-0240", "done", { kind: "task" })] },
+      ] } },
+    } });
+    await visit(app, "projects");
+    await app.waitFor("id:channel-page >> text:1 day left");
+    expect(app.shows("id:due-week")).toBe(true);
+    expect(app.shows("id:project-shop >> text:1+ done")).toBe(true);
+    expect(app.shows("id:project-other >> text:Due today")).toBe(true);
+    expect(app.shows("id:project-old >> text:1 day overdue")).toBe(true);
+    expect(app.shows("id:channel-page >> text:Task T-0302")).toBe(false);
+  });
+
+  test("a real due date can be set and cleared without writing back another field", async () => {
+    const posts: unknown[] = [];
+    const app = await hub([shop], { [`POST ${URL}/api/channels`]: (r: Req) => { posts.push(JSON.parse(r.body!)); return { body: { slug: "shop" } }; } });
+    await app.waitFor("id:side-project-shop");
+    await app.press("id:side-project-shop");
+    await app.press("About");
+    await app.press("id:edit-project");
+    await app.type("id:project-due", "2026-02-29");
+    await app.press("id:project-save");
+    await app.waitFor("id:project-form-error");
+    expect(posts).toEqual([]);
+    await app.clear("id:project-due");
+    await app.type("id:project-due", "2028-02-29");
+    await app.press("id:project-save");
+    await app.waitFor("id:project-running >> text:2028-02-29");
+    await app.press("id:edit-project");
+    expect(app.value("id:project-due")).toBe("2028-02-29");
+    await app.clear("id:project-due");
+    await app.press("id:project-save");
+    await app.waitUntil(() => !app.shows("id:project-form"));
+    expect(app.shows("id:project-running >> text:2028-02-29")).toBe(false);
+    expect(posts).toEqual([{ slug: "shop", due: "2028-02-29" }, { slug: "shop", due: "" }]);
+  });
+
   test("a new project opens on its own page with what was typed; a name that would write over another is refused", async () => {
     const app = await demo();
     await app.waitFor("id:side-project-website");
@@ -187,6 +257,17 @@ test("a saved edit stays on screen while the server still lists the old value, a
 });
 
 describe("a project's tasks", () => {
+  test("a project's history does not pass off every task as its own", async () => {
+    const tasks = [task("T-0801", "done"), task("T-0802", "done", { channels: ["other"], title: "Fix the login page" })];
+    const app = await hub([shop], { [`GET ${URL}/api/tasks?*`]: { body: { tasks, total: 2 } } });
+    await app.waitFor("id:side-project-shop");
+    await app.press("id:side-project-shop");
+    await app.press("Tasks");
+    await app.waitFor("id:project-history-unavailable");
+    expect(app.shows("id:project-tasks >> text:Fix the login page")).toBe(false);
+    expect(app.shows("id:project-past >> text:Task T-0240")).toBe(true);
+  });
+
   test("open work on top, the blocked first; finished work a page at a time", async () => {
     const all = [task("T-0304", "blocked"), ...Array.from({ length: 39 }, (_, i) => task(`T-02${String(40 - i).padStart(2, "0")}`, "done"))];
     const asked: string[] = [];
@@ -639,6 +720,15 @@ test("notes typed and taken back do not stand over what another device writes la
   for (let i = 0; i < 5 && app.value("id:notes") !== "New notes"; i++) await app.clock!.runFor(120_500);
   expect(app.value("id:notes")).toBe("New notes");
   expect(app.shows("id:notes-save")).toBe(false);
+  await app.type("id:notes", " here");
+  notes = "Changed elsewhere";
+  for (let i = 0; i < 5 && !app.shows("id:notes-conflict"); i++) await app.clock!.runFor(120_500);
+  expect(app.shows("id:notes-conflict")).toBe(true);
+  expect(app.value("id:notes")).toBe("New notes here");
+  expect(app.enabled("id:notes-save")).toBe(false);
+  app.onDialog(() => "Discard");
+  await app.press("id:notes-discard");
+  await app.waitUntil(() => app.value("id:notes") === notes);
 });
 
 test("the sidebar lists the projects busy most recently and every one with something unread; the rest are on their page", async () => {
