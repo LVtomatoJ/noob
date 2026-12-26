@@ -170,7 +170,7 @@ export function flush(cfg: Cfg, host: string): string | null {
     } else {
       // done, failed or waiting: back to the queue under the same id, with only the new messages as its request. It is new
       // work, so the skills of earlier runs go too: kept, the store would count those runs as sent back by the owner
-      writeDoc(P("tasks", "inbox", `${id}.md`), { ...meta, title: title(events.length), cli, claimed_by: undefined, status: undefined, finished: undefined, wake_at: undefined, decision: undefined, attempt: undefined, skills_used: undefined, resumed: "yes" },
+      writeDoc(P("tasks", "inbox", `${id}.md`), { ...meta, title: title(events.length), cli, claimed_by: undefined, status: undefined, finished: undefined, wake_at: undefined, decision: undefined, attempt: undefined, killed_runs: undefined, skills_used: undefined, resumed: "yes" },
         `${batchBody(events, cfg)}\n\nThis is the standing Slack task: its earlier runs handled earlier messages. Handle only the messages above.\n`);
       unlinkSync(f);
     }
