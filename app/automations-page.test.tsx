@@ -1,6 +1,7 @@
 import { describe, expect, open, test } from "nsh/test";
 import { settingsShown, type Automation, type SettingsView } from "./hub";
-import { automationName, clockOf, everyOf, planOf } from "./pages/automations";
+import { automationName } from "./pages/automations";
+import { clockOf, everyOf, fleetClock, planOf } from "./pages/automation-time";
 
 const URL = "http://hub.test:8787";
 type Req = { url: string; body?: string | null };
@@ -49,7 +50,18 @@ describe("schedules and names", () => {
     expect(everyOf(planOf("hourly"))).toBe("1h");
     expect(everyOf(planOf("daily 9:05"))).toBe("daily 09:05");
     expect(everyOf(planOf("weekly friday 17:00"))).toBe("weekly FRI 17:00");
-    for (const e of ["1hr", "daily", "daily 25:00", "weekly XYZ 09:00", "0 9 * * *"]) expect([planOf(e).kind, everyOf(planOf(e))]).toEqual(["other", e]);
+    for (const e of ["1hr", "daily", "daily 25:00", "weekly XYZ 09:00", "weekly FRIDAYX 09:00", "0h", "0 9 * * *"]) expect([planOf(e).kind, everyOf(planOf(e))]).toEqual(["other", e]);
+  });
+  test("the first run and the next eight days use the fleet clock, even across a weekend or a clock change", () => {
+    const c = fleetClock("Asia/Shanghai"), fri = Date.parse("2026-12-25T01:00:00Z");
+    expect(c.at(fri, fri).label).toBe("Today 09:00");
+    const weekly = c.following("weekly FRI 09:00", fri);
+    expect(weekly).toBe(fri + 7 * 86400000);
+    expect(c.ahead("weekly FRI 09:00", weekly, fri).map((x) => x.time)).toEqual(["", "", "", "", "", "", "", "09:00"]);
+    const weekdays = c.following("weekdays 09:00", fri);
+    expect(c.ahead("weekdays 09:00", weekdays, fri).map((x) => x.time)).toEqual(["", "", "", "09:00", "09:00", "09:00", "09:00", "09:00"]);
+    expect(c.ahead("1m", c.following("1m", fri), fri).map((x) => x.time)).toEqual(["09:01", ...Array(7).fill("00:00")]);
+    expect(fleetClock("America/New_York").following("daily 09:00", Date.parse("2026-03-07T14:00:00Z"))).toBe(Date.parse("2026-03-08T13:00:00Z"));
   });
   test("a time is taken the way people type it", () => {
     expect(["9", "930", "9：30", " 09:30 ", "0930", "23:59"].map(clockOf)).toEqual(["09:00", "09:30", "09:30", "09:30", "09:30", "23:59"]);

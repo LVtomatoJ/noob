@@ -6,35 +6,8 @@ import { L } from "../i18n";
 import { ago, AutonomyPick, Block, clock, Dropdown, Empty, failure, Field, FieldHint, giveUp, Head, Line, Page, Problem, RunnerPick, showAlert, TaskLine, TextArea } from "../parts";
 import { Button, colors, Icon, Input as TextField, NumberField, size, Switch, TaskMark } from "../ui";
 
-// ---------------------------------------------------------------- schedules
-
-/** A schedule as its editor holds it. "other": a form the primary does not know, kept as it was written. */
-export type Plan = { kind: "every" | "daily" | "weekdays" | "weekly" | "other"; n: number; unit: "m" | "h" | "d"; day: string; time: string; raw: string };
-const DAYS = (): [string, string][] => [["MON", L("Monday", "周一")], ["TUE", L("Tuesday", "周二")], ["WED", L("Wednesday", "周三")], ["THU", L("Thursday", "周四")], ["FRI", L("Friday", "周五")], ["SAT", L("Saturday", "周六")], ["SUN", L("Sunday", "周日")]];
-const KINDS = (): [Plan["kind"], string][] => [["daily", L("Every day", "每天")], ["weekdays", L("On weekdays", "工作日")], ["weekly", L("Every week", "每周")], ["every", L("At an interval", "每隔一段时间")]];
-const UNITS = (): [Plan["unit"], string][] => [["m", L("minutes", "分钟")], ["h", L("hours", "小时")], ["d", L("days", "天")]];
-
-/** Reads the forms the primary runs (src/schedule.ts `validEvery`); it never runs any other. */
-export function planOf(every: string): Plan {
-  const plan: Plan = { kind: "other", n: 1, unit: "h", day: "MON", time: "09:00", raw: every }, e = every.trim();
-  const gap = e === "hourly" ? ["", "1", "h"] : e.match(/^(\d+)([mhd])$/);
-  if (gap) return { ...plan, kind: "every", n: Number(gap[1]), unit: gap[2] as Plan["unit"] };
-  const at = e.match(/^(daily|weekdays|weekly\s+([A-Za-z]{3})\S*)\s+((?:[01]?\d|2[0-3]):[0-5]\d)$/), day = at?.[2]?.toUpperCase();
-  if (!at || (day && !DAYS().some((d) => d[0] === day))) return plan;
-  return { ...plan, kind: day ? "weekly" : (at[1] as Plan["kind"]), day: day ?? plan.day, time: clockOf(at[3]) };
-}
-/** "9", "930", "9：30" → "09:30"; "" when it is no time of day. */
-export function clockOf(text: string): string {
-  const m = text.trim().replace("：", ":").match(/^(\d{1,2}?):?(\d\d)?$/);
-  return m && Number(m[1]) < 24 && Number(m[2] ?? 0) < 60 ? `${m[1].padStart(2, "0")}:${m[2] ?? "00"}` : "";
-}
-/** The plan as the settings keep it; "" while its time is not one. */
-export function everyOf(p: Plan): string {
-  if (p.kind === "every") return `${p.n}${p.unit}`;
-  if (p.kind === "other") return p.raw;
-  const time = clockOf(p.time);
-  return time && (p.kind === "weekly" ? `weekly ${p.day} ${time}` : `${p.kind} ${time}`);
-}
+import { clockOf, DAYS, everyOf, KINDS, type Plan, planOf, UNITS } from "./automation-time";
+export { clockOf, everyOf, planOf } from "./automation-time";
 
 // ---------------------------------------------------------------- one automation in words
 
