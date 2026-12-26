@@ -395,7 +395,7 @@ export function Message(props: {
   const done = () => !!e.ref && props.answered().has(e.ref);
   // a newer version of this card came since: its options may say something else, so an answer goes there, never from here
   const replaced = computed(() => ask && (props.among ?? props.hub.events)().some((x) => x.ref === e.ref && x.id !== e.id && x.ts > e.ts && isAsk(x)));
-  const picked = () => (e.ref && !replaced() ? answerOf(props.hub.events(), e.ref) : null);
+  const picked = () => (e.ref && !replaced() ? answerOf([...(props.among?.() ?? []), ...props.hub.events()], e.ref) : null);
   const open = props.bare ? undefined : () => cardLink(e.ref!);
 
   // what the system notes in passing

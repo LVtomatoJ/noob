@@ -190,7 +190,7 @@ export function AskPanel(props: { desk: Desk }) {
       <H gap={dense() ? 8 : 10}>
         <If when={dense()}><If when={held()}><Button testID="ask-undo" variant="ghost" label={L("Undo", "撤回")} onPress={back} /></If><View style={{ flex: 1 }} /></If>
         <If when={failed()} else={<>
-          <Button testID="ask-again" size={size()} grow={!dense()} label={L("Hand over another", "再交代一件")} onPress={again} />
+          <Button testID="ask-again" size={size()} grow={!dense()} label={L("Another job", "再交代一件")} onPress={again} />
           <If when={!tasks().length && event()} else={<Button testID="ask-open" size={size()} grow={!dense()} variant="primary" disabled={!tasks().length} label={L("Watch it work", "看它怎么做")} onPress={() => { const t = tasks()[0]; if (t) task(t).onPress(); }} />}>
             <Button testID="ask-chat" size={size()} grow={!dense()} variant="primary" label={L("Go to the chat", "去对话里看")} onPress={toChat} />
           </If>
@@ -229,7 +229,7 @@ export function AskPanel(props: { desk: Desk }) {
 
   return (
     <Panel testID="ask" open={open()} title={L("Hand over a job", "交代一件事")} fields tall bare={dense() && at() === "write"} width={680} gap={dense() ? 18 : at() === "write" ? 22 : 24} onClose={shut}
-      foot={at() === "sent" ? SentFoot() : at() === "update" ? <H style={dense() ? { justifyContent: "flex-end" } : undefined}><Button testID="ask-again" size={size()} grow={!dense()} label={L("Hand over another", "再交代一件")} onPress={again} /></H> : undefined}>
+      foot={at() === "sent" ? SentFoot() : at() === "update" ? <H style={dense() ? { justifyContent: "flex-end" } : undefined}><Button testID="ask-again" size={size()} grow={!dense()} label={L("Another job", "再交代一件")} onPress={again} /></H> : undefined}>
       <If when={at() === "write"} else={<View style={{ gap: 24, paddingTop: dense() ? 0 : 14 }}><If when={at() === "update"} else={Sent()}>{Update()}</If></View>}>{Write()}</If>
     </Panel>
   );

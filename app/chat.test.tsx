@@ -199,7 +199,7 @@ describe("a card in the chat", () => {
     const posts: Posts = [];
     const app = await chat({ ...WINDOW, network: hub(posts) });
     await app.press("id:opt-D-0001-B");
-    await app.waitFor("id:replied-D-0001");
+    await app.waitFor("id:replied-D-0001 >> text:B: 升级"); // before it has left
     expect(app.shows("id:opt-D-0001-B")).toBe(false);
     await app.press("id:recall-send");
     await app.waitFor("id:opt-D-0001-B");
@@ -410,5 +410,28 @@ describe("a message", () => {
     await app.drag("text:All strings are translated.", { x: 40, y: 0 });
     await app.keyboard.press("y");
     expect(app.value("id:composer")).toBe(draft);
+  });
+});
+
+describe("notifications and the badge", () => {
+  /** The browser host.js wraps, as far as the badge and a pressed notification need it. */
+  const host = { handlers: { page: { origin: URL }, pushState: () => ({ supported: true, ios: false, standalone: false, permission: "default", subscribed: false, endpoint: null, device: "Chrome" }), setSession: {}, setBadge: {}, clearNotifications: {}, vibrate: {} } };
+  const sent = (app: App, name: string) => app.host.calls().filter((c) => c.name === name).map((c) => c.data as Record<string, unknown>);
+
+  test("the badge counts what waits; a pressed notification opens its card and is cleared", async () => {
+    const app = await chat({ ...WINDOW, storage: { ...STORAGE, "hub.lastSeen": events[0].ts, "hub.notifyAsked": "1" }, host, network: hub([]) });
+    await app.waitFor("id:unread >> text:New messages");
+    await app.waitUntil(() => sent(app, "setBadge").some((d) => d.count === 1));
+    expect(sent(app, "setSession").some((d) => d.session === "tok")).toBe(true);
+    await app.host.send("open", { ref: "D-0001" });
+    await app.waitFor("id:page-card");
+    await app.waitUntil(() => sent(app, "clearNotifications").some((d) => d.ref === "D-0001"));
+  });
+
+  test("a card the hub has closed leaves the badge and waits no longer, though it is still in the chat", async () => {
+    const app = await chat({ ...WINDOW, storage: { ...STORAGE, "hub.notifyAsked": "1" }, host, network: { ...hub([]), [`GET ${URL}/api/status`]: { body: { ...status, decisions: [] } } } });
+    await app.waitFor("text:/要不要升级依赖/");
+    expect(app.shows("id:opt-D-0001-A")).toBe(false);
+    await app.waitUntil(() => sent(app, "setBadge").at(-1)?.count === 0);
   });
 });

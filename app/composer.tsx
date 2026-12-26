@@ -17,7 +17,7 @@ import { ImagePager, viewerDialog } from "./media";
 import type { Outgoing } from "./message";
 import { PastedDoc } from "./reader";
 import {
-  Button, colors, composerLook, controlFont, corner, dense, float, Frame, focusRing, H, hovered, Icon, IconButton, key, Live, press, raise, RowLine, T, Tooltip, touch, well,
+  Button, colors, composerLook, controlFont, corner, dense, float, Frame, focusRing, H, hovered, Icon, IconButton, isDark, key, Live, press, raise, RowLine, T, Tooltip, touch, well,
 } from "./ui";
 
 /** Images attached to a message being written (pasted, dropped, picked); one set per composer. */
@@ -344,7 +344,7 @@ export function Composer(props: {
   return (
     <View testID="composer-area" style={{ gap: 8, ...(dialog() ? { flexShrink: 1, minHeight: 0 } : {}) }}>
       <If when={listed() && !props.large}>{List()}</If>
-      <View style={phone() ? { borderRadius: 30, borderCurve: "continuous", ...raise() } : dialog() ? { flexShrink: 1, minHeight: 0 } : { paddingTop: 10, paddingBottom: touch ? 6 : 8, gap: touch ? 2 : 4, overflow: "hidden", ...composerLook() }}>
+      <View style={phone() ? { borderRadius: 30, borderCurve: "continuous", ...raise(), ...(isDark() ? { backgroundColor: colors.raised } : {}) } : dialog() ? { flexShrink: 1, minHeight: 0 } : { paddingTop: 10, paddingBottom: touch ? 6 : 8, gap: touch ? 2 : 4, overflow: "hidden", ...composerLook() }}>
         <If when={box.ref()}>
           <View testID="reply-chip" style={{ flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", maxWidth: "100%", paddingLeft: pad(), paddingRight: 8 }}>
             <Icon name="reply" size={15} tint={colors.muted} />
