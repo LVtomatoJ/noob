@@ -1,4 +1,5 @@
 // noob: the server's shapes and the pure logic of the timeline (no UI, no I/O), shared by App.tsx and the tests.
+import { settles } from "./answers";
 import { L } from "./i18n";
 
 export type Kind = "notice" | "decision" | "menu" | "proposals" | "login" | "owner" | "system";
@@ -172,7 +173,7 @@ export const automationOf = (t: { source?: string }): string | undefined => t.so
 
 /** An item id the owner answers: decisions, proposals (lists to approve) and logins. */
 export const ITEM_ID = /^[DLP]-[A-Z]?\d{4,}$/;
-const LEADING_ID = /^\s*([DLP]-[A-Z]?\d{4,})\b/;
+const LEADING_ID = /^\s*([DLP]-[A-Z]?\d{4,})\b(.*)$/s;
 
 /** Events that ask the owner something, shown as a card with buttons. */
 export function isAsk(e: HubEvent): boolean {
@@ -186,11 +187,17 @@ export function asksOf(events: HubEvent[]): HubEvent[] {
   return events.filter((e) => isAsk(e) && last.get(e.ref!) === e);
 }
 
-/** A sign-in waits while its link is good, 30 minutes (src/accounts.ts); the hub's list of open cards never has it. It is
- *  over sooner once its machine reports that no account there needs one. The minute is for clocks that differ. */
-export function loginOpen(e: HubEvent, s: Status | null, now = Date.now()): boolean {
+/** A sign-in waits while its link is good, 30 minutes (startLogin in src/accounts.ts); the hub's list of open cards never has
+ *  it. It is over sooner once its machine says so: "claude-work logged in, …", a notice that names the card, or a later
+ *  report in which no account there needs one. The minute is for clocks that differ. */
+export function loginOpen(e: HubEvent, s: Status | null, events: HubEvent[], now = Date.now()): boolean {
   const sent = Date.parse(e.ts), h = s?.hosts.find((x) => x.host === e.from.split("@")[1]);
-  return now - sent < 30 * 60_000 && !(h?.accounts && Date.parse(h.seen ?? "") > sent + 60_000 && !h.accounts.some((a) => a.state === "login"));
+  if (now - sent >= 30 * 60_000 || (h?.accounts && Date.parse(h.seen ?? "") > sent + 60_000 && !h.accounts.some((a) => a.state === "login"))) return false;
+  return !events.some((x) => {
+    if (x.kind !== "notice" || x.ts <= e.ts) return false;
+    const m = x.from === e.from && x.text.match(/^([^-\s]+)-(.+?) (?:logged in, |登录成功)/);
+    return x.text.includes(e.ref!) || (!!m && e.text.includes(m[1]) && [`"${m[2]}"`, `「${m[2]}」`].some((name) => e.text.includes(name)));
+  });
 }
 
 /** The one-tap answers of an ask: numbers (and all / none) for menus and proposals, letters for decisions. */
@@ -232,12 +239,12 @@ export const choiceLabel = (c: string) => (c === "all" ? L("All", "全部") : c 
 
 /** The ids the owner has already answered, from the owner's own messages. */
 export function answeredIds(events: HubEvent[]): Set<string> {
-  const done = new Set<string>();
+  const done = new Set<string>(), lists = new Set(events.filter((e) => e.items?.length).map((e) => e.ref));
   for (const e of events) {
     if (e.kind !== "owner") continue;
-    if (e.ref) done.add(e.ref);
+    if (e.ref && settles(e.ref, lists.has(e.ref), e.text)) done.add(e.ref);
     const m = e.text.match(LEADING_ID);
-    if (m) done.add(m[1]);
+    if (m && settles(m[1], lists.has(m[1]), m[2])) done.add(m[1]);
   }
   return done;
 }

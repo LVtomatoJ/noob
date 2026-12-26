@@ -10,7 +10,7 @@ import { badgeCount, isWaiting } from "./badge";
 import { composerNow, createBoxes } from "./composer";
 import { conversationNow } from "./conversation";
 import { hostCall } from "./connect";
-import { type Desk, type Place, type Route, sameRoute, type Tab, tabOf } from "./desk";
+import { type Desk, type Place, type Route, sameRoute, type Tab, tabOf, type Waiting } from "./desk";
 import { DropTarget } from "./drop";
 import { HelpSheet } from "./help";
 import { asksOf, choicesOf, choiceLabel, type HubEvent, loginOpen, slashQuery } from "./hub";
@@ -59,6 +59,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
   const boxes = createBoxes();
   const sender = createSender(hub, (o) => {
     boxes.putBack(o);
+    if (o.ref && sameRoute(top(), { name: "card", id: o.ref })) replying.set(o.ref);
     if (o.channel && o.box === `project:${o.channel}` && !sameRoute(top(), { name: "project", slug: o.channel })) desk.openProject(o.channel);
     setTimeout(() => { if (!elsewhere()) composerNow()?.focus(); }, 50);
   });
@@ -121,7 +122,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
   const pick = (r: Route) => { if (untracked(wide)) { auto = null; keep([r]); } else open(r); };
 
   // ---- what waits
-  const pending = computed(() => asksOf(hub.events()).filter((e) => !sender.answered().has(e.ref!) && (e.kind !== "login" || loginOpen(e, hub.status()))));
+  const pending = computed(() => asksOf(hub.events()).filter((e) => !sender.answered().has(e.ref!) && (e.kind !== "login" || loginOpen(e, hub.status(), hub.events()))));
   const waiting = computed(() => {
     const s = hub.status(), done = sender.answered(), open = pending();
     const alone = (event: HubEvent) => ({ id: event.ref!, kind: event.kind as string, event });
@@ -297,7 +298,8 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
     if (untracked(place) === "today" && untracked(wide)) pick({ name: "card", id: next.id });
     else goto(next.id);
   };
-  const choose = (n: number) => { if (covered()) return; const e = untracked(() => target((x) => !!choicesOf(x).length)), c = e && choicesOf(e)[n]; if (e && c && !unsent()) sender.answer(e.ref!, c); };
+  /** 1 to 9: an option of a decision. On a list a number would approve that item and turn the others down, whatever is ticked. */
+  const choose = (n: number) => { if (covered()) return; const e = untracked(() => target((x) => !!choicesOf(x).length)), c = e?.kind === "decision" && choicesOf(e)[n]; if (e && c && !unsent()) sender.answer(e.ref!, c); };
   const compose = () => { if (covered()) return; const c = composerNow(); if (c) c.focus(); else desk.ask(); };
   const reply = () => {
     const id = untracked(() => target()?.ref);
@@ -366,7 +368,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
   const sent = () => {
     const o = sender.last(), t = top();
     if (!o || layers().length) return null;
-    if (o.state === "held" && ((t.name === "card" && o.text.startsWith(t.id)) || (t.name === "card" && o.ref === t.id))) return null;
+    if (o.state === "held" && t.name === "card" && (o.text.startsWith(t.id) || o.ref === t.id) && card(t.id) && sender.answered().has(t.id)) return null; // its page offers Undo itself
     const c = conversationNow();
     return c?.atEnd() && c.shows(o.id) ? null : o;
   };

@@ -2,6 +2,7 @@
 // in-memory hub instead of a Worker: a small simulated fleet with tasks, cards, projects, automations, skills and files. Nothing leaves
 // the device, so it serves App Store review, screenshots and UI work without anyone's real server.
 // `scripts/demo-server.ts` serves the same hub over HTTP and WebSocket for local development of the real network path.
+import { settles } from "./answers";
 import type { Block } from "./blocks";
 import { L } from "./i18n";
 import { type Automation, type HubEvent, type Status, type TaskInfo, settingsShown, type SettingsView } from "./hub";
@@ -317,8 +318,10 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
   function work(owner: HubEvent) {
     const text = owner.text.trim();
     const m = text.match(/^\s*([DLP]-[A-Z]?\d{4,})\s+(.+)$/s);
-    if (m) return answer(m[1], m[2].trim(), owner.ref);
-    if (owner.ref && /^[DLP]-/.test(owner.ref)) return answer(owner.ref, text, owner.ref);
+    const id = m?.[1] ?? (/^[DLP]-/.test(owner.ref ?? "") ? owner.ref! : ""), said = m ? m[2].trim() : text;
+    if (id && !settles(id, !!events.find((e) => e.ref === id)?.items?.length, said)) // as the servers: a question about a list leaves it open
+      return later(900, () => say({ from: "hub", kind: "notice", text: L("Each one takes a few minutes on a machine that is free. The list stays open until you pick.", "每一件只占空闲机器几分钟。清单还开着，等你选。") }));
+    if (id) return answer(id, said, owner.ref);
     if (owner.thread && owner.ref) {
       const at = tasks.find((x) => x.id === owner.ref && x.state === "active");
       if (at?.activity) later(700, () => { if (at.activity) { at.activity = { ...at.activity, at: iso(), heard: owner.id }; pushStatus(); } });

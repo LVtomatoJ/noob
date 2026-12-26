@@ -84,6 +84,19 @@ describe("search", () => {
     }
   });
 
+  test("a message older than Chat holds is said to be so, and nothing is called new", async () => {
+    const old = { id: "gone", ts: ts(-60_000), from: "noob@studio", text: "Bought the flying carpet" };
+    const app = await open("./App.tsx", { ...wide, network: server([], { [`GET ${URL}/api/search?*`]: { body: { messages: [old], reports: [] } } }), clock: {} });
+    await app.waitFor("id:page-card");
+    await app.keyboard.press("mod+k");
+    await app.type("id:search-field", "carpet");
+    await app.clock!.runFor(400);
+    await app.press("id:hit-gone");
+    await app.submit("id:search-field");
+    await app.waitFor("id:settings-toast >> text:/older than what Chat holds/");
+    expect(app.shows("id:to-end")).toBe(false);
+  });
+
   test("an answer that comes after more was typed is dropped, and going back a letter asks nothing", async () => {
     const asked: string[] = [];
     const late = (r: { url: string }) => { const q = r.url.split("q=")[1]!; asked.push(q); return { delay: q === "we" ? 3000 : 0, body: { tasks: [{ id: q === "we" ? "T-0091" : "T-0092", title: "Any", state: "done", updated: ts(2) }], total: 1 } }; };

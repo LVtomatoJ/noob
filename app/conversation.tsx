@@ -79,7 +79,7 @@ export function Conversation(props: {
   const answered = computed(() => {
     const here = shown(), done = new Set([...d.answered(), ...(slug ? answeredIds(here) : [])]), s = hub.status(), open = s?.decisions;
     // the hub lists every open card but the sign-ins: one it no longer has was settled elsewhere. A new one may be here before that list is.
-    for (const e of here) if (isAsk(e) && (e.kind === "login" ? !loginOpen(e, s) : open && Date.now() - Date.parse(e.ts) > SETTLED_MS && !open.some((x) => x.id === e.ref))) done.add(e.ref!);
+    for (const e of here) if (isAsk(e) && (e.kind === "login" ? !loginOpen(e, s, hub.events()) : open && Date.now() - Date.parse(e.ts) > SETTLED_MS && !open.some((x) => x.id === e.ref))) done.add(e.ref!);
     return done;
   });
 
@@ -141,12 +141,17 @@ export function Conversation(props: {
   const toEnd = () => { unseen.set(0); go(untracked(timeline).length - 1, true); };
   // opened, and again when a project's history arrives: at the end, unless the reader has scrolled up meanwhile
   effect(() => { feed(); if (untracked(atEnd)) settle(); });
-  /** A message asked for (a search result): shown once it is here, in a longer page where it is old. */
+  /** A message asked for (a search result): shown once it is here, in a longer page where it is old. The search goes further back than the feed. */
   let wanted = props.at;
   effect(() => {
     const all = shown(), at = wanted ? all.findIndex((e) => e.id === wanted) : -1;
-    if (at < 0 || !hub.loaded()) return;
-    const id = wanted!;
+    if (!wanted || !hub.loaded()) return;
+    if (at < 0) {
+      wanted = undefined;
+      atEnd.set(true);
+      return d.settings.toast.show(L("That message is older than what Chat holds", "那条消息太早了，对话里已经没有"), 6000);
+    }
+    const id = wanted;
     wanted = undefined;
     if (all.length - at > untracked(limit)) limit.set(all.length - at);
     setTimeout(() => go(untracked(timeline).findIndex((r) => "event" in r && r.event.id === id)), 80);
@@ -156,10 +161,10 @@ export function Conversation(props: {
   let count = 0, oldest = "";
   const incoming = (since = "") => shown().reduce((n, e) => n + (e.kind === "owner" || e.ts < since ? 0 : 1), 0);
   effect(() => {
-    const oldestBefore = oldest, grew = incoming(oldest) > count; // earlier ones the reader asked for are not new
+    const before = oldest, more = incoming(before) - count; // earlier ones the reader asked for are not new, nor is what it opens with
     oldest = shown()[0]?.ts ?? "";
     count = incoming();
-    if (grew && !untracked(atEnd) && (!props.header || (untracked(feed).state === "ready" && oldestBefore))) unseen.update((u) => u + 1);
+    if (more > 0 && before && !untracked(atEnd) && (!props.header || untracked(feed).state === "ready")) unseen.update((u) => u + more);
   });
   const mine = untracked(() => new Set(d.sender.events().map((e) => e.id)));
   effect(() => { // the owner just said something here: the end is where it stands

@@ -28,6 +28,10 @@ describe("demo server", () => {
     expect(hub.status().decisions.map((d) => d.id)).toEqual(["D-0041", "P-0007"]);
     await hub.handle("POST", "/api/messages", { text: "D-0041 A", reply_to: "D-0041" });
     expect(hub.status().decisions.map((d) => d.id)).toEqual(["P-0007"]);
+    await hub.handle("POST", "/api/messages", { text: "What would the second one cost?", reply_to: "P-0007" }); // a list takes only a pick
+    expect(hub.status().decisions.map((d) => d.id)).toEqual(["P-0007"]);
+    await hub.handle("POST", "/api/messages", { text: "P-0007 1" });
+    expect(hub.status().decisions).toEqual([]);
   });
 
   test("history, task detail, channels, files and settings answer", async () => {

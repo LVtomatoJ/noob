@@ -43,6 +43,16 @@ describe("keys", () => {
     expect(posts[0]).toMatchObject({ text: "D-0002 A" });
   });
 
+  test("in Chat a number answers the card that waits on screen, not a newer one the hub has settled", async () => {
+    const posts: { text: string }[] = [], app = await open("./App.tsx", { ...desk, network: hub(posts, [second]), clock: {} });
+    await go(app, "chat");
+    await app.waitFor("id:replied-D-0002");
+    await app.keyboard.press("1");
+    await app.clock!.runFor(8000);
+    await app.waitUntil(() => posts.length === 1);
+    expect(posts[0]).toMatchObject({ text: "D-0001 A" });
+  });
+
   test("/ goes to the message box, and to a new job where there is none; mod+n and mod+k open theirs from a text field too", async () => {
     const app = await open("./App.tsx", { ...desk, network: two() });
     await go(app, "chat");

@@ -5,8 +5,8 @@ import { readBlocks } from "./blocks";
 import type { Desk, Route, Waiting } from "./desk";
 import { choicesOf, isQueued, recommended } from "./hub";
 import { L } from "./i18n";
-import type { Outgoing } from "./message";
-import { answerLabel, asks, change, type Compare, figure, skillLine, step } from "./pages/today";
+import { optionWords, type Outgoing } from "./message";
+import { asks, change, claim, type Compare, figure, skillLine, step } from "./pages/today";
 import { since } from "./parts";
 import { headline, problems } from "./today";
 import type { TrayFrame } from "./tray";
@@ -20,7 +20,7 @@ const ROWS = 4;
 const FOOT = 54;
 
 /** The answers one press may give to a waiting card, as the card itself offers them: a decision's options. What needs a choice of several, a sign-in, or a card whose words have not arrived is opened instead. */
-export const answersOf = (w: Waiting) => { const e = w.event; return e?.kind === "decision" ? choicesOf(e).slice(0, 9).map((id) => ({ id, label: answerLabel(e, id), best: id === recommended(e) })) : []; };
+export const answersOf = (w: Waiting) => { const e = w.event; return e?.kind === "decision" ? choicesOf(e).slice(0, 9).map((id) => ({ id, label: optionWords(e, id), best: id === recommended(e) })) : []; };
 
 export function TrayPanel(props: { desk: Desk; frame: TrayFrame; says: (o: Outgoing) => string }) {
   const d = props.desk, f = props.frame, s = d.hub.status;
@@ -117,7 +117,7 @@ function Lead(props: { w: Waiting; onOpen: () => void; onAnswer: (n: number) => 
       <View role="button" testID="tray-first-open" accessibilityLabel={a().title} onPress={props.onOpen} activeStyle={{ opacity: 0.8 }} focusStyle={focusRing(2)} style={{ flexDirection: "row", gap: 14, cursor: "default" }}>
         <V gap={3} style={{ flex: 1 }}>
           <T c={colors.onYou} lines={4} style={{ fontSize: 17, lineHeight: 23, fontWeight: 700 }}>{a().title}</T>
-          <If when={!proof() && a().sub}><T t="subh" c={colors.onYou} lines={3}>{a().sub}</T></If>
+          <If when={proof() ? claim() : a().sub}>{(sub) => <T t="subh" c={colors.onYou} lines={3}>{sub()}</T>}</If>
         </V>
         <If when={proof()}>
           {(p) => (

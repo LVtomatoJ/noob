@@ -397,7 +397,7 @@ export function Message(props: {
   const replaced = computed(() => ask && (props.among ?? props.hub.events)().some((x) => x.ref === e.ref && x.id !== e.id && x.ts > e.ts && isAsk(x)));
   // the latest since it was asked, also one still on its way: `among` has those
   const since = (events: HubEvent[]) => events.filter((x) => x.kind === "owner" && x.ts > e.ts);
-  const picked = () => (e.ref && !replaced() ? answerOf(merge(since(props.hub.events()), since(props.among?.() ?? [])), e.ref) : null);
+  const picked = () => (e.ref && !replaced() ? answerOf([e, ...merge(since(props.hub.events()), since(props.among?.() ?? []))], e.ref) : null);
   const open = props.bare ? undefined : () => cardLink(e.ref!);
 
   // what the system notes in passing
