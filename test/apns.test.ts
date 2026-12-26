@@ -1,7 +1,7 @@
 // Pushes to the iPhone app (cloud/src/apns.ts): who gets one, what Apple is sent, and answering a card from it.
 import { afterAll, beforeEach, expect, test } from "bun:test";
 import { cardToken, letters, providerToken } from "../cloud/src/apns";
-import { localHub } from "./hub-local";
+import { localHub, settled as settle } from "./hub-local";
 
 const PHONE = "ab".repeat(32), PHONE2 = "cd".repeat(32);
 const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])) as CryptoKeyPair;
@@ -15,7 +15,6 @@ globalThis.fetch = (async (url: string, init: any) => { sent.push({ url, headers
 afterAll(() => { globalThis.fetch = realFetch; });
 beforeEach(() => { sent = []; reply = () => new Response(null, { status: 200 }); });
 
-const settle = () => Bun.sleep(20); // the push runs after the request that caused it
 const rows = (h: any) => h.hub.sql.exec("SELECT endpoint, session FROM push_subs ORDER BY endpoint").toArray();
 const card = (h: any, over: Record<string, unknown> = {}) => h.machine("/api/events", { body: { id: `e${Math.random()}`, from: "studio", kind: "decision", ref: "D-0001", text: "Merge the change into **main**?", options: ["A: Merge it now", "B: Wait for the review"], ...over } });
 async function hubWithPhone(env: Record<string, string> = KEYS) {

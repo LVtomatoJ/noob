@@ -4,7 +4,9 @@ import { saidTo, settles } from "./answers";
 import { type Channel, sortChannels, channelDigest } from "./channels";
 import { KEYS } from "./connect";
 import { type ProjectPatch } from "./desk";
-import { answeredIds, type HubEvent, isAsk, isHub, loginOpen } from "./hub";
+import type { Sender } from "./sender";
+import { type FollowUp, followUps } from "./today";
+import { answeredIds, type HubEvent, isAsk, isHub, loginOpen, merge } from "./hub";
 import { type Hub } from "./look";
 import { failure } from "./parts";
 import { type MessageReadState as ReadState, markRead, unreadEvents, toggleMessageRead } from "./read";
@@ -72,6 +74,18 @@ export function createMessageReads(hub: Hub) {
   };
 }
 export type MessageReads = ReturnType<typeof createMessageReads>;
+
+/** What finished work could go on with, on Today. One that was put away stays away on this device. */
+export function createFollowUps(hub: Hub, sender: Sender) {
+  const key = `hub.putAway:${hub.cfg.url}`, gone = signal<string[]>([]), loaded = signal(false);
+  void Storage.getItem(key).then((v) => { try { const ids = JSON.parse(v ?? "[]"); if (Array.isArray(ids)) gone.set(ids); } catch { /* none */ } }).finally(() => loaded.set(true));
+  return {
+    list: computed(() => (loaded() ? followUps(merge(hub.events(), sender.events()), hub.status(), new Set(gone())) : [])),
+    putAway: (f: FollowUp) => { gone.update((l) => [...l.slice(-50), f.id]); void Storage.setItem(key, JSON.stringify(untracked(gone))); },
+    go: (f: FollowUp) => sender.send({ text: f.line, ref: f.task.id, box: `task:${f.task.id}`, mode: "do", pressed: true }),
+  };
+}
+export type FollowUps = ReturnType<typeof createFollowUps>;
 
 /** Channel snapshots refresh from pushed task/channel revisions, never on a timer. */
 export function createChannels(hub: Hub, reads: MessageReads) {

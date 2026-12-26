@@ -6,15 +6,16 @@ import {
 import { saidTo, settles } from "./answers";
 import { channelDigest } from "./channels";
 import type { Desk } from "./desk";
-import { answeredIds, asksOf, dayLabel, type HubEvent, isAsk, merge, offers, type Row, rows } from "./hub";
+import { answeredIds, asksOf, canAsk, dayLabel, type HubEvent, isAsk, merge, offers, type Row, rows, unanswered } from "./hub";
 import { L } from "./i18n";
+import type { Hub } from "./look";
 import { IGNORE, Message, OwnerBubble, under as addLine } from "./message";
 import { Problem } from "./parts";
 import { isRead } from "./read";
 import { releaseKeyboard } from "./reader";
 import { receipts, settledIds } from "./reads";
 import { createTimelineWindow } from "./timeline";
-import { Button, colors, dense, float, focusRing, Frame, Icon, size, Spinner, standsBelow, T, touch } from "./ui";
+import { Button, colors, dense, float, focusRing, Frame, Icon, Live, size, Spinner, standsBelow, T, touch } from "./ui";
 
 /** Newest messages shown; older ones wait behind a button, so the list stays short. Under a project's tasks on a phone they are fewer: its end is where the news is. */
 const PAGE = 200, PAGE_BELOW = 30;
@@ -22,7 +23,7 @@ const PAGE = 200, PAGE_BELOW = 30;
 const STATUS_MS = 1500;
 /** This close to the end the list follows it. */
 const AT_END = 24;
-type TimelineRow = Row | { key: string; unread: true } | { key: string; more: number; asks?: boolean };
+type TimelineRow = Row | { key: string; unread: true } | { key: string; more: number; asks?: boolean } | { key: string; thinking: string };
 const UNREAD: TimelineRow = { key: "unread", unread: true };
 const proposalSelection = new Map<string, Signal<Set<string>>>();
 
@@ -32,6 +33,23 @@ const mounted = signal<Shown[]>([]);
 export const conversationNow = () => mounted().findLast((c) => c.shown());
 /** The card a bare choice typed there answers ("B", "1,3", "全部"): it never becomes a new job. */
 export const cardFor = (text: string, files: unknown[]) => (files.length ? undefined : conversationNow()?.pending((e) => offers(e, text))?.ref);
+
+/** What stands at the end of a conversation while the chat still owes the last message in it an answer; "" while it does not. */
+export function thinking(hub: Hub, said: () => HubEvent[]) {
+  const now = signal(Date.now());
+  const last = computed(() => unanswered(said(), hub.events(), hub.status(), now()));
+  effect(() => { // it is not said for ever
+    if (!last()) return;
+    now();
+    const timer = setTimeout(() => now.set(Date.now()), 10_000);
+    cleanup(() => clearTimeout(timer));
+  });
+  return computed(() => {
+    const e = last(), name = e?.model && hub.status()?.chat?.find((c) => c.id === e.model)?.name;
+    return !e ? "" : name ? L(`${name} is thinking…`, `${name} 正在想…`) : L("Thinking…", "正在想…");
+  });
+}
+export const Thinking = (props: { text: string }) => <View style={{ paddingVertical: dense() ? 6 : 10 }}><Live testID="thinking">{props.text}</Live></View>;
 
 export function Conversation(props: {
   desk: Desk;
@@ -104,6 +122,7 @@ export function Conversation(props: {
     if (at >= 0 && all.length - at > untracked(limit)) limit.set(Math.min(all.length - at, PAGE)); // what is new does not stay behind the button: reading on would mark it read unseen
   });
   const atEnd = signal(!props.at && !props.header), unseen = signal(0);
+  const thinks = thinking(hub, said);
   let built = new Map<string, TimelineRow>();
   const span = createTimelineWindow(page);
   const timeline = computed((): TimelineRow[] => {
@@ -121,6 +140,11 @@ export function Conversation(props: {
       const old = built.get(row.key);
       const r = old && ("event" in row ? "event" in old && old.event === row.event : "day" in old) ? old : row;
       next.set(r.key, r);
+      out.push(r);
+    }
+    if (thinks()) {
+      const old = built.get("thinking"), r = old && "thinking" in old && old.thinking === thinks() ? old : { key: "thinking", thinking: thinks() };
+      next.set("thinking", r);
       out.push(r);
     }
     built = next;
@@ -234,6 +258,7 @@ export function Conversation(props: {
     if ("more" in r) return <View style={{ alignItems: "center", marginTop: 8, marginBottom: 4 }}><Button testID="timeline-more" label={r.asks ? L("Load earlier messages", "加载更早的消息") : L(`Load earlier messages (${r.more})`, `加载更早的消息（还有 ${r.more} 条）`)} onPress={() => limit.set(untracked(limit) + PAGE)} /></View>;
     if ("unread" in r) return <Line testID="unread" text={L("New messages", "以下为新消息")} c={colors.text} />;
     if ("day" in r) return <Line text={dayLabel(r.day)} c={colors.muted} />;
+    if ("thinking" in r) return <Thinking text={r.thinking} />;
     const e = r.event, arriving = span.takeArrival(e.id) && !reduceMotion();
     if (e.kind === "owner") {
       const out = () => d.sender.outbox().find((o) => o.id === e.id);
@@ -247,6 +272,7 @@ export function Conversation(props: {
       <View style={enter?.style}>
         <Message hub={hub} event={e} answered={answered} among={shown} onAnswer={d.answer} onReply={reply}
           onSay={(ref, line, note) => { reply(ref, note); d.boxes.of(box()).text.update((now) => addLine(now, line)); }}
+          onDo={canAsk(hub.status()) ? (line, ref) => d.sender.send({ text: line, ref, box: box(), channel: slug ?? undefined, mode: "do", pressed: true }) : undefined}
           selection={proposalSelection} taskRef unread={() => d.reads.loaded() && !isRead(e, d.reads.state())} onToggleRead={() => d.reads.toggle(e)} />
       </View>
     );
@@ -294,7 +320,7 @@ export function Conversation(props: {
         contentStyle={{ paddingTop: props.under.top + 12, paddingBottom: props.under.bottom + 16 + (props.header ? backHeight + 10 : 0) }}
         empty={() => <View style={{ width: "100%", maxWidth: size.column + side() * 2, alignSelf: "center", paddingHorizontal: side(), paddingTop: props.under.top + 12, paddingBottom: props.under.bottom + 16 }}>{none()}</View>}
       >
-        {(item) => <View style={{ width: "100%", maxWidth: size.column + side() * 2, alignSelf: "center", paddingHorizontal: side() }}><Each of={[item()]} key={(r) => ("more" in r ? `more ${r.more} ${r.asks}` : r.key)}>{(r) => row(r())}</Each></View>}
+        {(item) => <View style={{ width: "100%", maxWidth: size.column + side() * 2, alignSelf: "center", paddingHorizontal: side() }}><Each of={[item()]} key={(r) => ("more" in r ? `more ${r.more} ${r.asks}` : "thinking" in r ? r.thinking : r.key)}>{(r) => row(r())}</Each></View>}
       </List>
       <If when={feed().state === "failed"}><View style={{ position: "absolute", top: props.under.top + 8, left: side(), right: side() }}><Problem testID="channel-failed" text={L("Couldn’t load the earlier messages", "更早的消息没读出来")} again={() => read(untracked(limit))} /></View></If>
       <If when={away() || up()}>

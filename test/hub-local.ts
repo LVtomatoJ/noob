@@ -6,6 +6,9 @@ const stub = { "cloudflare:workers": { DurableObject: class { constructor(public
 (globalThis as any).WebSocketRequestResponsePair ??= class {};
 
 export const MACHINE = "machine-key";
+const pending: Promise<unknown>[] = [];
+/** Ends when the work that outlives its request (`ctx.waitUntil`) is done. */
+export const settled = async () => { while (pending.length) await pending.shift(); };
 export async function localHub(file = ":memory:", env: Record<string, string> = {}) {
   // each time: Bun 1.5 forgets it after a test file that used `mock.module`, and the next file gets this module as it is
   Bun.plugin({ name: "cloudflare", setup(b) { for (const [name, exports] of Object.entries(stub)) b.module(name, () => ({ exports, loader: "object" })); } });
@@ -21,7 +24,7 @@ export async function localHub(file = ":memory:", env: Record<string, string> = 
     const rows = db.query(q).all(...b.map(conv) as any[]).map(back);
     return { toArray: () => rows, one: () => rows[0], rowsRead: rows.length, rowsWritten: 0, [Symbol.iterator]: () => rows[Symbol.iterator]() };
   };
-  const ctx = { storage: { sql: { exec, databaseSize: 0 }, transactionSync: (f: () => void) => db.transaction(f)(), setAlarm() {}, getAlarm: async () => null }, setWebSocketAutoResponse() {}, getWebSockets: () => [], getTags: () => [], waitUntil() {} };
+  const ctx = { storage: { sql: { exec, databaseSize: 0 }, transactionSync: (f: () => void) => db.transaction(f)(), setAlarm() {}, getAlarm: async () => null }, setWebSocketAutoResponse() {}, getWebSockets: () => [], getTags: () => [], waitUntil: (p: Promise<unknown>) => void pending.push(p) };
   const hub = new Hub(ctx, { HUB_TOKEN: MACHINE, ...env });
   Object.assign(hub, { ctx, env: { HUB_TOKEN: MACHINE, ...env } }); // another test file may have stubbed DurableObject with an empty class
   const session: string = await hub.newSession("owner@example.com", "test");

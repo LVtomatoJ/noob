@@ -2,9 +2,10 @@ Noob is an AI agent that does the work on your own machines and asks you for the
 
 It runs the AI command-line tools you already have, such as Claude Code and Codex, on computers you own. This app is how you talk to it from anywhere:
 
+• Talk a question through with the model you pick, and hand over what should be done in one tap.
 • Say what you need in one sentence. Noob plans the work, does it, checks it and comes back with a result.
 • Answer decisions in one tap. A card shows the options and a recommendation.
-• Follow every task: what was asked, what happened on which machine, and the report. Add instructions in place.
+• Follow every task: what was asked, what happened on which machine, and the report. Ask about it in place.
 • Keep long-running goals as projects, and recurring work as automations.
 • See the skills it works by. When it finds a better way, it proposes a new version and you decide.
 • Read and edit your rules and what it remembers.

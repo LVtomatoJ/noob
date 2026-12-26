@@ -1,7 +1,8 @@
 // What the Today page says, worked out from the pushed status: no UI and no I/O, so the repository's bun tests run it.
 import { L } from "./i18n";
 import type { Route } from "./route";
-import { cliName, clock, needsWords, type Status, type TaskInfo, whyFailed } from "./hub";
+import { readBlocks } from "./blocks";
+import { canAsk, cliName, clock, type HubEvent, isAsk, isHub, needsWords, type Status, type TaskInfo, whyFailed } from "./hub";
 
 export type Problem = { id: string; tone: "danger" | "warn"; title: string; detail?: string; /** Where it is dealt with. */ route?: Route };
 
@@ -50,6 +51,24 @@ const firstLine = (s: string) => s.split("\n").find((l) => l.trim())?.replace(/[
 
 /** Finished work worth reading: newest first, without runs that found nothing to do. */
 export const results = (s: Status | null, max = 8): TaskInfo[] => (s?.recent ?? []).filter((t) => t.state === "done" && !t.quiet).slice(0, max);
+
+/** Something finished work could go on with, as Noob suggested it with the result: `id` is that message. */
+export type FollowUp = { id: string; task: TaskInfo; line: string };
+/** The newest of the last day, one for each task: only what is still the last word on it, with nothing asked or under way there. Three are an offer, more would be a list to work off. */
+export function followUps(events: HubEvent[], s: Status | null, gone: Set<string>, now = Date.now()): FollowUp[] {
+  if (!canAsk(s)) return [];
+  const tasks = new Map((s!.recent ?? []).map((t) => [t.id, t])), busy = new Set([...s!.active.map((t) => t.id), ...s!.decisions.map((d) => d.task)]), seen = new Set<string>(), out: FollowUp[] = [];
+  for (let i = events.length - 1; i >= 0 && out.length < 3; i--) {
+    const e = events[i], task = tasks.get(e.ref ?? "");
+    if (now - Date.parse(e.ts) > DAY) break;
+    if (!task || e.re || e.mode === "ask" || seen.has(task.id)) continue;
+    seen.add(task.id);
+    if (task.state !== "done" || busy.has(task.id) || e.kind === "owner" || isHub(e.from) || isAsk(e) || gone.has(e.id)) continue;
+    const line = readBlocks(e.blocks).blocks.flatMap((b) => (b.type === "next" ? b.items : []))[0];
+    if (line) out.push({ id: e.id, task, line });
+  }
+  return out;
+}
 
 /** The state of everything in a few words: what waits for the owner comes first, then what is wrong. */
 export const headline = (waiting: number, wrong: number): string =>

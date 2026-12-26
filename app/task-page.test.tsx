@@ -206,7 +206,7 @@ test("Talk names the automation that started a run and links to it", async () =>
   await app.waitFor("id:page-automation");
 });
 
-test("a running task takes words from Progress, opens Talk and shows when Noob heard them", async () => {
+test("words on a running task's page only ask; the button under the answer hands them over, and the page shows when Noob heard them", async () => {
   const app = await open("./App.tsx", { ...phone, storage: demo, clock: {} });
   await app.waitFor("id:running-T-0118");
   await app.scroll("id:today", 400);   // out from under the tab bar
@@ -214,6 +214,11 @@ test("a running task takes words from Progress, opens Talk and shows when Noob h
   await app.type("id:composer", "价格页也看看");
   await app.press("id:send");
   await app.waitFor("价格页也看看");
+  await app.waitFor("id:thinking");
+  await app.clock!.runFor(3000);
+  await app.press("让它照做");
+  await app.waitFor("已交代");
+  expect(app.shows("id:thinking")).toBe(false);
   expect(app.shows("id:task-heard")).toBe(false);
   await app.clock!.runFor(8000);
   await app.waitFor("id:task-heard");

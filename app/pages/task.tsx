@@ -2,10 +2,12 @@
 import { cleanup, Clipboard, computed, effect, type JSX, keyboardFrame, lifecycle, List, type ListRef, reduceMotion, Scroll, signal, untracked, View, type ViewStyle } from "nsh";
 import { Menu } from "nsh/base";
 import { Composer, composerNow } from "../composer";
+import { Thinking, thinking } from "../conversation";
 import type { Desk } from "../desk";
-import { activityLine, automationOf, cliName, dayLabel, doing, isQueued, needsWords, type Row as TalkRow, rows, type HubEvent, type TaskInfo, whyFailed } from "../hub";
+import { activityLine, automationOf, canAsk, cliName, dayLabel, doing, isQueued, needsWords, type Row as TalkRow, rows, type HubEvent, type TaskInfo, whyFailed } from "../hub";
 import { L } from "../i18n";
 import { askLine, Message, OwnerBubble, roomOf, shortGitHubRefs, under } from "../message";
+import { ModelPick } from "../model-pick";
 import { ago, clock, stateText } from "../parts";
 import { releaseKeyboard } from "../reader";
 import {
@@ -150,7 +152,7 @@ function Actions(props: { c: Controls }) {
 function Foot(props: { c: Controls }) {
   const c = props.c, m = c.m;
   const actions = () => c.failed() && !m.d.wide() && !c.writing() && !m.noRetry();
-  const hint = () => c.failed() ? L("Tell Noob what to try…", "说说接下来怎么做…") : m.state() === "done" ? L("Keep talking to reopen this task…", "继续说，这件事会重新开始…")
+  const hint = () => c.failed() ? L("Tell Noob what to try…", "说说接下来怎么做…") : canAsk(m.d.hub.status()) && !m.asking() ? L("Ask about this…", "问问这件事…") : m.state() === "done" ? L("Keep talking to reopen this task…", "继续说，这件事会重新开始…")
     : L("Add a note…", "补充一句…");
   return (
     <V gap={8}>
@@ -161,7 +163,8 @@ function Foot(props: { c: Controls }) {
           <If when={m.state() === "cancelled" && !m.noRestore()}>
             <Button testID="restore-task" icon="refresh" label={L("Restore task", "恢复任务")} disabled={m.busy()} onPress={c.restore} />
           </If>
-          <Composer desk={m.d} box={m.box} about={m.id} commands autoFocus={c.writing() && c.failed() && !m.d.wide()} placeholder={hint()} onSent={c.onSent} />
+          <Composer desk={m.d} box={m.box} about={m.id} commands autoFocus={c.writing() && c.failed() && !m.d.wide()} placeholder={hint()}
+            tools={<If when={!m.asking()}><ModelPick hub={m.d.hub} /></If>} send={(text, files) => c.onSent(m.say(text, files))} />
         </If>
       }>
         <Button size="lg" variant="primary" testID="retry-task" label={retryLabel()} onPress={() => void c.retry()} disabled={m.busy()} />
@@ -360,7 +363,7 @@ function Summary(props: { c: Controls }) {
       <Questions m={m} />
       <If when={m.active() || c.failed()}><Findings m={m} /></If>
       <Products m={m} />
-      <Next m={m} write={c.write} />
+      <Next m={m} write={c.write} go={(line) => c.onSent(m.say(line, [], true))} />
       <Updates m={m} />
       <If when={!m.active() && !c.failed()}><Findings m={m} /></If>
       <If when={wide()} else={
@@ -390,9 +393,10 @@ function Brief(props: { c: Controls; text: string }) {
   );
 }
 
-type Item = TalkRow | { key: "head"; head: true } | { key: "talk"; talk: true } | { key: "now"; now: true };
+type Item = TalkRow | { key: "head"; head: true } | { key: "talk"; talk: true } | { key: "now"; now: true } | { key: string; thinking: string };
 function Transcript(props: { c: Controls; bottom: number; alone: boolean }) {
   const c = props.c, m = c.m, d = m.d;
+  const thinks = thinking(d.hub, m.conversation);
   const items = computed(() => {
     // the page's head already gives the last result
     const last = (m.task()?.runs?.length ?? 0) - 1, said = `run:${m.id}:${last}:`, whole = (m.task()?.runs?.[last]?.summary.length ?? 0) <= 1800;
@@ -404,6 +408,7 @@ function Transcript(props: { c: Controls; bottom: number; alone: boolean }) {
       if (lines.length) out.push({ key: "talk", talk: true });
     }
     out.push(...lines);
+    if (thinks()) out.push({ key: thinks(), thinking: thinks() });
     if (props.alone && m.active()) out.push({ key: "now", now: true });
     return out;
   });
@@ -416,7 +421,7 @@ function Transcript(props: { c: Controls; bottom: number; alone: boolean }) {
   const viewport = signal(0), content = signal(0);
   const space = () => content() && items().some((x) => "event" in x && !folded(x.event)) ? Math.max(0, Math.floor(viewport() - content())) : 0;
   const atEnd = signal(props.alone);
-  const last = computed(() => m.conversation().at(-1)?.id);
+  const last = computed(() => { const e = m.conversation().at(-1); return e?.client_id ?? e?.id; }); // the same before and after the hub has it
   effect(() => {
     const sent = c.sent(), id = last();
     if (!id || !(untracked(atEnd) || sent === id)) return;
@@ -427,6 +432,7 @@ function Transcript(props: { c: Controls; bottom: number; alone: boolean }) {
     if ("head" in item) return <Summary c={c} />;
     if ("talk" in item) return <View style={{ paddingTop: space() }}><GroupHead testID="task-talk-head" title={talked() ? talkLabel() : L("The job", "交代的内容")} /></View>;
     if ("day" in item) return <T t="foot" align="center" c={colors.muted}>{dayLabel(item.day)}</T>;
+    if ("thinking" in item) return <Thinking text={item.thinking} />;
     if ("now" in item) {
       const a = () => m.task()?.activity;
       return <H gap={10}><Ring size={17} /><Live lines={2}>{doing(a()) || label("active")}</Live></H>;
@@ -445,7 +451,8 @@ function Transcript(props: { c: Controls; bottom: number; alone: boolean }) {
       </V>;
     }
     const why = e.id.startsWith("run:") ? whyFailed(e.text) : { text: e.text };
-    return <><Message hub={d.hub} event={{ ...e, text: why.text }} answered={m.settled} among={m.conversation}
+    return <><Message hub={d.hub} event={{ ...e, text: why.text }} answered={m.settled} among={m.conversation} goesOn
+      onDo={canAsk(d.hub.status()) ? (line) => c.onSent(m.say(line, [], true)) : undefined}
       onAnswer={(ref, choice) => { if (!m.settled().has(ref)) c.onSent(d.sender.send({ text: `${ref} ${choice}`, ref, box: m.box })); }}
       onReply={(ref, note) => {
         const box = d.boxes.of(m.box);

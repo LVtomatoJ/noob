@@ -7,13 +7,13 @@ import { Composer, composerNow } from "../composer";
 import type { Desk, Route, Waiting } from "../desk";
 import { automationTitle, cardText, cliName, dateTimeOf, dayKey, doing, everyLabel, isQueued, type TaskInfo, timeOf, weekday } from "../hub";
 import { L } from "../i18n";
-import { answersHere, askLine, isHeadline, shortGitHubRefs } from "../message";
+import { briefly, answersHere, askLine, isHeadline, shortGitHubRefs } from "../message";
 import { ago, since } from "../parts";
 import { fleetClock } from "./automation-time";
 import { nextBy } from "./automations";
 import { pendingCardBody } from "./skills-common";
-import { headline, type Problem, problems, results } from "../today";
-import { BarButton, Button, Card, colors, dense, focusRing, Group, GroupHead, H, Icon, type IconName, ListColumn, ListGroup, ListRow, Live, Ring, Row, Screen, T, V } from "../ui";
+import { type FollowUp, headline, type Problem, problems, results } from "../today";
+import { BarButton, Button, Card, colors, dense, focusRing, Group, GroupHead, H, Icon, IconButton, type IconName, ListColumn, ListGroup, ListRow, Live, Ring, Row, Screen, T, V } from "../ui";
 
 /** The first line of a card without its key and its id, which stand elsewhere. */
 export const firstWords = (text: string) => askLine(text).replace(/^\u{1f511}\s*/u, "").replace(/^[DLP]-[A-Z]?\d{4,}\s*·\s*/, "");
@@ -133,6 +133,17 @@ export function WaitingGroup(props: { desk: Desk; more?: boolean }) {
   );
 }
 
+/** The keys of a suggestion: they stand beside the row, which opens the task it came from, where every word of it stands. What cannot be read here is handed over only there. */
+const nextKeys = (d: Desk, f: FollowUp) => (
+  <H gap={2} style={{ flexShrink: 0, marginRight: -6 }}>
+    <If when={briefly(f.line)} else={<Button testID={`next-look-${f.task.id}`} size="sm" label={L("Look", "看看")} accessibilityLabel={L(`Look: ${f.line}`, `看看：${f.line}`)} onPress={() => d.pick({ name: "task", id: f.task.id })} />}>
+      <Button testID={`next-go-${f.task.id}`} size="sm" disabled={d.hub.offline()} label={L("Do it", "去做")} accessibilityLabel={L(`Do it: ${f.line}`, `去做：${f.line}`)} onPress={() => d.next.go(f)} />
+    </If>
+    <IconButton testID={`next-away-${f.task.id}`} icon="close" size="sm" tint={colors.muted} label={L(`Not now: ${f.line}`, `先不做：${f.line}`)} onPress={() => d.next.putAway(f)} />
+  </H>
+);
+const nextTitle = () => L("Could follow", "可以接着做");
+
 export function TodayPage(props: { desk: Desk }) {
   const d = props.desk, m = model(d);
   effect(() => { if (d.skills.pending()) d.skills.open(); });
@@ -145,9 +156,14 @@ export function TodayPage(props: { desk: Desk }) {
           <Each of={m.wrong()} key={(p) => p.id}>{(p) => <Row testID={`problem-${p().id}`} lead={warn(p())} title={p().title} sub={p().detail} go={!!p().route} onPress={p().route && (() => d.pick(p().route!))} />}</Each>
         </Group>
       </If>
+      <If when={d.next.list().length}>
+        <Group title={nextTitle()} testID="could-follow">
+          <Each of={d.next.list()} key={(f) => f.id}>{(f) => <Row testID={`next-${f().task.id}`} title={briefly(f().line) || f().line} lines={2} sub={f().task.title} beside={nextKeys(d, f())} onPress={() => d.pick({ name: "task", id: f().task.id })} />}</Each>
+        </Group>
+      </If>
       <If when={m.running().length || m.queued().length}>
         <View testID="under-way" style={{ gap: 10 }}>
-          <If when={!d.waits() && !m.wrong().length && m.running().length}><View style={{ position: "absolute", right: 20, top: -34 }}><BigCap size={78} paper /></View></If>
+          <If when={!d.waits() && !m.wrong().length && !d.next.list().length && m.running().length}><View style={{ position: "absolute", right: 20, top: -34 }}><BigCap size={78} paper /></View></If>
           <If when={!d.waits() && asTiles(m.running())} else={
             <Group title={L("Under way", "进行中")}>
               <Each of={m.running()} key={(t) => t.id}>{(t) => runningRow(d, t())}</Each>
@@ -188,6 +204,11 @@ export function TodayList(props: { desk: Desk }) {
       <If when={m.wrong().length}>
         <ListGroup title={L("Went wrong", "出了问题")} testID="problems">
           <Each of={m.wrong()} key={(p) => p.id}>{(p) => <ListRow testID={`problem-${p().id}`} lead={warn(p())} title={p().title} sub={p().detail} {...(p().route ? row(p().route!) : {})} />}</Each>
+        </ListGroup>
+      </If>
+      <If when={d.next.list().length}>
+        <ListGroup title={nextTitle()} testID="could-follow">
+          <Each of={d.next.list()} key={(f) => f.id}>{(f) => <ListRow testID={`next-${f().task.id}`} title={briefly(f().line) || f().line} lines={2} sub={f().task.title} beside={nextKeys(d, f())} {...row({ name: "task", id: f().task.id })} />}</Each>
         </ListGroup>
       </If>
       <If when={m.running().length || m.queued().length}>

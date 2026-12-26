@@ -13,7 +13,7 @@
 //   GET  /media/<file>                    → attachment
 //   GET  /api/files/list?prefix=  · GET /api/files/read?path=  · GET /api/files/history?path=  · POST /api/files/revert
 //   GET  /api/search?q=           → { messages, reports }
-import { readObject } from "../cloud/src/request";
+import { type ChatMode, chatFields, readObject } from "../cloud/src/request";
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { ProposalItem } from "../app/hub";
@@ -30,7 +30,7 @@ import { REPORT_INDEX_BYTES, type SearchMessage, type SearchReport, type SearchR
 import { attachmentName, docTitle } from "../app/files";
 import { channelDigest, channelEdit, channelFeed, channelRefs, channelsView, feedLimit, historyQuery, parseTaskBody, TASK_ID, taskHistory, taskInfo, taskOrigin, taskPlan, taskProducts } from "../cloud/src/tools";
 import { channels, updateChannel } from "./channels";
-import { localStore, taskBrief } from "./brain";
+import { chatChoices, localStore, taskBrief } from "./brain";
 import { AREA, type Brief, briefFeedback } from "./briefing";
 import { acceptRule, guardRules } from "./guard";
 import { nextRun, scheduleBase } from "./schedule";
@@ -54,6 +54,10 @@ export type Event = {
   channel?: string;
   /** What the chat said to the owner's message with this id. */
   re?: string;
+  /** Of such an answer: the model that gave it, when it is not the usual one, and the work a press on its button hands over. */
+  model?: string; do?: string;
+  /** Of the owner's message: "ask" only wants an answer, "do" is a press on that button. */
+  mode?: ChatMode;
   /** In the owner's Briefing (src/briefing.ts): why this conclusion is worth reading. */
   brief?: Brief;
   /** What the app draws under the text (app/blocks.ts). Everything a reader needs is in `text` too. */
@@ -99,7 +103,7 @@ const enqueue = (r: Inbound) => queue([...pendingInbound(), r]);
 /** A chat message goes to the chat brain (src/brain.ts), which replies and acts through noob's tools. `reply`: the task
  * whose message the owner replied to ("T-0125"), or whose page they wrote on; `answered`: the decision the owner answered
  * moments ago (the message may change that answer); `sentAt`: when the owner sent it (for latency). */
-type OwnerTask = (text: string, o: { message?: string; running?: boolean; reply?: string; answered?: string; sentAt?: string; thread?: boolean; channel?: string }) => Promise<void>;
+export type OwnerTask = (text: string, o: { message?: string; running?: boolean; reply?: string; answered?: string; sentAt?: string; thread?: boolean; channel?: string; mode?: ChatMode; model?: string }) => Promise<void>;
 let ownerTask: OwnerTask | null = null;
 
 const today = () => new Date().toLocaleDateString("sv-SE");
@@ -130,13 +134,14 @@ export function feed(since?: string, limit = 300): Event[] {
 const TALK_CHARS = 24_000, TALK_LINE = 8000;
 /** The channel's last few hours as plain lines, oldest first: what a new chat message ("不行", "这个细节记下来") refers to.
  * The message being handled (the owner's last event, `text`) is left out. */
-export function recentChat(text = "", opts: { hours?: number; channel?: string } = {}): string[] {
+export function recentChat(text = "", opts: { hours?: number; channel?: string; message?: string } = {}): string[] {
   const since = new Date(Date.now() - (opts.hours ?? 6) * 3600_000).toISOString(), talk = (e: Event) => e.from === "owner" || !!e.re;
   const all = feed(new Date(Date.now() - 24 * 3600_000).toISOString(), 2000).filter((e) => e.kind !== "login" && e.text?.trim()), st = taskStore();
   // inside a project: what its page shows, so "this is wrong" finds the result it is about
   let evs = opts.channel ? channelDigest(all, channelRefs(st, opts.channel)?.refs ?? [], opts.channel, 200) : all.filter((e) => !e.channel);
   const last = evs.at(-1);
-  if (last?.from === "owner" && last.text.trim() === text.trim()) evs = evs.slice(0, -1);
+  if (opts.message) evs = evs.filter((e) => e.id !== opts.message);
+  else if (last?.from === "owner" && last.text.trim() === text.trim()) evs = evs.slice(0, -1);
   // another machine sends its results to the Worker, never to this feed: the finished task has them. One the owner closed names no
   // machine: it said what it had to before. In the main chat only what they asked for, or a busy fleet hides the conversation
   const me = hostName(loadConfig());
@@ -148,7 +153,7 @@ export function recentChat(text = "", opts: { hours?: number; channel?: string }
   evs = [...evs.filter((e) => kept.has(e)), ...far.slice(0, 5).map((t): Event => ({ id: t.id, ts: new Date(t.finished!).toISOString(), from: `Noob@${t.host}`, kind: "system", ref: t.id, text: `${t.title}\n${t.summary}` }))].sort((x, y) => x.ts.localeCompare(y.ts));
   return evs.map((e) => {
     const most = talk(e) ? TALK_LINE : 700, t = e.text.length > most ? `${e.text.slice(0, most)}…` : e.text;
-    return `[${hm(e.ts)}] ${e.from}${e.ref ? ` (${e.ref})` : ""}: ${t.replace(/\n+/g, " ⏎ ")}`;
+    return `[${hm(e.ts)}] ${e.from}${e.ref ? ` (${e.ref})` : ""}: ${t.replace(/\n+/g, " ⏎ ")}${e.do ? ` ⏎ (button under it: ${e.do})` : ""}`;
   });
 }
 
@@ -380,6 +385,8 @@ export function status() {
     recent,
     decisions: list(P("decisions", "open")).map((p) => { const m = readDoc(p).meta; return { id: m.id, kind: m.kind ?? "decision", question: m.question, held: !!m.held, task: m.task }; }),
     channels_revision: JSON.stringify(channels()),
+    /** The models the owner may pick for the chat, the usual one first. */
+    chat: cfg ? chatChoices(cfg) : undefined,
     hosts: hostViews(active, others.filter((t) => t.state === "done" || t.state === "failed"), cfg, hosts),
     /** The owner's latest "update every machine" (each host reports its progress on it in `hosts[].update`). */
     update: (() => { try { return { at: String(JSON.parse(readFileSync(UPDATE_REQUEST(), "utf8")).at ?? "") }; } catch { return undefined; } })(),
@@ -647,7 +654,7 @@ const PASTED_MAX = 60_000;
 
 export async function handleOwnerMessage(
   text: string, reply_to?: string, noAmend = false,
-  att: { paths?: string[]; key?: string; fetch?: FetchAttachment; sentAt?: string; thread?: boolean; channel?: string } = {},
+  att: { paths?: string[]; key?: string; fetch?: FetchAttachment; sentAt?: string; thread?: boolean; channel?: string; mode?: ChatMode; model?: string } = {},
 ) {
   const replyTask = reply_to && TASK_ID.test(reply_to) ? reply_to : undefined;
   const running = !!replyTask && existsSync(P("tasks", "active", `${replyTask}.md`));
@@ -655,9 +662,9 @@ export async function handleOwnerMessage(
     const files = await saveAttachments(att.key ?? crypto.randomUUID(), att.paths, att.fetch);
     text = withAttachments(text, files, att.paths.length - files.length);
   }
-  // A message addressed to a task can quote a card id. Never parse that as a card answer.
-  const m = replyTask ? null : text.match(ID);
-  const id = m?.[1] ?? (reply_to && /^[DLP]-[A-Z]?\d{4,}$/.test(reply_to) ? reply_to : null);
+  // A message addressed to a task can quote a card id, and so can a line a model wrote. Never parse that as a card answer.
+  const handed = att.mode === "do", m = replyTask || handed ? null : text.match(ID);
+  const id = m?.[1] ?? (!handed && reply_to && /^[DLP]-[A-Z]?\d{4,}$/.test(reply_to) ? reply_to : null);
   const answer = (m ? m[2] : text).trim();
   // a card with items takes their numbers, all or none; words ("just the docs one", "1 no 2 yes") go to the brain, which sees the items
   const words = !!ownerTask && !!id && (id.startsWith("P-") ? !/^(all|none)\b|^[\d\s,，]+$/i.test(answer) : openMenu(id) && answer !== IGNORE && !isPick(answer));
@@ -671,7 +678,8 @@ export async function handleOwnerMessage(
   } else if (ownerTask) {
     // everything else goes to the chat brain: it answers, looks things up, and creates or adjusts work through the tools
     const answered = !words && !noAmend && !replyTask && lastAnswer && Date.now() - lastAnswer.at < AMEND_MS ? lastAnswer.id : undefined;
-    await ownerTask(words ? `${id} ${answer}` : text, { message: att.key, running, reply: replyTask, answered, sentAt: att.sentAt, thread: !!(att.thread && replyTask), ...(att.channel ? { channel: att.channel } : {}) });
+    await ownerTask(words ? `${id} ${answer}` : text, { message: att.key, running, reply: replyTask, answered, sentAt: att.sentAt, thread: !!(att.thread && replyTask), ...(att.channel ? { channel: att.channel } : {}),
+      ...(att.mode && !id ? { mode: att.mode } : {}), ...(att.model ? { model: att.model } : {}) });
   }
 }
 
@@ -1117,7 +1125,7 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask, opts: { statusPush
         return event ? json(appendEvent(event as Event)) : json({ error: "expected a JSON object" }, 400);
       }
       if (url.pathname === "/api/messages" && req.method === "POST") {
-        const { text = "", reply_to, attachments, thread: inThread, client_id, channel: inChannel } = await readObject(req) ?? {};
+        const { text = "", reply_to, attachments, thread: inThread, client_id, channel: inChannel, mode, model } = await readObject(req) ?? {};
         if (typeof text !== "string" || (reply_to !== undefined && typeof reply_to !== "string")) return json({ error: "bad message" }, 400);
         const channel = typeof inChannel === "string" && inChannel ? channels().find((c) => c.slug === inChannel)?.slug : undefined;
         if (inChannel !== undefined && inChannel !== "" && !channel) return json({ error: "channel not found" }, 400);
@@ -1132,8 +1140,9 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask, opts: { statusPush
         if (files.some((p) => !existsSync(join(MEDIA, basename(p))))) return json({ error: "attachment not found" }, 400);
         if (!text.trim() && !files.length) return json({ error: "text required" }, 400);
         const thread = inThread === true && /^T-/.test(reply_to ?? "");
-        const ev = appendEvent({ from: "owner", kind: "owner", text, ref: reply_to, ...(client_id ? { client_id: client_id as string } : {}), ...(files.length ? { attachments: files } : {}), ...(thread ? { thread } : {}), ...(channel ? { channel } : {}) });
-        await handleOwnerMessage(text, reply_to, false, { paths: files, key: ev.id, sentAt: ev.ts, thread, channel: ev.channel });
+        const how = chatFields(mode, model);
+        const ev = appendEvent({ from: "owner", kind: "owner", text, ref: reply_to, ...(client_id ? { client_id: client_id as string } : {}), ...(files.length ? { attachments: files } : {}), ...(thread ? { thread } : {}), ...(channel ? { channel } : {}), ...how });
+        await handleOwnerMessage(text, reply_to, false, { paths: files, key: ev.id, sentAt: ev.ts, thread, channel: ev.channel, ...how });
         return json(ev);
       }
       return json({ error: "not found" }, 404);

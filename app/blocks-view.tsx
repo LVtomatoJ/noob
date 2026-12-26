@@ -3,7 +3,7 @@ import { type JSX, openUrl, View } from "nsh";
 import { amount, type Block, change, readBlocks, siteOf } from "./blocks";
 import type { HubEvent } from "./hub";
 import { L } from "./i18n";
-import { alpha, Big, Button, Card, colors, dense, H, isWide, Para, Row, RowLine, T, Tries, V } from "./ui";
+import { alpha, Big, Button, Card, colors, dense, H, Icon, isWide, Para, Row, RowLine, T, Tries, V } from "./ui";
 
 type Of<T extends Block["type"]> = Extract<Block, { type: T }>;
 const shown = (v: string | number, unit?: string) => typeof v === "number" ? amount(v, unit) : v;
@@ -102,8 +102,15 @@ function Sources(props: Links & { block: Of<"sources">; detail?: boolean }) {
   );
 }
 
-/** A suggestion can only fill the message box. The card page can add its own rows to the evidence. */
-export function Blocks(props: Links & { event: HubEvent; ask: boolean; detail?: boolean; onSay?: (text: string) => void; rows?: () => JSX.Element }) {
+/** What a pressed suggestion says in its button's place. */
+export const HandedOver = () => <H gap={5} style={{ minHeight: dense() ? 28 : 36 }}><Icon name="check" size={15} weight={2.4} tint={colors.muted} /><T t="subh" c={colors.muted}>{L("Handed over", "已交代")}</T></H>;
+/** Work that could follow, as Noob would be told to do it: one press hands it over. */
+export const Next = (props: { line: string; handed: boolean; disabled?: boolean; onPress: () => void }) => (
+  <If when={props.handed} else={<Button testID="next-do" size="sm" disabled={props.disabled} label={L("Do it", "去做")} accessibilityLabel={L(`Do it: ${props.line}`, `去做：${props.line}`)} onPress={props.onPress} />}><HandedOver /></If>
+);
+
+/** A suggestion hands itself over (`onDo`); where the fleet does not know that, it fills the message box (`onSay`). The card page can add its own rows to the evidence. */
+export function Blocks(props: Links & { event: HubEvent; ask: boolean; detail?: boolean; onDo?: (text: string) => void; handed?: (text: string) => boolean; onSay?: (text: string) => void; rows?: () => JSX.Element }) {
   const { blocks, dropped } = readBlocks(props.event.blocks, props.ask);
   const proof = blocks.filter((b) => b.type === "bars" || b.type === "compare"), links = blocks.filter((b) => b.type === "sources");
   const figures = () => <Each of={proof}>{(b) => b().type === "compare" ? <Compare block={b() as Of<"compare">} detail={props.detail} /> : <Bars block={b() as Of<"bars">} />}</Each>;
@@ -118,6 +125,16 @@ export function Blocks(props: Links & { event: HubEvent; ask: boolean; detail?: 
       </If>
       <If when={proof.length || links.length}><T testID="blocks-claim" t="foot" c={colors.muted}>{L("The agent supplied these details. They haven’t been verified.", "这些内容由 Noob 填写，未经核对。")}</T></If>
       <If when={dropped}><T testID="blocks-dropped" t="foot" c={colors.muted}>{L("Part of this message can’t be shown", "有一部分没能显示")}</T></If>
+      <If when={props.onDo}>
+        <Each of={blocks.filter((b) => b.type === "next")}>{(b) => (
+          <V testID="block-next" gap={2}>
+            <T t="foot" w={600} c={colors.muted}>{L("Could follow", "接着做")}</T>
+            <Each of={b().items}>{(text) => (
+              <H gap={12} style={{ minHeight: dense() ? 36 : 48, paddingVertical: 4 }}><RowLine /><T t="subh" style={{ flex: 1 }}>{text()}</T><Next line={text()} handed={!!props.handed?.(text())} onPress={() => props.onDo?.(text())} /></H>
+            )}</Each>
+          </V>
+        )}</Each>
+      </If>
       <If when={props.onSay}>
         <Each of={blocks.filter((b) => b.type === "next")}>{(b) => (
           <V testID="block-next" gap={6}>

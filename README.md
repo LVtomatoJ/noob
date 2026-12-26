@@ -116,15 +116,15 @@ Say what you need, in your own words. Noob makes it a task, works on it and repo
 
 | Place | What it holds |
 |---|---|
-| Today | What waits for you, what went wrong, what is under way and what is done |
+| Today | What waits for you, what went wrong, what could follow, what is under way and what is done |
 | Projects | Long-running goals, each with its own tasks, automations, knowledge and skills |
 | Automations | Work that starts by itself, at a set time or when something happens |
 | Skills | The library, its versions and the changes Noob proposes |
 | Knowledge | Your rules, what Noob remembers and what it knows about each project |
 | Machines | Which computers are online and how work is spread over them |
-| Chat | Everything you and Noob said to each other |
+| Chat | Where you ask and discuss, with the model you pick, and hand over work |
 
-You can add something to a task at any time. Claude Code takes it in while it works; Codex and Antigravity get it when their current run ends. A failed task can run again, and a cancelled one can come back. One search finds tasks, projects, reports and what was said.
+On a task's page you can ask about it at any time, and one press hands it what should change. Claude Code takes that in while it works; Codex and Antigravity get it when their current run ends. A failed task can run again, and a cancelled one can come back. One search finds tasks, projects, reports and what was said.
 
 How much it does without asking is up to you, for everything or for a single automation or project:
 

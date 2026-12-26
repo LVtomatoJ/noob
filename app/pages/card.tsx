@@ -284,7 +284,8 @@ function Question(props: { d: Desk; e: HubEvent }) {
       <H gap={8} style={{ flexGrow: 1, justifyContent: "flex-end" }}>{reply()}{leave()}</H>
     </H>}>
       <V gap={8}>
-        <H gap={8}><Each of={ordered}>{(c, i) => button(c(), i() === 0)}</Each></H>
+        {/* the recommended one takes what is left of its line, but never less than its words need */}
+        <H gap={8} style={{ flexWrap: "wrap" }}><Each of={ordered}>{(c, i) => <If when={i() === 0} else={button(c())}><H style={{ flexGrow: 1, flexShrink: 1, flexBasis: 220 }}>{button(c(), true)}</H></If>}</Each></H>
         <H>{reply()}<View style={{ flex: 1 }} />{leave()}</H>
       </V>
     </If>

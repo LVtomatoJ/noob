@@ -1,8 +1,9 @@
-// What the task made and the choices behind it. Only an owner's press opens a link or puts a suggestion in the box.
+// What the task made and the choices behind it. Only an owner's press opens a link or hands over a suggestion.
 import { computed, openUrl, signal, View } from "nsh";
 import { type Block, readBlocks } from "../blocks";
+import { Next as Suggestion } from "../blocks-view";
 import { attachmentName, isDoc } from "../files";
-import { automationOf, automationTitle, cliName, isAsk, isHub, mediaUrl, type Pull, skillsOf, taskTitle } from "../hub";
+import { automationOf, automationTitle, canAsk, cliName, isAsk, isHub, mediaUrl, type Pull, skillsOf, taskTitle } from "../hub";
 import { L } from "../i18n";
 import { roomOf, shortGitHubRefs } from "../message";
 import { clock } from "../parts";
@@ -65,18 +66,28 @@ export function Proof(props: { m: TaskModel }) {
   return <If when={compare()}>{(c) => <Each of={[c()]} key={(b) => JSON.stringify(b)}>{(b) => <Figures block={b()} />}</Each>}</If>;
 }
 
-export function Next(props: { m: TaskModel; write: (line: string) => void }) {
+/** What could follow, as Noob suggested it. `go` hands a line over; an older fleet gets it in the box (`write`). */
+export function Next(props: { m: TaskModel; write: (line: string) => void; go: (line: string) => void }) {
   const m = props.m;
+  // what was only asked since, and what was handed over from here, leaves the others standing
+  const said = computed(() => m.conversation().findLast((e) => e.ref === m.id && e.id !== `request:${m.id}` && !e.re && !e.mode));
+  const handed = (line: string) => m.conversation().some((e) => e.mode === "do" && e.text === line && e.ts > said()!.ts);
   const lines = computed(() => {
-    const last = m.conversation().findLast((e) => e.ref === m.id && e.id !== `request:${m.id}`);
+    const last = said();
     if (!m.suggestions() || !last || isHub(last.from) || last.from === "owner" || isAsk(last)) return [];
     return readBlocks(last.blocks).blocks.flatMap((b) => b.type === "next" ? b.items : []);
   });
   return (
     <If when={lines().length}>
-      <Group testID="block-next" title={L("What’s next", "接下来")} foot={L("Choose a suggestion to edit it before sending.", "点一下填进输入框，由你发送。")}>
-        <Each of={lines()}>{(line) => <Row testID="next-say" icon="compose" title={line()} lines={0} onPress={() => props.write(line())} />}</Each>
-      </Group>
+      <If when={canAsk(m.d.hub.status())} else={
+        <Group testID="block-next" title={L("What’s next", "接下来")} foot={L("Choose a suggestion to edit it before sending.", "点一下填进输入框，由你发送。")}>
+          <Each of={lines()}>{(line) => <Row testID="next-say" icon="compose" title={line()} lines={0} onPress={() => props.write(line())} />}</Each>
+        </Group>
+      }>
+        <Group testID="block-next" title={L("Could follow", "接着做")}>
+          <Each of={lines()}>{(line) => <Row title={line()} lines={0} end={<Suggestion line={line()} handed={handed(line())} disabled={m.d.hub.offline()} onPress={() => props.go(line())} />} />}</Each>
+        </Group>
+      </If>
     </If>
   );
 }
