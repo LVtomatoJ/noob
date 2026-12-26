@@ -9,6 +9,7 @@ import { TeamSettings } from "../settings";
 import { Screen } from "../ui";
 import { AutomationPage, AutomationsPage } from "./automations";
 import { CardPage } from "./card";
+import { ChangePage } from "./change";
 import { ChatPage } from "./chat";
 import { TaskHistory } from "./history";
 import { DocPage, KnowledgePage } from "./knowledge";
@@ -49,7 +50,7 @@ export const PLACE: Record<Place, PlaceView> = {
 export function pageOf(d: Desk, r: Route): JSX.Element {
   switch (r.name) {
     case "card": return <CardPage desk={d} id={r.id} />;
-    case "change": return old(r.id, <SkillPage desk={d} id={r.id} />);
+    case "change": return <ChangePage desk={d} id={r.id} version={r.version} />;
     case "task": return old(r.id, <TaskDetail hub={d.hub} id={r.id} wide={d.wide()} onSkill={(id) => d.open({ name: "skill", id })} />);
     case "tasks": return old(L("All tasks", "全部任务"), <TaskHistory hub={d.hub} wide={d.wide()} state={r.state} onTask={(id) => d.open({ name: "task", id })} />);
     case "reports": return old(L("Reports", "报告"), <ReportsPage docs={[]} wide={false} width={0} onOpen={d.read} />);

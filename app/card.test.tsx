@@ -187,3 +187,66 @@ test("a login link opens its destination without sending a reply", async () => {
   expect(app.openedUrls()).toEqual(["https://example.com/login"]);
   expect(posts).toEqual([]);
 });
+
+test("a change shows evidence, opens its diff and can be turned down and reopened", async () => {
+  const app = await open("./App.tsx", { ...phone, storage: demo });
+  await app.waitFor("id:skill-changes >> text:/deliver-change/");
+  await app.press("id:skill-changes");
+  await app.waitFor("id:diff");
+  expect(app.shows("先确认主分支本来是好的")).toBe(true);
+  expect(app.shows("id:evidence-T-0116 >> text:修复不稳定的登录测试")).toBe(true);
+  expect(app.shows("id:evidence-D-0038 >> text:/关掉，先找原因/")).toBe(true);
+  await app.press("id:expand-diff");
+  await app.waitFor("id:diff >> text:/# 交付一个改动/");
+  await app.press("id:refuse");
+  await app.type("id:refuse-reason", "要先复现");
+  await app.press("id:refuse-confirm");
+  await app.waitFor("id:undo-reject");
+  await app.press("id:undo-reject");
+  await app.waitFor("id:publish");
+  await app.press("id:publish");
+  await app.waitFor("id:change-result >> text:/已发布 v3/");
+  expect(app.shows("id:refuse")).toBe(false);
+  await app.press("id:back");
+  await app.waitFor("2 件等你");
+  expect(app.shows("id:skill-changes")).toBe(false);
+});
+
+test("a window moves to the next question after Undo expires", async () => {
+  const app = await open("./App.tsx", { ...wide, storage: demo });
+  await app.press("id:opt-D-0041-A");
+  await app.waitFor("id:undo-answer");
+  await app.clock!.runFor(8000);
+  await app.waitFor("id:card-P-0007");
+  expect(app.shows("id:waits-D-0041")).toBe(false);
+  await app.press("id:later");
+  await app.waitFor("id:diff");
+  await app.press("id:refuse");
+  await app.press("id:refuse-confirm");
+  await app.waitFor("id:undo-reject");
+  await app.clock!.runFor(6000);
+  await app.waitFor("id:card-P-0007");
+  expect(app.shows("id:undo-reject")).toBe(false);
+});
+
+test("publish waits for both versions, and a conflict retires the buttons", async () => {
+  const id = "ship", skill = { id, name: id, version: 2, pending: 3, scope: "", status: "active", description: "Ship a change" };
+  const requests: unknown[] = [];
+  const network = {
+    ...hub([]), [`GET ${URL}/api/feed`]: { body: { events: [] } }, [`GET ${URL}/api/status`]: { body: { ...status, decisions: [], skills: { pending: 1, rev: 1 } } },
+    [`GET ${URL}/api/skills`]: { body: { skills: [skill], rev: 1 } },
+    [`GET ${URL}/api/skills/get?*`]: (r: { url: string }) => {
+      const shown = Number(r.url.split("version=")[1]); requests.push(shown);
+      return { body: { ...skill, shown, versions: [{ version: 3, state: "proposed", note: "New steps", risk: { reasons: ["runs code: scripts/go.sh"] } }],
+        files: [{ path: "SKILL.md", text: `Version ${shown}`, size: 9 }] } };
+    },
+    [`POST ${URL}/api/skills/publish`]: (r: { body?: string | null }) => { requests.push(JSON.parse(r.body!)); return { status: 409, body: {} }; },
+  };
+  const app = await open("./App.tsx", { ...wide, network });
+  await app.waitFor("id:diff");
+  expect(app.shows("id:risk >> text:/scripts/")).toBe(true);
+  await app.press("id:publish");
+  await app.waitFor("This version is no longer waiting for approval.");
+  expect(app.shows("id:publish")).toBe(false);
+  expect(requests).toEqual([3, 2, { id, version: 3 }]);
+});

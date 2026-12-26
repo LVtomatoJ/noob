@@ -61,12 +61,12 @@ const used = (s: Skill) => (s.uses ? L(`used ${s.uses === 1 ? "once" : `${s.uses
 const projectName = (d: Desk, scope: string) => (scope ? d.projects.list().find((c) => c.slug === scope)?.name || scope : L("Every project", "所有项目"));
 /** The store and the primary write notes of their own in English (cloud/src/skills.ts, offerShipped in src/skills.ts). */
 const SHIPPED = /^shipped with \S+$/;
-const noteWords = (note = "") => note
+export const noteWords = (note = "") => note
   .replace(SHIPPED, L("Ships with Noob", "Noob 自带"))
   .replace(/^A Noob release ships this version\.$/, L("A Noob release ships this version.", "新版 Noob 自带的就是这一版。")).replace(/^Noob release$/, L("Noob release", "Noob 新版本"))
   .replace(/^v(\d+): (\d+) of (\d+) runs failed or were reopened, v(\d+): (\d+) of (\d+)$/, (all, v, n, of, pv, pn, pof) => L(all, `v${v} 的 ${of} 次里有 ${n} 次失败或被退回，v${pv} 是 ${pof} 次里 ${pn} 次`));
 /** Why the store wants the owner to look (`assess` there), in the owner's words. */
-function riskWords(reason: string): string {
+export function riskWords(reason: string): string {
   const say: [RegExp, (x: string) => string][] = [
     [/^runs code: (.+)$/, (x) => L(`Adds or changes a program Noob can run: ${x}`, `新增或改了 Noob 会运行的程序：${x}`)],
     [/^removes more than half/, () => L("Removes more than half of the text", "删掉了一半以上的内容")],

@@ -164,7 +164,7 @@ export function KnowledgePage(props: { desk: Desk }) {
 const SENT_BACK = /^SENT BACK by judge: /;
 /** A closed card, as the primary files it (closeDecision in src/decisions.ts): the question, the answer with what was said
  *  about it, then its other parts by heading. Null when the file does not have both. */
-function precedent(content: string): { question: string; answer: string; by: string; parts: { title: string; text: string }[] } | null {
+export function precedent(content: string): { question: string; answer: string; by: string; parts: { title: string; text: string }[] } | null {
   const meta: Record<string, string> = {};
   for (const l of (/^---\r?\n([\s\S]*?)\r?\n---/.exec(content)?.[1] ?? "").split("\n")) { const i = l.indexOf(":"); if (i > 0) meta[l.slice(0, i).trim()] = l.slice(i + 1).trim(); }
   const { question, answer } = meta;
