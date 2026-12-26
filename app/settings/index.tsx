@@ -1,258 +1,192 @@
-// The settings of a wide window: its list of pages, and the pages with nothing but plain choices.
-import type { Route } from "../desk";
-import { signal, View, Scroll, Text, type JSX } from "nsh";
-import { demoLabel, toggleDemo } from "../connect";
-import { autonomyLabel, patches, automationTitle } from "../hub";
-import { L } from "../i18n";
-import { type Hub, surfaceEdge, Mark, LangChoices } from "../look";
-import { fadeTop, EDGE_FADE, AUTONOMY_DETAIL, SetRow } from "../parts";
-import { type Push, NotifySettings } from "../push";
-import { SECRETS_HINT, ALLOW_HINT, AllowIpRows } from "./access";
-import { MCP_HINT, ACCOUNTS_HINT, AccountRows } from "./accounts";
+// Settings: what is set, said in words. On a phone an index whose rows open their pages; in a window a list beside the
+// section picked in it.
+import { type JSX, signal, View } from "nsh";
+import type { Desk, Route } from "../desk";
+import { autonomyLabel, BUILTIN_COMMANDS, dateTimeOf, type DiscordView, mediaDaysOf, savedCommands, timeOf } from "../hub";
+import { L, LANGS, lang } from "../i18n";
+import { themePref, themeTitle } from "../look";
+import { mcpServers } from "../mcp-servers";
+import { Problem } from "../parts";
+import { NotifySettings, notifyModel } from "../push";
+import { BarButton, colors, dense, focusRing, Group, H, Icon, type IconName, Indicator, ListColumn, ListGroup, ListRow, raise, Row, Screen, SearchField, T } from "../ui";
+import { corner } from "../ui/tokens";
+import { SECRETS_HINT } from "./access";
+import { AccountSettings, Appearance, connLabel, connStatus, email, readEmail } from "./account";
+import { AccountRows, MCP_HINT } from "./accounts";
 import { CommandRows } from "./commands";
 import { DiscordSettings } from "./discord";
 import { McpRows } from "./mcp";
-import { hostText, Group, MEDIA_HINT, MediaDaysChoices, PrivateSwitch, Choices } from "./parts";
+import { Group as Wrap, hostText } from "./parts";
+import { LEVEL_SHORT, PermissionSettings } from "./permissions";
 import { SecretRows } from "./secrets";
-import { SlackSettings } from "./slack";
-import { type Settings } from "./store";
-import { VersionRows } from "./version";
-import { type TileColor, type IndicatorStatus, SearchField, hovered, corner, alpha, colors, fill, Indicator, SettingsTile, Button, SettingsItem } from "../ui";
+import { SlackSettings, slackShort } from "./slack";
+import { StorageSettings } from "./storage";
+import { fleetLine, revLine, VersionSettings } from "./version";
 
-/** The sections of the wide settings page, in its sidebar's order. */
-export const SETTINGS_TABS = () => [
-  ["notify", L("Notifications", "通知"), "bell"],
-  ["permissions", L("Permissions", "权限"), "shield"],
-  ["commands", L("Commands", "常用指令"), "terminal"],
-  ["mcp", "MCP", "plug"],
-  ["claude", L("AI accounts", "AI 账号"), "lock"],
-  ["slack", "Slack", "reply"],
-  ["discord", "Discord", "chat"],
-  ["storage", L("Storage", "存储"), "photos"],
-  ["version", L("Version", "版本"), "github"],
-  ["account", L("Account", "账号与连接"), "lock"],
-] as const;
-export type SettingsTab = ReturnType<typeof SETTINGS_TABS>[number][0];
+type Id = "notify" | "permissions" | "commands" | "mcp" | "claude" | "slack" | "discord" | "general" | "storage" | "version" | "account";
+/** Each section's name and icon, and words that find it in the search besides its name (what is on its page), in both languages. */
+const SECTIONS = (): Record<Id, [title: string, icon: IconName, words: string]> => ({
+  notify: [L("Notifications", "通知"), "bell", "push quiet hours alerts 推送 免打扰 提醒"],
+  permissions: [L("Permissions", "权限"), "shield", "autonomy approval policy rules gates 自主 审批 规则 边界"],
+  commands: [L("Commands", "常用指令"), "cmd", "slash prompts 指令 斜杠"],
+  mcp: [L("MCP & keys", "MCP 和密钥"), "plug", "servers tools keys secrets oauth 服务 工具 密钥"],
+  claude: [L("AI accounts", "AI 账号"), "key", "claude codex antigravity token api key subscription account 令牌 订阅 账号 额度"],
+  slack: ["Slack", "bubble", "messages reply mentions dm token workspace 消息 回复 提及 私信 令牌 工作区"],
+  discord: ["Discord", "chat", "community server bot channels forum digest questions 社区 服务器 机器人 频道 论坛 汇总 问题"],
+  general: [L("Appearance & language", "外观与语言"), "sun", ""],
+  storage: [L("Storage", "存储"), "image", "images media retention disk 图片 保留 媒体 磁盘"],
+  version: [L("Version", "版本"), "refresh", "update upgrade machines code 更新 升级 代码"],
+  account: [L("Account & connection", "账号与连接"), "person", "sign out logout server language appearance theme dark light ip allow privacy hide show email 退出 登录 服务器 语言 外观 深色 浅色 白名单 隐私 隐藏 显示 邮箱"],
+});
+/** A window's list. Appearance and language are on its account page, which the phone keeps short. */
+const GROUPS: Id[][] = [["notify", "permissions"], ["commands", "mcp", "claude", "slack", "discord"], ["storage", "version", "account"]];
+const titleOf = (id: Id) => SECTIONS()[id][0];
+const to = (section: Id): Route => ({ name: "setting", section });
 
-/** Each section's icon tile color, as the system's Settings colors its sections. */
-export const TAB_TILE: Record<SettingsTab | "general", TileColor> = {
-  notify: "red", permissions: "purple", commands: "gray", mcp: "indigo",
-  claude: "clay", slack: "blue", discord: "indigo", storage: "pink", version: "green", account: "blue", general: "blue",
+/** The AI accounts in a few words: how many some machine can use now, and what the others wait for. */
+export function accountsLine(list: { cli: string; name: string; state: string; until?: string }[], now = Date.now()): { ok: number; note: string } | null {
+  const best = new Map<string, { state: string; until: string }>(), rank = ["ok", "cooldown", "login"];
+  for (const a of list) {
+    const key = `${a.cli}:${a.name}`, was = best.get(key), state = a.state === "cooldown" && a.until && Date.parse(a.until) <= now ? "ok" : a.state;
+    if (rank.includes(state) && (!was || rank.indexOf(state) < rank.indexOf(was.state) || (state === was.state && (a.until ?? "") < was.until))) best.set(key, { state, until: a.until ?? "" });
+  }
+  if (!best.size) return null;
+  const of = (state: string) => [...best.values()].filter((a) => a.state === state);
+  const login = of("login").length, out = of("cooldown").length, next = of("cooldown").map((a) => a.until).filter(Boolean).sort()[0];
+  const back = next ? (new Date(next).toDateString() === new Date(now).toDateString() ? timeOf(next) : dateTimeOf(next, new Date(now))) : "";
+  return { ok: of("ok").length, note: [
+    login ? L(`${login} to sign in`, `${login} 个要登录`) : "",
+    out ? (back ? (out === 1 ? L(`1 back at ${back}`, `1 个 ${back} 恢复`) : L(`${out} out of quota, back from ${back}`, `${out} 个额度用完，最早 ${back} 恢复`)) : L(`${out} out of quota`, `${out} 个额度用完`)) : "",
+  ].filter(Boolean).join(L(", ", "，")) };
+}
+/** Discord's state, or the step it waits for. No view: the primary is too old to report it. */
+const discordShort = (v: DiscordView | undefined) => {
+  if (!v) return L("Update first", "要先更新");
+  if (v.state === "connected") return v.rules.guilds.some((g) => g.channels.length) ? L("Connected", "已连接") : v.guilds?.length ? L("Pick channels", "要选频道") : L("Invite the bot", "要邀请 Bot");
+  return { connecting: L("Connecting…", "连接中…"), setup: L("Needs the bot token", "要填 Bot 令牌"), error: L("Can’t connect", "连接失败"), off: L("Off", "未开启") }[v.state] ?? L("Off", "未开启");
 };
 
-/** The sidebar's groups of sections (the account sits above them, as the connection card). */
-const SETTINGS_GROUPS: SettingsTab[][] = [["notify", "permissions"], ["commands", "mcp", "claude", "slack", "discord"], ["storage", "version"]];
+/** What each section is set to now; nothing until it is known. Only from what the app has: the list asks for nothing. */
+function states(d: Desk) {
+  const view = d.settings.view, notify = notifyModel(d.push, view, d.settings.save);
+  const accounts = () => accountsLine(d.settings.hostAccounts());
+  const say: Partial<Record<Id, () => string | undefined>> = {
+    notify: notify.short,
+    permissions: () => autonomyLabel(view()?.effective.autonomy ?? ""),
+    commands: () => { const n = BUILTIN_COMMANDS().length + savedCommands(view()).length; return view() ? L(`${n}`, `${n} 条`) : undefined; },
+    mcp: () => { const n = mcpServers(view()?.current.mcp_servers).length; return !view() ? undefined : n ? L(`${n} ${n === 1 ? "server" : "servers"}`, `${n} 个服务`) : L("No servers", "没有服务"); },
+    claude: () => { const a = accounts(); return a ? L(`${a.ok} usable`, `${a.ok} 个可用`) : undefined; },
+    slack: () => (view() ? slackShort(view()!.effective.slack) ?? L("Update first", "要先更新") : undefined),
+    discord: () => (view() ? discordShort(view()!.effective.discord) : undefined),
+    general: () => L(themeTitle(themePref()), `${themeTitle(themePref())}，${LANGS.find((l) => l.id === lang())?.label}`), // no room for both in English
+    storage: () => (view() ? L(`${mediaDaysOf(view())} days`, `${mediaDaysOf(view())} 天`) : undefined),
+    version: () => (fleetLine(d.hub)?.busy ? L("Updating…", "正在更新…") : revLine(d.hub.status()?.hosts)),
+    account: () => hostText(d.hub.cfg.url),
+  };
+  return { accounts, of: (id: Id) => say[id]?.() };
+}
 
-/** Words that find a section in the settings search besides its name (what is on its page), in both languages. */
-const TAB_WORDS: Record<SettingsTab, string> = {
-  notify: "push quiet hours alerts 推送 免打扰 提醒",
-  permissions: "autonomy approval policy rules gates 自主 审批 规则 边界",
-  commands: "slash prompts 指令 斜杠",
-  mcp: "servers tools keys secrets oauth 服务 工具 密钥",
-  claude: "token api key subscription account 令牌 订阅 账号",
-  slack: "messages reply mentions dm token workspace 消息 回复 提及 私信 令牌 工作区",
-  discord: "community server bot channels forum digest questions 社区 服务器 机器人 频道 论坛 汇总 问题",
-  storage: "images media retention 图片 保留 媒体",
-  version: "update upgrade machines code 更新 升级 代码",
-  account: "sign out logout server connection language ip allow privacy hide show email 退出 登录 服务器 连接 语言 白名单 隐私 隐藏 显示 邮箱",
-};
+// ---------------------------------------------------------------- a phone's index
 
-/** The settings sections whose name or contents match the sidebar's search. */
-const matchTabs = (q: string): Set<SettingsTab> => {
-  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  return new Set(SETTINGS_TABS().filter(([k, label]) => {
-    const hay = `${label} ${k} ${TAB_WORDS[k]}`.toLowerCase();
-    return words.every((w) => hay.includes(w));
-  }).map((t) => t[0]));
-};
-
-/** What the connection to the server is doing, for the settings' account card. */
-export const connLabel = (c: string) => c === "live" ? L("Connected", "已连接") : c === "unauthorized" ? L("Signed out", "登录已过期") : c === "blocked" ? L("Blocked", "已拦截") : L("Reconnecting…", "重连中…");
-export const connStatus = (c: string): IndicatorStatus => c === "live" ? "online" : c === "unauthorized" || c === "blocked" ? "error" : "waiting";
-
-/** The wide (desktop, tablet, wide browser) settings page. */
-export function TeamSettings(props: { hub: Hub; push: Push; settings: Settings; wide: boolean; onOpen: (r: Route) => void; onConnection: () => void; onDisconnect: () => void }) {
-  const { view, error, save } = props.settings;
-  props.settings.load();
-
-  const tab = props.settings.tab;
-  const on = (k: SettingsTab) => tab() === k;
-  const query = signal("");
-  const found = () => query().trim() ? matchTabs(query()) : new Set(SETTINGS_TABS().map((t) => t[0]));
+/** One of the two things worth a look before the rest, its answer large. */
+function Tile(props: { id: Id; desk: Desk; say: string; foot?: string; warn?: boolean; children?: JSX.Element }) {
   return (
-    <View style={{ flex: 1, flexDirection: "row" }}>
-      <View testID="settings-nav" role="tablist" style={{ width: 232, gap: 10, paddingHorizontal: 10, paddingTop: 14, paddingBottom: 16, borderRightWidth: 0.5, borderRightColor: surfaceEdge() }}>
-        <SearchField
-          testID="settings-search"
-          value={query()}
-          onChange={query.set}
-          onSubmit={() => { const first = SETTINGS_TABS().find((t) => found().has(t[0])); if (first) tab.set(first[0]); }}
-          onClear={() => query.set("")}
-          placeholder={L("Search settings", "搜索设置")}
-          clearLabel={L("Clear search", "清除搜索")}
-        />
-        {/* Under the search field, with no hairline between them: the tabs fade out under it. */}
-        <Scroll style={{ flex: 1, maskImage: fadeTop() }}>
-          <View style={{ gap: 14, paddingTop: EDGE_FADE }}>
-            <If when={found().has("account")}>
-              <View
-                role="tab"
-                testID="settings-tab-account"
-                accessibilityLabel={`${SETTINGS_TABS().find((t) => t[0] === "account")![1]}，${connLabel(props.hub.conn())}`}
-                accessibilityState={{ selected: on("account") }}
-                onPress={() => tab.set("account")}
-                hoverStyle={on("account") ? undefined : hovered()}
-                style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 8, paddingVertical: 8, borderRadius: corner.item + 2, borderCurve: "continuous", backgroundColor: on("account") ? alpha(colors.text, fill.selected) : undefined }}
-              >
-                <Mark size={34} />
-                <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-                  <Text testID="settings-host" style={{ fontSize: 14, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{hostText(props.hub.cfg.url)}</Text>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-                    <Indicator status={connStatus(props.hub.conn())} />
-                    <Text testID="settings-conn" style={{ fontSize: 12, color: colors.muted, numberOfLines: 1 }}>{connLabel(props.hub.conn())}</Text>
-                  </View>
-                </View>
-              </View>
-            </If>
-            <Each of={SETTINGS_GROUPS.map((g) => g.filter((k) => found().has(k))).filter((g) => g.length > 0)}>
-              {(group) => (
-                <View style={{ gap: 1 }}>
-                  <Each of={group()}>
-                    {(k) => (
-                      <View
-                        role="tab"
-                        testID={`settings-tab-${k()}`}
-                        accessibilityLabel={SETTINGS_TABS().find((t) => t[0] === k())![1]}
-                        accessibilityState={{ selected: on(k()) }}
-                        onPress={() => tab.set(k())}
-                        hoverStyle={on(k()) ? undefined : hovered()}
-                        style={{ flexDirection: "row", alignItems: "center", gap: 10, height: 34, paddingHorizontal: 8, borderRadius: corner.item + 2, borderCurve: "continuous", backgroundColor: on(k()) ? alpha(colors.text, fill.selected) : undefined }}
-                      >
-                        <SettingsTile icon={SETTINGS_TABS().find((t) => t[0] === k())![2]} color={TAB_TILE[k()]} />
-                        <Text style={{ fontSize: 13.5, fontWeight: on(k()) ? "600" : "400", color: colors.text, numberOfLines: 1 }}>{SETTINGS_TABS().find((t) => t[0] === k())![1]}</Text>
-                      </View>
-                    )}
-                  </Each>
-                </View>
-              )}
-            </Each>
-            <If when={found().size === 0}>
-              <Text testID="settings-search-empty" style={{ paddingHorizontal: 8, fontSize: 13, color: colors.faint }}>{L("No settings match", "没有匹配的设置")}</Text>
-            </If>
-          </View>
-        </Scroll>
-      </View>
-    <Scroll style={{ flex: 1 }}>
-      <View style={{ width: "100%", maxWidth: 720, alignSelf: "center", gap: 28, paddingHorizontal: props.wide ? 36 : 16, paddingTop: props.wide ? 28 : 18, paddingBottom: 48 }}>
-        <If when={error()}>
-          <Text testID="settings-note" style={{ alignSelf: "flex-end", fontSize: 13.5, color: error() ? colors.danger : colors.up }}>{error()}</Text>
-        </If>
-        <If when={on("notify")}>
-          <NotifySettings push={props.push} view={view()} save={save} wide={props.wide} />
-        </If>
-        <If when={on("permissions")}>
-          <PermissionSettings settings={props.settings} onOpen={props.onOpen} Wrap={Group} />
-        </If>
-        <If when={on("commands")}>
-        <Group title={L("Commands", "常用指令")} hint={L("Type / in the message box to use one. Built-in commands perform an action; ones you add send a message to Noob.", "在输入框里输入 / 选用。内置指令执行操作，你添加的指令把一段话发给 Noob。")}>
-          <CommandRows settings={props.settings} />
-        </Group>
-        </If>
-        <If when={on("mcp")}>
-        <Group title={L("MCP servers", "MCP 服务")} hint={MCP_HINT()}>
-          <McpRows settings={props.settings} />
-        </Group>
-        </If>
-        <If when={on("claude")}>
-        <Group title={L("AI accounts", "AI 账号")} hint={ACCOUNTS_HINT()}>
-          <AccountRows settings={props.settings} />
-        </Group>
-        </If>
-        <If when={on("slack")}>
-          <SlackSettings hub={props.hub} settings={props.settings} Wrap={Group} />
-        </If>
-        <If when={on("discord")}>
-          <DiscordSettings settings={props.settings} Wrap={Group} />
-        </If>
-        <If when={on("mcp")}>
-        <Group title={L("Keys", "密钥")} hint={SECRETS_HINT()}>
-          <SecretRows settings={props.settings} />
-        </Group>
-        </If>
-        <If when={on("storage")}>
-        <Group title={L("Image retention", "图片保留")} hint={MEDIA_HINT()}>
-          <MediaDaysChoices settings={props.settings} />
-        </Group>
-        </If>
-        <If when={on("version")}>
-        <Group title={L("Version", "版本")} hint={L("The code each machine runs. Updating makes every machine pull the latest code, and the primary also redeploys the server.", "每台机器运行的代码。更新会让所有机器拉取最新代码，主控机同时重新发布线上。")}>
-          <VersionRows hub={props.hub} onMachine={(host) => props.onOpen({ name: "host", host })} />
-        </Group>
-        </If>
-        <If when={on("account")}>
-        <Group title={L("Language", "语言")}>
-          <LangChoices />
-        </Group>
-        <Group title={L("Account", "账号与连接")} hint={L("You stay signed in on this device and reconnect automatically next time.", "登录状态保存在这台设备上，下次打开自动连接。")}>
-          <View style={{ flexDirection: props.wide ? "row" : "column", alignItems: props.wide ? "center" : "stretch", gap: 10, paddingHorizontal: 14, paddingVertical: 11 }}>
-            <View style={{ flex: props.wide ? 1 : undefined, flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <Indicator status={props.hub.conn() === "live" ? "online" : props.hub.conn() === "unauthorized" || props.hub.conn() === "blocked" ? "error" : "waiting"} />
-              <Text testID="account-url" style={{ flex: 1, fontSize: 14, color: colors.text, numberOfLines: 1 }}>{hostText(props.hub.cfg.url)}</Text>
-            </View>
-            <View style={{ flexDirection: "row", gap: 8 }}>
-              <Button label={demoLabel(props.hub.cfg)} variant="outline" onPress={() => void toggleDemo(props.hub.cfg)} testID="switch-demo" />
-              <Button label={L("Sign out", "退出登录")} variant="danger" onPress={props.onDisconnect} testID="logout" />
-            </View>
-          </View>
-        </Group>
-        <Group title={L("IP allow-list", "IP 白名单")} hint={ALLOW_HINT()}>
-          <AllowIpRows hub={props.hub} />
-        </Group>
-        <Group title={L("Privacy", "隐私")} hint={L("Server addresses, emails and IPs show as **** while this is off, so screenshots and screen sharing stay safe.", "关闭时，服务器地址、邮箱和 IP 都显示为 ****，截图或共享屏幕时不会泄露。")}>
-          <SettingsItem first style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-            <Text style={{ flex: 1, fontSize: 14.5, color: colors.text }}>{L("Show addresses and emails", "显示地址和邮箱")}</Text>
-            <PrivateSwitch />
-          </SettingsItem>
-        </Group>
-        </If>
-      </View>
-    </Scroll>
+    <View role="button" testID={`settings-section-${props.id}`} accessibilityLabel={props.say} onPress={() => props.desk.open(to(props.id))} activeStyle={{ opacity: 0.8 }} focusStyle={focusRing()}
+      style={{ flex: 1, minWidth: 0, height: 106, justifyContent: "space-between", paddingVertical: 14, paddingHorizontal: 16, borderRadius: corner.card, borderCurve: "continuous", ...raise() }}>
+      <H style={{ justifyContent: "space-between" }}><T t="subh" c={colors.muted} lines={1}>{titleOf(props.id)}</T><View style={{ marginRight: -4, opacity: 0.7 }}><Icon name="chevron" size={16} weight={2.4} tint={colors.muted} /></View></H>
+      <H gap={5} style={{ height: 40, alignItems: "baseline" }}>{props.children}</H>
+      <T t="foot" w={props.warn ? 500 : 400} c={props.warn ? colors.warn : colors.muted} lines={1}>{props.foot ?? " "}</T>
     </View>
   );
 }
 
-type Choice = { id: string; label: string; detail?: string; testID: string };
-
-// ---------------------------------------------------------------- permissions
-
-/** 权限: how far Noob goes on its own, the kinds of work that differ, and what stays the owner's whatever is set here. */
-export function PermissionSettings(props: { settings: Settings; onOpen: (r: Route) => void; Wrap: (p: { title: string; hint?: string; children: JSX.Element }) => JSX.Element }) {
-  const { view, error, save } = props.settings;
-  const Wrap = props.Wrap;
-  const levels = () => (view()?.options.autonomy ?? []).map((l) => ({ id: l, label: autonomyLabel(l), detail: AUTONOMY_DETAIL()[l] }));
-  /** The automations whose level is their own; a project's own level is on the project's page. */
-  const own = () => (view()?.effective.routines ?? []).filter((r) => r.autonomy_own);
+export function SettingsPage(props: { desk: Desk }) {
+  const d = props.desk, s = states(d);
+  d.settings.load();
+  readEmail();
+  const level = () => d.settings.view()?.effective.autonomy ?? "";
+  const row = (id: Id) => <Row testID={`settings-section-${id}`} icon={SECTIONS()[id][1]} title={titleOf(id)} trail={s.of(id)} label={[titleOf(id), s.of(id)].filter(Boolean).join(L(", ", "，"))} go onPress={() => d.open(to(id))} />;
   return (
-    <If when={view()} else={<Text style={{ paddingHorizontal: 32, fontSize: 14, color: colors.faint }}>{error() ? L("Couldn’t load settings", "设置读取失败") : L("Loading…", "读取中…")}</Text>}>
-      <Wrap title={L("How far Noob goes by itself", "Noob 自己能做到哪一步")} hint={L("Applies to all work. An automation or a project can have its own level on its page.", "对所有工作生效。自动化和项目可以在各自的页面里单独设置。")}>
-        <Choices
-          label={L("Autonomy", "自主程度")}
-          choices={levels().map((l) => ({ id: l.id, label: l.label, detail: l.detail, testID: `autonomy-${l.id}` }))}
-          selected={view()!.effective.autonomy}
-          onPick={(l) => save(patches.level(l))}
-        />
-      </Wrap>
-      <If when={own().length}>
-        <Wrap title={L("Automations with their own level", "单独设置过的自动化")}>
-          <Each of={own()} key={(r) => r.name}>
-            {(r, i) => <SetRow first={i() === 0} label={automationTitle(r())} value={autonomyLabel(r().autonomy ?? "")} chevron onPress={() => props.onOpen({ name: "automation", id: r().name })} testID={`own-level-${r().name}`} />}
-          </Each>
-        </Wrap>
-      </If>
-      <Wrap title={L("Always yours to decide", "始终由你决定")} hint={L("Noob cannot change these by learning: skills and memory say how to work, only this page, the policy file and your answers say what is allowed.", "Noob 不能靠学习改变这些：Skill 和记忆只说明怎么做事，能不能做只看这一页、规则文件和你的答复。")}>
-        <SetRow first label={L("Merges, releases, money, secrets, production", "合并、发布、付款、密钥、生产环境")} detail={L("Noob asks with a decision card and waits for your answer, at every level above.", "无论上面选哪一档，Noob 都会先发决策卡，等你答复后再做。")} />
-        <SetRow label={L("The full policy", "规则全文")} chevron onPress={() => props.onOpen({ name: "doc", path: "policies/autonomy.md" })} testID="open-policy" />
-      </Wrap>
-    </If>
+    <Screen testID="phone-settings" title={L("Settings", "设置")} gap={20}>
+      <Problem testID="settings-note" text={d.settings.error()} again={d.settings.view() ? undefined : d.settings.load} />
+      <Group>
+        <Row testID="settings-section-account" minHeight={78} go onPress={() => d.open(to("account"))} label={[titleOf("account"), email(d) || hostText(d.hub.cfg.url), connLabel(d.hub.conn())].join(L(", ", "，"))}
+          title={<T t="title2" lines={1}>{email(d) || hostText(d.hub.cfg.url)}</T>}
+          sub={<H gap={7}><Indicator status={connStatus(d.hub.conn())} /><T testID="settings-conn" t="subh" c={colors.muted} lines={1}>{connLabel(d.hub.conn())}</T></H>} />
+      </Group>
+      <H gap={12}>
+        <Tile desk={d} id="permissions" say={[titleOf("permissions"), autonomyLabel(level()), LEVEL_SHORT()[level()]].filter(Boolean).join(L(", ", "，"))} foot={LEVEL_SHORT()[level()]}>
+          <T t="title" lines={1} style={{ lineHeight: 40 }}>{autonomyLabel(level())}</T>
+        </Tile>
+        <Tile desk={d} id="claude" say={[titleOf("claude"), s.of("claude"), s.accounts()?.note].filter(Boolean).join(L(", ", "，"))} foot={s.accounts()?.note} warn>
+          <If when={s.accounts()}>{(a) => <><T w={700} num style={{ fontSize: 38, lineHeight: 40, letterSpacing: -1 }}>{String(a().ok)}</T><T t="subh" c={colors.muted} lines={1}>{L("usable", "个可用")}</T></>}</If>
+        </Tile>
+      </H>
+      <Group title={L("Tools", "工具")}>{row("commands")}{row("mcp")}{row("slack")}{row("discord")}</Group>
+      <Group title={L("System", "系统")}>{row("notify")}{row("general")}{row("storage")}{row("version")}</Group>
+    </Screen>
+  );
+}
+
+// ---------------------------------------------------------------- a window's list
+
+export function SettingsList(props: { desk: Desk }) {
+  const d = props.desk, s = states(d);
+  d.settings.load();
+  const query = signal("");
+  const found = () => {
+    const words = query().toLowerCase().split(/\s+/).filter(Boolean);
+    return GROUPS.map((g) => g.filter((id) => words.every((w) => `${titleOf(id)} ${id} ${SECTIONS()[id][2]}`.toLowerCase().includes(w)))).filter((g) => g.length);
+  };
+  return (
+    <ListColumn testID="settings-list" title={L("Settings", "设置")} width={dense() ? 272 : undefined}>
+      <SearchField testID="settings-search" value={query()} onChange={query.set} onClear={() => query.set("")} onSubmit={() => { const id = found()[0]?.[0]; if (id) d.pick(to(id)); }}
+        placeholder={L("Search settings", "搜索设置")} clearLabel={L("Clear search", "清除搜索")} style={{ marginHorizontal: 2 }} />
+      <Each of={found()} key={(g) => g[0]}>
+        {(g) => (
+          <ListGroup>
+            <Each of={g()} key={(id) => id}>
+              {(id) => <ListRow testID={`settings-tab-${id()}`} icon={SECTIONS()[id()][1]} title={titleOf(id())} trail={s.of(id())} label={[titleOf(id()), s.of(id())].filter(Boolean).join(L(", ", "，"))}
+                selected={d.selected(to(id())) || (id() === "account" && d.selected(to("general")))} onPress={() => d.pick(to(id()))} />}
+            </Each>
+          </ListGroup>
+        )}
+      </Each>
+      <If when={!found().length}><T testID="settings-search-empty" t="subh" c={colors.muted} style={{ paddingHorizontal: 10 }}>{L("No settings match", "没有匹配的设置")}</T></If>
+    </ListColumn>
+  );
+}
+export const firstSetting = (): Route => to("notify");
+
+// ---------------------------------------------------------------- one section
+
+export function SettingPage(props: { desk: Desk; section: string }) {
+  const d = props.desk, id = (props.section in SECTIONS() ? props.section : "notify") as Id;
+  if (!d.wide()) d.settings.load(); // in a window the list beside it has read them
+  const own = { settings: d.settings }, team = { hub: d.hub, ...own, Wrap };
+  const body = () => {
+    switch (id) {
+      case "notify": return <NotifySettings desk={d} />;
+      case "permissions": return <PermissionSettings desk={d} />;
+      case "commands": return <Wrap title="" hint={L("Type / in the message box to use one. Built-in commands perform an action; ones you add send a message to Noob.", "在输入框里输入 / 选用。内置指令执行操作，你添加的指令把一段话发给 Noob。")}><CommandRows {...own} /></Wrap>;
+      case "mcp": return <>
+        <Wrap title={L("MCP servers", "MCP 服务")} hint={MCP_HINT()}><McpRows {...own} /></Wrap>
+        <Wrap title={L("Keys", "密钥")} hint={SECRETS_HINT()}><SecretRows {...own} /></Wrap>
+      </>;
+      case "claude": return <AccountRows {...own} />;
+      case "slack": return <SlackSettings {...team} />;
+      case "discord": return <DiscordSettings {...own} Wrap={Wrap} />;
+      case "general": return <Appearance />;
+      case "storage": return <StorageSettings desk={d} />;
+      case "version": return <VersionSettings desk={d} />;
+      case "account": return <AccountSettings desk={d} />;
+    }
+  };
+  return (
+    <Screen testID={d.wide() ? `settings-${id}` : `phone-settings-${id}`} title={titleOf(id)} head="small" width={620} gap={d.wide() ? 24 : 18}
+      actions={id === "claude" ? <BarButton icon="plus" label={L("Add account", "添加账号")} testID="account-new" disabled={!d.settings.secrets()} onPress={() => d.settings.addAccount.set(true)} /> : undefined}>
+      <Problem testID="settings-note" text={d.settings.error()} again={d.settings.view() ? undefined : d.settings.load} />
+      {body()}
+    </Screen>
   );
 }

@@ -356,6 +356,7 @@ describe("skills on a server", () => {
     await app.press("id:nav-settings");
     await app.waitFor("id:settings-tab-account");
     await app.press("id:settings-tab-account");
+    app.onDialog((d) => (d.title === "退出登录？" ? "退出登录" : null));
     await app.press("id:logout");
     await app.waitFor("id:try-demo");
     await app.press("id:try-demo");

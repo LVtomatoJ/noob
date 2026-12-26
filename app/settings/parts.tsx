@@ -1,46 +1,12 @@
 // Parts the settings pages share: groups, choices, and values that stay hidden until asked for.
-import { View, Text, signal, Storage, type JSX, platform, Scroll, safeArea } from "nsh";
+import { View, Text, signal, Storage } from "nsh";
 import { isDemo } from "../demo";
-import { MEDIA_DAYS, mediaDaysOf, patches } from "../hub";
 import { L } from "../i18n";
-import { surfaceEdge } from "../look";
 import { Field, MONO } from "../parts";
 import { type Settings } from "./store";
-import { hovered, focusRing, touch, radius, alpha, colors, tints, SettingsGroup, Switch, IconButton, Button, Icon, SettingsChoices, isDark } from "../ui";
+import { colors, SettingsGroup, Switch, IconButton, Button, Icon, SettingsChoices, T } from "../ui";
 
-// ---------------------------------------------------------------- team settings
-
-export function Chip(props: { label: string; on: boolean; onPress: () => void; testID?: string; accessibilityLabel?: string }) {
-  return (
-    <View
-      role="button"
-      testID={props.testID}
-      accessibilityLabel={props.accessibilityLabel}
-      accessibilityState={{ selected: props.on }}
-      onPress={props.onPress}
-      hoverStyle={props.on ? undefined : hovered()}
-      focusStyle={focusRing()}
-      style={{
-        minHeight: touch ? 40 : 34,
-        minWidth: 34,
-        justifyContent: "center",
-        alignItems: "center",
-        paddingHorizontal: 12,
-        borderRadius: radius.control,
-        borderCurve: "continuous",
-        borderWidth: 0.5,
-        borderColor: props.on ? alpha(colors.text, 0.2) : surfaceEdge(),
-        backgroundColor: props.on ? tints.accent : colors.surface,
-        transitionProperty: "background-color, border-color",
-        transitionDuration: 120,
-      }}
-    >
-      <Text style={{ textAlign: "center", fontSize: 14, fontWeight: props.on ? "600" : "400", color: props.on ? colors.accent : colors.text }}>{props.label}</Text>
-    </View>
-  );
-}
-
-/** A settings section: the gallery's Card (a title above one flat surface). */
+/** A settings section: a title above one card, a note under it. */
 export const Group = SettingsGroup;
 
 /**
@@ -110,42 +76,8 @@ export function SetSecretMark() {
   );
 }
 
-export const MEDIA_HINT = () => L("How long screenshots and images in the chat are kept. They’re deleted when they expire.", "聊天里的截图和图片保存多久，过期后自动删除。");
-
-/** How long images are kept: 7, 14, 30 or 90 days. */
-export function MediaDaysChoices(props: { settings: Settings }) {
-  const { view, save } = props.settings;
-  return (
-    <Choices
-      label={L("Image retention", "图片保留")}
-      choices={MEDIA_DAYS.map((d) => ({ id: String(d), label: L(`${d} days`, `${d} 天`), testID: `media-days-${d}` }))}
-      selected={view() ? String(mediaDaysOf(view())) : null}
-      onPick={(id) => save(patches.mediaDays(Number(id)))}
-    />
-  );
-}
-
 /** Pick one of a few: a radio set of rows, the chosen one checked. */
 export const Choices = SettingsChoices;
 
-/** A page of sections on the grouped background. */
-export function Grouped(props: { testID?: string; settings?: Settings; children: JSX.Element }) {
-  return (
-    <View style={{ flex: 1, backgroundColor: platform.os === "ios" ? (isDark() ? "#1c1c1e" : "#f2f2f2") : colors.background }}>
-      <If when={props.settings}><SaveNote settings={props.settings!} /></If>
-      <Scroll testID={props.testID} style={{ flex: 1 }}>
-        <View style={{ width: "100%", maxWidth: 640, alignSelf: "center", gap: 24, paddingTop: 16, paddingBottom: Math.max(32, safeArea().bottom + 16) }}>{props.children}</View>
-      </Scroll>
-    </View>
-  );
-}
-
-function SaveNote(props: { settings: Settings }) {
-  return (
-    <If when={props.settings.error()}>
-      <Text testID="settings-note" style={{ paddingHorizontal: 32, paddingVertical: 8, fontSize: 13, color: props.settings.error() ? colors.danger : colors.up }}>
-        {props.settings.error()}
-      </Text>
-    </If>
-  );
-}
+/** In place of what the settings say, until they are read. A failure is on top of the page (`settings-note`). */
+export const NotRead = (props: { settings: Settings }) => <If when={!props.settings.error()}><T c={colors.muted}>{L("Loading…", "读取中…")}</T></If>;

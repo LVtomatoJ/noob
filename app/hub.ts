@@ -651,9 +651,9 @@ export function slashQuery(draft: string): string | null {
 const NOTIFY_KIND_IDS = ["decision", "menu", "proposals", "login", "result"] as const;
 export type NotifyKind = (typeof NOTIFY_KIND_IDS)[number];
 export const NOTIFY_KINDS = (): [NotifyKind, string][] => [
-  ["decision", L("Decisions", "决策")],
+  ["decision", L("Decisions", "决定")],
   ["menu", L("Suggested next steps", "下一步建议")],
-  ["proposals", L("Proposals", "待批任务")],
+  ["proposals", L("Proposals", "提议")],
   ["login", L("Login", "登录")],
   ["result", L("Results", "结果通知")],
 ];
