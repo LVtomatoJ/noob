@@ -58,7 +58,7 @@ function proposalsOf(text: string): Proposal[] {
     if (src) {
       rest = rest.slice(0, src.index);
       const [kind, ref] = src[1].split(":");
-      note = kind === "routine" ? L("Routines", "例行任务") : kind === "followup" && ref ? L(`Follow-up to ${ref}`, `接着 ${ref}`) : "";
+      note = kind === "routine" ? L("Automations", "自动化") : kind === "followup" && ref ? L(`Follow-up to ${ref}`, `接着 ${ref}`) : "";
     }
     if (!a) rest = rest.replace(/\s*[(（][\w-]+[)）]\s*$/, "");
     rest = rest.replace(/\s*·\s*\d{4}-\d{2}-\d{2}\s+\d{1,2}:\d{2}\s*$/, "").trim();

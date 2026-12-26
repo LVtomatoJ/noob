@@ -198,6 +198,12 @@ describe("tasks page", () => {
     await app.press("id:task-filter-clear");
     await app.waitFor("Release Editor v0.2.7");
 
+    await app.type("id:task-search", "zzz");
+    await app.press("id:task-filter-blocked");
+    await app.waitFor("No tasks waiting for you match “zzz”.");
+    await app.press("id:task-filter-clear");
+    await app.waitFor("Release Editor v0.2.7");
+
     // Sort menu reorders by recently created
     await app.press("id:task-sort");
     await app.waitFor("id:task-sort-created");

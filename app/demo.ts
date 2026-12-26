@@ -122,7 +122,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
     cards.push(
       { id: "D-0041", kind: "decision", question: L("Merge PR #42 (flaky login test fix)?", "合并 PR #42（登录测试修复）吗？"), held: true, task: "T-0116", open: true,
         options: [L("A: Merge it", "A: 合并"), L("B: Wait for another review", "B: 等再审一次"), L("C: Close the PR", "C: 关闭 PR")] },
-      { id: "P-0007", kind: "proposals", question: L("Routine suggestions", "例行任务建议"), held: false, open: true,
+      { id: "P-0007", kind: "proposals", question: L("Automation suggestions", "自动化提议"), held: false, open: true,
         options: [L("1 Check broken links on the website every day", "1 每天检查网站死链"), L("2 Post a Friday summary of finished work", "2 每周五总结完成的工作"), "all", "none"] },
     );
 
@@ -220,7 +220,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         { title: L("The task that found the cause", "查出原因的任务"), ref: "T-0116" },
       ] },
     ] satisfies Block[] });
-    emit({ ...at(20), from: "hub", kind: "proposals", ref: "P-0007", text: L("Routines I could take over. Pick the ones to approve:\n1. Check broken links on the website every day\n2. Post a Friday summary of finished work", "这些例行工作我可以接手，选你要批准的：\n1. 每天检查网站死链\n2. 每周五总结完成的工作"), options: cards[1].options, items: [
+    emit({ ...at(20), from: "hub", kind: "proposals", ref: "P-0007", text: L("Automations I could set up. Pick the ones to approve:\n1. Check broken links on the website every day\n2. Post a Friday summary of finished work", "这些事我可以自动做，选你要批准的：\n1. 每天检查网站死链\n2. 每周五总结完成的工作"), options: cards[1].options, items: [
       { n: 1, title: L("Check broken links on the website every day", "每天检查网站死链"), why: L("Two links broke this month and stayed broken for days", "这个月断过两个链接，都过了好几天才发现"), project: "website", every: "daily 08:00", automation: "links" },
       { n: 2, title: L("Post a Friday summary of finished work", "每周五总结完成的工作"), why: L("You asked for one by hand on the last two Fridays", "最近两个周五你都手动要过一次"), every: "weekly FRI 17:00" },
     ] });
@@ -295,7 +295,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         if (have) have.enabled = true;
         else if (x.every) { x.automation = "friday-summary"; settingsView.effective.routines.push({ name: x.automation, desc: x.title, every: x.every, enabled: true, custom: true, task: true, prompt: x.title, ...clock(17, 5) }); }
       }
-      return later(900, () => say({ from: "hub", kind: "notice", ref, text: n ? L(`Approved ${n} routine${n > 1 ? "s" : ""}. They start on their next schedule.`, `已批准 ${n} 个例行任务，到点就会开始。`) : L("Noted, none of them.", "好的，都不要。") }));
+      return later(900, () => say({ from: "hub", kind: "notice", ref, text: n ? L(n === 1 ? "Approved 1 automation. It starts on its next schedule." : `Approved ${n} automations. They start on their next schedule.`, `已批准 ${n} 个自动化，到点就会开始。`) : L("Noted, none of them.", "好的，都不要。") }));
     }
     later(900, () => say({ from: "hub", kind: "notice", ref: card.task ?? ref, text: L(`Got ${id}: ${choice}.`, `收到 ${id}：${choice}。`) }));
     if (/^A/i.test(choice)) later(2500, () => say({ from: "noob@linux-box", kind: "notice", ref: card.task, text: L("Merged PR #42 (squash). CI on main is green.", "已合并 PR #42（squash），main 上 CI 全绿。") }));

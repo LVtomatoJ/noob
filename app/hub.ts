@@ -251,6 +251,8 @@ export function dateTimeOf(iso: string, now = new Date()): string {
   const date = y === now.getFullYear() ? L(`${mon} ${day}`, `${m} 月 ${day} 日`) : L(`${mon} ${day}, ${y}`, `${y} 年 ${m} 月 ${day} 日`);
   return `${date} ${timeOf(iso)}`;
 }
+/** The same, or only its time when it is today; "" for no date. */
+export const clock = (iso: string, now = new Date()) => (Number.isNaN(Date.parse(iso)) ? "" : dayKey(iso) === dayKey(now.toISOString()) ? timeOf(iso) : dateTimeOf(iso, now));
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 export function dayLabel(key: string, now = new Date()): string {
   if (key === dayKey(now.toISOString())) return L("Today", "今天");
@@ -558,7 +560,7 @@ export const slackCreateUrl = (manifest: unknown) => `https://api.slack.com/apps
 /** Channel IDs typed by the owner ("C0123ABCD, C0456" or links to them) → the IDs. */
 export const slackChannels = (text: string): string[] => [...new Set((text.toUpperCase().match(/\b[CGD](?=[A-Z0-9]*\d)[A-Z0-9]{6,14}\b/g) ?? []))];
 /** How Noob's default signature reads in Slack (src/slack.ts `signature`), for the settings preview. */
-export const slackSignature = (user?: string) => `🤖 Noob (lead) · Opus 5.6 acting for @${user || "you"}`;
+export const slackSignature = (user?: string) => `🤖 Noob · Opus 5.6 acting for @${user || "you"}`;
 
 export type DiscordGuildRule = { id: string; name?: string; channels: string[] };
 export type DiscordRules = { enabled: boolean; guilds: DiscordGuildRule[]; daily_limit: number; signature: string; keywords?: string[] };
@@ -719,6 +721,9 @@ export function needsLabel(needs = ""): string {
   if (o && parts.length === 1) return L(`${os[o.slice(3)] ?? o.slice(3)} machine`, `${os[o.slice(3)] ?? o.slice(3)} 机器`);
   return L(`A machine with ${parts.join(" + ")}`, `有 ${parts.join(" + ")} 的机器`);
 }
+
+/** The same inside a sentence: "Waiting for a machine with docker". */
+export const needsWords = (needs?: string) => needsLabel(needs).replace(/^A /, "a ");
 
 /** Not finished and not running now: queued, waiting on sub-tasks or something slow, or waiting for a machine that can run it. */
 export const isQueued = (state?: string) => state === "inbox" || state === "waiting" || state === "parked" || state === "nohost";

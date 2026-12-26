@@ -46,7 +46,7 @@ describe("the timeline", () => {
     await app.waitUntil(() => posts.length === 1, { timeout: 10000 });
     await app.waitUntil(() => !app.shows("id:sent-note"), { timeout: 4000 });
     expect(app.shows("label:Back to bottom")).toBe(true); // still reading where it was
-    expect(app.shows("label:/new messages/")).toBe(false); // the owner's own message is not news to them
+    expect(app.shows("label:/new message/")).toBe(false); // the owner's own message is not news to them
     expect(onScreen().filter((t) => !before.includes(t))).toEqual([]);
     await app.press("label:Back to bottom");
     await app.waitFor("id:timeline >> text:顺带一句");
@@ -93,9 +93,9 @@ describe("the timeline", () => {
     await app.scroll("id:timeline", size.platform === "ios" ? -40 : -240);
     await app.waitFor("label:Back to bottom");
     arrive("Below the fold");
-    await app.waitFor("label:1 new messages", { timeout: 10000 });
+    await app.waitFor("label:1 new message", { timeout: 10000 });
     await app.wait(300); // following would reach the end, and the end clears the count
-    expect(app.shows("label:1 new messages")).toBe(true);
+    expect(app.shows("label:1 new message")).toBe(true);
 
     // Further up, what is on screen does not change.
     await app.scroll("id:timeline", -1500);

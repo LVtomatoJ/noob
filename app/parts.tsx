@@ -9,6 +9,7 @@ import {
   Badge, Button, colors, controlFont, corner, dense, fieldBox, fieldFocus, focusRing, Icon, type IndicatorStatus,
   menuBox, menuEnter, MenuPanel, MenuRow, Panel, showAlert, size, soft, statusColor, T, touch,
 } from "./ui";
+export { clock } from "./hub";
 export { dialogLayer, layers, Meter, showAlert } from "./ui";
 
 export const MONO = "monospace";
@@ -22,14 +23,6 @@ export const STATE_OF = (): Record<string, [string, string, string]> => ({
   blocked: [L("Needs your decision", "等你决定"), statusColor("waiting"), "!"], proposed: [L("Waiting for your approval", "等你批准"), statusColor("waiting"), "○"], failed: [L("Failed", "失败"), statusColor("error"), "✕"], done: [L("Done", "完成"), statusColor("done"), "✓"], cancelled: [L("Cancelled", "已取消"), statusColor("idle"), "✕"],
 });
 
-/** "11-02 16:34", or "16:34" today. */
-export function clock(iso: string): string {
-  const d = new Date(iso);
-  const p = (n: number) => String(n).padStart(2, "0");
-  const today = new Date().toDateString() === d.toDateString();
-  return `${today ? "" : `${p(d.getMonth() + 1)}-${p(d.getDate())} `}${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-
 /** "3 分钟" since an ISO time (to now, or to `end`). */
 export function since(iso?: string, end?: string): string {
   if (!iso) return "";
@@ -41,7 +34,7 @@ export const ago = (iso?: string) => { const s = since(iso); return s === L("jus
 
 export const AUTONOMY_DETAIL = (): Record<string, string> => ({
   onboarding: L("Asks you about most things and learns from your answers", "大多数事先问你，从你的回答里学习"),
-  assisted: L("Starts work on its own; a judge answers the small questions", "自己开始干活，小问题由评判代答，其余问你"),
+  assisted: L("Starts work on its own; a judge answers the small questions", "自己开始干活，小问题照你以前的答复定，其余问你"),
   autonomous: L("The same, and follow-up work never waits, even where you set it to", "和协助一样；即使设了后续任务要先问，也不等你"),
 });
 export const cliDetail = (c: string[]) => {

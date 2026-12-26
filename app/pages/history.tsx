@@ -3,7 +3,7 @@ import { cleanup, computed, signal, untracked, View } from "nsh";
 import { Menu } from "nsh/base";
 import type { Desk, Waiting } from "../desk";
 import {
-  activityLine, dayKey, dayRangeLabel, groupByDay, needsLabel, type TaskInfo, timeOf,
+  activityLine, dayKey, dayRangeLabel, groupByDay, needsWords, type TaskInfo, timeOf,
 } from "../hub";
 import { L } from "../i18n";
 import { clock, since, STATE_OF } from "../parts";
@@ -78,7 +78,7 @@ const headingFor = (state: FilterId, n: number | null): string => {
 };
 
 const stateWord = (t: TaskInfo): string =>
-  t.state === "nohost" ? L(`Waiting for ${needsLabel(t.needs)}`, `等 ${needsLabel(t.needs)}`) : STATE_OF()[t.state ?? ""]?.[0] ?? t.state ?? "";
+  t.state === "nohost" && t.needs ? L(`Waiting for ${needsWords(t.needs)}`, `等 ${needsWords(t.needs)}`) : STATE_OF()[t.state ?? ""]?.[0] ?? t.state ?? "";
 
 /** Sort order button in the page bar: keeps recently updated vs recently created without adding clutter. */
 function SortButton(props: { value: SortId; onPick: (v: SortId) => void; wide: boolean }) {
@@ -484,9 +484,10 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
 
   const emptyText = () => {
     const k = state(), q = searched();
-    if (k && q) return L(`No ${kindLabel(k).toLowerCase()} tasks match “${q}”.`, `「${kindLabel(k)}」里没有与「${q}」匹配的任务。`);
+    const tasks = k === "blocked" ? "tasks waiting for you" : `${kindLabel(k).toLowerCase()} tasks`;
+    if (k && q) return L(`No ${tasks} match “${q}”.`, `「${kindLabel(k)}」里没有与「${q}」匹配的任务。`);
     if (q) return L(`No tasks match “${q}”.`, `没有与「${q}」匹配的任务。`);
-    return L(`No ${kindLabel(k).toLowerCase()} tasks.`, `没有${kindLabel(k)}的任务。`);
+    return L(`No ${tasks}.`, `没有${kindLabel(k)}的任务。`);
   };
 
   return (

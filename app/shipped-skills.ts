@@ -7,7 +7,7 @@ export const SHIPPED_SKILLS_ZH: Record<string, string> = {
     "在没有桌面的机器上给网页或应用窗口截图、录屏，检查手机宽度、深色模式和报错。",
   // decision-card
   "Use when you are about to return needs_decision, or a merge, release, purchase or choice needs the owner's word. How to write a card they answer on a phone in one read, and that you can act on without asking again.":
-    "需要你拍板时，写一张手机上看一遍就能回答的决策卡。",
+    "需要你拍板时，写一张手机上看一遍就能回答的卡片。",
   // deliver-change
   "Use when implementing a bug fix, feature or refactor in a repository and taking it to a pull request, or continuing a change that is already open as one.":
     "修 bug、做新功能或重构，一直做到 PR 可以合并。",

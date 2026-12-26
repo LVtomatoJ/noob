@@ -565,7 +565,7 @@ export class Mcp {
     const keep = ["response_type", "client_id", "redirect_uri", "code_challenge", "code_challenge_method", "state", "scope", "resource"]
       .filter((k) => f[k]).map((k) => `<input type="hidden" name="${k}" value="${esc(f[k])}">`).join("");
     const who = L(`<p><b>${esc(client.client_name)}</b> wants to access your Noob: view tasks, decisions and activity, and message the team and answer decisions on your behalf.</p>
-      <p class="muted">You will return to <code>${esc(new URL(f.redirect_uri).host)}</code>. If you did not start this, close this page.</p>`, `<p><b>${esc(client.client_name)}</b> 想访问你的 Noob：查看任务、决策和动态，以你的名义给团队发消息、回答决策。</p>
+      <p class="muted">You will return to <code>${esc(new URL(f.redirect_uri).host)}</code>. If you did not start this, close this page.</p>`, `<p><b>${esc(client.client_name)}</b> 想访问你的 Noob：查看任务、决定和动态，以你的名义给团队发消息、答复等你决定的事。</p>
       <p class="muted">授权后会跳回 <code>${esc(new URL(f.redirect_uri).host)}</code>。不是你本人发起的请直接关闭页面。</p>`);
     const emailForm = (msg = "") => page(L("Authorize Noob", "授权 Noob"), `${who}${msg}<form method="post">${keep}<input type="hidden" name="step" value="send">
       <label>${L("Email", "邮箱")}<input name="email" type="email" required autofocus value="${esc(f.email)}"></label>

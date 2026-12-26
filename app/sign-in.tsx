@@ -60,11 +60,11 @@ export function Login(props: { url: string; served: boolean; email: string; noti
       const r = await postJson(`${server()}/api/auth/start`, { email: e });
       if (r.status === 429) throw new Error(String(r.data.error ?? L("Too many requests. Try again later.", "请求太频繁，请稍后再试")));
       const ip = ipBlocked(r.status, r.data);
-      if (ip) throw new Error(L(`This device's public IP ${ip} isn't on the allow-list (HUB_ALLOW_IPS). Add it under Settings › IP allow-list on a device that can connect, then try again.`, `这台设备的出口 IP ${ip} 不在允许名单（HUB_ALLOW_IPS）里，在能连上的设备的 设置 › IP 白名单 里加进去后再试。`));
+      if (ip) throw new Error(L(`This device's public IP ${ip} isn't on the allow-list (HUB_ALLOW_IPS). Add it under Settings › Account & connection › IP allow-list on a device that can connect, then try again.`, `这台设备的出口 IP ${ip} 不在允许名单（HUB_ALLOW_IPS）里，在能连上的设备的 设置 › 账号与连接 › IP 白名单 里加进去后再试。`));
       if (r.data.error === "totp_not_setup") throw new Error(L("Two-step verification isn’t set up yet, so nobody can sign in. Run noob 2fa setup on your host first.", "还没有绑定两步验证，任何人都无法登录：先在你的主机上运行 noob 2fa setup"));
       if (r.status === 403) throw new Error(L("This email isn’t allowed to sign in", "这个邮箱不允许登录"));
       if (r.status === 503) throw new Error(L("The server can’t send email yet, so email sign-in isn’t available", "服务器还没有配置发信，暂时无法用邮箱登录"));
-      if (r.status >= 400) throw new Error(L(`The server returned ${r.status}. This address may not be a noob server.`, `服务器返回 ${r.status}，这个地址可能不是 noob`));
+      if (r.status >= 400) throw new Error(L(`The server returned ${r.status}. This address may not be a Noob server.`, `服务器返回 ${r.status}，这个地址可能不是 Noob`));
       await Storage.setItem(KEYS.email, e);
       viaCli.set(r.data.delivery === "cli");
       viaDemo.set(r.data.delivery === "demo");
@@ -133,7 +133,7 @@ export function Login(props: { url: string; served: boolean; email: string; noti
   const leave = () => { step.set("email"); error.set(""); };
   const again = () => { if (wait() === 0 && !busy()) void sendCode(); };
   const askUrl = L("https://noob.<your-account>.workers.dev", "https://noob.<你的账号>.workers.dev");
-  const hint = () => (url().trim() ? undefined : L("Your noob address. It’s shown after install, or run noob status --brief on the host.", "你的 noob 地址：安装完成时显示，也可以在主机上运行 noob status --brief 查看"));
+  const hint = () => (url().trim() ? undefined : L("Your Noob address. It’s shown after install, or run noob status --brief on the host.", "你的 Noob 地址：安装完成时显示，也可以在主机上运行 noob status --brief 查看"));
 
   const Codes = () => (
     <V gap={16}>

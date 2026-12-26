@@ -30,8 +30,8 @@ export const OLD_MARK = "— sent by Noop for the owner";
 const OLD_LINKS = ["<https://huacnlee.github.io/noop|Noop>", "<https://github.com/LVtomatoJ/noop|Noob>"];
 const marked = (text: string) => [MARK, OLD_MARK, ...OLD_LINKS].some((m) => text.includes(m));
 
-/** The signature under Noob's replies, the line Noob signs its GitHub comments with: "🤖 Noob (lead) · Opus 5.6 acting
- *  for @owner", the owner as a Slack mention. A signature set in Settings → Slack replaces it. */
+/** The signature under Noob's replies, the line Noob signs its GitHub comments with: "🤖 Noob · Opus 5.6 acting for
+ *  @owner", the owner as a Slack mention. A signature set in Settings → Slack replaces it. */
 export function signature(cfg: Cfg, self: string, model?: string): string {
   const own = cfg.slack?.signature?.trim();
   if (own === "none") return ""; // Settings → Slack "none": the reply is the text alone

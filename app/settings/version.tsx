@@ -77,7 +77,7 @@ export function VersionSettings(props: { desk: Desk }) {
   const request = () => d.hub.status()?.update?.at;
   const summary = () => fleetLine(d.hub, clock());
   const same = () => !!revLine(hosts()) && new Set(hosts().map((h) => h.rev)).size === 1;
-  const state = () => (!hosts().length ? L("No machine has reported yet", "还没有机器上报") : same() ? L("Every machine runs the same code", "所有机器在同一版") : L("The machines run different code", "机器的版本不一样"));
+  const state = () => (!hosts().length ? L("No machine has reported yet", "还没有机器上报") : same() ? (away().length ? L("Every machine online runs the same code", "在线的机器都在同一版") : L("Every machine runs the same code", "所有机器在同一版")) : L("The machines run different code", "机器的版本不一样"));
   return (
     <>
       <H gap={16} style={{ flexWrap: "wrap", alignItems: "flex-end", rowGap: 12 }}>

@@ -349,7 +349,7 @@ export function SkillVersionsPage(props: { desk: Desk; id: string; version?: num
                   <>
                     <VersionMethodPreview desk={d} read={read} version={cur().version} />
                     <V gap={10}>
-                      <T t="row" w={600}>{L(`What changes compared to v${x().version}`, `和 v${x().version} 比，少了这些`)}</T>
+                      <T t="row" w={600}>{L(`What changes compared to v${x().version}`, `和 v${x().version} 比，会有这些变化`)}</T>
                       <Compare read={read} from={x().version} to={cur().version} testID="rollback-diff" />
                       <T t="subh" c={colors.muted}>{L(`v${x().version} stays in the history and can be restored any time.`, `v${x().version} 会留在历史里，随时可以换回来。`)}</T>
                     </V>
@@ -392,7 +392,7 @@ export function PhoneVersions(props: { desk: Desk; skill: SkillDetail; read: Ver
           const rollback = () => canRollback(s(), v());
           const isOpen = () => open().includes(v().version);
           const fromVer = () => (rollback() ? s().version : beforeVersion(s(), v()));
-          const diffTitle = () => (rollback() ? L(`What changes compared to v${s().version}`, `和 v${s().version} 比，少了这些`) : beforeVersion(s(), v()) ? L(`Changes since v${beforeVersion(s(), v())}`, `和 v${beforeVersion(s(), v())} 比`) : L("Content", "内容"));
+          const diffTitle = () => (rollback() ? L(`What changes compared to v${s().version}`, `和 v${s().version} 比，会有这些变化`) : beforeVersion(s(), v()) ? L(`Changes since v${beforeVersion(s(), v())}`, `和 v${beforeVersion(s(), v())} 比`) : L("Content", "内容"));
           return (
             <Group testID={`version-${v().version}`}>
               <Row
@@ -424,7 +424,7 @@ export function PhoneVersions(props: { desk: Desk; skill: SkillDetail; read: Ver
                   <If when={rollback()}>
                     <H>
                       <Button testID={`compare-${v().version}`} size="sm" variant="ghost" icon={isOpen() ? "chevron-down" : "chevron"}
-                        label={isOpen() ? L("Hide changes", "收起改动") : L(`See what v${s().version} would lose`, `看会去掉哪些（和 v${s().version} 比）`)} onPress={() => toggle(v().version)} />
+                        label={isOpen() ? L("Hide changes", "收起改动") : L(`See what would change from v${s().version}`, `看会改掉什么（和 v${s().version} 比）`)} onPress={() => toggle(v().version)} />
                     </H>
                   </If>
                 </View>

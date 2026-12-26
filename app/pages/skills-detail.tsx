@@ -211,7 +211,7 @@ function OneSkill(props: { desk: Desk; id: string }) {
     const p = pendingVer();
     if (!p) return L("See what changed", "看看改了什么");
     if (!p.hash) return L("Removal proposed", "提议移除");
-    if (p.headline) return L(`Change: ${p.headline}`, `加一条：${p.headline}`);
+    if (p.headline) return L(`Change: ${p.headline}`, `改动：${p.headline}`);
     return noteWords(p.note) || L("See what changed", "看看改了什么");
   };
   const showPendingBanner = () => !!s()?.pending && !editing() && (!d.wide() || !!frame.back());

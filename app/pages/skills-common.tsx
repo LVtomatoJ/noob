@@ -421,7 +421,7 @@ export function SkillLogList(props: { log: SkillLog[] }) {
       <Each of={props.log}>
         {(l) => (
           <View style={{ flexDirection: "row", gap: 12 }}>
-            <T t="foot" c={colors.faint} num style={{ width: 82, flexShrink: 0 }}>{clock(l().ts)}</T>
+            <T t="foot" c={colors.faint} num style={{ width: 104, flexShrink: 0 }}>{clock(l().ts)}</T>
             <Text style={{ flex: 1, minWidth: 0, fontSize: dense() ? 13 : 14, lineHeight: 20, color: colors.muted, userSelect: "text" }}>
               <Text style={{ color: colors.text }}>{`${ACTION()[l().action] ?? l().action}${l().version ? ` v${l().version}` : ""}`}</Text>
               {` · ${who(l().by)}${l().note ? ` · ${noteWords(l().note)}` : ""}`}

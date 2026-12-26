@@ -412,6 +412,12 @@ test("a task no online machine can run says which machine it waits for", async (
   await app.waitFor("id:finish-task");
 });
 
+test("a task that needs a capability waits for a machine with it", async () => {
+  const app = await open("./App.tsx", { ...wide, network: recent({ ...done, state: "nohost", needs: "docker" }) });
+  await see(app, "problem-nohost:docker");
+  await app.waitFor("id:task-nohost >> text:Waiting for a machine with docker");
+});
+
 test("queued and parked tasks say what they are waiting for, even with no detail endpoint", async () => {
   for (const [state, title] of [["inbox", "Queued"], ["parked", "Waiting on external result"], ["waiting", "Waiting on subtasks"]]) {
     const app = await open("./App.tsx", { ...wide, network: { ...recent({ ...done, state }), [get]: { status: 404, body: {} } } });
