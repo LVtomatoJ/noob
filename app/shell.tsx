@@ -48,7 +48,11 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
   const channels = createChannels(hub, reads);
   const skills = createSkills(hub);
   const boxes = createBoxes();
-  const sender = createSender(hub, (o) => { boxes.putBack(o); setTimeout(() => composerNow()?.focus(), 50); });
+  const sender = createSender(hub, (o) => {
+    boxes.putBack(o);
+    if (o.channel && o.box === `project:${o.channel}` && !sameRoute(top(), { name: "project", slug: o.channel })) desk.openProject(o.channel);
+    setTimeout(() => composerNow()?.focus(), 50);
+  });
   cleanup(clearDocCache); // a different hub or a sign-out starts with no reports kept from the last one
 
   // ---- where the owner is: a place, and the pages open in it
@@ -244,7 +248,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
     if (untracked(place) === "today" && untracked(wide)) pick({ name: "card", id: next.id });
     else goto(next.id);
   };
-  const choose = (n: number) => { const id = untracked(target), e = id ? card(id) : undefined, c = e && choicesOf(e)[n]; if (e && c) sender.answer(e.ref!, c); };
+  const choose = (n: number) => { const id = untracked(target), e = untracked(top).name === "project" ? conversationNow()?.pending() : id ? card(id) : undefined, c = e && choicesOf(e)[n]; if (e && c) sender.answer(e.ref!, c); };
   const compose = () => { const c = composerNow(); if (c) c.focus(); else desk.ask(); };
   const reply = () => { const id = untracked(target); if (id) { replying.set(id); setTimeout(() => composerNow()?.focus(), 30); } };
   effect(() => props.onMenu?.({

@@ -14,7 +14,7 @@ import { TaskHistory } from "./history";
 import { DocPage, firstKnowledge, KnowledgeList, KnowledgeNone, KnowledgePage } from "./knowledge";
 import { MachineDetail } from "./machine";
 import { MachinesPage } from "./machines";
-import { ProjectAbout, ProjectsPage, ProjectTasks } from "./projects";
+import { firstProject, NoProject, ProjectPage, ProjectsPage } from "./projects";
 import { firstSkill, SkillPage, SkillsList, SkillsNone, SkillsPage, SkillVersionsPage } from "./skills";
 import { TaskDetail } from "./task";
 import { firstToday, TodayList, TodayPage } from "./today";
@@ -33,7 +33,7 @@ const old = (title: string, page: JSX.Element, root = false) => <Screen title={t
 
 export const PLACE: Record<Place, PlaceView> = {
   today: { page: (d) => <TodayPage desk={d} />, List: (d) => <TodayList desk={d} />, first: firstToday },
-  projects: { page: (d) => old(L("Projects", "项目"), <ProjectsPage desk={d} />, true) },
+  projects: { page: (d) => <ProjectsPage desk={d} />, List: (d) => <ProjectsPage desk={d} />, first: firstProject, none: (d) => <NoProject desk={d} /> },
   automations: { page: (d) => old(L("Automations", "自动化"), <AutomationsPage desk={d} />, true) },
   skills: { page: (d) => <SkillsPage desk={d} />, List: (d) => <SkillsList desk={d} />, first: firstSkill, none: (d) => <SkillsNone desk={d} /> },
   knowledge: { page: (d) => <KnowledgePage desk={d} />, List: (d) => <KnowledgeList desk={d} />, first: firstKnowledge, none: (d) => <KnowledgeNone desk={d} /> },
@@ -53,8 +53,8 @@ export function pageOf(d: Desk, r: Route): JSX.Element {
     case "task": return old(r.id, <TaskDetail hub={d.hub} id={r.id} wide={d.wide()} onSkill={(id) => d.open({ name: "skill", id })} />);
     case "tasks": return <TaskHistory desk={d} state={r.state} />;
     case "reports": return <ReportsPage desk={d} />;
-    case "project": return old(r.slug, <ProjectTasks desk={d} slug={r.slug} />);
-    case "about": return old(r.slug, <ProjectAbout desk={d} slug={r.slug} />);
+    case "project": return <ProjectPage desk={d} slug={r.slug} />;
+    case "about": return <ProjectPage desk={d} slug={r.slug} about />;
     case "automation": return old(r.id, <AutomationPage desk={d} id={r.id} />);
     case "skill": return <SkillPage desk={d} id={r.id} />;
     case "doc": return <DocPage desk={d} path={r.path} />;
