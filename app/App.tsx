@@ -5959,7 +5959,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     else drawerX.timing(open ? drawerWidth() : 0, { duration: 200, easing: "easeOut" });
   };
   effect(() => {
-    if (wide()) return;
+    if (wide()) { drawer.set(false); return; } // a window made wide shows the sidebar itself: nothing is left open for Escape or a narrow window
     const open = drawer();
     // Opening the sidebar is leaving the composer: hide the keyboard, as native apps do.
     if (open) Keyboard.dismiss();
@@ -6469,7 +6469,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   // Commands: a draft of "/<query>" lists the built-in and saved commands; Return runs the first one.
   const slash = () => slashQuery(draft());
   /** The list shows: not under a dialog, the sidebar or another page, whose keys it would take. */
-  const commandsOpen = () => slash() != null && onChannel() && !drawer() && !layers().length;
+  const commandsOpen = () => slash() != null && onChannel() && composerShown() && !drawer() && !layers().length;
   const commands = () => { const q = slash(); return q == null ? [] : commandItems(settings.view(), q).slice(0, 8); };
   /** The command Return runs: Up and Down move it, a new query starts it over at the first. */
   const cmdSel = signal(0);
@@ -6866,7 +6866,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     if (top) { if (top.appCloses && top.close) bind(top.close); }
     else if (commandsOpen()) return; // the command list has its own
     else if (drawer()) bind(() => drawer.set(false));
-    else if (onChannel() && replyTo()) bind(() => replyTo.set(null));
+    else if (onChannel() && composerShown() && replyTo()) bind(() => replyTo.set(null));
     else if (touch) { // with a hardware keyboard, which leaves neither a field nor a page by itself
       bind(() => Keyboard.dismiss());
       if (nav.routes().length > 1) bind(() => nav.pop(), "notEditing");
