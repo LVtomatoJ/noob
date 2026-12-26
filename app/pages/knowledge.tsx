@@ -453,6 +453,7 @@ export function DocPage(props: { desk: Desk; path: string }) {
 
   const edit = () => {
     justSaved.set(false);
+    d.settings.toast.dismiss();
     setDraft(props.path, { text: doc()!.content, base: doc()!.content, from: doc()! });
   };
   const settle = (now: Doc) => {
@@ -501,7 +502,6 @@ export function DocPage(props: { desk: Desk; path: string }) {
     if (r.ok) {
       justSaved.set(true);
       settle({ content: x.text, version: Number(r.data.version), updated: r.data.updated as string | undefined });
-      d.settings.toast.show(L("Saved", "已保存"));
     } else if (r.status === 409) {
       stale.set(true);
     } else {
