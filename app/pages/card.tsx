@@ -20,12 +20,12 @@ const other = () => L("Other instructions…", "其他指示…");
 const later = () => L("Later", "以后再说");
 const withoutLetter = (s: string) => s.replace(/^[A-Z]\s*[:：.、)]\s*/, "");
 const titleOf = (e: HubEvent, question?: string) => {
-  const first = askLine(e.text).replace(/^\p{Extended_Pictographic}\s*/u, "").replace(/^[DLP]-[A-Z]?\d{4,}\s*·\s*/, "");
+  const first = askLine(e.text).replace(/^\u{1f511}\s*/u, "").replace(/^[DLP]-[A-Z]?\d{4,}\s*·\s*/, "");
   return e.kind === "login" ? first || question || e.ref! : question || first || e.ref!;
 };
 
 /** A report can be attached to the question or to the work behind it. Only the hub's own media may go to the reader. */
-function validName(p: string) { try { return !/[\\/]/.test(decodeURIComponent(p.slice(7))); } catch { return false; } }
+function validName(p: string) { try { const name = decodeURIComponent(p.slice(7)); return !name.includes("/") && !name.includes("\\"); } catch { return false; } }
 function reports(events: HubEvent[]) {
   const list = events.map((e) => ({ ...e, attachments: [...(e.attachments ?? []), ...Array.from(e.text.matchAll(/\]\((\/media\/[^/\\\s)]+\.m(?:arkdown|d))\)/gi), (m) => m[1])]
     .filter((p) => /^\/media\/[^/\\?#]+$/i.test(p) && isDoc(p) && validName(p)) }));
