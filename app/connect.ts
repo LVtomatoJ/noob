@@ -1,7 +1,7 @@
 // The connection to a hub: the saved address and session, the live feed and status, and the demo switch.
-import { platform, host, setColorScheme, Storage, signal, untracked, effect, lifecycle } from "nsh";
+import { computed, platform, host, setColorScheme, Storage, signal, untracked, effect, lifecycle } from "nsh";
 import { isDemo, DEMO_URL, DEMO_TOKEN, type Socket, hubFetch, openSocket } from "./demo";
-import { normalizeUrl, type HubEvent, type Status, merge, wsUrl, type Attachment, type SettingsView } from "./hub";
+import { asksOf, normalizeUrl, type HubEvent, type Status, merge, wsUrl, type Attachment, type SettingsView } from "./hub";
 import { LANG_KEY, lang, L } from "./i18n";
 import { themePref } from "./look";
 import { failure } from "./parts";
@@ -13,9 +13,6 @@ export const CODE_LEN = 8;
 export type Config = { url: string; token: string };
 /** `token` holds the login session (sent as `Bearer`, and `?token=` on the WebSocket and media URLs). */
 export const KEYS = { url: "hub.url", token: "hub.token", email: "hub.email", theme: "hub.theme", seen: "hub.lastSeen", notifyOff: "hub.notifyOff", draft: "hub.draft", drafts: "hub.drafts", home: "hub.home" };
-/** iOS and Android draw the pages' headers (title, back, swipe back); the desktops and the web show the app's. */
-export const systemHeader = platform.os === "ios" || platform.os === "android";
-
 
 // ---------------------------------------------------------------- settings & connection
 
@@ -108,6 +105,19 @@ const OFFLINE_AFTER = 5;
 const PING_EVERY = 25_000;
 const STALE_AFTER = 60_000;
 
+/** What this device last knew of a server: the app opens with it where there is no connection. */
+type Kept = { at: string; status: Status; events: HubEvent[] };
+const keptKey = (url: string) => `hub.last:${url}`;
+/** The end of the feed is enough to read on; every card that still waits is kept too. */
+const KEEP_EVENTS = 40;
+const KEEP_EVERY = 10_000;
+/** Without an answer for this long, what is shown is said to be old. */
+const SLOW = 4000;
+/** What was searched and opened last there. */
+export const searchKey = (url: string) => `hub.search:${url}`;
+/** Signed out of a server: nothing of it stays on the device. */
+export const forgetKept = async (url: string) => { await Storage.removeItem(keptKey(url)); await Storage.removeItem(searchKey(url)); };
+
 export function createHub(cfg: Config) {
   const events = signal<HubEvent[]>([]);
   const status = signal<Status | null>(null);
@@ -121,30 +131,54 @@ export function createHub(cfg: Config) {
   let failures = 0;
   let lastFrame = 0;
 
+  /** Until when what is shown was current: null while it is, "" where nothing was ever read. A short reconnect leaves it null. */
+  const asOf = signal<string | null>(null);
+  /** The last request got no answer, or one that turns this device away. */
+  const cut = signal(true);
+  let heard = ""; // when the server last answered
+  let fresh = false; // the status shown came from the server, and nothing was missed since
+  let mine = false; // the status shown came from the server in this run
+  let kept: HubEvent[] = []; // from the device: only the end of the feed
+  const hear = () => { heard = new Date().toISOString(); cut.set(false); };
+  const isOld = () => !untracked(loaded) || Date.now() - Date.parse(heard) > STALE_AFTER;
+
   const last = () => {
     const evs = untracked(events);
-    return evs.length ? evs[evs.length - 1].ts : "";
+    return evs.length && untracked(loaded) ? evs[evs.length - 1].ts : "";
   };
 
   async function loadFeed() {
     const since = last();
+    const slow = setTimeout(() => { if (isOld()) void stopped(); }, SLOW);
     try {
       const r = await hubFetch(`${cfg.url}/api/feed${since ? `?since=${encodeURIComponent(since)}` : ""}`, { headers });
       if (r.status === 401) return conn.set("unauthorized");
       const body = (await r.json()) as { events: HubEvent[] };
       const ip = ipBlocked(r.status, body);
-      if (ip) { blockedIp.set(ip); return conn.set("blocked"); } // retried with the socket: the device may change networks
+      if (ip) { blockedIp.set(ip); cut.set(true); conn.set("blocked"); return void stopped(); } // retried with the socket: the device may change networks
       if (untracked(conn) === "blocked") conn.set("connecting");
-      events.update((evs) => merge(evs, body.events));
-    } catch {
-      /* the socket's retries decide when this counts as offline */
-    } finally {
+      events.update((evs) => merge(untracked(loaded) ? evs : evs.filter((e) => !kept.includes(e)), body.events));
       loaded.set(true);
+      hear();
+      if (untracked(asOf) !== null && untracked(conn) !== "offline") { if (fresh) asOf.set(null); else void loadStatus(); }
+    } catch {
+      // the socket's retries decide when a short break counts as offline; what is old already is said to be old at once
+      cut.set(true);
+      if (isOld()) void stopped();
+    } finally {
+      clearTimeout(slow);
     }
   }
 
   // a Worker no primary has reported to yet leaves these out
-  const setStatus = (s: Status) => status.set({ ...s, tasks: s.tasks ?? { proposed: 0, inbox: 0, active: 0, blocked: 0, failed: 0, done: 0 }, active: s.active ?? [], decisions: s.decisions ?? [], hosts: s.hosts ?? [] });
+  const showStatus = (s: Status) => status.set({ ...s, tasks: s.tasks ?? { proposed: 0, inbox: 0, active: 0, blocked: 0, failed: 0, done: 0 }, active: s.active ?? [], decisions: s.decisions ?? [], hosts: s.hosts ?? [] });
+  const setStatus = (s: Status) => {
+    hear();
+    showStatus(s);
+    mine = true;
+    fresh = untracked(conn) !== "offline"; // without the socket the next change would be missed
+    if (untracked(asOf) !== null && untracked(loaded)) asOf.set(fresh ? null : heard);
+  };
 
   async function loadStatus() {
     try {
@@ -155,18 +189,47 @@ export function createHub(cfg: Config) {
     }
   }
 
+  /** What is shown is no longer current: says until when it was. A launch without a connection shows what the device kept. */
+  async function stopped() {
+    fresh = false;
+    if (untracked(asOf) !== null) return;
+    let at = heard;
+    if (!untracked(status)) try {
+      const k = JSON.parse((await Storage.getItem(keptKey(cfg.url))) ?? "null") as Kept | null;
+      if (k?.status && Array.isArray(k.events) && !untracked(status)) {
+        at ||= k.at;
+        showStatus(k.status);
+        if (!untracked(loaded)) { kept = k.events; events.update((evs) => merge(kept, evs)); }
+      }
+    } catch { /* unreadable: as if nothing was kept */ }
+    if (!disposed && !fresh && untracked(asOf) === null) asOf.set(at); // two requests may have failed at once
+  }
+
+  let keeping: ReturnType<typeof setTimeout> | undefined;
+  function keep() {
+    clearTimeout(keeping);
+    keeping = undefined;
+    const s = untracked(status), evs = untracked(events);
+    if (disposed || !mine || !s || !untracked(loaded) || isDemo(cfg.url)) return;
+    const open = new Set(s.decisions.map((d) => d.id)), now: Kept = { at: heard, status: s, events: merge(asksOf(evs).filter((e) => open.has(e.ref!)), evs.slice(-KEEP_EVENTS)) };
+    Storage.setItem(keptKey(cfg.url), JSON.stringify(now)).catch(() => { /* the device is full: it opens without it */ });
+  }
+  effect(() => { status(); events(); if (loaded()) keeping ??= setTimeout(keep, KEEP_EVERY); });
+
   function stream() {
-    if (disposed || untracked(conn) === "unauthorized") return;
+    if (disposed || untracked(conn) === "unauthorized" || (socket && socket.readyState < 2)) return;
     const ws = openSocket(wsUrl(cfg.url, cfg.token));
     socket = ws;
     ws.onopen = () => {
       failures = 0;
       lastFrame = Date.now();
+      hear();
+      trying.set(false);
       conn.set("live");
       loadStatus(); // whatever changed while disconnected; from here on the hub pushes it
     };
     ws.onmessage = (m: { data: unknown }) => {
-      if (ws === socket) lastFrame = Date.now();
+      if (ws === socket) { lastFrame = Date.now(); hear(); }
       if (m.data === "pong") return;
       try {
         const d = JSON.parse(String(m.data)) as HubEvent & { $status?: Status };
@@ -179,7 +242,8 @@ export function createHub(cfg: Config) {
     ws.onclose = () => {
       if (disposed || ws !== socket) return; // a socket replaced by `revive` already reconnected
       socket = null;
-      if (++failures >= OFFLINE_AFTER && untracked(conn) !== "unauthorized" && untracked(conn) !== "blocked") conn.set("offline");
+      trying.set(false);
+      if (++failures >= OFFLINE_AFTER && untracked(conn) !== "unauthorized" && untracked(conn) !== "blocked") { conn.set("offline"); void stopped(); }
       clearTimeout(retry);
       retry = setTimeout(async () => {
         await loadFeed();
@@ -253,6 +317,13 @@ export function createHub(cfg: Config) {
     clearTimeout(retry);
     void loadFeed().then(stream);
   }
+  /** The owner asked to connect now, instead of at the next turn. */
+  const trying = signal(false);
+  function reconnect() {
+    if (disposed || untracked(trying)) return;
+    trying.set(true);
+    revive();
+  }
 
   /** The socket's health: ping it, and replace it when nothing (pong or event) came back in time. */
   function heartbeat() {
@@ -266,7 +337,7 @@ export function createHub(cfg: Config) {
   const pinger = setInterval(heartbeat, PING_EVERY);
   // back from the background (or a sleeping laptop): fetch what was missed and check the socket right away
   effect(() => {
-    if (lifecycle() !== "active") return;
+    if (lifecycle() !== "active") return untracked(keep); // the system may end the app from here on
     untracked(() => {
       if (disposed) return;
       void loadFeed();
@@ -283,7 +354,10 @@ export function createHub(cfg: Config) {
     clearInterval(timer);
     clearInterval(pinger);
     clearTimeout(retry);
+    clearTimeout(keeping);
     socket?.close();
   };
-  return { events, status, conn, blockedIp, loaded, send, settings, api, logout, dispose, cfg };
+  /** Nothing said now would arrive: an answer is not offered. False during a short reconnect, which it survives. */
+  const offline = computed(() => asOf() !== null && cut());
+  return { events, status, conn, asOf, offline, trying, reconnect, blockedIp, loaded, send, settings, api, logout, dispose, cfg };
 }

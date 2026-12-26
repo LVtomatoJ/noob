@@ -1,8 +1,9 @@
 // Which page a place and a route open. A place has a page (a phone's, and a window's where it has no list), and in a
 // window a list for the middle column with the page its last column opens with.
-import { type JSX, View } from "nsh";
+import { type JSX } from "nsh";
 import type { Desk, Place, Route } from "../desk";
 import { L } from "../i18n";
+import { isStopped, OfflineToday } from "../offline";
 import { ReportsPage } from "../reader";
 import { firstSetting, SettingPage, SettingsList, SettingsPage } from "../settings";
 import { Screen } from "../ui";
@@ -29,11 +30,8 @@ export type PlaceView = {
   none?: (d: Desk) => JSX.Element;
 };
 
-/** A page from before the frame: it scrolls by itself, below the bar. */
-const old = (title: string, page: JSX.Element, root = false) => <Screen title={title} head="small" root={root} fill={(u) => <View style={{ flex: 1, paddingTop: u.top, paddingBottom: u.bottom }}>{page}</View>} />;
-
 export const PLACE: Record<Place, PlaceView> = {
-  today: { page: (d) => <TodayPage desk={d} />, List: (d) => <TodayList desk={d} />, first: firstToday, none: (d) => <TodaySummary desk={d} /> },
+  today: { page: (d) => <If when={isStopped(d)} else={<TodayPage desk={d} />}><OfflineToday desk={d} /></If>, List: (d) => <TodayList desk={d} />, first: firstToday, none: (d) => <TodaySummary desk={d} /> },
   projects: { page: (d) => <ProjectsPage desk={d} />, List: (d) => <ProjectsPage desk={d} />, first: firstProject, none: (d) => <NoProject desk={d} /> },
   automations: { page: (d) => <AutomationsPage desk={d} />, List: (d) => <AutomationsList desk={d} />, first: firstAutomation, none: (d) => <NoAutomation desk={d} /> },
   skills: { page: (d) => <SkillsPage desk={d} />, List: (d) => <SkillsList desk={d} />, first: firstSkill, none: (d) => <SkillsNone desk={d} /> },

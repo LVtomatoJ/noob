@@ -18,6 +18,7 @@ import { type Hub, READER_WIDTH, toggleTheme } from "./look";
 import { answerText, optionText, type Outgoing } from "./message";
 import { Push as phonePush } from "./native-push";
 import { type NotifyRules, notificationFor } from "./notify";
+import { OfflineBar } from "./offline";
 import { AskPanel, openAsk } from "./pages/ask";
 import { PLACE, pageOf } from "./pages";
 import { NoobPage } from "./pages/noob";
@@ -122,6 +123,17 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
     clearNotification(ref);
     enter("today", /^T-/.test(ref) ? { name: "task", id: ref } : { name: "card", id: ref });
   };
+  /** Without a connection an answer would only fail later: said before it is tried. */
+  const refused = signal(false);
+  let refusedFor: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => clearTimeout(refusedFor));
+  const unsent = () => {
+    if (!untracked(hub.offline)) return false;
+    refused.set(true);
+    clearTimeout(refusedFor);
+    refusedFor = setTimeout(() => refused.set(false), 5000);
+    return true;
+  };
   const desk: Desk = {
     hub, wide, settings, push, skills, reads, sender, boxes,
     projects: { list: channels.list, error: channels.error, load: channels.load, unread: channels.unread, save: channels.save },
@@ -141,7 +153,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
     waits: () => waiting().length + skills.pending(),
     answered: sender.answered,
     replying,
-    answer: (id, choice) => { const t = untracked(top); sender.answer(id, choice); if (!untracked(wide) && t.name === "card" && t.id === id) nav.pop(); },
+    answer: (id, choice) => { if (unsent()) return; const t = untracked(top); sender.answer(id, choice); if (!untracked(wide) && t.name === "card" && t.id === id) nav.pop(); },
     fleetUpdate: { line: () => fleetLine(hub), run: () => void updateAllMachines(hub) },
     restart: async () => {
       await sender.flush();
@@ -249,7 +261,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
     if (untracked(place) === "today" && untracked(wide)) pick({ name: "card", id: next.id });
     else goto(next.id);
   };
-  const choose = (n: number) => { const id = untracked(target), e = untracked(top).name === "project" ? conversationNow()?.pending() : id ? card(id) : undefined, c = e && choicesOf(e)[n]; if (e && c) sender.answer(e.ref!, c); };
+  const choose = (n: number) => { const id = untracked(target), e = untracked(top).name === "project" ? conversationNow()?.pending() : id ? card(id) : undefined, c = e && choicesOf(e)[n]; if (e && c && !unsent()) sender.answer(e.ref!, c); };
   const compose = () => { const c = composerNow(); if (c) c.focus(); else desk.ask(); };
   const reply = () => { const id = untracked(target); if (id) { replying.set(id); setTimeout(() => composerNow()?.focus(), 30); } };
   effect(() => props.onMenu?.({
@@ -341,6 +353,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
             </NavPage>
           )}
         </NavStack>
+        <OfflineBar desk={desk} />
       </View>
 
       <If when={beside()}>
@@ -361,7 +374,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
       <SearchPanel desk={desk} />
       <HelpSheet open={helping()} onClose={() => helping.set(false)} />
       <SettingsToast state={settings.toast} />
-      <If when={sent()} else={<If when={fresh()}>{(f) => <Note testID="decision-notification" icon="noob" text={f().text} action={{ label: L("Look", "看看"), onPress: () => { const id = f().id; fresh.set(null); goto(id); } }} />}</If>}>
+      <If when={sent()} else={<If when={refused()} else={<If when={fresh()}>{(f) => <Note testID="decision-notification" icon="noob" text={f().text} action={{ label: L("Look", "看看"), onPress: () => { const id = f().id; fresh.set(null); goto(id); } }} />}</If>}><Note testID="offline-note" icon="offline" text={L("No connection: answers can’t leave now", "没有连接，现在发不出答复")} action={{ label: L("Connect now", "现在重连"), onPress: () => { refused.set(false); hub.reconnect(); } }} /></If>}>
         {(o) => <Note testID="sent-note" icon={o().state === "failed" ? "warning" : "check"} text={says(o())} action={o().state === "failed" ? { label: L("Try again", "重试"), onPress: () => sender.resend(o().id) } : { label: L("Undo", "撤回"), onPress: () => sender.undo(o().id) }} />}
       </If>
       <If when={dropping()}>{(files) => <DropTarget files={files()} />}</If>

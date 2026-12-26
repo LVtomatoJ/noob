@@ -158,16 +158,17 @@ function Question(props: { d: Desk; e: HubEvent }) {
   const ordered = [...choices].sort((a, b) => Number(b === rec) - Number(a === rec));
   const long = () => ordered.length > 3 || ordered.some((c) => option(e, c).length > (d.wide() ? 48 : 30));
   const button = (c: string, grow = false) => <Button testID={`opt-${id}-${c}`} label={option(e, c)} variant={c === rec ? "you" : "secondary"}
-    size="lg" grow={grow} accessibilityLabel={c === rec ? L(`${option(e, c)}, recommended`, `${option(e, c)}，推荐`) : option(e, c)} onPress={() => choose(c)} />;
-  const no = () => <Button testID={`opt-${id}-none`} size="lg" grow={!d.wide()} label={L("None", "都不要")} onPress={() => choose(e.kind === "menu" ? "都不要" : "none")} />;
+    size="lg" grow={grow} disabled={d.hub.offline()} accessibilityLabel={c === rec ? L(`${option(e, c)}, recommended`, `${option(e, c)}，推荐`) : option(e, c)} onPress={() => choose(c)} />;
+  const no = () => <Button testID={`opt-${id}-none`} size="lg" grow={!d.wide()} disabled={d.hub.offline()} label={L("None", "都不要")} onPress={() => choose(e.kind === "menu" ? "都不要" : "none")} />;
   const yes = () => <Button testID={`approve-${id}`} label={L(`Approve selected (${picked().size})`, `批准所选（${picked().size}）`)}
-    size="lg" variant="you" disabled={!picked().size} onPress={() => choose([...picked()].sort((a, b) => a - b).join(","))} />;
+    size="lg" variant="you" disabled={!picked().size || d.hub.offline()} onPress={() => choose([...picked()].sort((a, b) => a - b).join(","))} />;
   const reply = () => <Button testID={`other-${id}`} size={items.length && !d.wide() ? "lg" : "md"} grow={!d.wide()} variant={items.length && !d.wide() ? "secondary" : "ghost"}
     label={e.kind === "login" ? L("Reply…", "回复…") : items.length && !d.wide() ? L("Other…", "其他指示…") : other()} onPress={() => d.replying.set(id)} />;
   const leave = () => <Button size="md" variant="ghost" grow={!d.wide()} testID="later" label={later()} onPress={() => nextToday(d, id)} />;
   const narrow = () => d.wide() && windowSize().width < 1060 && !items.length && !long() && ordered.length;
   const keys = () => <If when={d.wide()} else={
     <V gap={9}>
+      <If when={d.hub.offline()}><T t="subh" c={colors.muted} style={{ textAlign: "center" }}>{L("No answers can leave now. Pick once connected.", "现在发不出答复，连上后再选。")}</T></If>
       <If when={items.length} else={<>
         <If when={!long() && ordered.length}>{button(ordered[0])}<If when={ordered.length > 1}><H gap={10}><Each of={ordered.slice(1)}>{(c) => button(c(), true)}</Each></H></If></If>
         <H gap={8}>{reply()}{leave()}</H>
@@ -233,7 +234,7 @@ function Question(props: { d: Desk; e: HubEvent }) {
       <If when={items.length} else={<If when={e.kind === "login"} else={<Evidence d={d} e={e} task={original()?.task} question={title()} />}><Login e={e} /></If>}>
         <If when={!done()}><Offers d={d} id={id} items={items} selected={open() ? picked() : new Set()} disabled={!open()}
           toggle={(n) => picked.update((s) => { const set = new Set(s); if (set.has(n)) set.delete(n); else set.add(n); return set; })} /></If>
-        <If when={open() && !writing() && picked().size < items.length}><Button testID={`opt-${id}-all`} variant="ghost" label={L("Approve all", "全部批准")} onPress={() => choose(e.kind === "menu" ? "全部" : "all")} /></If>
+        <If when={open() && !writing() && picked().size < items.length}><Button testID={`opt-${id}-all`} variant="ghost" disabled={d.hub.offline()} label={L("Approve all", "全部批准")} onPress={() => choose(e.kind === "menu" ? "全部" : "all")} /></If>
       </If>
       <If when={(items.length || e.kind === "login") && e.blocks}>
         <Blocks event={e} ask detail onTask={(id) => d.open({ name: "task", id })} onCard={(id) => d.open({ name: "card", id })} />

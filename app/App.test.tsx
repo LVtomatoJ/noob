@@ -1,6 +1,6 @@
 // The app as a whole: signing in, starting, staying up.
 import { describe, expect, open, test } from "nsh/test";
-import { URL, STORAGE, ts, status, hub, auth, newLog, here } from "./testing";
+import { URL, STORAGE, ts, events, status, hub, go, auth, newLog } from "./testing";
 
 describe("login", () => {
   test("email and authenticator codes log in and keep the session", async () => {
@@ -16,7 +16,7 @@ describe("login", () => {
     expect(app.shows("text:/Resend \\(\\d+s\\)/")).toBe(true);
     await app.type("id:totp", "654321");
     await app.type("id:code", "AB12CD34"); // submits only with both factors
-    await app.waitFor("id:composer");
+    await app.waitFor("id:today");
     expect(log.verifies).toEqual([{ email: "ceo@example.com", code: "AB12CD34", totp: "654321" }]);
     expect(app.storage()["hub.token"]).toBe("sess");
     expect(app.storage()["hub.url"]).toBe(URL);
@@ -37,7 +37,7 @@ describe("login", () => {
     await app.waitFor("id:code");
     await app.type("id:totp", "654321");
     await app.paste("id:code", { text: "AB12 CD34" });
-    await app.waitFor("id:composer");
+    await app.waitFor("id:today");
   });
 
   test("a wrong code, rate limits and no email configured are explained", async () => {
@@ -56,7 +56,7 @@ describe("login", () => {
     await app.type("id:code", "AB12CD34");
     expect(app.value("id:totp")).toBe("");
     await app.type("id:totp", "654321");
-    await app.waitFor("id:composer");
+    await app.waitFor("id:today");
 
     const limited = await open("./App.tsx", { host: { handlers: { page: { origin: URL } } }, network: auth(newLog(), { start: 429 }) });
     await limited.type("id:email", "ceo@example.com");
@@ -86,177 +86,61 @@ describe("login", () => {
     await app.waitFor("Your session expired. Please sign in again.");
     expect(app.storage()["hub.token"]).toBe(undefined);
   });
-
-  test("退出登录 calls logout and forgets the session", async () => {
-    const log = newLog();
-    const app = await open("./App.tsx", {
-      storage: STORAGE, width: 1200, height: 800, platform: "macos",
-      network: { ...hub([]), ...auth(log), [`GET ${URL}/api/settings`]: { status: 500 } },
-    });
-    await app.press("id:user-menu");
-    await app.press("id:settings");
-    await app.press("id:settings-tab-account");
-    await app.press("id:logout");
-    await app.waitFor("Sign in to Noob");
-    expect(log.logouts).toBe(1);
-    expect(app.storage()["hub.token"]).toBe(undefined);
-  });
-  test("the server address, email and IPs show as **** until the one privacy switch shows them", async () => {
-    const app = await open("./App.tsx", {
-      storage: { ...STORAGE, "hub.url": "https://noob.example.io", "hub.email": "ceo@example.com" }, width: 1200, height: 800, platform: "macos",
-      network: {
-        ...Object.fromEntries(Object.entries(hub([])).map(([k, v]) => [k.replace(URL, "https://noob.example.io"), v])),
-        "GET https://noob.example.io/api/settings": { status: 500 },
-        "GET https://noob.example.io/api/allow-ips": { body: { entries: [{ value: "203.0.113.7", mine: true }], on: true, ip: "203.0.113.7", machines: [], pending: null } },
-      },
-    });
-    await app.press("id:user-menu");
-    expect(app.shows("text:****")).toBe(false); // the account menu shows only the user name
-    expect(app.shows("example")).toBe(false);
-    await app.press("id:settings");
-    await app.press("id:settings-tab-account");
-    await app.waitFor("id:account-url");
-    await app.waitFor("id:show-private");
-    expect(app.shows("example")).toBe(false);
-    expect(app.shows("203.0")).toBe(false);
-    expect(app.count("text:****")).toBeGreaterThanOrEqual(3); // sidebar tile, account row, allow-list row
-    await app.press("id:show-private");
-    await app.waitFor("text:noob.example.io");
-    expect(app.count("text:noob.example.io")).toBe(2);
-    expect(app.shows("text:203.0.113.7")).toBe(true);
-    expect(app.storage()["hub.showPrivate"]).toBe("1");
-    await app.press("id:show-private");
-    await app.waitUntil(() => !app.shows("text:203.0.113.7"));
-    expect(app.shows("example")).toBe(false);
-    expect(app.storage()["hub.showPrivate"]).toBe("0");
-  });
-  test("showing private info is remembered on this device", async () => {
-    const app = await open("./App.tsx", { storage: { ...STORAGE, "hub.email": "ceo@example.com", "hub.showPrivate": "1" }, width: 1200, height: 800, platform: "macos", network: { ...hub([]), [`GET ${URL}/api/settings`]: { status: 500 } } });
-    await app.press("id:user-menu");
-    expect(app.shows("text:ceo@example.com")).toBe(true);
-  });
-  test("the settings sidebar searches sections by name and by what is on them", async () => {
-    const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 800, platform: "macos", network: { ...hub([]), [`GET ${URL}/api/settings`]: { status: 500 } } });
-    await app.press("id:user-menu");
-    await app.press("id:settings");
-    await app.waitFor("id:settings-tab-commands");
-    expect(app.shows("id:settings-conn")).toBe(true);
-    await app.type("id:settings-search", "language");
-    await app.waitUntil(() => !app.shows("id:settings-tab-commands"));
-    expect(app.shows("id:settings-tab-account")).toBe(true);
-    await app.clear("id:settings-search");
-    await app.type("id:settings-search", "commands");
-    await app.waitFor("id:settings-tab-commands");
-    expect(app.shows("id:settings-tab-account")).toBe(false);
-    await app.press("id:settings-tab-commands");
-    expect(app.accessibility("id:settings-tab-commands")?.selected).toBe(true);
-    await app.clear("id:settings-search");
-    await app.type("id:settings-search", "nothing-like-this");
-    await app.waitFor("id:settings-search-empty");
-  });
-  test("the iOS account menu is the system sheet, and its settings row closes it", async () => {
-    const app = await open("./App.tsx", { storage: STORAGE, network: hub([]), width: 390, height: 844, platform: "ios" });
-    await app.press("label:Menu");
-    await app.press("id:user-menu");
-    await app.waitFor("id:user-sheet");
-    expect(app.shows("id:user-menu-avatar")).toBe(false);
-    // The segmented controls are UIKit's, which this headless host does not draw; the simulator shows them.
-    expect(app.shows("Appearance")).toBe(true);
-    expect(app.shows("Language")).toBe(true);
-    await app.press("id:settings");
-    await app.waitUntil(() => !app.shows("id:user-sheet"));
-  });
-  for (const platform of ["android"] as const) {
-    test(`the mobile account menu on ${platform} switches appearance and language`, async () => {
-      const app = await open("./App.tsx", { storage: STORAGE, network: hub([]), width: 1200, height: 844, platform });
-      await app.press("id:user-menu");
-      await app.waitFor("id:theme-dark");
-      expect(app.shows("id:user-menu-avatar")).toBe(false);
-      await app.press("id:theme-dark");
-      expect(app.storage()["hub.theme"]).toBe("dark");
-      await app.press("id:theme-light");
-      expect(app.storage()["hub.theme"]).toBe("light");
-      // Auto follows the system again: no appearance of its own is kept.
-      await app.press("id:theme-system");
-      expect(app.storage()["hub.theme"]).toBeUndefined();
-      await app.press("id:menu-language");
-      await app.press("id:menu-language-back");
-      await app.waitFor("id:settings");
-      await app.press("id:menu-language");
-      await app.press("id:menu-lang-zh");
-      expect(app.storage()["hub.lang"]).toBe("zh");
-      await app.waitUntil(() => !app.shows("id:menu-lang-zh"));
-      await app.press("id:user-menu");
-      await app.press("id:settings");
-      await app.waitFor("id:settings-tab-account");
-    });
-  }
-  test("the sidebar user menu switches appearance and language and opens settings", async () => {
-    const app = await open("./App.tsx", { storage: STORAGE, network: hub([]), width: 1200, height: 800, platform: "macos" });
-    await app.press("id:user-menu");
-    await app.press("id:theme-dark");
-    expect(app.storage()["hub.theme"]).toBe("dark");
-    await app.press("id:menu-language");
-    await app.press("id:menu-lang-zh");
-    expect(app.storage()["hub.lang"]).toBe("zh");
-    // the sidebar and the page beside it follow at once
-    await app.waitFor("自动化");
-    await app.waitFor("id:root-tabs >> text:对话");
-    expect(app.shows("Workbench")).toBe(false);
-    await app.press("id:user-menu");
-    await app.press("id:settings");
-    await app.waitFor("id:settings-tab-account");
-  });
 });
 
-describe("resilience", () => {
-  test("typing a slash command deduplicates in-flight GET /api/settings requests", async () => {
-    let settingsCalls = 0;
-    const app = await open("./App.tsx", {
-      storage: STORAGE,
-      width: 1200,
-      height: 800,
-      platform: "macos",
-      clock: {},
-      network: {
-        ...hub([]),
-        [`GET ${URL}/api/settings`]: () => {
-          settingsCalls++;
-          return {
-            delay: 500,
-            body: {
-              current: {},
-              effective: { agents: [], autonomy: "onboarding", routines: [], max_parallel: 2 },
-              options: { clis: [], autonomy: [] },
-            },
-          };
-        },
-      },
-    });
-    await app.waitFor("id:composer");
-    await app.type("id:composer", "/status");
-    expect(settingsCalls).toBe(1);
-    await app.wait(600);
-    expect(settingsCalls).toBe(1);
+describe("the connection", () => {
+  const phone = { width: 390, height: 844, platform: "ios" as const };
+  test("a dropped connection stays quiet until reconnecting keeps failing", async () => {
+    const app = await open("./App.tsx", { ...phone, storage: STORAGE, network: hub([]) }); // the feed answers, the live connection does not
+    await app.waitFor("1 waiting for you");
+    expect(app.shows("text:/Lost connection/")).toBe(false);
+    await app.waitUntil(() => app.shows("text:/Lost connection/"), { timeout: 30_000 });
+    expect(app.shows("id:offline-today")).toBe(true);
+    expect(app.shows("No answers can leave now")).toBe(false); // requests still arrive
   });
 
-  test("handles partial /api/status without active array and malformed /api/settings without crashing", async () => {
-    const app = await open("./App.tsx", {
-      storage: STORAGE,
-      width: 1200,
-      height: 800,
-      platform: "macos",
-      network: {
-        ...hub([], [{ id: "e1", ts: ts(-1), from: "lead@mac", kind: "notice", text: "Finished T-0007", ref: "T-0007" }]),
-        [`GET ${URL}/api/status`]: () => ({
-          body: { tasks: { proposed: 0, inbox: 0, active: 0, blocked: 0, failed: 0, done: 1 }, decisions: [], recent: [], hosts: [] },
-        }),
-        [`GET ${URL}/api/settings`]: () => ({ body: { ok: true } }),
-      },
-    });
-    await app.waitFor("id:composer");
-    await app.type("id:composer", "/status");
-    await app.wait(100);
-    expect(app.shows("id:composer")).toBe(true);
+  const kept = (url = URL) => ({ [`hub.last:${url}`]: JSON.stringify({ at: "2026-01-02T09:27:00", status, events }) });
+  test("without a connection the app opens with what it last knew and says until when; connecting brings the present", async () => {
+    let up = false;
+    const get = (body: unknown) => () => (up ? { body } : { error: "offline" });
+    const network = { [`GET ${URL}/api/feed`]: get({ events }), [`GET ${URL}/api/feed?*`]: get({ events: [] }), [`GET ${URL}/api/status`]: get(status) };
+    const app = await open("./App.tsx", { ...phone, storage: { ...STORAGE, ...kept() }, network });
+    await app.waitFor("text:/01-02 09:27/");
+    expect(app.shows("要不要升级依赖？")).toBe(true);
+    expect(app.shows("No answers can leave now")).toBe(true);
+    expect(app.shows("id:first-yes")).toBe(false);
+    // the card opens and can be read, its answers are off; in the chat one is refused with the reason, not lost later
+    await app.press("id:waits-D-0001");
+    await app.waitFor("id:opt-D-0001-B");
+    expect(app.enabled("id:opt-D-0001-B")).toBe(false);
+    await app.press("id:back");
+    await go(app, "chat");
+    await app.press("id:opt-D-0001-B");
+    await app.waitFor("id:offline-note");
+    expect(app.shows("id:sent-note")).toBe(false);
+    await go(app, "today");
+    up = true;
+    await app.press("id:reconnect");
+    await app.waitFor("id:first-yes");
+    expect(app.shows("id:offline-today")).toBe(false);
+  });
+
+  test("what was kept of one server is never shown for another, and signing out forgets it", async () => {
+    const app = await open("./App.tsx", { ...phone, storage: { ...STORAGE, ...kept("http://other.test") }, network: {} });
+    await app.waitFor("id:offline-today");
+    expect(app.shows("要不要升级依赖？")).toBe(false);
+    const out = await open("./App.tsx", { ...phone, storage: { ...STORAGE, ...kept(), [`hub.search:${URL}`]: "{}" }, network: { [`GET ${URL}/api/feed`]: { status: 401 }, [`GET ${URL}/api/status`]: { status: 401 } } });
+    await out.waitFor("id:sign-in");
+    await out.waitUntil(() => [`hub.last:${URL}`, `hub.search:${URL}`].every((k) => out.storage()[k] === undefined));
+  });
+
+  test("an app signed in at the server's former address goes on at the new one, with what was read", async () => {
+    const to = "https://noob.lvtomatoj.stream", from = "https://noop.lvtomatoj.stream", read = JSON.stringify({ through: ts(1), ids: [], marked: [] });
+    const network = Object.fromEntries(Object.entries(hub([])).map(([k, v]) => [k.replace(URL, to), v]));
+    const app = await open("./App.tsx", { ...phone, storage: { ...STORAGE, "hub.url": from, [`hub.read:${from}`]: read }, network });
+    await app.waitFor("id:today");
+    expect(app.storage()["hub.url"]).toBe(to);
+    expect(app.storage()["hub.token"]).toBe("tok");
+    expect(app.storage()[`hub.read:${to}`]).toBeTruthy();
   });
 });

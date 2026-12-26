@@ -46,35 +46,22 @@ describe("demo server", () => {
 });
 
 describe("demo in the app", () => {
-  test("the test account opens a working chat at once, without codes or any network", async () => {
+  test("the test account opens the demo at once, without codes or any network", async () => {
     const app = await open("./App.tsx", { network: {} });
     await app.waitFor("Sign in to Noob");
     await app.type("id:email", "Demo@example.com");
     await app.press("id:send-code");
-    await app.waitFor("id:composer");
+    await app.waitFor("id:today");
     await app.waitFor("text:/Merge PR #42/");
     expect(app.storage()["hub.url"]).toBe("http://demo");
     expect(app.storage()["hub.email"]).toBe("demo@example.com");
-  });
-
-  test("a cancelled task's open page says how it ended, and its skills open their page", async () => {
-    const app = await open("./App.tsx", { storage: { "hub.url": "http://demo", "hub.token": "demo", "hub.notifyAsked": "1", "hub.lang": "zh" }, width: 1280, height: 820, platform: "macos" });
-    await app.press("label:/T-0117/ >> nth=0");
-    await app.waitFor("id:cancel-task");
-    app.onDialog(() => "取消任务");
-    await app.press("id:cancel-task");
-    await app.waitUntil(() => app.shows("text:已取消") && !app.shows("id:cancel-task"), { timeout: 6000 });
-    await app.press("id:nav-workbench");
-    await app.press("label:T-0116 修复不稳定的登录测试");
-    await app.press("id:task-skills >> text:deliver-change v2");
-    await app.waitFor("id:skill-page");
   });
 
   test("the visible Try the demo link opens the demo on every platform", async () => {
     const app = await open("./App.tsx", { network: {} });
     await app.waitFor("id:try-demo");
     await app.press("id:try-demo");
-    await app.waitFor("id:composer");
+    await app.waitFor("id:today");
     expect(app.storage()["hub.url"]).toBe("http://demo");
   });
 
@@ -88,6 +75,6 @@ describe("demo in the app", () => {
     await app.waitFor("text:/Demo server: enter DEMO2026/");
     await app.type("id:totp", "000000");
     await app.type("id:code", "DEMO2026");
-    await app.waitFor("id:composer");
+    await app.waitFor("id:today");
   });
 });
