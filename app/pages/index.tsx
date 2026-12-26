@@ -3,6 +3,7 @@
 import { type JSX, View } from "nsh";
 import type { Desk, Place, Route } from "../desk";
 import { L } from "../i18n";
+import { isStopped, OfflineToday } from "../offline";
 import { ReportsPage } from "../reader";
 import { PhoneSettings, PhoneSettingsSection, PhoneNotify, type PhoneSection, phoneSectionTitle } from "../settings/phone";
 import { TeamSettings } from "../settings";
@@ -32,7 +33,7 @@ export type PlaceView = {
 const old = (title: string, page: JSX.Element, root = false) => <Screen title={title} head="small" root={root} fill={(u) => <View style={{ flex: 1, paddingTop: u.top, paddingBottom: u.bottom }}>{page}</View>} />;
 
 export const PLACE: Record<Place, PlaceView> = {
-  today: { page: (d) => <TodayPage desk={d} />, List: (d) => <TodayList desk={d} />, first: firstToday },
+  today: { page: (d) => <If when={isStopped(d)} else={<TodayPage desk={d} />}><OfflineToday desk={d} /></If>, List: (d) => <TodayList desk={d} />, first: firstToday },
   projects: { page: (d) => old(L("Projects", "项目"), <ProjectsPage desk={d} />, true) },
   automations: { page: (d) => old(L("Automations", "自动化"), <AutomationsPage desk={d} />, true) },
   skills: { page: (d) => old("Skills", <SkillsPage desk={d} />) },
