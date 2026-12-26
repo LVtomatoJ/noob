@@ -15,10 +15,11 @@ import { messageMark } from "./steer";
 import { sharedSecrets } from "./secrets";
 import { channelPrompt } from "./channels";
 import { skillStore } from "./skills";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
 import { type AgentCli, type Cfg, DATA, HOME_DIR, L, P, cliName, isAgentCli, loadConfig, _commitPush, _pull, journal, localTimeZone, locked, now, promptStdin, readDoc, today, unshim, writeDoc } from "./core";
-import { type CardLine, type Ev, type FileRow, type TaskLine, type ToolStore, type WriteOp, cardLine, taskLine, isWrite, listDecisions, parseDoc, listRoutines, listTasks, similarOpenTasks, editMemoryEntry, runTool, toolsFor, writeOp } from "../cloud/src/tools";
+import { type CardLine, type Ev, type FileRow, type TaskLine, type ToolStore, type WriteOp, LINES_VERSION, cardLine, taskLine, isWrite, listDecisions, isNoChangeRoutine, parseDoc, parseTaskBody, listRoutines, listTasks, similarOpenTasks, editMemoryEntry, runTool, toolsFor, writeOp } from "../cloud/src/tools";
 
 // ---------------------------------------------------------------- the local tool store (the data repo on this machine)
 
@@ -26,27 +27,68 @@ import { type CardLine, type Ev, type FileRow, type TaskLine, type ToolStore, ty
 export type Acts = { [K in WriteOp["tool"]]?: (op: Extract<WriteOp, { tool: K }>) => Promise<Record<string, unknown>> };
 
 /** What `lines` read last, per file: a list needs the text of the few files that changed since, not of thousands. */
-const lineCache = new Map<string, { mtime: number; size: number; line: TaskLine | CardLine | null }>();
+const lineCache = new Map<string, { mtime: number; size: number; line: TaskLine | CardLine | null; brief?: TaskBrief }>();
+/** What the dashboard needs of a task it does not show: thousands of finished ones are only counted, sorted and looked up. */
+export type TaskBrief = { meta: Record<string, string>; hosts: string[]; noChange: boolean };
+const BRIEF = ["id", "title", "claimed_by", "source", "created", "started", "finished", "after_run", "wake_at", "wait_kind", "parked", "requires"];
+/** Raise the last number when `TaskBrief` changes, or how it is read: the kept file is then read anew. */
+const KEPT = `${LINES_VERSION}.1`;
+function readLine(f: FileRow) {
+  if (!f.path.startsWith("tasks/")) return { line: cardLine(f) };
+  const { meta, body } = parseDoc(f.text), { runs } = parseTaskBody(meta.title, body);
+  return { line: taskLine(f), brief: {
+    meta: Object.fromEntries(BRIEF.flatMap((k) => (meta[k] === undefined ? [] : [[k, meta[k]]]))),
+    hosts: [...new Set(runs.map((r) => r.host))], noChange: isNoChangeRoutine(meta.source, runs.at(-1)?.summary ?? ""),
+  } };
+}
+/** A file's kept line, read again only when it changed. */
+function lineOf(abs: string, root: string) {
+  const { mtimeMs: mtime, size, mtime: at } = statSync(abs), hit = lineCache.get(abs);
+  if (hit?.mtime === mtime && hit.size === size) return hit;
+  const fresh = { mtime, size, ...readLine({ path: relative(root, abs).replaceAll("\\", "/"), text: readFileSync(abs, "utf8"), updated: at.toISOString() }) };
+  lineCache.set(abs, fresh);
+  return fresh;
+}
+export const taskBrief = (abs: string): TaskBrief => lineOf(abs, DATA).brief!;
+const docs = (dir: string): string[] => !existsSync(dir) ? []
+  : readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? docs(join(dir, e.name)) : e.name.endsWith(".md") || e.name.endsWith(".toml") ? [join(dir, e.name)] : []);
+
+/** Fills `lineCache` beside the daemon's work. The first message after a restart read thousands of tasks from a slow disk:
+ *  over a minute, in which nothing else ran. What was read is kept in `file`, so the next start only looks for changes. */
+export async function warmLines(root = DATA, file = join(HOME_DIR, "lines.json")): Promise<number> {
+  try {
+    const kept = JSON.parse(await readFile(file, "utf8"));
+    if (kept.version === KEPT && kept.root === root) for (const [abs, hit] of kept.lines) if (!lineCache.has(abs)) lineCache.set(abs, hit);
+  } catch {} // none yet, or cut off by a crash
+  const all = ["tasks", "decisions"].flatMap((d) => docs(join(root, d))), left = [...all];
+  let read = 0;
+  await Promise.all(Array.from({ length: 8 }, async () => {
+    for (let abs = left.pop(); abs; abs = left.pop()) try {
+      const { mtimeMs: mtime, size, mtime: at } = await stat(abs), hit = lineCache.get(abs);
+      if (hit?.mtime === mtime && hit.size === size) continue;
+      lineCache.set(abs, { mtime, size, ...readLine({ path: relative(root, abs).replaceAll("\\", "/"), text: await readFile(abs, "utf8"), updated: at.toISOString() }) });
+      read++;
+    } catch {} // moved to its next folder meanwhile
+  }));
+  if (read) await writeFile(file, JSON.stringify({ version: KEPT, root, lines: all.flatMap((abs) => { const hit = lineCache.get(abs); return hit ? [[abs, hit]] : []; }) }));
+  return read;
+}
+
 export function localStore(o: { acts: Acts; status: () => any; feed: () => { ts: string; [k: string]: any }[]; root?: string; github?: ToolStore["github"] }): ToolStore {
   const root = o.root ?? DATA;
-  const row = (abs: string): FileRow => ({ path: relative(root, abs).replaceAll("\\", "/"), text: readFileSync(abs, "utf8"), updated: statSync(abs).mtime.toISOString() });
-  const walk = (dir: string): string[] => {
-    if (!existsSync(dir)) return [];
-    return readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(join(dir, e.name)) : e.name.endsWith(".md") || e.name.endsWith(".toml") ? [join(dir, e.name)] : []);
+  // Read when asked for: who lists a folder often wants a few of its files (the last days of two thousand journals)
+  const row = (abs: string): FileRow => {
+    let text: string | undefined;
+    return { path: relative(root, abs).replaceAll("\\", "/"), get text() { return (text ??= readFileSync(abs, "utf8")); }, get updated() { return statSync(abs).mtime.toISOString(); } };
   };
   const safe = (p: string) => !p.includes("..") && !p.startsWith("/");
   return {
     read: (p) => (safe(p) && existsSync(join(root, p)) && statSync(join(root, p)).isFile() ? row(join(root, p)) : null),
     exists: (p) => safe(p) && existsSync(join(root, p)) && statSync(join(root, p)).isFile(),
-    list: (d) => (safe(d) ? walk(join(root, d)).sort().reverse().slice(0, 2000).map(row) : []),
+    list: (d) => (safe(d) ? docs(join(root, d)).sort().reverse().slice(0, 2000).map(row) : []),
     lines: ((dir: "tasks/" | "decisions/") => {
-      const parse = dir === "tasks/" ? taskLine : cardLine;
-      return walk(join(root, dir)).flatMap((abs) => {
-        const st = statSync(abs, { throwIfNoEntry: false });
-        if (!st) return []; // moved to its next folder since the listing
-        let hit = lineCache.get(abs);
-        if (!hit || hit.mtime !== st.mtimeMs || hit.size !== st.size) try { lineCache.set(abs, hit = { mtime: st.mtimeMs, size: st.size, line: parse(row(abs)) }); } catch { return []; }
-        return hit.line ? [hit.line] : [];
+      return docs(join(root, dir)).flatMap((abs) => {
+        try { const { line } = lineOf(abs, root); return line ? [line] : []; } catch { return []; } // moved to its next folder since the listing
       });
     }) as ToolStore["lines"],
     status: o.status,
@@ -535,13 +577,18 @@ You act through tools. Each turn, answer with exactly ONE JSON object and nothin
 {"calls": [{"tool": "<name>", "args": {…}}], "reply": "<what you say in the channel, or empty>"}
 
 How to decide:
-- Chit-chat, thanks, a quick question you can answer from the context below: just reply (no calls).
+- A question, "why", an opinion asked for, an idea to think through, a discussion: that is a conversation, and you are the
+  one it is held with. Answer it here and now. Look up what you need with the read tools, then say what you think and why;
+  go on from what was said before. Never create or amend a task for it, and never say that somebody will look into it.
+  What you cannot find out you say plainly: what you know, what is missing, what is most likely. If only work on a machine
+  can settle it, name that work in one sentence and leave it to the owner to ask for it.
+- Chit-chat, thanks: just reply (no calls).
 - A status question (${L(`"how is X going", "what is running", "what state is PR #N in"`, `"X 怎么样了", "现在在跑什么", "#N 什么状态了"`)}): answer from the context if it is there; otherwise call read tools with
   reply "" — you get their results next turn and answer then. A PR or issue: always github_status (plus search_journal
   for the fleet's part) before answering; never create a task just to look up a state you can read yourself.
   Answer with the state itself (merged/open, waiting on whom, what blocks it). Never talk about your own lookup:
   no ${L(`"Noob has no record of …", "all I know is …", "I sent someone to check"`, `"Noob 里没有…的记录", "我只知道…", "已派人去查"`)}. If the tools really return nothing, say so in one sentence.
-- Real work (code, PR review, release prep, investigation, anything that takes more than a minute): create_task with a
+- Work the owner tells you to do (${L(`"fix", "build", "review", "release", "go and find out"`, `"修一下", "做个…", "审一下", "发布", "去查清楚"`)}; not a question about it): create_task with a
   clear title and the owner's request in details (quote it; add the context that the agent needs, e.g. which PR/repo,
   and "follows" when it continues or corrects a task from the channel). Agents do the work; you never claim to do it.
 - About an existing task, open or finished (corrections, ${L(`"no", "again…"`, `"不行", "再…"`)}, more requirements): amend_task on it with the owner's
@@ -553,9 +600,10 @@ How to decide:
   memory/experience/<channel>.md when it only concerns one project). If it also asks for work, do both.
 - A correction of how a kind of work is done ("reviews should always …"): remember it too; the weekly review of the
   skills turns it into a change of the skill concerned.
-- A complaint or change request about a product (Noob, NSH, ...) is work, not a rule: create_task only, never remember it.
-  Read it together with the owner's previous messages: one in a series of product changes belongs to that series. When
-  you cannot tell, do not remember; say what you took it as, so the owner can correct you.
+- A change the owner asks for in a product (Noob, NSH, ...) is work, not a rule: create_task only, never remember it.
+  Read it together with the owner's previous messages: one in a series of product changes belongs to that series. A
+  complaint that asks for nothing yet is a conversation: say what you make of it and what you would change. When you
+  cannot tell, do not remember; say what you took it as, so the owner can correct you.
 - A memory is wrong, outdated or should go (${L(`"delete that one", "that is wrong"`, `"删掉那条", "记错了"`)}): find it with read_memory (query), then edit_memory; only when the
   owner asks. Without text it deletes the entry.
 - Answering or changing the answer to a decision card: answer_decision. Stop/drop a task only when clearly asked: cancel_task.
@@ -564,7 +612,9 @@ How to decide:
   with a decision card.
 
 The reply:
-- In the owner's language; one or two short sentences (a list only when asked for one); specific, like a person. Say what you did or found ${L(`("Noted: …", "T-0184 is running on the macbook,
+- In the owner's language, specific, like a person. What you did, a state, a fact: one or two short sentences. A question
+  that needs thought gets the room it needs: the answer first, then the reasons, in short paragraphs or a list (Markdown
+  is shown). Say what you did or found ${L(`("Noted: …", "T-0184 is running on the macbook,
   writing tests")`, `("记下了：…", "T-0184 在 macbook 上跑，
   正在写测试")`)}. Never a template, never process promises ${L(`("will report back when done", "when you need to decide…")`, `("做完带结果回来", "需要你拍板时…")`)}, no filler.
 - Empty when there is nothing useful to say (a bare "A", ${L(`"ok", "thanks",`, `"ok", "好的",`)} or when the action speaks for itself).
@@ -655,7 +705,8 @@ export function parseTurn(out: string): { calls: { tool: string; args: any }[]; 
   const cands = [...out.matchAll(/```(?:json)?\s*(\{[\s\S]*?\})\s*```/g)].map((m) => m[1]);
   const a = out.indexOf("{"), b = out.lastIndexOf("}");
   if (a >= 0 && b > a) cands.push(out.slice(a, b + 1));
-  for (const c of cands.reverse()) {
+  // a long reply often comes with real line breaks inside its string, which JSON does not allow
+  for (const c of cands.reverse().flatMap((c) => [c, c.replace(/"(?:[^"\\]|\\.)*"/gs, (s) => s.replace(/\r?\n/g, "\\n").replace(/\t/g, "\\t"))])) {
     try {
       const j = JSON.parse(c);
       if (j && typeof j === "object" && ("calls" in j || "reply" in j)) {
@@ -664,7 +715,8 @@ export function parseTurn(out: string): { calls: { tool: string; args: any }[]; 
       }
     } catch {}
   }
-  return null;
+  // words without the object around them are the answer itself; an object that broke is asked for again
+  return out.trim() && !/^\s*(```(json)?\s*)?\{|"(calls|reply)"\s*:/.test(out) ? { calls: [], reply: out.trim() } : null;
 }
 
 /** One owner message → reply + tool calls. `post` puts the reply in the channel (as soon as it is final, before the
@@ -766,13 +818,17 @@ export function duplicate(st: ToolStore, op: WriteOp): string | undefined {
 export const isAck = (text: string) =>
   /^(ok|okay|k|thx|thanks|thank you|got it|cool|nice|好|好的|好滴|嗯|嗯嗯|哦|行|可以|收到|知道了|谢谢|多谢|辛苦了?|👍|🙏)?[\s!！。.~～,，]*$/i.test(text.trim());
 
+/** Asks, and tells nobody to do anything: it never becomes work by itself. When in doubt it is none, so that no request is lost. */
+export const isQuestion = (text: string) => /[?？][\s.。…]*$|[吗呢么][\s.。…]*$|^\s*(为什么|为啥|怎么|什么|谁|哪|why|what|how|who|which|where|when)(?![a-z])/i.test(text);
+
 /** The chat model cannot answer (CLI missing or logged out, quota, timeout), so nothing can tell what a message is about.
  *  It is not guessed from recency ("the task the team spoke about last"): that silently reopened finished cards the message
  *  had nothing to do with. A reply to a task, or a message written on a task's page, goes to that task, as the owner chose
- *  it. Otherwise the message becomes a new task. The owner gets a line saying where it went (`note`), and `why` is
+ *  it. A question gets a line that says so and changes nothing. Otherwise the message becomes a new task. The owner gets a line saying where it went (`note`), and `why` is
  *  the one-line reason for the journal. */
 export async function routeWithoutModel(st: ToolStore, o: { text: string; reply?: string; why: unknown }): Promise<{ ok: boolean; id?: string; amended: boolean; note: string; why: string }> {
   const why = String(o.why).split("\n")[0].slice(0, 160);
+  if (isQuestion(o.text)) return { ok: true, amended: false, why, note: L("I could not answer that just now. No task was made of it; please ask again in a moment.", "刚才没答上来，这句话没有建成任务。请过一会儿再问一次。") };
   if (o.reply) {
     const r = await st.act({ tool: "amend_task", id: o.reply, text: o.text });
     if (r.ok) return { ok: true, id: o.reply, amended: true, why, note: L(`The chat assistant is unavailable right now, so I added this to ${o.reply}.`, `聊天助手暂时不可用，已把这句话追加到 ${o.reply}。`) };
@@ -787,7 +843,7 @@ export async function routeWithoutModel(st: ToolStore, o: { text: string; reply?
 }
 
 /** Latency log (one JSON line per message): ~/.noob/brain.jsonl, local to this machine. */
-export function logBrain(m: BrainIn, out: BrainOut, receivedAt: number) {
+export function logBrain(m: BrainIn, out: BrainOut, receivedAt: number, thoughtAt = receivedAt) {
   try {
     mkdirSync(HOME_DIR, { recursive: true });
     const sent = m.sentAt ? Date.parse(m.sentAt) : NaN;
@@ -795,7 +851,8 @@ export function logBrain(m: BrainIn, out: BrainOut, receivedAt: number) {
       at: new Date().toISOString(), text: m.text.slice(0, 120),
       // owner pressed send → daemon has it (the Worker→daemon hop), and → reply posted
       transport_ms: Number.isFinite(sent) ? receivedAt - sent : undefined,
-      first_reply_ms: out.ms.first_reply, end_to_end_ms: Number.isFinite(sent) && out.ms.first_reply ? receivedAt - sent + out.ms.first_reply : undefined,
+      // and what it took to gather the conversation before the model was asked at all
+      before_ms: thoughtAt - receivedAt, first_reply_ms: out.ms.first_reply, end_to_end_ms: Number.isFinite(sent) && out.ms.first_reply ? thoughtAt - sent + out.ms.first_reply : undefined,
       model_ms: out.ms.model, total_ms: out.ms.total, rounds: out.rounds, fallback: out.fallback,
       calls: out.calls.map((c) => ({ tool: c.tool, ok: c.ok, ...(c.error ? { error: c.error } : {}) })),
     }) + "\n");

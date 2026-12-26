@@ -464,7 +464,10 @@ test("recentChat: the channel before an owner message, without the message itsel
   appendEvent({ from: "owner", kind: "owner", text: "这个细节记录下来，以后都这样" });
   const lines = recentChat("这个细节记录下来，以后都这样");
   expect(lines.slice(-3).map((l) => l.slice(8))).toEqual(["Kai (T-0115): 已补写 gpui-kit v0.9.0 的更新日志", "owner: 不行，得留下贡献者名单", "hub (T-0116): 收到，接着 T-0115 处理（T-0116）"]);
-  expect(recentChat("x", { limit: 1 }).length).toBe(1);
+  // the conversation comes whole, the reports around it cut short
+  appendEvent({ from: "Kai", kind: "notice", text: "r".repeat(5000), ref: "T-0115" });
+  appendEvent({ from: "Noob", kind: "system", text: "a".repeat(5000), re: "m1" });
+  expect(recentChat("x").slice(-2).map((l) => l.length > 5000)).toEqual([false, true]);
 });
 
 test("recentChat: a timestamp is the machine's local time, not the UTC slice of the ISO string", async () => {
@@ -472,7 +475,7 @@ test("recentChat: a timestamp is the machine's local time, not the UTC slice of 
   const { hm } = await import("../src/core");
   const ts = new Date().toISOString();
   appendEvent({ from: "owner", kind: "owner", text: "时间显示", ts });
-  const line = recentChat("", { limit: 1 })[0];
+  const line = recentChat("").at(-1)!;
   expect(line.startsWith(`[${hm(ts)}]`)).toBe(true);
   if (new Date(ts).getTimezoneOffset() !== 0) expect(line.slice(1, 6)).not.toBe(ts.slice(11, 16));
 });

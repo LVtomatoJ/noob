@@ -1,8 +1,9 @@
 // The shared tool layer (cloud/src/tools.ts) over the local data repo, and the chat brain's loop with a scripted model.
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { type Model, addFollowUp, context, createChatModel, dataActs, localStamp, localStore, reopenTask, replyWhileRunning, parseTurn, think } from "../src/brain";
+import { type Model, addFollowUp, context, createChatModel, dataActs, localStamp, localStore, reopenTask, replyWhileRunning, parseTurn, think, warmLines } from "../src/brain";
 import { type Cfg, DATA, HOME_DIR, readDoc } from "../src/core";
 import { claudeDisallowed } from "../src/gates";
 import { runTool, taskInfo, toolsFor, TOOLS, type WriteOp, listRoutines } from "../cloud/src/tools";
@@ -227,7 +228,9 @@ test("context: open work, decisions, relevant memory, channel and reply target",
   for (const s of ["T-0184 [active on h1] noob: MCP server", "D-0099: 合并吗？", "memory/taste.md: - Dark mode must be balanced.", "owner: hi",
     "reply to the team's message about T-0184", "answered D-0099"]) expect(c).toContain(s);
   expect(parseTurn('noise {"reply":"hi"} noise')).toEqual({ calls: [], reply: "hi" });
-  expect(parseTurn("no json")).toBeNull();
+  expect(parseTurn("Two reasons:\n- a\n- b")).toEqual({ calls: [], reply: "Two reasons:\n- a\n- b" }); // the answer without its object
+  expect(parseTurn('{"calls":[],"reply":"First.\n\nThen \\"second\\"."}')).toEqual({ calls: [], reply: 'First.\n\nThen "second".' }); // real line breaks in it
+  for (const broken of ['{"calls":[', '```json\n{"reply":', "", ' "reply": x']) expect(parseTurn(broken)).toBeNull();
 });
 
 test("localStamp: the brain reads the machine's clock, never a bare UTC timestamp", () => {
@@ -360,4 +363,22 @@ test("a running task's heartbeat activity reaches get_task and the chat context"
   const q = await runTool(st, "get_task", { id: "T-0190" }); // queued: no activity
   expect(q.ok && q.data.activity).toBeUndefined();
   expect(context(st, { text: "T-0184 进度？" } as any)).toContain("T-0184 [active on h1] noob: MCP server — last activity 3 min ago (26 steps): Bash · cargo test");
+});
+
+test("what a list needs of each file is read once, also across a restart", async () => {
+  const root = mkdtempSync(join(tmpdir(), "lines-")), kept = join(root, "lines.json"), task = join(root, "tasks/done/T-0001.md");
+  mkdirSync(dirname(task), { recursive: true });
+  writeFileSync(task, "---\nid: T-0001\ntitle: One\nfinished: 2026-01-01T00:00:00Z\n---\nx\n");
+  try {
+    expect(await warmLines(root, kept)).toBe(1);
+    expect(await warmLines(root, kept)).toBe(0);
+    expect(JSON.parse(readFileSync(kept, "utf8")).lines).toEqual([[task, expect.objectContaining({
+      line: expect.objectContaining({ id: "T-0001", title: "One" }),
+      brief: { meta: { id: "T-0001", title: "One", finished: "2026-01-01T00:00:00Z" }, hosts: [], noChange: false },
+    })]]);
+    writeFileSync(task, "---\nid: T-0001\ntitle: One, renamed\n---\nx\n");
+    writeFileSync(kept, "{"); // cut off by a crash
+    expect(await warmLines(root, kept)).toBe(1);
+    expect(localStore({ acts: {}, status: () => ({}), feed: () => [], root }).lines("tasks/").map((t) => t.title)).toEqual(["One, renamed"]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
