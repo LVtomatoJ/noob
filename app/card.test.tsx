@@ -16,7 +16,9 @@ test("answers a decision with one tap, in the chat and on Today", async () => {
     const app = await open("./App.tsx", { ...wide, network: hub(posts) });
     await app.waitFor("id:needs-you");
     if (chat) await go(app, "chat");
+    await app.waitFor("id:nav-today-count");
     await app.press("id:opt-D-0001-B");
+    expect(app.shows("id:nav-today-count")).toBe(false);
     if (!chat) expect(app.shows("id:needs-you")).toBe(false);
     expect(posts).toEqual([]);
     await app.clock!.runFor(8000);
@@ -82,10 +84,11 @@ test("a card asked again: only the newest one can be answered, in the chat and o
   expect(posts.map((p) => p.text)).toEqual(["D-0801 A"]);
 });
 
-test("a next-steps menu takes several items at once", async () => {
+for (const chat of [false, true]) test(`a next-steps menu takes several items at once in ${chat ? "Chat" : "Today"}`, async () => {
   const posts: Posts = [];
   const e = { kind: "menu", ref: "D-0900", text: "What next?", options: ["1. Fix keys", "2. Fix windows", "3. Fix dependencies"] };
   const app = await open("./App.tsx", { ...wide, network: one(posts, e) });
+  if (chat) await go(app, "chat");
   await app.press("id:proposal-D-0900-3");
   await app.press("id:proposal-D-0900-1");
   await app.waitFor("Approve selected (2)");
@@ -202,6 +205,8 @@ test("a change shows evidence, opens its diff and can be turned down and reopene
   await app.type("id:refuse-reason", "要先复现");
   await app.press("id:refuse-confirm");
   await app.waitFor("id:undo-reject");
+  await app.waitFor("要先复现");
+  expect(app.shows("id:still-waiting >> id:waits-P-0007")).toBe(true);
   await app.press("id:undo-reject");
   await app.waitFor("id:publish");
   await app.press("id:publish");
@@ -294,4 +299,65 @@ test("a quiet phone opens running work, and a proposal left on its own stays a r
   expect(other.shows("id:first-open")).toBe(false);
   await other.press("id:waits-P-0007");
   await other.waitFor("id:approve-P-0007");
+});
+
+test("source rows can revisit a withdrawn, answered or missing question without activating its keys", async () => {
+  const posts: Posts = [], first = { ref: "D-0110", kind: "decision", text: "Review?", options: ["A: Yes"] };
+  const items = [{ title: "Recalled", ref: "D-0107" }, { title: "Settled", ref: "D-0108" }, { title: "Missing", ref: "D-0109" }];
+  const app = await open("./App.tsx", { ...wide, network: one(posts, { ...first, blocks: [{ type: "sources", items }] }, [
+    { ...first, id: "p1", ts: ts(10), ref: "D-0107", from: "hub" },
+    { ...first, id: "p2", ts: ts(11), ref: "D-0108", from: "hub" },
+    { id: "p3", ts: ts(12), kind: "owner", from: "owner", text: "D-0108 A" },
+  ]) });
+  for (const [name, state] of [["Recalled", "No longer waiting"], ["Settled", "Answered: Yes"], ["Missing", "This card is unavailable."]]) {
+    await app.press(`id:block-sources >> text:${name}`);
+    await app.waitFor(`text:${state} >> nth=0`);
+    await app.keyboard.press("r");
+    expect(app.shows("id:composer")).toBe(false);
+    await app.keyboard.press("1");
+    await app.clock!.runFor(8000);
+    expect(posts).toEqual([]);
+    await app.press("id:back");
+  }
+});
+
+test("a phone keeps the answer, then shows the team's latest update and the remaining questions", async () => {
+  const app = await open("./App.tsx", { ...phone, storage: demo });
+  await app.press("id:first-open");
+  await app.press("id:opt-D-0041-A");
+  await app.waitFor("id:still-waiting >> id:waits-P-0007");
+  await app.clock!.runFor(9000);
+  await app.waitFor("id:card-state >> text:/已合并 PR/");
+  await app.press("id:still-waiting >> id:waits-P-0007");
+  await app.press("id:proposal-P-0007-1");
+  await app.press("id:approve-P-0007");
+  await app.waitFor("id:approved >> text:每周五总结完成的工作");
+  expect(app.shows("id:approved >> text:每天检查网站死链")).toBe(false);
+  expect(app.shows("id:still-waiting >> id:skill-changes")).toBe(true);
+});
+
+test("old proposals use the numbered options, and all and none keep their wire values", async () => {
+  for (const choice of ["all", "none"]) {
+    const posts: Posts = [], ref = "P-0021";
+    const app = await open("./App.tsx", { ...wide, network: one(posts, { ref, kind: "proposals", text: "Jobs\n1. Review\n2. Publish\n9. Not a choice", options: ["1", "2", "all", "none"] }) });
+    await app.waitFor("id:proposal-P-0021-1");
+    expect(app.shows("id:proposal-P-0021-9")).toBe(false);
+    await app.press("id:proposal-P-0021-2");
+    await app.press(`id:opt-P-0021-${choice}`);
+    await app.clock!.runFor(8000);
+    await app.waitUntil(() => posts.length === 1);
+    expect(posts[0].text).toBe(`P-0021 ${choice}`);
+  }
+});
+
+test("a new interval counts from setup and the weekly count changes with it", async () => {
+  const app = await open("./App.tsx", { ...wide, network: one([], { ref: "P-0022", kind: "proposals", text: "Check?", items: [
+    { n: 1, title: "Check links", every: "2h" }, { n: 2, title: "Triage issues", every: "weekdays 17:00" },
+  ] }) });
+  await app.waitFor("id:next-week >> text:89 runs");
+  expect(app.shows("id:next-week >> text:2 h after setup")).toBe(true);
+  await app.press("id:proposal-P-0022-1");
+  await app.waitFor("id:next-week >> text:5 runs");
+  await app.press("id:proposal-P-0022-2");
+  expect(app.shows("id:next-week")).toBe(false);
 });

@@ -34,7 +34,7 @@ const model = (d: Desk) => {
   const sub = () => [day(), running().length ? L(`${running().length} running`, `${running().length} 件在做`) : "", queued().length ? L(`${queued().length} in line`, `${queued().length} 件排队`) : ""].filter(Boolean).join(L(" · ", " · "));
   return { s, wrong, queued, running, done, today, title: () => (s() ? top() : L("Loading…", "读取中…")), sub };
 };
-const skillLine = (d: Desk) => { const n = d.skills.pending(); return L(`${n} skill ${n === 1 ? "change waits" : "changes wait"} for your word`, `${n} 条 Skill 改动等你确认`); };
+const skillLine = (n: number) => L(`${n} skill ${n === 1 ? "change waits" : "changes wait"} for your word`, `${n} 条 Skill 改动等你确认`);
 /** The change to a skill that has waited longest, and what it says. */
 const change = (d: Desk) => { const s = d.skills.list()?.find((x) => x.pending); return s && { route: { name: "change", id: s.id, version: s.pending } as Route, sub: `${s.name}${L(": ", "：")}${skillSummary(s)}` }; };
 const step = (t: TaskInfo) => { const a = activityLine(t.activity); return t.activity?.command ? { text: t.activity.command, mono: true } : a ? { text: a.text, mono: false } : null; };
@@ -82,23 +82,32 @@ function Figures(props: { of: Compare }) {
   return <H gap={24} style={{ alignItems: "baseline" }}>{one(r.from, props.of.from, true)}{one(r.to, props.of.to)}</H>;
 }
 
+export function WaitingGroup(props: { desk: Desk; more?: boolean }) {
+  const d = props.desk;
+  const skills = () => props.more && d.skills.list() ? d.skills.list()!.filter((x) => x.pending).length : d.skills.pending();
+  const count = () => d.waiting().length + skills();
+  const first = () => d.waiting()[0]?.event?.kind === "decision" ? d.waiting()[0] : null;
+  const rest = () => d.waiting().slice(first() ? 1 : 0);
+  return (
+    <If when={count()}>
+      <Group you testID={props.more ? "still-waiting" : "needs-you"} title={props.more ? L(`${count()} still waiting for you`, `还有 ${count()} 件等你`) : undefined}>
+        <If when={first()}>{(w) => <Each of={[w()]} key={(x) => x.event!.id}>{(x) => <First desk={d} w={x()} />}</Each>}</If>
+        <Each of={rest()} key={(w) => w.id}>
+          {(w) => <Row you testID={`waits-${w().id}`} icon={asks(w()).icon} title={asks(w()).title} w={600} sub={asks(w()).sub} minHeight={64} onPress={() => d.pick({ name: "card", id: w().id })} />}
+        </Each>
+        <If when={skills()}><Row you testID="skill-changes" icon="skill" title={skillLine(skills())} w={600} sub={change(d)?.sub} minHeight={64} onPress={() => d.pick(change(d)?.route ?? { name: "skills" })} /></If>
+      </Group>
+    </If>
+  );
+}
+
 export function TodayPage(props: { desk: Desk }) {
   const d = props.desk, m = model(d);
   effect(() => { if (d.skills.pending()) d.skills.open(); });
-  const first = () => d.waiting()[0]?.event?.kind === "decision" ? d.waiting()[0] : null;
   const queued = () => <Each of={m.queued()} key={(t) => t.id}>{(t) => <Row testID={`queued-${t().id}`} lead={mark("clock")} title={t().title} trail={L("in line", "排队")} go onPress={() => d.pick({ name: "task", id: t().id })} />}</Each>;
-  const rest = () => d.waiting().slice(first() ? 1 : 0);
   return (
     <Screen testID="today" root head="huge" title={L("Today", "今天")} heading={m.title()} sub={m.sub()} actions={<BarButton testID="search" icon="search" label={L("Search", "搜索")} onPress={d.search} />}>
-      <If when={d.waits()}>
-        <Group you testID="needs-you">
-          <If when={first()}>{(w) => <Each of={[w()]} key={(x) => x.event!.id}>{(x) => <First desk={d} w={x()} />}</Each>}</If>
-          <Each of={rest()} key={(w) => w.id}>
-            {(w) => <Row you testID={`waits-${w().id}`} icon={asks(w()).icon} title={asks(w()).title} w={600} sub={asks(w()).sub} minHeight={64} onPress={() => d.pick({ name: "card", id: w().id })} />}
-          </Each>
-          <If when={d.skills.pending()}><Row you testID="skill-changes" icon="skill" title={skillLine(d)} w={600} sub={change(d)?.sub} minHeight={64} onPress={() => d.pick(change(d)?.route ?? { name: "skills" })} /></If>
-        </Group>
-      </If>
+      <WaitingGroup desk={d} />
       <If when={m.wrong().length}>
         <Group title={L("Went wrong", "出了问题")} testID="problems">
           <Each of={m.wrong()} key={(p) => p.id}>{(p) => <Row testID={`problem-${p().id}`} lead={warn(p())} title={p().title} sub={p().detail} go={!!p().route} onPress={p().route && (() => d.pick(p().route!))} />}</Each>
@@ -142,7 +151,7 @@ export function TodayList(props: { desk: Desk }) {
       <If when={d.waits()}>
         <ListGroup you testID="needs-you">
           <Each of={d.waiting()} key={(w) => w.id}>{(w) => <ListRow you testID={`waits-${w().id}`} icon={asks(w()).icon} title={asks(w()).title} sub={asks(w()).sub} {...row({ name: "card", id: w().id })} />}</Each>
-          <If when={d.skills.pending()}><ListRow you testID="skill-changes" icon="skill" title={skillLine(d)} sub={change(d)?.sub} {...row(change(d)?.route ?? { name: "skills" })} /></If>
+          <If when={d.skills.pending()}><ListRow you testID="skill-changes" icon="skill" title={skillLine(d.skills.pending())} sub={change(d)?.sub} {...row(change(d)?.route ?? { name: "skills" })} /></If>
         </ListGroup>
       </If>
       <If when={m.wrong().length}>
@@ -168,6 +177,8 @@ export function TodayList(props: { desk: Desk }) {
 }
 /** An empty last column is a summary where the owner can hand over work. */
 export const firstToday = (d: Desk): Route | null => {
+  // The feed can arrive first and still contain questions the primary has withdrawn.
+  if (!d.hub.status()) return null;
   const w = d.waiting()[0];
   if (w) return { name: "card", id: w.id };
   return d.skills.pending() ? change(d)?.route ?? null : null;

@@ -8,7 +8,7 @@ import { type SkillDetail, skillSummary, type SkillVersion } from "../skills";
 import { BarButton, Big, Button, Card, colors, dense, Group, H, Icon, Panel, Para, Row, RowLine, Screen, T, tints, V } from "../ui";
 import { precedent } from "./knowledge";
 import { noteWords, riskWords } from "./skills";
-import { nextToday } from "./today";
+import { nextToday, WaitingGroup } from "./today";
 
 const title = () => L("Skill change", "Skill 改动");
 const moved = () => L("This version is no longer waiting for approval.", "这一版已经不等你确认了。");
@@ -154,7 +154,7 @@ function Review(props: { d: Desk; data: Loaded }) {
   const { id, shown: version } = s, removal = !s.files.length;
   const previous = s.versions.find((x) => x.version === s.version);
   const busy = signal(""), error = signal(""), refusing = signal(false), result = signal("");
-  const undo = signal(false), reason = d.boxes.of(`change:${id}@${version}`).text;
+  const undo = signal(false), rejectedFor = signal(""), reason = d.boxes.of(`change:${id}@${version}`).text;
   const current = () => d.skills.list()?.find((x) => x.id === id);
   const stale = () => !!d.skills.list() && (current()?.pending !== version || current()?.version !== s.version);
   const open = () => !result() && (!stale() || !!busy());
@@ -163,7 +163,7 @@ function Review(props: { d: Desk; data: Loaded }) {
   const message = () => {
     switch (result()) {
       case "publish": return removal ? L("Archived. Noob will stop using this skill.", "已经归档，Noob 不再使用这个 Skill。") : L(`Published v${version}. New tasks can use it.`, `已发布 v${version}，新任务可以用这一版。`);
-      case "reject": return s.version ? L(`Turned down. v${s.version} stays in use.`, `没有采纳，仍用 v${s.version}。`) : L("Turned down. This skill wasn’t published.", "没有采纳，这个 Skill 没有发布。");
+      case "reject": return s.status === "archived" ? L("Turned down. The skill stays archived.", "没有采纳，仍保留在归档里。") : s.version ? L(`Turned down. v${s.version} stays in use.`, `没有采纳，仍用 v${s.version}。`) : L("Turned down. This skill wasn’t published.", "没有采纳，这个 Skill 没有发布。");
       case "rollback": return L(`Back to v${s.version}`, `已回到 v${s.version}`);
       default: return moved();
     }
@@ -175,6 +175,7 @@ function Review(props: { d: Desk; data: Loaded }) {
     const r = await d.skills.act(kind, { id, version: kind === "rollback" ? s.version : version, ...(note ? { note } : {}) });
     if (r.ok) {
       result.set(kind === "reopen" ? "" : kind);
+      rejectedFor.set(note);
       refusing.set(false); undo.set(kind === "reject");
       if (kind === "reject" || kind === "publish") reason.set("");
     } else if (r.status === 409 || r.status === 404) {
@@ -213,23 +214,32 @@ function Review(props: { d: Desk; data: Loaded }) {
       <H gap={10} style={{ flexWrap: "wrap" }}>
         <If when={d.wide()} else={<>{reject()}{publish()}</>}>
           <View style={{ minWidth: 120 }}>{publish()}</View>{reject()}<View style={{ flex: 1 }} />{versions()}
-          <Button variant="ghost" testID="later" label={L("Later", "以后再说")} onPress={() => d.selected(d.top()) ? nextToday(d, id) : d.back()} />
+          <Button variant="ghost" testID="later" label={L("Later", "以后再说")} onPress={() => nextToday(d, id)} />
         </If>
       </H>
     </If>
   </V>;
   const heading = () => removal ? L(`Stop using ${s.name}?`, `不再使用 ${s.name}？`) : v.headline || (s.version ? L(`Change ${s.name}`, `修改 ${s.name}`) : L(`New skill: ${s.name}`, `新建 Skill：${s.name}`));
   const why = () => <Why d={d} v={v} previous={previous} />;
+  const answered = () => !!result() && result() !== "moved";
   return <>
     <Screen testID={`change-${id}`} title={title()} head="small" sub={[s.name, d.wide() && v.by, ago(v.ts)].filter(Boolean).join(" · ")}
       actions={<If when={d.wide()}><BarButton icon="compose" label={L("Hand over a job", "交代一件事")} onPress={() => d.ask()} /></If>} foot={foot()}>
-      <V gap={6}>
+      <If when={answered()}>
+        <V gap={6}>
+          <T t="subh" c={colors.muted}>{heading()}</T>
+          <T t="large" header>{result() === "reject" ? L(`Turned down v${version}`, `不采纳 v${version}`) : result() === "rollback" ? message() : removal ? L("Archived", "已归档") : L(`Published v${version}`, `已发布 v${version}`)}</T>
+        </V>
+        <If when={rejectedFor()}><Group title={L("Your reason", "你的理由")}><Para>{rejectedFor()}</Para></Group></If>
+        <If when={!d.wide()}><WaitingGroup desk={d} more /></If>
+      </If>
+      <If when={!answered()}><V gap={6}>
         <T t={d.wide() ? "large" : "huge"} header>{heading()}</T>
         <T c={colors.muted}>{[s.id, versionLine(s), d.wide() || !s.version ? skillSummary(s) : ""].filter(Boolean).join(" · ")}</T>
         <If when={removal}><T c={colors.warn}>{L("Its files and history stay in the archive. You can restore it.", "内容和历史会留在归档里，以后可以恢复。")}</T></If>
         <If when={!removal && s.status === "archived" && s.version}><T c={colors.warn}>{L("Publishing puts this archived skill back in use.", "发布后会重新启用这个已归档的 Skill。")}</T></If>
-      </V>
-      <If when={v.risk?.reasons.length}><V testID="risk" gap={6}><Each of={v.risk?.reasons ?? []}>{(r) =>
+      </V></If>
+      <If when={v.risk?.reasons?.length}><V testID="risk" gap={6}><Each of={v.risk?.reasons ?? []}>{(r) =>
         <H gap={8}><Icon name="warning" size={18} tint={colors.warn} /><T select style={{ flex: 1 }}>{riskWords(r())}</T></H>}</Each></V></If>
       <If when={!d.wide()}>{why()}</If>
       <V testID="diff" gap={10}>

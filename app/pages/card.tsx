@@ -11,12 +11,12 @@ import { MediaRow } from "../media";
 import { answerText, askLine, optionText } from "../message";
 import { ago } from "../parts";
 import { BarButton, Button, colors, dense, Group, H, Icon, Para, Row, Screen, Story, T, V } from "../ui";
-import { Offers, offersOf } from "./offers";
-import { asks, nextToday } from "./today";
+import { Approved, Offers, offersOf } from "./offers";
+import { asks, nextToday, WaitingGroup } from "./today";
 
 const option = (e: HubEvent, c: string) => optionText(e, c).replace(/^\s*[A-Z]\s*[:：.、)]\s*/, "") || c;
 const skip = "忽略";
-const other = () => L("Other instructions…", "其他指示…");
+const other = () => L("Something else…", "其他指示…");
 const later = () => L("Later", "以后再说");
 const withoutLetter = (s: string) => s.replace(/^[A-Z]\s*[:：.、)]\s*/, "");
 const titleOf = (e: HubEvent, question?: string) => {
@@ -102,7 +102,7 @@ export function CardPage(props: { desk: Desk; id: string }) {
   const d = props.desk, id = props.id;
   const w = () => d.waiting().find((x) => x.id === id);
   const missing = () => d.answered().has(id) ? L("Already answered", "已经答复") : !d.hub.loaded() ? L("Loading…", "读取中…")
-    : d.hub.conn() === "offline" ? L("Offline. Reconnect to read the question.", "已离线，连上后再看这个问题。")
+    : d.hub.conn() === "offline" && !d.hub.status() ? L("Offline. Reconnect to read the question.", "已离线，连上后再看这个问题。")
     : w() ? L("The full question hasn’t arrived yet.", "还没收到完整的问题。") : L("This card is unavailable.", "找不到这张卡。");
   return <If when={d.card(id)} else={<Screen title={id} head="small" testID={`card-${id}`}>
     <If when={w()?.question}><T t="large" header>{w()?.question}</T></If>
@@ -124,15 +124,19 @@ function Question(props: { d: Desk; e: HubEvent }) {
   const pending = () => d.sender.outbox().find((o) => o.ref === id || o.text.startsWith(id + " "));
   const answer = () => answerOf([...d.hub.events(), ...d.sender.events()], id);
   const items = offersOf(e);
+  const question = () => items.length && e.kind === "proposals" ? asks({ id, event: { ...e, items } }).title : title();
   const picked = signal(new Set(e.kind === "proposals" ? items.map((x) => x.n) : []));
-  const approved = () => {
+  const approved = computed(() => {
     const a = answer() ?? "";
-    return items.filter((x) => /^(all|全部)$/i.test(a) || a.split(/[,，]/).includes(String(x.n)));
-  };
+    if (/^(all|全部)$/i.test(a)) return items;
+    const keys = a.split(/\s*[,，]\s*/);
+    return items.filter((x) => keys.includes(String(x.n)));
+  });
   const said = () => {
     const a = answer();
     if (!a) return L("Already answered", "已经答复");
-    if (approved().length) return approved().map((x) => x.title).join(L(", ", "、"));
+    if (approved().length) return L(`Approved ${approved().length}`, `批准 ${approved().length} 件`);
+    if (items.length && /^(none|都不要)$/i.test(a)) return L("None", "都不要");
     return choicesOf(e).includes(a) ? option(e, a) : a === skip ? answerText(`${id} ${a}`) : a;
   };
   // Keep the answer under the pointer while Undo is available. Only a local, delivered answer moves a window on.
@@ -149,7 +153,7 @@ function Question(props: { d: Desk; e: HubEvent }) {
   const undo = () => { const o = pending(); if (o && d.sender.undo(o.id) && o.ref) d.replying.set(id); };
   const choices = choicesOf(e), rec = recommended(e);
   const ordered = [...choices].sort((a, b) => Number(b === rec) - Number(a === rec));
-  const long = () => ordered.length > 3 || ordered.some((c) => option(e, c).length > (d.wide() ? 36 : 18));
+  const long = () => ordered.length > 3 || ordered.some((c) => option(e, c).length > (d.wide() ? 48 : 30));
   const button = (c: string, grow = false) => <Button testID={`opt-${id}-${c}`} label={option(e, c)} variant={c === rec ? "you" : "secondary"}
     size="lg" grow={grow} accessibilityLabel={c === rec ? L(`${option(e, c)}, recommended`, `${option(e, c)}，推荐`) : option(e, c)} onPress={() => choose(c)} />;
   const no = () => <Button testID={`opt-${id}-none`} size="lg" grow={!d.wide()} label={L("None", "都不要")} onPress={() => choose(e.kind === "menu" ? "都不要" : "none")} />;
@@ -201,22 +205,24 @@ function Question(props: { d: Desk; e: HubEvent }) {
       </If>} foot={foot()}>
       <If when={!open()}>
         <V testID="card-state" gap={6}>
-          <T t="subh" c={pending()?.state === "failed" ? colors.warn : colors.muted}>{status()}</T>
-          <If when={done()}><T t="large" header select>{said()}</T>
-            <If when={latest()} else={<T c={colors.muted}>{pending()?.state === "held" ? L("You can still undo this answer.", "还可以撤回这次答复。") : pending()?.state === "failed" ? L("Try again to send your answer.", "重试后再发出答复。") : L("Look in Chat for follow-up messages.", "后续消息可以在对话里看。")}</T>}>{(x) => d.rich(x().text)}</If>
+          <T t="subh" c={pending()?.state === "failed" ? colors.warn : colors.muted}>{done() ? question() : status()}</T>
+          <If when={done()}><T t={said().length > 20 ? "title2" : "huge"} header select>{said()}</T>
+            <If when={latest()} else={<T c={colors.muted}>{pending()?.state === "held" ? L("You can still undo this answer.", "还可以撤回这次答复。") : pending()?.state === "failed" ? L("Try again to send your answer.", "重试后再发出答复。") : L("Look in Chat for follow-up messages.", "后续消息可以在对话里看。")}</T>}>{(x) => <Each of={[x()]} key={(event) => event.id}>{(event) => d.rich(event().text)}</Each>}</If>
           </If>
         </V>
+        <If when={approved().length}><Approved d={d} items={approved()} /></If>
+        <If when={!d.wide() && done() && pending()?.state !== "failed"}><WaitingGroup desk={d} more /></If>
       </If>
-      <V gap={6}>
+      <If when={!done()}><V gap={6}>
         <If when={e.priority === "urgent" && open()}><T t="subh" w={600} c={colors.warn}>{L("Urgent", "紧急")}</T></If>
-        <T t={open() ? "large" : "title3"} header select testID="question">{items.length && e.kind === "proposals" ? asks({ id, event: { ...e, items } }).title : title()}</T>
+        <T t={open() ? "large" : "title3"} header select testID="question">{d.wide() ? question() : question().replace(/^(.{5,11})(（[^（）]{3,8}）.{0,2})$/, "$1\n$2")}</T>
         <If when={items.length && open()}><T c={colors.muted}>{items.some((x) => x.every)
           ? L("Check what to approve. Automations start at their next scheduled time.", "勾上同意的，自动化到点就会自己开始。")
           : L("Choose what Noob should do next.", "勾选接下来要做的事。")}</T></If>
-      </V>
+      </V></If>
       <If when={items.length} else={<If when={e.kind === "login"} else={<Evidence d={d} e={e} task={original()?.task} question={title()} />}><Login e={e} /></If>}>
-        <Offers d={d} id={id} items={items} selected={open() ? picked() : new Set(approved().map((x) => x.n))} disabled={!open()}
-          toggle={(n) => picked.update((s) => { const set = new Set(s); if (set.has(n)) set.delete(n); else set.add(n); return set; })} />
+        <If when={!done()}><Offers d={d} id={id} items={items} selected={open() ? picked() : new Set()} disabled={!open()}
+          toggle={(n) => picked.update((s) => { const set = new Set(s); if (set.has(n)) set.delete(n); else set.add(n); return set; })} /></If>
         <If when={open() && !writing() && picked().size < items.length}><Button testID={`opt-${id}-all`} variant="ghost" label={L("Approve all", "全部批准")} onPress={() => choose(e.kind === "menu" ? "全部" : "all")} /></If>
       </If>
       <If when={e.attachments?.some((p) => !isDoc(p))}><MediaRow hub={d.hub} paths={(e.attachments ?? []).filter((p) => !isDoc(p))} gap={10} /></If>

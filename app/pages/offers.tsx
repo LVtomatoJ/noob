@@ -1,18 +1,19 @@
 // A proposal with a schedule changes an automation. One without a schedule starts a task.
-import { computed, effect, untracked, View } from "nsh";
+import { computed, effect, untracked, View, windowSize } from "nsh";
 import type { Desk } from "../desk";
 import { automationTitle, everyLabel, type HubEvent, type ProposalItem } from "../hub";
 import { L } from "../i18n";
-import { Card, colors, corner, dense, duration, focusRing, follow, GroupHead, H, Icon, key, RowLine, soft, T, V, well } from "../ui";
+import { Card, colors, corner, dense, duration, focusRing, follow, Group, GroupHead, H, Icon, key, Row, RowLine, soft, T, V, well } from "../ui";
 
 export function offersOf(e: HubEvent): ProposalItem[] {
   if (e.kind !== "proposals" && e.kind !== "menu") return [];
   if (e.items?.length) return e.items.filter((x) => x && Number.isSafeInteger(x.n) && x.n > 0 && typeof x.title === "string");
   // Older batches put titles only in the text, menus in options. Match by number, not position.
   const rows = new Map<number, ProposalItem>();
+  const numbers = new Set((e.options ?? []).flatMap((o) => o.match(/^\s*(\d+)\b/)?.[1] ?? []));
   for (const raw of [...(e.options ?? []), ...e.text.split("\n")]) {
     const m = raw.replace(/\*\*/g, "").trim().match(/^(\d+)(?:[.、:：)]|\s)\s*(?:\[[\w-]+\]\s*)?(.+)$/);
-    if (!m || !+m[1] || rows.has(+m[1])) continue;
+    if (!m || !+m[1] || !Number.isSafeInteger(+m[1]) || rows.has(+m[1]) || numbers.size && !numbers.has(m[1])) continue;
     rows.set(+m[1], { n: +m[1], title: m[2].replace(/\\\s*$/, "").trim() });
   }
   return [...rows.values()];
@@ -37,10 +38,30 @@ function local(tz?: string) {
 function slots(every: string, now: ReturnType<typeof local>) {
   const m = every.trim().match(/^(daily|weekdays|weekly\s+([a-z]{3})[a-z]*)\s+(\d\d?):(\d\d)$/i);
   if (!m || +m[3] > 23 || +m[4] > 59) return;
-  const on = days.map((d, i) => m[2] ? d === m[2].toUpperCase() : m[1] !== "weekdays" || i < 5);
+  if (m[2] && !days.includes(m[2].toUpperCase())) return;
+  const on = days.map((d, i) => m[2] ? d === m[2].toUpperCase() : m[1].toLowerCase() !== "weekdays" || i < 5);
   const time = `${m[3]}:${m[4]}`;
   const first = now && Array.from({ length: 8 }, (_, i) => i).find((i) => on[(now.at + i) % 7] && (i || now.minutes < +m[3] * 60 + +m[4]));
   return { on, time, first: first == null || !now ? "" : `${!first ? today() : first === 1 ? tomorrow() : day((now.at + first) % 7)} ${time}` };
+}
+
+/** A new interval starts at creation. For an existing automation we don't know its last run. */
+function interval(x: ProposalItem) {
+  const every = x.every?.trim();
+  const m = (every === "hourly" ? "1h" : every)?.match(/^(\d+)([mhd])$/);
+  if (!m || !+m[1]) return;
+  const n = +m[1], minutes = n * (m[2] === "d" ? 1440 : m[2] === "h" ? 60 : 1);
+  const unit = m[2] === "d" ? L("d", "天") : m[2] === "h" ? L("h", "小时") : L("min", "分钟");
+  return { count: Math.floor(7 * 1440 / minutes), first: x.automation ? "" : L(`${n} ${unit} after setup`, `设置 ${n} ${unit}后`) };
+}
+
+export function Approved(props: { d: Desk; items: ProposalItem[] }) {
+  const zone = () => props.d.settings.view()?.effective.tz;
+  const schedule = (x: ProposalItem) => x.every && (slots(x.every, local(zone()))?.first || interval(x)?.first || everyLabel(x.every));
+  return <Group testID="approved">
+    <Each of={props.items} key={(x) => x.n}>{(x) =>
+      <Row icon={x().every ? "automation" : "today"} title={x().title} sub={schedule(x())} lines={0} subLines={0} />}</Each>
+  </Group>;
 }
 
 function Offer(props: { d: Desk; id: string; item: ProposalItem; on: boolean; disabled: boolean; toggle: () => void }) {
@@ -48,6 +69,7 @@ function Offer(props: { d: Desk; id: string; item: ProposalItem; on: boolean; di
   const mark = follow(() => props.on ? 1 : 0);
   const project = () => x.project ? d.projects.list().find((c) => c.slug === x.project)?.name ?? x.project : L("All projects", "所有项目");
   const schedule = computed(() => x.every ? slots(x.every, local(d.settings.view()?.effective.tz)) : null);
+  const first = () => schedule()?.first || interval(x)?.first;
   const existing = () => d.settings.view()?.effective.routines.find((r) => r.name === x.automation);
   const change = () => !x.every || !x.automation ? "" : existing()?.enabled === false && existing()?.every === x.every
     ? L("Already set up. Approval turns it on.", "已有这一条，批准后打开。")
@@ -80,7 +102,7 @@ function Offer(props: { d: Desk; id: string; item: ProposalItem; on: boolean; di
           <If when={x.project || x.every}>
             <V gap={4} style={{ paddingTop: 10 }}><RowLine />
               {fact(L("Project", "项目"), project())}
-              <If when={x.every}>{fact(schedule()?.first ? L("First run", "第一次") : L("Schedule", "时间"), schedule()?.first || everyLabel(x.every ?? ""))}</If>
+              <If when={x.every}>{fact(first() ? L("First run", "第一次") : L("Schedule", "时间"), first() || everyLabel(x.every ?? ""))}</If>
               <If when={change()}>{fact(L("Automation", "自动化"), change())}</If>
             </V>
           </If>
@@ -99,14 +121,22 @@ function Week(props: { d: Desk; items: ProposalItem[] }) {
     const s = slots(item.every!, now());
     return s ? [{ ...s, item }] : [];
   }));
-  const count = () => plan().reduce((n, x) => n + x.on.filter(Boolean).length, 0);
-  return <If when={plan().length}>
+  const intervals = computed(() => props.items.flatMap((item) => {
+    const s = interval(item);
+    return s ? [{ ...s, item }] : [];
+  }));
+  const count = () => plan().reduce((n, x) => n + x.on.filter(Boolean).length, 0) + intervals().reduce((n, x) => n + x.count, 0);
+  return <If when={plan().length || intervals().length}>
     <V testID="next-week" gap={12}>
       <V gap={2}>
         <T t="subh" c={colors.muted}>{L("Scheduled in the next 7 days", "接下来 7 天的定时运行")}{tz() ? ` · ${tz()}` : ""}</T>
         <T t="large" num>{L(`${count()} ${count() === 1 ? "run" : "runs"}`, `${count()} 次`)}</T>
       </V>
-      <H gap={6} style={{ alignItems: "stretch" }}>
+      <If when={plan().length && windowSize().width < 1060}>
+        <Each of={plan()} key={(x) => x.item.n}>{(x) =>
+          <H gap={8}><T t="row" style={{ flex: 1 }}>{x().item.title}</T><T t="subh" c={colors.muted}>{x().first || everyLabel(x().item.every!)}</T></H>}</Each>
+      </If>
+      <If when={plan().length && windowSize().width >= 1060}><H gap={6} style={{ alignItems: "stretch" }}>
         <Each of={days}>{(_, i) => {
           const at = () => ((now()?.at ?? 6) + 1 + i()) % 7;
           return <V gap={6} style={{ flex: 1 }}>
@@ -120,7 +150,9 @@ function Week(props: { d: Desk; items: ProposalItem[] }) {
             </V>
           </V>;
         }}</Each>
-      </H>
+      </H></If>
+      <Each of={intervals()} key={(x) => x.item.n}>{(x) =>
+        <H gap={8}><T t="row" style={{ flex: 1 }}>{x().item.title}</T><T t="subh" c={colors.muted}>{x().first || everyLabel(x().item.every!)}</T></H>}</Each>
     </V>
   </If>;
 }
