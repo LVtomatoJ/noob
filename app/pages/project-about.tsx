@@ -10,6 +10,7 @@ import { BarButton, Button, colors, dense, Frame, Group, H, Icon, IconButton, Pa
 
 export const validDate = (s: string) => /^[1-9]\d{3}-\d{2}-\d{2}$/.test(s) && Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s;
 export const newProject = (): Form => ({ slug: null, name: "", goal: "", repos: "", due: "" });
+const formOf = (c: Channel): Form => ({ slug: c.slug, name: c.name, goal: c.goal, repos: (c.repos ?? []).join("\n"), due: c.due ?? "" });
 const notSaved = () => L("Not saved. Check the connection and try again, or update Noob on the primary and the Worker.", "没有保存成功。检查网络后再试一次；还不行就先更新主控机和 Worker。");
 
 // ---------------------------------------------------------------- name, goal and repositories, of a new project or an old one
@@ -19,6 +20,7 @@ export type Form = { /** null: a new project. */ slug: string | null; name: stri
 const clean = (repo: string) => repo.trim().replace(/^https:\/\/github\.com\//, "").replace(/(?:\.git)?\/?$/, "");
 const GOAL_MAX = 500, REPOS_MAX = 20; // what the server keeps (cloud/src/tools.ts channelEdit)
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+const linesOf = (repos: string) => repos.split("\n").map(clean).filter(Boolean);
 
 export function ProjectForm(props: { desk: Desk; form: Form | null; onChange: (form: Form | null) => void; onSaved?: (slug: string) => void }) {
   const d = props.desk;
@@ -47,7 +49,14 @@ export function ProjectForm(props: { desk: Desk; form: Form | null; onChange: (f
     if (!f || !name || busy()) return;
     const due = f.due.trim();
     if (due && !validDate(due)) { error.set(L("Enter a real date as YYYY-MM-DD.", "请按 YYYY-MM-DD 填写有效日期。")); return; }
-    const repos = f.repos.split("\n").map(clean).filter(Boolean), goal = oneLine(f.goal);
+    const goal = oneLine(f.goal);
+    let repos = linesOf(f.repos);
+    // The project as it is now: it may have been changed elsewhere since the form was opened.
+    const c = d.projects.list().find((c) => c.slug === f.slug), now = c && formOf(c);
+    if (before && now && now.repos !== before.repos) { // the list is stored whole: the owner's lines go into the one that is there
+      const was = linesOf(before.repos), there = linesOf(now.repos), mine = repos;
+      repos = [...there.filter((r) => mine.includes(r) || !was.includes(r)), ...mine.filter((r) => !was.includes(r) && !there.includes(r))];
+    }
     // the server cuts and drops without a word what it does not take, and a new project whose file exists writes over it
     if (goal.length > GOAL_MAX) { error.set(L(`The goal has ${goal.length} characters, at most ${GOAL_MAX} are kept. Put the rest in the notes.`, `目标有 ${goal.length} 字，最多存 ${GOAL_MAX} 字，其余的写进说明。`)); return; }
     if (repos.length > REPOS_MAX) { error.set(L(`At most ${REPOS_MAX} repositories, there are ${repos.length}`, `最多 ${REPOS_MAX} 个仓库，现在有 ${repos.length} 个`)); return; }
@@ -58,6 +67,12 @@ export function ProjectForm(props: { desk: Desk; form: Form | null; onChange: (f
       : L(`Too close to the project “${same.name}”: pick a name with other letters or digits`, `和已有的项目「${same.name}」分不开：换个名字，其中的英文或数字要不一样`)); return; }
     // a project and an automation of one name would share their runners and their autonomy
     if (!f.slug && d.settings.view()?.effective.routines.some((a) => a.name === slugify(name))) { error.set(L("An automation already has this name: pick another one", "已经有自动化用了这个名字，换一个")); return; }
+    const typed = { name, goal, due }, words = { name: L("Name", "名称"), goal: L("Goal", "目标"), due: L("Due date", "目标日期") };
+    for (const k of ["name", "goal", "due"] as const) if (before && now && f[k] !== before[k] && now[k] !== before[k] && now[k] !== typed[k]) {
+      before = { ...before, [k]: now[k] };
+      error.set(L(`Changed elsewhere meanwhile. ${words[k]} is now: ${now[k] || "empty"}. Save again to replace it.`, `「${words[k]}」刚在别处改过，现在是：${now[k] || "空"}。再按一次保存就换成你写的。`));
+      return;
+    }
     busy.set(true);
     const mine = ++saves;
     // Only write edited fields. A pushed change to another field must survive the save.
@@ -232,7 +247,7 @@ export function Details(props: { desk: Desk; project: Channel; actions?: import(
   const archived = () => c().status === "archived";
   const busy = signal(false), failed = signal(false);
   d.settings.load();
-  const edit = () => form.set({ slug, name: c().name, goal: c().goal, repos: (c().repos ?? []).join("\n"), due: c().due ?? "" });
+  const edit = () => form.set(formOf(c()));
   const action = () => archived() ? L("Restore project", "恢复项目") : L("Archive project", "归档项目");
   const archive = async () => {
     if (busy()) return;

@@ -19,6 +19,17 @@ test("shows a request's attached images as media, not host paths", () => {
   expect(e.attachments).toEqual(["/media/1796-a-image.png", "/media/1797-b-image.png"]);
 });
 
+test("a task made from a message shows that message once, though its request is cut and lists host paths", () => {
+  const list = "\n\nAttached images from the owner (absolute paths on the primary host; open them to see; a .md is a long text the owner pasted, already included above):\n- /home/u/.noob/attachments/k/1796-a-image.png";
+  const words = "Images do not show. ".repeat(80).trim();
+  const event: HubEvent = { id: "m1", ts: "2026-12-04T00:00:00Z", from: "owner", kind: "owner", text: words, attachments: ["/media/1796-a-image.png"] };
+  const task = { id: "T-1", title: "t", agent: "noob", created: "2026-12-04T00:00:05Z" } as TaskInfo;
+  expect(taskConversation({ ...task, message: "m1", request: words.slice(0, 1200) }, [event]).map((e) => e.id)).toEqual(["m1"]);
+  // an older server does not say which message it was
+  expect(taskConversation({ ...task, request: words + list }, [event]).map((e) => e.id)).toEqual(["m1"]);
+  expect(taskConversation({ ...task, message: "m1", request: "Images" + list }, []).map((e) => e.attachments)).toEqual([["/media/1796-a-image.png"]]);
+});
+
 test("a waiting notice already carrying a run's summary is not shown twice", () => {
   const task: TaskInfo = { id: "T-1005", title: "Parked", agent: "lead", created: "2026-11-08T01:00:00Z", runs: [
     { ts: "2026-11-08T02:00:00Z", host: "linux", cli: "codex", status: "waiting", summary: "Still reviewing" },

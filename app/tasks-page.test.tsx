@@ -253,4 +253,69 @@ describe("tasks page", () => {
     await app.waitFor("Recovered task");
     expect(calls).toBe(2);
   });
+
+  /** The server's list of `all()`, newest first, a page at a time. */
+  const pages = (all: () => { state: string }[], asked: string[] = []) => (r: { url: string }) => {
+    const p = new ParsedURL(r.url).searchParams, st = p.get("state") ?? "", offset = Number(p.get("offset"));
+    asked.push(`${st}:${offset}+${p.get("limit")}`);
+    const found = all().filter((t) => !st || (st === "waiting" ? t.state === "inbox" : t.state === st));
+    return { body: { tasks: found.slice(offset, offset + Number(p.get("limit"))), total: found.length } };
+  };
+  const row = (i: number, state = "done") => ({ id: `T-${4000 + i}`, title: `Job ${i}`, agent: "noob", state, updated: ts(50) });
+
+  test("all tasks: a filter that cannot be read shows neither the last filter's tasks nor its number", async () => {
+    const all = Array.from({ length: 60 }, (_, i) => row(i));
+    let down = true;
+    const list = pages(() => all);
+    const app = await open("./App.tsx", { ...phone, network: { ...hub([]), [`GET ${URL}/api/tasks?*`]: (r: { url: string }) => (down && r.url.includes("state=failed") ? { status: 503, body: {} } : list(r)) } });
+    await toAllTasks(app);
+    await app.waitFor("60 tasks");
+    await app.press("id:task-filter-failed");
+    await app.waitFor("Couldn’t load (503)");
+    expect(app.shows("text:/60/")).toBe(false);
+    expect(app.shows("text:Job 0")).toBe(false);
+    down = false;
+    await app.press("id:task-retry");
+    await app.waitFor("id:task-empty");
+    expect(app.shows("0 failed")).toBe(true);
+  });
+
+  test("all tasks: a task cancelled from the list is cancelled in it on the way back, with all that was loaded", async () => {
+    const all = Array.from({ length: 70 }, (_, i) => row(i)), asked: string[] = [];
+    all[60] = row(60, "inbox");
+    const app = await open("./App.tsx", {
+      ...phone, clock: {},
+      network: {
+        ...hub([]), [`GET ${URL}/api/tasks?*`]: pages(() => all, asked), [`GET ${URL}/api/tasks/get?*`]: () => ({ body: all[60] }),
+        [`POST ${URL}/api/tasks/cancel`]: () => { all[60] = row(60, "cancelled"); return { body: { ok: true } }; },
+      },
+    });
+    await toAllTasks(app);
+    await app.press("id:task-more");
+    await app.waitFor("label:T-4060 Job 60");
+    await app.press("label:T-4060 Job 60");
+    await app.waitFor("id:task-page");
+    app.onDialog(() => "Cancel task");
+    await app.press("id:task-page >> id:task-more");
+    await app.press("id:cancel-task");
+    await app.clock!.runFor(3000);
+    await app.waitFor("id:restore-task");
+    await app.press("id:back");
+    await app.waitFor("id:task-history >> text:Cancelled");
+    expect(app.shows("id:task-history >> text:Queued")).toBe(true); // the filter's name alone
+    expect(app.shows("label:T-4069 Job 69")).toBe(true);
+    expect(asked).toEqual([":0+50", ":50+50", ":0+70"]);
+  });
+
+  test("all tasks: a task that moves up while the list is read is still found, and nothing is left to load", async () => {
+    let all = Array.from({ length: 70 }, (_, i) => row(i));
+    const app = await open("./App.tsx", { ...wide, network: { ...hub([]), [`GET ${URL}/api/tasks?*`]: pages(() => all) } });
+    await toAllTasks(app);
+    await app.waitFor("Load more (20 left)");
+    all = [all[69], ...all.slice(0, 69)];
+    await app.press("id:task-more");
+    await app.waitFor("label:T-4069 Job 69");
+    expect(app.count("id:task-row")).toBe(70);
+    expect(app.shows("text:/Load more/")).toBe(false);
+  });
 });

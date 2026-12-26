@@ -42,6 +42,10 @@ describe("report helpers", () => {
     // prose table and fenced code table stay in markdown for desk.rich(..., true)
     expect(out.chunks[2].kind === "md" && out.chunks[2].text).toContain("Waits for the session cookie");
     expect(out.chunks[2].kind === "md" && out.chunks[2].text).toContain("```markdown");
+    // Markdown inside a label is the renderer's work, a name with underscores is not Markdown
+    const kinds = (label: string) => splitReport(`| Part | Lines |\n|---|---|\n| ${label} | 120 |`).chunks.map((c) => c.kind);
+    for (const label of ["`cloud/src` (new)", "the **new** part", "[docs](https://a.example)", "an _old_ one"]) expect(kinds(label)).toEqual(["md"]);
+    for (const label of ["`cloud/src`", "read_run_log", "2 * 3"]) expect(kinds(label)).toEqual(["table"]);
   });
 
   test("collectEventReports collects /media/*.md attachments and links, and ignores external URLs", () => {
@@ -221,6 +225,69 @@ describe("reports", () => {
     await app.waitFor("id:doc-attachment", { timeout: 10000 });
     await app.wait(300);
     expect(app.shows("id:doc-reader")).toBe(false);
+  });
+
+  test("a saved report that was also sent is listed once, opens as it was rewritten, and stays while another arrives", async () => {
+    const path = "reports/daily/2026-12-26.md", later: unknown[] = [], reads: string[] = [];
+    let version = 1;
+    const sent = { id: "r1", ts: ts(20), from: "noob", kind: "notice", ref: "T-0005", text: "Daily", attachments: ["/media/1762650000000-2026-12-26.md"] };
+    const other = { id: "r0", ts: ts(10), from: "noob", kind: "notice", ref: "T-0007", text: "Other", attachments: ["/media/1762650000001-other.md"] };
+    const app = await open("./App.tsx", {
+      ...desk, clock: {},
+      network: {
+        ...hub([], [other, sent]), [`GET ${URL}/media/*`]: { body: "# Other\n\nOther text." }, [`GET ${URL}/api/feed?*`]: () => ({ body: { events: later.splice(0) } }),
+        [`GET ${URL}/api/files/list?*`]: () => ({ body: { files: [{ path, title: `Daily ${version}`, size: 9, updated: ts(20 + version), used: ["T-0005"] }] } }),
+        [`GET ${URL}/api/files/read?*`]: (r: { url: string }) => { reads.push(r.url); return { body: { path, content: `# Daily ${version}\n\nText ${version}.` } }; },
+      },
+    });
+    const enter = async () => { await app.waitFor("id:open-reports"); await app.press("id:open-reports"); };
+    await enter();
+    await app.waitFor("text:Text 1.");
+    expect(app.count("id:doc-list-item")).toBe(2);
+    expect(app.shows("id:doc-list >> text:修复登录页")).toBe(true); // the task that sent it
+    // with a newer one on top the reader stays where it is
+    later.push({ id: "r9", ts: new Date(Date.now() + 1000).toISOString(), from: "noob", kind: "notice", ref: "T-0007", text: "New", attachments: ["/media/1762650000009-new.md"] });
+    for (let i = 0; i < 20 && app.count("id:doc-list-item") < 3; i++) await app.clock!.runFor(15_000);
+    expect(app.count("id:doc-list-item")).toBe(3);
+    expect(app.shows("text:Text 1.")).toBe(true);
+    // the automation ran again: same file, new text
+    version = 2;
+    await go(app, "chat");
+    await go(app, "today");
+    await enter();
+    await app.waitFor("label:Daily 2");
+    await app.press("label:Daily 2");
+    await app.waitFor("text:Text 2.");
+    expect(app.shows("text:Text 1.")).toBe(false);
+    expect(reads.length).toBe(2);
+  });
+
+  test("on a phone and an Android the system's back leads from a report to the list, then to Today", async () => {
+    const wideTable = "# Usage\n\n| Day | Requests | Rows read | Rows written | Storage | Errors |\n|---|---|---|---|---|---|\n| Mon | 18,204 | 1,204,553 | 9,120 | 812 MB | 3 |\n";
+    const r1 = { id: "r1", ts: ts(8), from: "noob", kind: "notice", ref: "T-0005", text: "Done", attachments: ["/media/1762650000001-usage.md"] };
+    for (const platform of ["ios", "android"] as const) {
+      const app = await open("./App.tsx", { ...phone, platform, network: { ...hub([], [r1]), [`GET ${URL}/media/*`]: { body: wideTable } } });
+      await app.waitFor("id:open-reports");
+      await app.press("id:open-reports");
+      await app.waitFor("id:reports-item");
+      await app.press("id:reports-item");
+      await app.waitFor("id:doc-heading");
+      expect(app.shows("id:doc-num-table")).toBe(false); // six columns have no room for large figures
+      await app.back();
+      await app.waitUntil(() => !app.shows("id:doc-reader"));
+      expect(app.shows("id:reports-item")).toBe(true);
+      await app.back();
+      await app.waitFor("id:tab-today");
+    }
+  });
+
+  test("a report over a tablet's page keeps a readable width", async () => {
+    const report = { id: "r1", ts: ts(8), from: "noob", kind: "notice", text: "Report", attachments: ["/media/1762650000000-usage.md"] };
+    const app = await open("./App.tsx", { storage: STORAGE, width: 1180, height: 820, platform: "ios", network: { ...hub([], [report]), [`GET ${URL}/media/*`]: { body: "# Usage\n\n| Day | Requests |\n|---|---|\n| Mon | 18,204 |\n" } } });
+    await go(app, "chat");
+    await app.press("id:doc-attachment");
+    await app.waitFor("id:doc-sheet >> id:doc-num-table");
+    expect(app.layout("id:doc-num-table")!.width).toBe(728);
   });
 
   test("on a phone Reports lists by day and opens a reader with text size, copy and related links", async () => {
