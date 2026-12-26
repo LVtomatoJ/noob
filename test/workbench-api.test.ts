@@ -37,6 +37,9 @@ test("the history narrows to one automation or project, and says which runs foun
   const runs = taskHistory(st, { routine: "watch" }).tasks;
   expect(runs.map((t) => [t.id, t.quiet, t.skills])).toEqual([["T-2", undefined, undefined], ["T-1", true, "triage-inbound@3"]]);
   expect(taskHistory(st, { channel: "mail-app" }).tasks.map((t) => t.id)).toEqual(["T-3", "T-2"]);
+  // GET /api/tasks?q= also searches words of the latest run summary
+  expect(taskHistory(st, { query: "crash" }).tasks.map((t) => t.id)).toEqual(["T-3"]);
+  expect(taskHistory(st, { query: "T-3 fixed" }).tasks.map((t) => t.id)).toEqual(["T-3"]);
 });
 
 test("automation history includes only its direct follow-ups on request, even if a filter hides the run", () => {

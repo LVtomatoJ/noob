@@ -152,7 +152,7 @@ function lastRunSummary(text: string): string | undefined {
 }
 
 /** One task as every list needs it, without its text: what the stores keep per file (`lines`). */
-export type TaskLine = ReturnType<typeof historyRow> & { path: string; priority?: string; repo?: string; reports?: string[] };
+export type TaskLine = ReturnType<typeof historyRow> & { path: string; priority?: string; repo?: string; reports?: string[]; files_used?: string };
 export type CardLine = { path: string; id: string; task?: string; title: string; updated: string };
 /** Raise it when a line gets another field: the Worker then reads its files again (mcp.ts listLines). */
 export const LINES_VERSION = 1;
@@ -161,7 +161,7 @@ export function taskLine(f: FileRow): TaskLine | null {
   const folder = folderOf(f.path), { meta, body } = parseDoc(f.text);
   if (!(HISTORY_STATES as readonly string[]).includes(folder) || (folder === "rejected" && !meta.cancelled)) return null; // rejected: a routine copy nobody approved is no work
   const reports = [...new Set([...body.matchAll(/\breports\/[\w./-]+\.md\b/g)].map((m) => m[0]))].filter((p) => !p.split("/").includes(".."));
-  return { ...historyRow(f, folder), path: f.path, ...(meta.priority ? { priority: meta.priority } : {}), ...(meta.repo ? { repo: meta.repo } : {}), ...(reports.length ? { reports } : {}) };
+  return { ...historyRow(f, folder), path: f.path, ...(meta.priority ? { priority: meta.priority } : {}), ...(meta.repo ? { repo: meta.repo } : {}), ...(reports.length ? { reports } : {}), ...(meta.files_used ? { files_used: meta.files_used } : {}) };
 }
 export function cardLine(f: FileRow): CardLine | null {
   const { meta } = parseDoc(f.text);
@@ -185,7 +185,7 @@ export const HISTORY_FILTERS: Record<string, string[]> = {
 export const historyQuery = (q: URLSearchParams) => ({ query: q.get("q") ?? "", offset: Number(q.get("offset")), limit: Number(q.get("limit")), state: q.get("state") ?? "", sort: q.get("sort") ?? "", routine: q.get("routine") ?? "", followups: q.get("followups") === "1", channel: q.get("channel") ?? "" });
 export function taskHistory(st: ToolStore, opts: { query?: string; offset?: number; limit?: number; state?: string; sort?: string; routine?: string; followups?: boolean; channel?: string } = {}) {
   const key = opts.sort === "created" ? "created" : "updated"; // newest last change, or newest first created
-  const q = (opts.query ?? "").trim().toLowerCase();
+  const words = (opts.query ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean);
   const states = HISTORY_FILTERS[opts.state ?? ""];
   const lines = historyLines(st);
   const mine = (t: TaskLine) => t.source === `routine:${opts.routine}` || t.source === `approved:routine:${opts.routine}`;
@@ -193,12 +193,12 @@ export function taskHistory(st: ToolStore, opts: { query?: string; offset?: numb
   const runs = opts.followups && opts.routine ? new Set(lines.filter(mine).map((t) => t.id)) : undefined;
   const parent = (t: { source?: string }) => opts.followups ? t.source?.match(/^(?:approved:)?followup:(T-[\w-]+)$/)?.[1] : undefined;
   const all = lines
-    .filter((t) => !q || `${t.id} ${t.title} ${t.agent ?? ""}`.toLowerCase().includes(q))
+    .filter((t) => { if (!words.length) return true; const hay = `${t.id} ${t.title} ${t.agent ?? ""} ${t.summary ?? ""}`.toLowerCase(); return words.every((w) => hay.includes(w)); })
     .filter((t) => !states || states.includes(String(t.state ?? "")))
     .filter((t) => (!opts.routine || mine(t) || runs?.has(parent(t) ?? "")) && (!opts.channel || !!t.channels?.includes(opts.channel)))
     .sort((a, b) => String(b[key] ?? b.updated ?? "").localeCompare(String(a[key] ?? a.updated ?? "")) || laterId(a, b));
   const offset = Math.max(0, Number(opts.offset) || 0), limit = Math.max(1, Math.min(Number(opts.limit) || 50, 200));
-  return { tasks: all.slice(offset, offset + limit).map(({ path: _, reports: _r, repo: _o, priority: _p, ...t }) => opts.followups ? { ...t, parent: parent(t) } : t), total: all.length };
+  return { tasks: all.slice(offset, offset + limit).map(({ path: _, reports: _r, repo: _o, priority: _p, files_used: _f, ...t }) => opts.followups ? { ...t, parent: parent(t) } : t), total: all.length };
 }
 
 /** Only short summaries stay in the task file. The step log has its own lifetime and no version history. */
