@@ -28,9 +28,9 @@ import { timingSafeEqual } from "node:crypto";
 import { EDITABLE, READABLE, SEARCHED, b64enc, editProblem, pageTitle, prefixEnd, readable, searchFiles, taskOfMsg, usedBy, validPath } from "../cloud/src/files";
 import { REPORT_INDEX_BYTES, type SearchMessage, type SearchReport, type SearchResult, isSearchableEvent, isTextReport, matchLine, queryWords, reportSample, textHasAll } from "../cloud/src/search";
 import { attachmentName, docTitle } from "../app/files";
-import { channelDigest, channelEdit, channelFeed, channelRefs, channelsView, feedLimit, historyQuery, isNoChangeRoutine, parseTaskBody, TASK_ID, taskHistory, taskInfo, taskOrigin, taskPlan, taskProducts } from "../cloud/src/tools";
+import { channelDigest, channelEdit, channelFeed, channelRefs, channelsView, feedLimit, historyQuery, parseTaskBody, TASK_ID, taskHistory, taskInfo, taskOrigin, taskPlan, taskProducts } from "../cloud/src/tools";
 import { channels, updateChannel } from "./channels";
-import { localStore } from "./brain";
+import { localStore, taskBrief } from "./brain";
 import { AREA, type Brief, briefFeedback } from "./briefing";
 import { acceptRule, guardRules } from "./guard";
 import { nextRun, scheduleBase } from "./schedule";
@@ -52,6 +52,8 @@ export type Event = {
   thread?: boolean;
   /** Said in a channel (its slug): shown in that channel only, never in the main chat. */
   channel?: string;
+  /** What the chat said to the owner's message with this id. */
+  re?: string;
   /** In the owner's Briefing (src/briefing.ts): why this conclusion is worth reading. */
   brief?: Brief;
   /** What the app draws under the text (app/blocks.ts). Everything a reader needs is in `text` too. */
@@ -123,13 +125,16 @@ export function feed(since?: string, limit = 300): Event[] {
   return evs.filter((e) => !since || e.ts > since).slice(-limit);
 }
 
+/** What the owner and Noob said to each other reaches the chat model whole and for a day, up to this many characters: a
+ *  discussion goes on from it. The fleet's reports around it stay short. */
+const TALK_CHARS = 24_000, TALK_LINE = 8000;
 /** The channel's last few hours as plain lines, oldest first: what a new chat message ("不行", "这个细节记下来") refers to.
  * The message being handled (the owner's last event, `text`) is left out. */
-export function recentChat(text = "", opts: { limit?: number; hours?: number; channel?: string } = {}): string[] {
-  const since = new Date(Date.now() - (opts.hours ?? 6) * 3600_000).toISOString();
-  const all = feed(since, 2000).filter((e) => e.kind !== "login" && e.text?.trim()), st = taskStore();
+export function recentChat(text = "", opts: { hours?: number; channel?: string } = {}): string[] {
+  const since = new Date(Date.now() - (opts.hours ?? 6) * 3600_000).toISOString(), talk = (e: Event) => e.from === "owner" || !!e.re;
+  const all = feed(new Date(Date.now() - 24 * 3600_000).toISOString(), 2000).filter((e) => e.kind !== "login" && e.text?.trim()), st = taskStore();
   // inside a project: what its page shows, so "this is wrong" finds the result it is about
-  let evs = opts.channel ? channelDigest(all, channelRefs(st, opts.channel)?.refs ?? [], opts.channel, 200) : all.filter((e) => !e.channel).slice(-200);
+  let evs = opts.channel ? channelDigest(all, channelRefs(st, opts.channel)?.refs ?? [], opts.channel, 200) : all.filter((e) => !e.channel);
   const last = evs.at(-1);
   if (last?.from === "owner" && last.text.trim() === text.trim()) evs = evs.slice(0, -1);
   // another machine sends its results to the Worker, never to this feed: the finished task has them. One the owner closed names no
@@ -137,13 +142,15 @@ export function recentChat(text = "", opts: { limit?: number; hours?: number; ch
   const me = hostName(loadConfig());
   const far = taskHistory(st, { limit: 100, channel: opts.channel }).tasks.filter((t) => t.host && t.host !== me && (t.state === "done" || (t.state === "failed" && /^owner/.test(t.source ?? ""))) && t.finished && Date.parse(t.finished) > Date.parse(since) && t.summary && !t.quiet
     && (opts.channel || /^owner/.test(t.source ?? "")) && !all.some((e) => e.ref === t.id && e.from !== "owner" && Date.parse(e.ts) >= Date.parse(t.finished!)));
-  evs = [...evs.slice(-(opts.limit ?? 12)), ...far.slice(0, 5).map((t): Event => ({ id: t.id, ts: new Date(t.finished!).toISOString(), from: `Noob@${t.host}`, kind: "system", ref: t.id, text: `${t.title}\n${t.summary}` }))].sort((x, y) => x.ts.localeCompare(y.ts));
+  let room = TALK_CHARS;
+  const said = evs.filter(talk).slice(-30).reverse().filter((e) => (room -= Math.min(e.text.length, TALK_LINE)) >= 0);
+  const kept = new Set([...said, ...evs.filter((e) => !talk(e) && e.ts > since).slice(-12)]);
+  evs = [...evs.filter((e) => kept.has(e)), ...far.slice(0, 5).map((t): Event => ({ id: t.id, ts: new Date(t.finished!).toISOString(), from: `Noob@${t.host}`, kind: "system", ref: t.id, text: `${t.title}\n${t.summary}` }))].sort((x, y) => x.ts.localeCompare(y.ts));
   return evs.map((e) => {
-    const t = e.text.length > 700 ? `${e.text.slice(0, 700)}…` : e.text;
+    const most = talk(e) ? TALK_LINE : 700, t = e.text.length > most ? `${e.text.slice(0, most)}…` : e.text;
     return `[${hm(e.ts)}] ${e.from}${e.ref ? ` (${e.ref})` : ""}: ${t.replace(/\n+/g, " ⏎ ")}`;
   });
 }
-
 
 /** Replies the daemon should process (same shape as Slack/Discord replies), oldest first; they stay queued until
  * `ackInbound(n)` drops the first n once handled, so a restart in between hands them to the next daemon. */
@@ -231,17 +238,15 @@ export function journalLines(): Map<string, string[]> {
   return by;
 }
 
-/** Parsed task files by path, re-read only when the file changes. The cloud bridge builds status() every few seconds on
- *  the primary: re-reading thousands of finished tasks each time took longer than the gap between two calls and starved
- *  the daemon tick that shares this thread. */
-const parsedTasks = new Map<string, { m: number; s: number; meta: Record<string, string>; request: string; runs: ReturnType<typeof parseTaskBody>["runs"]; noChange: boolean }>();
+/** Parsed task files by path, re-read only when the file changes: the cloud bridge builds status() every few seconds on
+ *  the primary. Only for the tasks it shows; the thousands of finished ones it counts come from the kept lines (`taskBrief`). */
+const parsedTasks = new Map<string, { m: number; s: number; meta: Record<string, string>; request: string; runs: ReturnType<typeof parseTaskBody>["runs"] }>();
 function parsedTask(path: string) {
   const { mtimeMs: m, size: s } = statSync(path);
   const hit = parsedTasks.get(path);
   if (hit && hit.m === m && hit.s === s) return hit;
   const { meta, body } = readDoc(path);
-  const parsed = parseTaskBody(meta.title, body);
-  const t = { m, s, meta, ...parsed, noChange: isNoChangeRoutine(meta.source, parsed.runs.at(-1)?.summary ?? "") };
+  const t = { m, s, meta, ...parseTaskBody(meta.title, body) };
   parsedTasks.set(path, t);
   return t;
 }
@@ -282,7 +287,7 @@ export function taskView(path: string, folder: string, log = new Map<string, str
 }
 
 type TaskView = ReturnType<typeof taskView>;
-type FinishedSummary = { id: string; title?: string; host?: string; state: string; finished?: string; updated: string; runs: ReturnType<typeof parseTaskBody>["runs"] };
+type FinishedSummary = { id: string; title?: string; host?: string; state: string; finished?: string; updated: string; hosts: string[] };
 
 const taskStore = () => localStore({ acts: {}, status: () => ({}), feed: () => [] });
 
@@ -301,7 +306,7 @@ function activeProgress(t: { id: string; host?: string; started?: string }, host
 function hostViews(active: (TaskView & ReturnType<typeof activeProgress>)[], finished: FinishedSummary[], cfg: Cfg | null, hosts: HostBeat[]) {
   const me = cfg ? hostName(cfg) : "";
   const primary = primaryHost(cfg);
-  const ran = (t: FinishedSummary, h: string) => t.host === h || t.runs.some((r) => r.host === h);
+  const ran = (t: FinishedSummary, h: string) => t.host === h || t.hosts.includes(h);
   return hosts.map(({ activity: _, ...h }) => {
     const recent: { id: string; title?: string; state: string; finished: string }[] = [];
     for (const t of finished) {
@@ -337,23 +342,18 @@ export function status() {
   const active = filesBy.active.map((p) => taskView(p, "active", log))
     .map((t) => ({ ...t, ...activeProgress(t, hosts) }));
   const activeIds = new Set(active.map((a) => a.id));
-  const livePaths = new Set<string>(filesBy.active);
   type LightTask = FinishedSummary & { path: string; folder: string; source?: string; quiet?: boolean };
   const others: LightTask[] = [];
   for (const f of ["done", "failed", "blocked", "waiting", "inbox"] as const) {
     for (const p of filesBy[f]) {
-      livePaths.add(p);
-      const { meta: m, runs, noChange } = parsedTask(p);
+      const { meta: m, hosts: ranOn, noChange } = taskBrief(p);
       const { state } = taskState(f, m);
       others.push({
         path: p, folder: f, id: m.id, title: m.title, host: m.claimed_by, state, source: m.source,
         finished: m.finished, updated: m.finished ?? m.started ?? m.created ?? "",
-        quiet: (state === "done" && noChange) || undefined, runs,
+        quiet: (state === "done" && noChange) || undefined, hosts: ranOn,
       });
     }
-  }
-  if (parsedTasks.size > livePaths.size + 64) {
-    for (const k of parsedTasks.keys()) if (!livePaths.has(k)) parsedTasks.delete(k);
   }
   others.sort((a, b) => b.updated.localeCompare(a.updated));
   const good = new Map<string, string>(); // automation → when it last went well: a failure before that is over
@@ -368,6 +368,10 @@ export function status() {
   const recent = [...open, ...ended.slice(0, 20), ...failed]
     .sort((a, b) => b.updated.localeCompare(a.updated))
     .map((t) => taskView(t.path, t.folder, log));
+  if (parsedTasks.size > 500) { // tasks that left the page
+    const shown = new Set([...filesBy.active, ...[...open, ...ended.slice(0, 20), ...failed].map((t) => t.path)]);
+    for (const k of parsedTasks.keys()) if (!shown.has(k)) parsedTasks.delete(k);
+  }
   return {
     tasks: Object.fromEntries(folders.map((f) => [f, filesBy[f].length])),
     active,

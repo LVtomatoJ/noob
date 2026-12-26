@@ -45,8 +45,11 @@ const VOLATILE_STATUS_KEYS = new Set(["activity", "findings", "seen", "stats"]);
 export const statusShape = (s: unknown) => JSON.stringify(s, (key, value) => (VOLATILE_STATUS_KEYS.has(key) ? undefined : value));
 
 /** Primary: run the bridge loop. */
-export function startCloudBridge(cfg: Cfg) {
+/** `ready`: the task files are read (brain.ts `warmLines`). The dashboard is pushed after that, or it would read them all at once itself. */
+export function startCloudBridge(cfg: Cfg, ready: Promise<unknown> = Promise.resolve()) {
   if (!base(cfg) || !cfg.server?.token) return;
+  let warm = false;
+  void ready.then(() => { warm = true; });
   const pending: Event[] = [];
   // an event's images live in this machine's media folder ("/media/<name>"): upload them first, then point the event at the copies
   const upload = async (url: string): Promise<string | null> => {
@@ -120,7 +123,7 @@ export function startCloudBridge(cfg: Cfg) {
       await flush();
       // the Slack connection's state is in the settings view: push it when it changes (connect/disconnect, a batch)
       const sk = JSON.stringify([slackStatus(), discordStatus()]);
-      const pushed = await pushStatus(n++ % 300 === 0 || sk !== lastSlack); // a forced re-push every ~15 min; the Worker skips unchanged writes
+      const pushed = warm && await pushStatus(n++ % 300 === 0 || sk !== lastSlack); // a forced re-push every ~15 min; the Worker skips unchanged writes
       if (pushed) lastSlack = sk;
       if (!live && Date.now() - lastDrain > 60_000) void drain(); // no socket: poll the inbox once a minute
     } catch (err) { console.error(`cloud bridge: ${err}`); }

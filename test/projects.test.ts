@@ -119,7 +119,7 @@ test("the chat assistant reads a project's results, those of other machines too"
   appendEvent({ from: "owner", kind: "owner", text: "not this colour", channel: "shop" });
   const here = recentChat("not this colour", { channel: "shop" }).map((l) => l.slice(8));
   expect(here).toEqual(["Noob@studio (T-O0002): Header ⏎ made it green", "Noob@studio (T-O0003): Links ⏎ found 3 dead links", "Noob@pc (T-0001): made it blue"]);
-  const main = recentChat("", { limit: 50 }).join("\n");
+  const main = recentChat("").join("\n");
   expect(main).toContain("T-O0002");
   expect(main).toContain("T-O0004");
   expect(main).not.toContain("T-O0003"); // an automation's reports are not what the owner's next words are about

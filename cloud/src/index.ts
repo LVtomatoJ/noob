@@ -74,8 +74,8 @@ const STALE_MS = 3 * 60_000;
 // Budget (cloud/src/budget.ts): every request and every row read/written is metered below.
 /** Fleet chatter the feed can miss on a day over budget. A notice about a task is not: it is how the result of what the
  *  owner asked for, its failure or its being stuck reaches them (src/cli.ts; routine results go out as "system"). Nor is
- *  what the primary itself ("hub") answers to the owner's chat message or button. */
-const sheddable = (e: Partial<Ev>) => (e.kind === "system" && e.from !== "hub") || e.kind === "daemon" || (e.kind === "notice" && !/^T-/.test(String(e.ref ?? "")));
+ *  what the primary answers to the owner's chat message (`re`) or button ("hub"). */
+const sheddable = (e: Partial<Ev>) => (e.kind === "system" && e.from !== "hub" && !e.re) || e.kind === "daemon" || (e.kind === "notice" && !/^T-/.test(String(e.ref ?? "")));
 const HOT = new Set(["status", "host_seen"]), HOT_PERSIST_MS = 5 * 60_000;
 /** Bump whenever DO tables, columns, indexes or one-shot schema backfills change. */
 const SCHEMA_VERSION = "2";
