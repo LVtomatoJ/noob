@@ -17,7 +17,7 @@ import { ImagePager, viewerDialog } from "./media";
 import type { Outgoing } from "./message";
 import { PastedDoc } from "./reader";
 import {
-  Button, colors, composerLook, controlFont, corner, dense, float, Frame, focusRing, H, hovered, Icon, IconButton, isDark, key, Live, press, raise, RowLine, T, Tooltip, touch, well,
+  Button, colors, composerLook, controlFont, corner, dense, float, Frame, focusRing, H, hovered, Icon, IconButton, isDark, key, layers, Live, press, raise, RowLine, T, Tooltip, touch, well,
 } from "./ui";
 
 /** Images attached to a message being written (pasted, dropped, picked); one set per composer. */
@@ -270,7 +270,9 @@ export function Composer(props: {
   const at = signal(0);
   effect(() => { query(); at.set(0); });
   effect(() => { if (query() != null && !untracked(d.settings.view)) d.settings.load(); });
-  const listed = () => query() != null && frame.top();
+  let over = 0; // dialogs on screen when the "/" was typed: a later one lies over the list, and the keys are its own
+  effect(() => { if (query() == null) over = layers().length; });
+  const listed = () => query() != null && frame.top() && layers().length <= over;
   function run(c: CommandItem) {
     if (untracked(asked)) asked.set(false);
     else d.boxes.clear(box);

@@ -41,9 +41,10 @@
     "statusBar": true,
     "windows": {
       "kinds": [
-        "normal"
+        "normal",
+        "popup"
       ],
-      "max": 2
+      "max": 3
     },
     "network": {
       "hosts": [

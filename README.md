@@ -8,7 +8,7 @@ An AI agent that does the work on your own machines and asks you for the decisio
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="website/public/shots/window-en-dark.webp" />
-  <img width="1920" height="1200" alt="Noob in a wide window: the places on the left, then Today with what waits for you on top, and the question that is open beside it" src="website/public/screenshot.png" />
+  <img width="100%" alt="Noob in a wide window: the places on the left, then Today with what waits for you on top, and the question that is open beside it" src="website/public/screenshot.png" />
 </picture>
 
 Noob is a background service on one or more of your computers, plus a small server in your own Cloudflare account. It runs the AI command-line tools you already have (Claude Code, Codex, Antigravity). You tell it what you need from a browser, a phone or the desktop app, and it comes back with a result or a question.

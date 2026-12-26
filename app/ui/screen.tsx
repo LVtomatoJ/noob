@@ -1,11 +1,12 @@
 // The frame of a page. A page gives its title, its actions, its words and its answers once; here they become a phone's
 // screen (a large title that scrolls away under a floating bar) or the last column of a desktop window.
 import type { JSX, ScrollEvent, ViewStyle } from "nsh";
-import { context, createAnimatedValue, keyboardFrame, safeArea, Scroll, signal, View, windowSize } from "nsh";
+import { context, createAnimatedValue, effect, keyboardFrame, platform, safeArea, Scroll, signal, View, windowSize } from "nsh";
 import { isAvailable as hasWindow, titleBar } from "nsh/desktop";
 import { IconButton } from "./controls";
 import type { IconName } from "./icons";
 import { Icon } from "./icons";
+import { Cap } from "./figures";
 import { T } from "./list";
 import { alpha, colors, float, focusRing, ground, isDark, key, soft } from "./theme";
 import { duration, isWide, press, size, touch } from "./tokens";
@@ -13,11 +14,16 @@ import { duration, isWide, press, size, touch } from "./tokens";
 /** The words of the frame itself, in the app's language (`i18n` is above this layer). */
 export const words = { back: () => "Back", close: () => "Close" };
 
+/** In a browser on a phone the frame does not float, the browser's own bars do that: the tabs stand on the bottom edge, and a root page's bar is a plain one with the app's name. */
+const docked = platform.os === "web";
+const Plain = context(false);
+
 /** A button of a page's bar: a round glass one on a phone, a small square one on a desktop. With `text`, a capsule with words in it. */
 export function BarButton(props: { icon?: IconName; text?: string; label: string; primary?: boolean; selected?: boolean; disabled?: boolean; dot?: boolean; shortcut?: string; onPress: () => void; testID?: string }) {
+  const plain = Plain();
   if (!props.text) return (
     <View>
-      <IconButton testID={props.testID} icon={props.icon!} label={props.label} shortcut={props.shortcut} selected={props.selected} disabled={props.disabled} variant={isWide() ? "ghost" : props.primary ? "primary" : "float"} onPress={props.onPress} />
+      <IconButton testID={props.testID} icon={props.icon!} label={props.label} shortcut={props.shortcut} selected={props.selected} disabled={props.disabled} variant={isWide() || plain ? "ghost" : props.primary ? "primary" : "float"} onPress={props.onPress} />
       <If when={props.dot}><View style={{ position: "absolute", top: 8, right: 8, width: 9, height: 9, borderRadius: 5, backgroundColor: colors.you, pointerEvents: "none" }} /></If>
     </View>
   );
@@ -135,17 +141,21 @@ function Phone(props: ScreenProps) {
   const y = createAnimatedValue(0);
   const foot = signal(0);
   const head = () => props.head ?? "large";
-  const top = () => safeArea().top + 6;
-  const barH = 44;
+  const plain = docked && !!props.root;
+  const edge = plain ? 4 : 6, barH = 44;
+  const top = () => safeArea().top + edge;
+  /** A desktop window made this narrow: its own buttons stand on the bar. */
+  const chrome = (side: "left" | "right") => (hasWindow ? Math.max(16, titleBar()[side] + 8) : 16);
   const shown = () => y.interpolate({ inputRange: [...TURN[head()]], outputRange: [0, 1], extrapolate: "clamp" });
-  const under = () => ({ top: top() + barH + 8, bottom: Math.max(foot(), props.root ? tabRoom() : 0) || safeArea().bottom });
+  const barEnd = () => top() + barH + (plain ? 4 : 8);
+  const under = () => ({ top: barEnd(), bottom: Math.max(foot(), props.root ? tabRoom() : 0) || safeArea().bottom });
   // the keyboard covers the safe area at the bottom, and what stays there goes up with it
   const lift = () => keyboardFrame().height;
   return (
     <View testID={props.testID} style={{ flex: 1, ...ground() }}>
       {props.fill ? props.fill(under()) : (
         <Scroll style={{ flex: 1 }} contentStyle={{ overflow: "hidden" }} scrollValue={y} keyboardShouldPersistTaps="handled" scrollEventThrottle={props.onScroll ? 100 : undefined} onScroll={props.onScroll && ((e) => props.onScroll!(e.offset.y, e))}>
-          <View style={{ paddingTop: top() + barH, paddingHorizontal: 16, paddingBottom: under().bottom + lift() + 24 }}>
+          <View style={{ paddingTop: plain ? barEnd() : top() + barH, paddingHorizontal: 16, paddingBottom: under().bottom + lift() + 24 }}>
             <If when={head() !== "small"}>
               <View style={{ paddingTop: 6 }}>
                 <T t={head() === "huge" ? "huge" : "large"} header>{props.heading ?? props.title}</T>
@@ -156,17 +166,19 @@ function Phone(props: ScreenProps) {
           </View>
         </Scroll>
       )}
-      <View style={{ position: "absolute", top: 0, left: 0, right: 0, height: top() + barH + 8, pointerEvents: "box-none" }}>
-        <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, opacity: props.fill ? 1 : shown(), pointerEvents: "none", ...barGround() }} />
-        <View style={{ marginTop: top(), height: barH, marginHorizontal: 16, flexDirection: "row", alignItems: "center", gap: 8, pointerEvents: "box-none" }}>
-          <View style={{ flex: 1, flexDirection: "row", gap: 8, pointerEvents: "box-none" }}>
+      <View style={{ position: "absolute", top: 0, left: 0, right: 0, height: barEnd(), pointerEvents: "box-none" }}>
+        <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, opacity: props.fill || plain ? 1 : shown(), pointerEvents: "none", ...barGround() }} />
+        <If when={hasWindow}><View desktop={{ windowDrag: true }} style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0 }} /></If>
+        <View style={{ marginTop: top(), height: barH, marginLeft: chrome("left"), marginRight: plain ? 6 : chrome("right"), flexDirection: "row", alignItems: "center", gap: 8, pointerEvents: "box-none" }}>
+          <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: plain ? 9 : 8, pointerEvents: "box-none" }}>
+            <If when={plain && !props.back}><Cap size={25} /><T t="head">Noob</T></If>
             <If when={props.back}><BarButton testID="back" icon="back" label={words.back()} onPress={props.back!} /></If>
           </View>
           <View style={{ maxWidth: "58%", minWidth: 0, alignItems: "center", opacity: head() === "small" || props.fill ? 1 : shown(), pointerEvents: "none" }}>
             <T t="head" lines={1} testID="page-title">{props.title}</T>
             <If when={props.sub && head() === "small"}><T t="cap" c={colors.muted} lines={1} num>{props.sub}</T></If>
           </View>
-          <View style={{ flex: 1, flexDirection: "row", justifyContent: "flex-end", gap: 8, pointerEvents: "box-none" }}>{props.actions}</View>
+          <View style={{ flex: 1, flexDirection: "row", justifyContent: "flex-end", gap: plain ? 0 : 8, pointerEvents: "box-none" }}><Plain.Provider value={plain}>{props.actions}</Plain.Provider></View>
         </View>
       </View>
       <If when={props.foot}><Dock onHeight={(h) => foot.set(h)}>{props.foot}</Dock></If>
@@ -193,19 +205,20 @@ export function Dock(props: { onHeight?: (height: number) => void; children?: JS
 
 /** A phone's tab bar: its places in one capsule, and the button to hand over a job beside it. */
 export function TabBar<P extends string>(props: { items: { id: P; label: string; icon: IconName; count?: number; dot?: boolean; countLabel?: string }[]; on: P; onPick: (id: P) => void; action: { icon: IconName; label: string; onPress: () => void } }) {
-  const bottom = () => Math.max(14, safeArea().bottom - 9);
-  tabRoom.set(62 + bottom() + 8);
+  const bottom = () => (docked ? safeArea().bottom : Math.max(14, safeArea().bottom - 9));
+  effect(() => tabRoom.set(62 + bottom() + (docked ? 0 : 8)));
+  const around = docked ? 48 : 62;
   return (
     <View style={{ position: "absolute", left: 0, right: 0, bottom: 0, pointerEvents: "box-none" }}>
-      <Fade height={62 + bottom() + 40} />
-      <View role="tablist" style={{ marginHorizontal: 21, marginBottom: bottom(), flexDirection: "row", gap: 10, pointerEvents: "box-none" }}>
-        <View style={{ flex: 1, height: 62, padding: 4, borderRadius: 31, flexDirection: "row", ...float() }}>
+      <If when={!docked}><Fade height={62 + bottom() + 40} /></If>
+      <View role="tablist" style={{ flexDirection: "row", ...(docked ? { height: 62 + bottom(), paddingBottom: bottom(), paddingHorizontal: 8, alignItems: "center", gap: 4, ...barGround(), borderBottomWidth: 0, borderTopWidth: 0.5, borderTopColor: colors.line } : { marginHorizontal: 21, marginBottom: bottom(), gap: 10, pointerEvents: "box-none" }) }}>
+        <View style={{ flex: 1, height: 62, padding: 4, flexDirection: "row", ...(docked ? {} : { borderRadius: 31, ...float() }) }}>
           <Each of={props.items} key={(i) => i.id}>
             {(i) => {
               const on = () => props.on === i().id;
               return (
                 <View role="tab" testID={`tab-${i().id}`} accessibilityLabel={i().countLabel ?? i().label} accessibilityState={{ selected: on() }} onPress={() => props.onPick(i().id)} activeStyle={{ opacity: 0.7 }} focusStyle={focusRing(-2)}
-                  style={{ flex: 1, height: 54, borderRadius: 27, alignItems: "center", justifyContent: "center", gap: 2, backgroundColor: on() ? (isDark() ? "rgba(255,255,255,0.09)" : "rgba(24,24,36,0.07)") : "transparent", transitionProperty: "background-color", transitionDuration: duration.settle }}>
+                  style={{ flex: 1, height: 54, borderRadius: 27, alignItems: "center", justifyContent: "center", gap: 2, backgroundColor: on() && !docked ? (isDark() ? "rgba(255,255,255,0.09)" : "rgba(24,24,36,0.07)") : "transparent", transitionProperty: "background-color", transitionDuration: duration.settle }}>
                   <Icon name={i().icon} size={24} weight={on() ? 2.2 : 1.8} tint={colors.text} />
                   <T c={colors.text} w={on() ? 700 : 500} style={{ fontSize: 10.5, lineHeight: 13 }}>{i().label}</T>
                   <If when={i().count}>
@@ -220,8 +233,8 @@ export function TabBar<P extends string>(props: { items: { id: P; label: string;
           </Each>
         </View>
         <View role="button" testID="tab-action" accessibilityLabel={props.action.label} onPress={props.action.onPress} activeStyle={{ opacity: 0.8, transform: [{ scale: 0.95 }] }} focusStyle={focusRing()}
-          style={{ width: 62, height: 62, borderRadius: 31, alignItems: "center", justifyContent: "center", ...key() }}>
-          <Icon name={props.action.icon} size={25} weight={2} tint={colors.onAccent} />
+          style={{ width: around, height: around, borderRadius: around / 2, alignItems: "center", justifyContent: "center", ...key() }}>
+          <Icon name={props.action.icon} size={docked ? 22 : 25} weight={2} tint={colors.onAccent} />
         </View>
       </View>
     </View>

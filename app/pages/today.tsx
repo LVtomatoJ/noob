@@ -1,10 +1,10 @@
 // 今天: what waits for the owner, what went wrong, what is under way and what came out of it, in that order. On a phone a
 // page; in a window the list beside what is picked in it.
-import { effect, untracked, View } from "nsh";
+import { effect, platform, untracked, View } from "nsh";
 import { type Block, readBlocks } from "../blocks";
 import { Composer, composerNow } from "../composer";
 import type { Desk, Route, Waiting } from "../desk";
-import { activityLine, automationTitle, cardText, choicesOf, cliName, dateTimeOf, dayKey, everyLabel, isQueued, recommended, type TaskInfo, timeOf } from "../hub";
+import { activityLine, automationTitle, cardText, choicesOf, cliName, dateTimeOf, dayKey, everyLabel, type HubEvent, isQueued, recommended, type TaskInfo, timeOf } from "../hub";
 import { L, lang } from "../i18n";
 import { askLine, optionText } from "../message";
 import { ago, since } from "../parts";
@@ -34,17 +34,19 @@ const model = (d: Desk) => {
   const sub = () => [day(), running().length ? L(`${running().length} running`, `${running().length} 件在做`) : "", queued().length ? L(`${queued().length} in line`, `${queued().length} 件排队`) : ""].filter(Boolean).join(L(" · ", " · "));
   return { s, wrong, queued, running, done, today, title: () => (s() ? top() : L("Loading…", "读取中…")), sub };
 };
-const skillLine = (n: number) => L(`${n} skill ${n === 1 ? "change waits" : "changes wait"} for your word`, `${n} 条 Skill 改动等你确认`);
+export const skillLine = (n: number) => L(`${n} skill ${n === 1 ? "change waits" : "changes wait"} for your word`, `${n} 条 Skill 改动等你确认`);
 /** The change to a skill that has waited longest, and what it says. */
-const change = (d: Desk) => { const s = d.skills.list()?.find((x) => x.pending); return s && { route: { name: "change", id: s.id, version: s.pending } as Route, sub: `${s.name}${L(": ", "：")}${skillSummary(s)}` }; };
-const step = (t: TaskInfo) => { const a = activityLine(t.activity); return t.activity?.command ? { text: t.activity.command, mono: true } : a ? { text: a.text, mono: false } : null; };
+export const change = (d: Desk) => { const s = d.skills.list()?.find((x) => x.pending); return s && { route: { name: "change", id: s.id, version: s.pending } as Route, sub: `${s.name}${L(": ", "：")}${skillSummary(s)}` }; };
+export const step = (t: TaskInfo) => { const a = activityLine(t.activity); return t.activity?.command ? { text: t.activity.command, mono: true } : a ? { text: a.text, mono: false } : null; };
 const warn = (p: Problem) => <Icon name="warning" size={dense() ? 18 : 23} weight={2} tint={p.tone === "danger" ? colors.danger : colors.warn} />;
 const ring = () => <Ring size={dense() ? 17 : 20} />;
 const mark = (name: IconName) => <Icon name={name} size={dense() ? 17 : 20} weight={2} tint={colors.muted} />;
 
 // ---------------------------------------------------------------- a phone
 
-type Compare = Extract<Block, { type: "compare" }>;
+export type Compare = Extract<Block, { type: "compare" }>;
+/** An option in words, without its letter. */
+export const answerLabel = (e: HubEvent, c: string) => optionText(e, c).replace(/^\s*[A-Z]\s*[:：.、)]\s*/, "");
 /** The first thing that waits, opened up: the question large, the proof as figures, the answer under the thumb. */
 function First(props: { desk: Desk; w: Waiting }) {
   const d = props.desk, a = () => asks(props.w);
@@ -52,7 +54,7 @@ function First(props: { desk: Desk; w: Waiting }) {
   const best = () => { const x = e(); if (!x || x.kind !== "decision") return null; const c = choicesOf(x); return c.find((k) => k === recommended(x)) ?? null; };
   const figures = () => readBlocks(e()?.blocks).blocks.find((b): b is Compare => b.type === "compare");
   const route = (): Route => ({ name: "card", id: props.w.id });
-  const label = (c: string) => optionText(e()!, c).replace(/^\s*[A-Z]\s*[:：.、)]\s*/, "");
+  const label = (c: string) => answerLabel(e()!, c);
   return (
     <View testID={`first-${props.w.id}`} style={{ gap: 14, paddingTop: 18, paddingHorizontal: 16, paddingBottom: 16 }}>
       <View role="button" accessibilityLabel={a().title} onPress={() => d.pick(route())} activeStyle={{ opacity: 0.8 }} focusStyle={focusRing()} style={{ gap: 12 }}>
@@ -70,9 +72,11 @@ function First(props: { desk: Desk; w: Waiting }) {
     </View>
   );
 }
+/** "50 / 50" as the number to show large and what follows it. */
+export const figure = (v: string | number, unit?: string) => { const [, n, rest] = String(v).match(/^([\d.,%+-]+)\s*(.*)$/) ?? ["", String(v), ""]; return { n, rest: [rest, unit].filter(Boolean).join(" ") }; };
 /** The first row of a comparison, its numbers large. */
 function Figures(props: { of: Compare }) {
-  const r = props.of.rows[0], cut = (v: string | number) => { const [, n, rest] = String(v).match(/^([\d.,%+-]+)\s*(.*)$/) ?? ["", String(v), ""]; return { n, rest: [rest, r.unit].filter(Boolean).join(" ") }; };
+  const r = props.of.rows[0], cut = (v: string | number) => figure(v, r.unit);
   const one = (v: string | number, label: string, dim?: boolean) => (
     <H gap={7} style={{ alignItems: "baseline", flexShrink: 1 }}>
       <T w={700} num lines={1} c={colors.onYou} style={{ fontSize: 40, lineHeight: 44, letterSpacing: -1, opacity: dim ? 0.86 : 1 }}>{cut(v).n}</T>
@@ -106,7 +110,7 @@ export function TodayPage(props: { desk: Desk }) {
   effect(() => { if (d.skills.pending()) d.skills.open(); });
   const queued = () => <Each of={m.queued()} key={(t) => t.id}>{(t) => <Row testID={`queued-${t().id}`} lead={mark("clock")} title={t().title} trail={L("in line", "排队")} go onPress={() => d.pick({ name: "task", id: t().id })} />}</Each>;
   return (
-    <Screen testID="today" root head="huge" title={L("Today", "今天")} heading={m.title()} sub={m.sub()} actions={<BarButton testID="search" icon="search" label={L("Search", "搜索")} onPress={d.search} />}>
+    <Screen testID="today" root head="huge" title={L("Today", "今天")} heading={m.title()} sub={m.sub()} actions={<><BarButton testID="search" icon="search" label={L("Search", "搜索")} onPress={d.search} /><If when={platform.os === "web"}><BarButton testID="settings" icon="settings" label={L("Settings", "设置")} onPress={() => d.openSettings()} /></If></>}>
       <WaitingGroup desk={d} />
       <If when={m.wrong().length}>
         <Group title={L("Went wrong", "出了问题")} testID="problems">
