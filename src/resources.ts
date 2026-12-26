@@ -1,6 +1,6 @@
 // Resource governor: telemetry, adaptive parallelism, per-agent CPU budgets, automatic disk cleanup.
 // Everything here is deterministic code — agents never decide to delete things on their own.
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, statfsSync, writeFileSync } from "node:fs";
 import { availableParallelism, cpus, freemem, homedir, loadavg, tmpdir, totalmem } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { $ } from "bun";
@@ -145,6 +145,51 @@ const sizeOf = async (p: string) => {
   const r = await $`du -sk ${p}`.quiet().nothrow();
   return parseInt(r.stdout.toString()) * 1024 || 0;
 };
+/** What cleanup could not delete, and why: it goes into the low-disk alert. */
+const undeleted = new Map<string, string>();
+
+/** Deletes `p` or throws why not. Containers leave files owned by root in the dirs they mount, which only root can
+ *  delete, so what is left goes through a container that sees nothing but `p`. */
+async function removeTree(p: string): Promise<void> {
+  const rm = () => rmSync(p, { recursive: true, force: true });
+  try { return rm(); } catch {}
+  await $`find ${p} -type d ! -perm -700 -exec chmod u+rwx {} ${";"}`.quiet().nothrow(); // read-only dirs of our own
+  let why: Error;
+  try { return rm(); } catch (e) { why = e as Error; }
+  if (!lstatSync(p).isDirectory() || !Bun.which("docker", { PATH: process.env.PATH ?? "" })) throw why;
+  // a database may be running on these files
+  const ps = await $`docker ps --no-trunc --format ${"{{.Names}}\t{{.Mounts}}"}`.quiet().nothrow();
+  if (ps.exitCode !== 0) throw new Error(`${why.message}; docker: ${ps.stderr.toString().trim().slice(0, 200)}`);
+  const at = realpathSync(p);
+  for (const line of ps.stdout.toString().split("\n")) {
+    const [name, mounts = ""] = line.split("\t");
+    if (mounts.split(",").some((m) => m.startsWith("/") && (m === at || m.startsWith(at + "/") || at.startsWith(m.replace(/\/$/, "") + "/"))))
+      throw new Error(L(`container ${name} is running on it`, `容器 ${name} 正在使用`));
+  }
+  const run = Bun.spawn(["docker", "run", "--rm", "--network", "none", "-v", `${p}:/d`, "alpine:3", "find", "/d", "-mindepth", "1", "-delete"],
+    { stdin: "ignore", stdout: "ignore", stderr: "pipe", timeout: 120_000 });
+  const err = (await new Response(run.stderr).text()).trim();
+  if (await run.exited !== 0) throw new Error(`${why.message}; docker: ${err.slice(0, 200) || "timed out"}`);
+  rmdirSync(p);
+}
+
+/** Deletes `p` and returns the bytes freed; a failure is kept for the alert instead of stopping the pass. */
+async function reclaim(p: string): Promise<number> {
+  const before = await sizeOf(p);
+  try { await removeTree(p); undeleted.delete(p); }
+  catch (e) { undeleted.set(p, (e as Error).message); }
+  return before - (existsSync(p) ? await sizeOf(p) : 0);
+}
+
+/** The dirs cleanup could not delete, each with its reason, or null. */
+export function undeletedText(max = 5): { en: string; zh: string } | null {
+  for (const p of undeleted.keys()) if (!existsSync(p)) undeleted.delete(p);
+  if (!undeleted.size) return null;
+  const list = [...undeleted].slice(0, max).map(([p, why]) => `${p} (${why})`).join("; ");
+  const more = undeleted.size - max;
+  return { en: `could not delete ${list}${more > 0 ? ` and ${more} more` : ""}`, zh: `删不掉：${list}${more > 0 ? `，另有 ${more} 个` : ""}` };
+}
+
 const ageDays = (p: string) => (Date.now() - statSync(p).mtimeMs) / 86400e3;
 const gb = (b: number) => (b / 1e9).toFixed(1);
 
@@ -226,7 +271,7 @@ function macSteps(staleDays: number, rm: (p: string) => Promise<number>): Step[]
 
 function cleanupSteps(cfg: Cfg, busyRepos: Set<string>): Step[] {
   const staleDays = cfg.resources?.stale_repo_days ?? 7;
-  const rm = async (p: string) => { const s = await sizeOf(p); rmSync(p, { recursive: true, force: true }); return s; };
+  const rm = reclaim;
   const repos = () => workRepos(cfg).filter((r) => ![...busyRepos].some((b) => b === r || b.startsWith(r + "/")));
   return [
     { name: "scratch checkouts of closed tasks", run: async () => (await reapScratch(cfg, busyRepos, true)).bytes },
@@ -267,7 +312,7 @@ function cleanupSteps(cfg: Cfg, busyRepos: Set<string>): Step[] {
       ] as const) {
         if (!existsSync(cache)) continue;
         const before = await sizeOf(cache);
-        if (cmd && Bun.which(cmd[0])) await $`${cmd}`.quiet().nothrow(); else rmSync(cache, { recursive: true, force: true });
+        if (cmd && Bun.which(cmd[0])) await $`${cmd}`.quiet().nothrow(); else await reclaim(cache);
         n += before - (existsSync(cache) ? await sizeOf(cache) : 0);
       }
       return n; } },
@@ -494,7 +539,6 @@ export async function gitWork(dir: string, prHeads: PrHeads = ghPrHeads): Promis
 
 /** Removes a scratch dir; a linked worktree is unregistered from its main repo too. Returns bytes freed. */
 async function removeScratch(dir: string): Promise<number> {
-  const size = await sizeOf(dir);
   // linked worktrees here or nested inside (a wrapper's repo/) are unregistered from their main repo too
   const commons = new Set<string>();
   for (const d of [dir, ...scratchTree(dir).checkouts]) {
@@ -504,9 +548,9 @@ async function removeScratch(dir: string): Promise<number> {
     const common = m ? m[1].trim().replace(/\/worktrees\/[^/]+\/?$/, "") : "";
     if (common) commons.add(common);
   }
-  rmSync(dir, { recursive: true, force: true });
+  const freed = await reclaim(dir);
   for (const common of commons) if (existsSync(common)) await $`git --git-dir=${common} worktree prune`.quiet().nothrow();
-  return size;
+  return freed;
 }
 
 export type ScratchVerdict = "keep-open-task" | "keep-busy" | "keep-recent" | "keep-work" | "remove";
@@ -579,7 +623,7 @@ export async function reapScratch(cfg: Cfg, busyRepos: Set<string>, force = fals
         minIdleDays: r.scratch_idle_days ?? 7, closedIdleDays: r.scratch_closed_task_days ?? 1, staleDays: r.scratch_stale_days ?? 3 });
       if (v !== "remove") { pass.kept++; continue; }
       pass.bytes += await removeScratch(dir);
-      pass.removed++;
+      if (existsSync(dir)) pass.kept++; else pass.removed++;
     } catch { pass.kept++; }
   }
   if (pass.dirs.length) return res;
@@ -669,10 +713,11 @@ export async function ensureDisk(cfg: Cfg, host: string, busyRepos: Set<string>,
     lastDiskAlert = { at: Date.now(), freeGB: s.diskFreeGB };
     writeAlertState(lastDiskAlert);
     const why = await cleanupBlindSpot(cfg).catch(() => null);
+    const left = undeletedText();
     await alert(L(`⚠️ ${host} is still low on disk: ${s.diskFreeGB}GB free (${s.diskFreePct}%) after automatic cleanup freed ${gb(total)}GB`
-      + `${why ? `; ${why.en}` : ""}. Needs your attention.`,
+      + `${why ? `; ${why.en}` : ""}${left ? `; ${left.en}` : ""}. Needs your attention.`,
       `⚠️ ${host} 磁盘仍不足：剩余 ${s.diskFreeGB}GB（${s.diskFreePct}%），自动清理腾出 ${gb(total)}GB`
-      + `${why ? `；${why.zh}` : ""}。需要你处理。`));
+      + `${why ? `；${why.zh}` : ""}${left ? `；${left.zh}` : ""}。需要你处理。`));
   }
   return msg;
 }
