@@ -335,7 +335,7 @@ export function newTask(title: string, body = "", o: TaskOpts = {}): string {
   const requires = normalizeRequires(optText(o.requires)), repo = optText(o.repo);
   const id = nextId("T", P("tasks"));
   // work the owner asked for (directly or via a delegated parent) never needs re-approval
-  const folder = o.extra?.origin !== "owner" && ("gate" in o ? approvalGate(o.source ?? "owner", o.gate, optText(o.extra?.channels) ?? "") : approvalGate(o.source ?? "owner", optText(o.extra?.channels))) ? "proposed" : "inbox";
+  const folder = o.extra?.origin !== "owner" && ("gate" in o ? approvalGate(o.source ?? "owner", o.gate, optText(o.extra?.channels) ?? "") : approvalGate(o.source ?? "owner", optText(o.extra?.channels))) ? "proposed" : o.extra?.after_run ? "waiting" : "inbox";
   writeDoc(P("tasks", folder, `${id}.md`), {
     id, title, agent: optText(o.agent) || AGENT, cli: o.cli ?? "auto", host: optText(o.host) ?? "any",
     // stored at creation so hosts without the repo checked out still know what it needs

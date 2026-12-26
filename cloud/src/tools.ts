@@ -129,7 +129,7 @@ export const taskOrigin = (m: Record<string, string>, state: string, summary = "
 const HISTORY_STATES = [...TASK_STATES, "proposed", "rejected"] as const;
 const historyRow = (f: FileRow, folder: string) => {
   const { meta: m } = parseDoc(f.text);
-  const state = folder === "waiting" && m.wake_at ? "parked" : folder === "inbox" && m.parked && m.requires ? "nohost" : folder === "rejected" ? "cancelled" : folder;
+  const state = folder === "waiting" && m.after_run ? "inbox" : folder === "waiting" && m.wake_at ? "parked" : folder === "inbox" && m.parked && m.requires ? "nohost" : folder === "rejected" ? "cancelled" : folder;
   const summary = lastRunSummary(f.text);
   return { id: m.id || f.path.split("/").pop()!.replace(/\.md$/, ""), title: m.title ?? "", agent: m.agent, host: m.claimed_by, state, needs: state === "nohost" ? m.requires : undefined,
     started: m.started, created: m.created, finished: m.finished ?? m.cancelled, updated: m.finished ?? m.cancelled ?? m.started ?? m.created ?? f.updated, attempt: m.attempt, cli: m.cli_used, model: m.model, summary, ...taskOrigin(m, state, summary) };

@@ -73,3 +73,20 @@ test("the Worker: the owner edits and searches rules and knowledge; machines can
   expect((await owner("/api/routines/run", { body: { name: "watch" } })).status).toBe(200);
   expect((await owner("/api/routines/run", { body: {} })).status).toBe(400);
 });
+
+test("the Worker reserves one run until the primary reports the queued task, including across two quick taps", async () => {
+  const { owner, machine } = await localHub();
+  const active = [{ source: "routine:links", id: "T-0001" }];
+  const push = (recent: unknown[]) => machine("/api/host/state", { method: "PUT", body: { status: { active, recent } } });
+  const run = () => owner("/api/routines/run", { body: { name: "links" } });
+  await push([]);
+  expect((await run()).json).toEqual({ ok: true, queued: true });
+  expect((await run()).status).toBe(409);
+  const { items } = (await machine("/api/host/inbox")).json;
+  expect(items).toHaveLength(1);
+  await push([{ source: "approved:routine:links", state: "inbox" }]);
+  await machine(`/api/host/inbox?after=${items[0].seq}`);
+  expect((await run()).status).toBe(409);
+  await push([]);
+  expect((await run()).status).toBe(200);
+});

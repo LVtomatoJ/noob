@@ -80,26 +80,26 @@ export function signalChanged(r: { name: string; signal?: string }, state: Recor
 export { unrunnableReason } from "./core";
 
 /** The task of one run of an automation. `source` says who wanted it: the schedule, or the owner ("approved:"). */
-function routineTask(r: any, source = `routine:${r.name}`, pin?: string): string {
+function routineTask(r: any, source = `routine:${r.name}`, pin?: string, after?: string): string {
   const prompt = r.readonly ? `${r.prompt}\n\nRead-only routine: observe and report only. Do not change code, PRs, issues or settings; propose any change as a follow-up.` : r.prompt;
   return newTask(`${routineTitle(r) || r.name}${pin ? ` · ${pin}` : ""} · ${new Date().toLocaleString("sv-SE").slice(0, 16)}`, prompt, {
     cli: r.cli, requires: r.requires, prefer: r.prefer, weight: r.weight, repo: r.repo, priority: r.priority, source,
-    ...(pin ? { host: pin } : {}), extra: { ...(r.project ? { channels: String(r.project) } : {}), ...(r.difficulty === "hard" ? { difficulty: "hard" } : {}) },
+    ...(pin ? { host: pin } : {}), extra: { ...(after ? { after_run: after } : {}), ...(r.project ? { channels: String(r.project) } : {}), ...(r.difficulty === "hard" ? { difficulty: "hard" } : {}) },
   });
 }
 
 /** The owner presses "Run now": one run at once, off the schedule and without its pre-check. Its id, or why not. */
-async function routineNow(name: string, host: string): Promise<string> {
+export async function routineNow(name: string, host: string) {
   await _pull().catch(() => {});
   const r = (loadConfig().routine ?? []).find((x: any) => x.name === name);
   if (!r) return L("there is no such automation", "没有这个自动化");
   if (r.kind || !r.prompt || r.scheduler === "each") return L("it only runs on its schedule", "它只能按计划运行");
   const queued = routineQueued(name);
-  if (queued) return L(`${queued} is still queued or running`, `${queued} 还在排队或运行`);
-  const id = routineTask(r, `approved:routine:${name}`);
+  if (queued && !existsSync(P("tasks", "active", `${queued}.md`))) return L(`${queued} is already queued`, `${queued} 已在排队`);
+  const id = routineTask(r, `approved:routine:${name}`, undefined, queued);
   journal(host, `⏰ routine \`${name}\` → ${id} (owner: run now)`);
   await _commitPush(`[${host}] run ${name} now: ${id}`);
-  return id;
+  return { id, queued: !!queued };
 }
 
 export function runRoutines(cfg: Cfg, host: string, primary: boolean) {
@@ -891,6 +891,13 @@ export function wakeParents(host: string, ready = new Set<string>()) {
   let newest: ReturnType<typeof newestParkedCopies> | undefined;
   for (const p of list(P("tasks", "waiting"), /^T-.*\.md$/)) {
     const { meta, body } = readDoc(p);
+    // Until the primary sees the run end, even an older worker must find nothing it can claim.
+    if (meta.after_run) {
+      if (routineQueued(routineOf(meta.source), undefined, meta.id)) continue;
+      writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, after_run: undefined }, body);
+      unlinkSync(p);
+      continue;
+    }
     if (meta.wait_ready === "yes") ready.add(meta.id); // the flag may have come with this tick's pull, after checkWaits
     if (meta.wait_kind === "human" && !meta.wake_at) { // waits on a person: only an event wakes it, never the clock
       if (!ready.has(meta.id)) continue;

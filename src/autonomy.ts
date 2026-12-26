@@ -24,7 +24,7 @@ export function needsApproval(cfg: Cfg, source: string, channels?: string, filed
   return !/^(?:idle|routine:(?:evolve|evolve-deep|triage-inbound|daily-report|learn|workflow-coach))$/.test(source);
 }
 
-const QUEUED = ["inbox", "active", "waiting", "blocked"];
+const QUEUED = ["inbox", "waiting", "blocked", "active"]; // a waiting copy takes precedence over an active one
 const isRoutine = (m: Record<string, string>, name: string) => (m.source ?? "").replace(/^approved:/, "") === `routine:${name}`;
 
 /** A copy parked by the work-limit checkpoint (src/cli.ts checkpointFallback): its pass is NOT finished — the daemon
@@ -34,14 +34,14 @@ const isCheckpointWait = (m: Record<string, string>) =>
 
 /** Id of a copy of this routine that is queued or running (so a new run would be redundant), else "".
  *  `host`: a per-machine routine (scheduler "each") only counts its own machine's copies. */
-export function routineQueued(name: string, host?: string): string {
+export function routineQueued(name: string, host?: string, except?: string): string {
   for (const s of QUEUED) for (const p of list(P("tasks", s), /^T-.*\.md$/)) {
     const m = readDoc(p).meta;
-    if (!isRoutine(m, name) || (host && m.host !== host)) continue;
+    if (m.id === except || !isRoutine(m, name) || (host && m.host !== host)) continue;
     // a copy parked on something slow (CI, the owner clicking merge) has finished its pass: the next run must still
     // pick up new PRs/issues instead of the backlog piling up behind it. A work-limit checkpoint is the exception:
     // it resumes, so minting now gives the same routine two concurrent runs (T-2270 + T-2274, 2026-11-21).
-    if ((s === "waiting" || s === "blocked") && !isCheckpointWait(m)) continue;
+    if ((s === "waiting" || s === "blocked") && !m.after_run && !isCheckpointWait(m)) continue;
     return m.id;
   }
   return "";

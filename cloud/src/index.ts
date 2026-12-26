@@ -201,6 +201,7 @@ export class Hub extends DurableObject<Env> {
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
     this.sql.exec(`CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, json TEXT);
       CREATE TABLE IF NOT EXISTS inbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, json TEXT);
+      CREATE INDEX IF NOT EXISTS inbox_run ON inbox (json_extract(json, '$.name')) WHERE json_extract(json, '$.type') = 'run_routine';
       CREATE INDEX IF NOT EXISTS events_ts ON events (ts);
       CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
       CREATE TABLE IF NOT EXISTS media (id TEXT, n INTEGER, type TEXT, data BLOB, PRIMARY KEY (id, n));
@@ -1026,8 +1027,13 @@ export class Hub extends DurableObject<Env> {
       if (who === "machine") return json({ error: "forbidden" }, 403);
       const { name } = (await req.json().catch(() => ({}))) as { name?: unknown };
       if (typeof name !== "string" || !name || name.length > 80) return json({ error: "name required" }, 400);
+      // The primary pushes status before acknowledging the inbox. Cover the gap between the tap and that push too.
+      const st = this.get("status"), mine = (t: { source?: string }) => t.source === `routine:${name}` || t.source === `approved:routine:${name}`;
+      const pending = this.sql.exec("SELECT 1 FROM inbox WHERE json_extract(json, '$.type') = 'run_routine' AND json_extract(json, '$.name') = ? LIMIT 1", name).toArray();
+      if (pending.length || st?.recent?.some((t: { source?: string; state: string }) => mine(t) && (t.state === "inbox" || t.state === "nohost")))
+        return json({ error: L("Already queued", "已在排队") }, 409);
       this.toInbox({ type: "run_routine", name });
-      return json({ ok: true });
+      return json({ ok: true, queued: !!st?.active?.some(mine) });
     }
     if (p === "/api/briefing/feedback" && m === "POST") { // owner: "useful" / "not important" on an agent's flag
       if (who === "machine") return json({ error: "forbidden" }, 403);

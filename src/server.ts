@@ -235,6 +235,7 @@ export function taskView(path: string, state: string, log = new Map<string, stri
       const text = raw.slice(lead.length).replace(new RegExp(`^${m.id}\\b[:：]?\\s*`), "").trim();
       return { day: x[1], time: x[2], host: x[3], kind, text };
     });
+  if (state === "waiting" && m.after_run) state = "inbox";
   if (state === "waiting" && (m.wake_at || m.wait_kind)) state = "parked"; // waiting on something slow (CI, a release), not on sub-tasks
   // queued, but no online machine can run it (a task that needs Windows while none is up): it waits for one, not for a turn
   const needs = state === "inbox" && m.parked && m.requires ? String(m.requires) : undefined;
@@ -453,12 +454,13 @@ export const setApplyOp = (fn: (op: any) => Promise<unknown>) => { opHook = fn; 
 export const applyOp = async (op: any) => (opHook ? opHook(op) : null);
 let updateHook: (() => Promise<number>) | null = null;
 export const setUpdateFleet = (fn: () => Promise<number>) => { updateHook = fn; };
-let routineHook: ((name: string) => Promise<string>) | null = null;
-export const setRunRoutine = (fn: (name: string) => Promise<string>) => { routineHook = fn; };
+type RunRoutine = (name: string) => Promise<{ id: string; queued: boolean } | string>;
+let routineHook: RunRoutine | null = null;
+export const setRunRoutine = (fn: RunRoutine) => { routineHook = fn; };
 /** The owner runs an automation now (Automations → Run now): the new task's id, or why there is none, told in the chat. */
-export async function runRoutineNow(name: string): Promise<{ id?: string; error?: string }> {
+export async function runRoutineNow(name: string): Promise<{ id?: string; queued?: boolean; error?: string }> {
   const r = routineHook ? await routineHook(name) : "not available";
-  if (/^T-/.test(r)) return { id: r };
+  if (typeof r !== "string") return r;
   appendEvent({ from: "hub", kind: "system", text: L(`Automation ${name} was not started: ${r}`, `自动化 ${name} 没有启动：${r}`) });
   return { error: r };
 }
@@ -727,7 +729,7 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
       }
       if (url.pathname === "/api/routines/run" && req.method === "POST") {
         const r = await runRoutineNow(String(((await req.json().catch(() => ({}))) as { name?: unknown }).name ?? ""));
-        return r.error ? json(r, 409) : json({ ok: true, id: r.id });
+        return r.error ? json(r, 409) : json({ ok: true, ...r });
       }
       if (url.pathname === "/api/briefing/feedback" && req.method === "POST") {
         const { agent, useful } = (await req.json().catch(() => ({}))) as { agent?: unknown; useful?: unknown };

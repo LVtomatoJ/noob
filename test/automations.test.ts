@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { P, list, loadConfig, localTimeZone } from "../src/core";
-import { runRoutines } from "../src/cli";
-import { saveSettings } from "../src/server";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { P, list, loadConfig, localTimeZone, readDoc, writeDoc } from "../src/core";
+import { routineNow, runRoutines, wakeParents } from "../src/cli";
+import { saveSettings, taskView } from "../src/server";
 
 const state = P("logs", "routine-state.json");
 const clean = () => {
@@ -43,4 +43,29 @@ test("upgrade keeps the previous scheduler's last run, then fires once when due,
   rmSync(files[0]); // no longer in the queue to suppress another copy
   tick("links");
   expect(list(P("tasks/inbox"))).toHaveLength(0);
+});
+
+test("one manual copy waits across ticks for another machine, out of reach of every picker", async () => {
+  writeFileSync(P("settings.json"), JSON.stringify({ routines: { links: { every: "30m", prompt: "Check the links" } } }));
+  const active = P("tasks/active/T-0001.md");
+  writeDoc(active, { id: "T-0001", source: "approved:routine:links", claimed_by: "linux-box" }, "Check");
+  expect(await routineNow("links", "studio")).toEqual({ id: "T-0002", queued: true });
+  expect(await routineNow("links", "studio")).toContain("T-0002");
+  tick("links"); // a due slot must not make a third copy
+  wakeParents("studio");
+  expect(list(P("tasks/inbox"))).toHaveLength(0);
+  const waiting = list(P("tasks/waiting"));
+  expect(waiting).toHaveLength(1);
+  expect(taskView(waiting[0], "waiting").state).toBe("inbox");
+  mkdirSync(P("tasks/done"), { recursive: true });
+  renameSync(active, P("tasks/done/T-0001.md"));
+  expect(await routineNow("links", "studio")).toContain("T-0002"); // before release
+  wakeParents("studio");
+  expect(list(P("tasks/waiting"))).toHaveLength(0);
+  expect(list(P("tasks/inbox"))).toHaveLength(1);
+  const copy = readDoc(P("tasks/inbox/T-0002.md"));
+  expect(copy.meta.source).toBe("approved:routine:links");
+  expect(copy.meta.after_run).toBeUndefined();
+  expect(copy.body.trim()).toBe("Check the links");
+  expect(await routineNow("links", "studio")).toContain("T-0002");
 });
