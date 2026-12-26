@@ -202,21 +202,23 @@ export type RunLog = { log?: { at: string; text: string; item?: string; command?
 export function readRunLog(text?: string): RunLog {
   if (text) try {
     const { log, log_more } = JSON.parse(text);
-    if (Array.isArray(log) && log.every((l) => typeof l?.text === "string" && typeof l.at === "string" && Number.isSafeInteger(l.run)))
-      return { log, log_more: log_more || undefined };
+    if (Array.isArray(log) && log.every((l) => typeof l?.text === "string" && typeof l.at === "string" && Number.isSafeInteger(l.run)
+      && (l.item === undefined || typeof l.item === "string") && (l.command === undefined || typeof l.command === "string")))
+      return { log, log_more: log_more === true || undefined };
   } catch {}
   return { log_more: true }; // expired or unreadable
 }
 export function taskPlan(meta: Record<string, string>) {
   if (meta.plan) try {
     const p = JSON.parse(meta.plan);
-    if (Array.isArray(p) && p.every((t) => typeof t?.text === "string" && ["todo", "active", "done"].includes(t.state))) return p;
+    if (Array.isArray(p) && p.length <= 20 && p.every((t) => typeof t?.text === "string" && ["todo", "active", "done"].includes(t.state)
+      && (t.at === undefined || typeof t.at === "string"))) return p;
   } catch {}
 }
 function taskFindings(meta: Record<string, string>) {
   if (meta.findings) try {
     const f = JSON.parse(meta.findings);
-    if (Array.isArray(f) && f.every((t) => typeof t?.text === "string" && typeof t.at === "string")) return f;
+    if (Array.isArray(f) && f.length <= 6 && f.every((t) => typeof t?.text === "string" && typeof t.at === "string")) return f;
   } catch {}
 }
 

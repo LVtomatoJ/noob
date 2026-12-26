@@ -323,6 +323,7 @@ export const agentProcs = new Map<string, { kill: (sig?: number | NodeJS.Signals
 
 const short = (s: string, n = 120) => s.length > n ? s.slice(0, n - 1) + "…" : s;
 const plain = (s: unknown) => typeof s === "string" ? redact(s).replace(/[\s\x00-\x1f]+/g, " ").trim() : "";
+const FINDING = /^\s*FINDING[:：]\s*(.+)$/i;
 
 /** Claude gives each todo a status. Codex exec gives only a completed bit, so show the first open item as current. */
 export function planOf(input: any): PlanItem[] | null {
@@ -350,6 +351,7 @@ export class RunProgress {
   log: Step[] = [];
   more = false;
   steps = 0;
+  private activeTodo?: string;
 
   /** Match the zero-based indices in tasks/get. Only a new result bumps an old run out of its five summaries. */
   withLog(previous: RunLog, run: number, finished = false): RunLog {
@@ -372,13 +374,18 @@ export class RunProgress {
     if (!next) return;
     const at = new Date().toISOString();
     for (const t of next) if (t.state === "done") t.at = this.plan?.find((p) => p.text === t.text && p.state === "done")?.at ?? at;
+    // Claude changes "Reading the tests" back to "Read the tests" on completion. Keep its steps under that item.
+    const was = this.plan?.find((t) => t.state === "active");
+    if (was && this.activeTodo && next.some((t) => t.text === this.activeTodo))
+      for (const l of this.log) if (l.item === was.text) l.item = this.activeTodo;
+    this.activeTodo = Array.isArray(input.todos) ? short(plain(input.todos.find((t: any) => t?.status === "in_progress")?.content)) : undefined;
     this.plan = next;
   }
 
   report(message: string) {
     for (const line of message.split("\n")) {
       if (this.findings.length >= 6) break;
-      const m = /^\s*FINDING[:：]\s*(.+)$/i.exec(line);
+      const m = FINDING.exec(line.trimEnd());
       if (!m) continue;
       const text = short(plain(m[1]), 180);
       if (text && !this.findings.some((f) => f.text === text)) this.findings.push({ at: new Date().toISOString(), text });
@@ -387,12 +394,14 @@ export class RunProgress {
 
   tool(name: string, input: any, prior?: Step) {
     const i = input ?? {};
-    const command = plain(i.command ?? i.CommandLine);
+    const raw = i.command ?? i.CommandLine;
+    const command = typeof raw === "string" ? redact(raw).trim() : "";
     // Codex reports the launching shell too. Keep it on the command, skip it in the caption.
-    const summary = command.replace(/^(?:\S*[\\/])?(?:bash|zsh|sh) -l?c (['"])(.*)\1$/, "$2");
+    const summary = command.replace(/\s+/g, " ").replace(/^(?:\S*[\\/])?(?:bash|zsh|sh) -l?c (['"])(.*)\1$/, "$2");
     const detail = plain(i.file_path || i.path || i.Path || i.TargetFile || i.pattern || i.Pattern || i.url || i.Url || i.query || i.Query);
-    const text = plain(i.description || i.Description || i.Explanation) || summary || [plain(name), detail].filter(Boolean).join(" · ");
-    if (prior && !command && !detail && !i.description && !i.Description && !i.Explanation) return prior;
+    const description = plain(i.description || i.Description || i.Explanation);
+    if (prior && !command && !detail && !description) return prior;
+    const text = description || summary || [plain(name), detail].filter(Boolean).join(" · ");
     const step = prior ?? { at: new Date().toISOString(), text: "", item: this.plan?.find((t) => t.state === "active")?.text };
     step.text = short(text);
     if (command) step.command = short(command, 400);
@@ -410,8 +419,10 @@ export class RunProgress {
       case "todo_list": case "plan": this.updatePlan(item); return;
       case "command_execution": return this.tool("Shell", item, prior);
       case "file_change": {
-        const paths = Array.isArray(item.changes) ? item.changes.map((c: any) => c?.path).filter(Boolean).join(", ") : "";
-        return this.tool(L("Edit", "编辑"), { path: paths }, prior);
+        const changes = Array.isArray(item.changes) ? item.changes : [];
+        const kind = changes.length === 1 ? changes[0]?.kind : "";
+        const name = kind === "add" ? L("Add", "新增") : kind === "delete" ? L("Delete", "删除") : L("Edit", "编辑");
+        return this.tool(name, { path: changes.map((c: any) => c?.path).filter(Boolean).join(", ") }, prior);
       }
       case "web_search": return this.tool(L("Search", "搜索"), { query: item.query }, prior);
       case "mcp_tool_call": case "tool_call": case "collab_tool_call":
@@ -506,7 +517,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   const codexJson = cli === "codex" && cmd.includes("--json");
   const json = cmd.includes("stream-json") || codexJson;
   const act = { at: Date.now(), model: startModel(cli, cmd, extraEnv.CODEX_HOME) };
-  const progress = (tid && liveRuns.get(tid)) || new RunProgress(), before = progress.steps;
+  const progress = (tid && liveRuns.get(tid)) || new RunProgress(), before = progress.steps, reported = progress.findings.length;
   const inFlight = new Map<string, { name: string; step: Step }>();
   let partial = ""; // agy sends its response a few characters at a time
   let resultText: string | undefined, assistantText = "", turnErrors = "", seenTurnError = "";
@@ -566,13 +577,11 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
         return line;
       }
       const delta = agyTextDelta(e);
-      if (delta !== undefined) {
-        assistantText += delta;
-        const lines = delta.split("\n");
-        lines[0] = partial + lines[0];
-        partial = lines.pop()!;
-        if (lines.length) progress.report(lines.join("\n"));
-        if (e.step_update.state === "DONE") { progress.report(partial); partial = ""; }
+      if (delta !== undefined || e.step_update?.step_type === "agent_response") {
+        assistantText += delta ?? "";
+        partial += delta ?? "";
+        const end = e.step_update.state === "DONE" ? partial.length : delta?.includes("\n") ? partial.lastIndexOf("\n") + 1 : 0;
+        if (end) { progress.report(partial.slice(0, end)); partial = partial.slice(end); }
         return line;
       }
       const text = agyResult(e);
@@ -587,8 +596,12 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
       if (e.message?.model && !e.parent_tool_use_id) act.model = String(e.message.model);
       for (const c of e.message?.content ?? []) {
         if (c.type === "tool_use") {
-          if (c.name === "TodoWrite" && !e.parent_tool_use_id) progress.updatePlan(c.input);
-          inFlight.set(c.id, { name: c.name, step: progress.tool(c.name, c.input) });
+          let label = c.name;
+          if (c.name === "TodoWrite" && !e.parent_tool_use_id) {
+            progress.updatePlan(c.input);
+            label = progress.plan?.find((t) => t.state === "active")?.text ?? L("Update plan", "更新计划");
+          }
+          inFlight.set(c.id, { name: c.name, step: progress.tool(label, c.input) });
           noteSkillUse(skills, { skill: c.name === "Skill" ? c.input?.skill : undefined, text: JSON.stringify(c.input ?? {}) });
         }
         else if (c.type === "text" && !e.parent_tool_use_id && typeof c.text === "string") { progress.report(c.text); assistantText += c.text; }
@@ -663,7 +676,8 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   if (partial) progress.report(partial);
   if (tid) agentActivity.delete(tid);
   writeFileSync(logFile, `$ ${cmd.join(" ")}\n(exit ${code})\n\n${raw}\n\n[stderr]\n${err}`);
-  const response = resultText ?? assistantText;
+  // A claim can quote JSON. Never let it become the result (or a wait_check) through the bare-JSON fallback.
+  const response = (resultText ?? assistantText).split("\n").filter((line) => !FINDING.test(line.trimEnd())).join("\n");
   const blockedResult: Result = { status: "failed", summary: CLAUDE_PROMPT_BLOCKED };
   const text = promptBlocked && !response.trim()
     ? `\`\`\`json\n${JSON.stringify(blockedResult)}\n\`\`\``
@@ -681,7 +695,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   // The same holds for a run that never reached the provider: a DNS or connection failure kills every task running at
   // that moment, and the CLI exits non-zero having burnt no tokens and touched nothing, so replaying is free of side
   // effects. The second spawn re-resolves DNS and walks the CLI's own connect retries again.
-  const nothingRan = progress.steps === before && !assistantText.trim();
+  const nothingRan = progress.steps === before && progress.findings.length === reported && !assistantText.trim();
   // A separate transport warning must not override evidence that an agy session already ran.
   const unreachable = nothingRan && !!code && (eligibilityEOF ? agyStartupDisconnect(raw) : UNREACHABLE.test(`${out}\n${err}`));
   if (retryEmpty && nothingRan && (unreachable || (!out.trim() && !code))) {

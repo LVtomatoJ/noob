@@ -253,9 +253,9 @@ const taskStore = () => localStore({ acts: {}, status: () => ({}), feed: () => [
 const primaryHost = (cfg: Cfg | null) => String(cfg?.fleet?.primary ?? "") || (cfg ? hostName(cfg) : "");
 
 function beats() { try { return onlineHosts(loadConfig()); } catch { return []; } }
-function activeProgress(t: { id: string; host?: string }, hosts: HostBeat[]) {
+function activeProgress(t: { id: string; host?: string; started?: string }, hosts: HostBeat[]) {
   const a = agentActivity.get(t.id) ?? hosts.find((h) => h.host === t.host)?.activity?.[t.id];
-  if (!a) return {};
+  if (!a || (t.started && Date.parse(a.at) < Date.parse(t.started))) return {}; // heartbeat from a previous run
   const { findings, ...activity } = a;
   return { activity, findings };
 }
