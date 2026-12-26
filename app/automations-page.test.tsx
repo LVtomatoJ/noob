@@ -417,7 +417,7 @@ describe("what starts next", () => {
   });
 
   test("the phone shows the nearest start and all live steps, with independent row actions", async () => {
-    const audit = run("T-0004", "audit", 7, { state: "active", activity: { command: "npm outdated" } });
+    const audit = run("T-0004", "audit", 7, { state: "active", activity: { step: "box · exec", command: "npm outdated" } });
     const { s, network } = server({
       routines: [routine({ name: "audit", next: iso(-90) }), routine({ name: "links", next: iso(-25) }), routine({ name: "old", enabled: false, next: iso(-1) })],
       active: [audit, run("T-0005", "old", 1, { state: "active", activity: { step: "Reading README.md" } })],

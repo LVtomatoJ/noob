@@ -84,7 +84,7 @@ export function tidyTitles<T>(data: T): T {
 /** The step in words: what the agent says it is for. A bare tool name or the command itself says nothing to the owner; the task's page and its log have the command. */
 function stepWords(a: Activity): string {
   const step = a.step?.trim() ?? "", raw = a.command?.trim().replace(/\s+/g, " ") ?? "";
-  if (/^(exec|bash|shell|local_shell|command)$/i.test(step) || (raw && raw.startsWith(step.replace(/\s+/g, " ").replace(/…$/, "")))) return L("Running a command", "在执行命令");
+  if (/^(?:.+ · )?(exec|bash|shell|local_shell|command)$/i.test(step) || (raw && raw.startsWith(step.replace(/\s+/g, " ").replace(/…$/, "")))) return L("Running a command", "在执行命令");
   return step;
 }
 /** What a running agent is doing, in one line; that it has gone quiet where it has. "" when nothing is known. */

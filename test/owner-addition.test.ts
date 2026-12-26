@@ -77,6 +77,22 @@ const cases: Record<string, string> = {
     assert.ok(!existsSync(file("inbox", "T-9612")));
     assert.ok(existsSync(card));
     assert.deepEqual(pendingInbound(), []);`,
+  "the owner hears back while a task runs: a question is answered and brings no second run, work goes on the task": `
+    const { messageToRunning } = await import("./src/cli");
+    const store = { read: () => null, status: () => ({}) }, posted = [];
+    const says = (question) => ({ open: async () => ({ send: async () => JSON.stringify({ reply: question ? "testing" : "noted", question }), close() {} }) });
+    const tell = (text, question) => messageToRunning(cfg, "T-9616", text, { running: true, message: "m-" + question }, store, says(question), (reply, ref) => posted.push([reply, ref]));
+    await run("T-9616", [async (steering) => {
+      assert.ok(await tell("what are you doing?", true));
+      assert.equal(readDoc(steering.path).body, steering.body);
+      return result("done", "did it");
+    }]);
+    assert.ok(existsSync(file("done", "T-9616")));
+    await run("T-9616", [async () => { assert.ok(await tell("also the docs", false)); return result("done", "did it"); }]);
+    requeuedWithMessage("T-9616");
+    assert.deepEqual(posted, [["testing", "T-9616"], ["noted", "T-9616"]]);
+    assert.equal(await messageToRunning(cfg, "T-9699", "hello", {}, store, says(true), () => assert.fail()), false); // not running: the chat assistant's
+    `,
   "one message can add several things to a running task, each of them once": `
     await run("T-9615", [async (steering) => {
       for (const text of ["update the docs", "do not merge before Monday", "update the docs"]) assert.ok(await appendFollowUp(cfg, "T-9615", text, { message: "message-1" }));

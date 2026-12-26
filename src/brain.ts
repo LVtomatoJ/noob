@@ -718,6 +718,33 @@ export async function think(m: BrainIn, st: ToolStore, model: Model, post: (repl
   return res;
 }
 
+/** The owner wrote to a task while it runs. Its agent hears that at the end of the run (Claude: in the middle of it, and still answers only at the
+ *  end), so the chat model says at once what is going on, from the task and its machine's heartbeat alone: it has no tools here.
+ *  `question`: the reply settles the message. It stays off the task, which would run again for it. */
+export async function replyWhileRunning(st: ToolStore, model: Model, m: { id: string; text: string; chat?: string[] }, timeoutMs = 20_000): Promise<{ reply: string; question: boolean }> {
+  const meta = parseDoc(st.read(`tasks/active/${m.id}.md`)?.text ?? "").meta;
+  const a = (st.status()?.active ?? []).find((x: any) => x.id === m.id)?.activity;
+  const hears = (meta.cli_used ?? meta.cli) === "claude";
+  const system = `You are Noob, the owner's AI agent. The owner wrote to a task that is running right now. Answer at once, like a colleague in a chat:
+in the owner's language, one or two short sentences, only from the facts below. Answer with exactly one JSON object and nothing else:
+{"reply": "<your answer>", "question": true or false}
+- question true: the message only asks how the task is going or what it is doing and your reply answers all of it, or it is a bare thanks or ok (reply ""). The task never sees the message.
+- question false: everything else, and whenever you are not sure: work, a change, a stop, a piece of information, a question these facts do not answer. It is on the task then, and
+  ${hears ? "the agent reads it while it works" : "this run takes in no new messages: it is dealt with when the run ends"}. Say that in your own words. Never say it is done or that you will do it.
+- What it is doing: in plain words. What the agent said last tells more than a tool's name; no raw commands. No sign of life for 10 minutes or more: say so.`;
+  const facts = [`Now: ${localStamp()}`, `Task ${m.id}: ${meta.title ?? ""}, started ${meta.started ?? "?"}${liveness(st.status() ?? {}, m.id)}`,
+    a?.said ? `The agent said last: ${a.said}` : "", a?.plan?.length ? `Its plan:\n${a.plan.map((p: any) => `- [${p.state}] ${p.text}`).join("\n")}` : "",
+    m.chat?.length ? `The chat just before:\n${m.chat.slice(-6).join("\n")}` : "", `The owner's message:\n${m.text.slice(0, 4000)}`].filter(Boolean).join("\n\n");
+  let conv: Awaited<ReturnType<Model["open"]>> | undefined, timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const out = await Promise.race([model.open(system).then((c) => (conv = c).send(facts)), new Promise<string>((_, no) => { timer = setTimeout(() => no(new Error("model timeout")), timeoutMs); })]);
+    const j = JSON.parse(out.slice(out.indexOf("{"), out.lastIndexOf("}") + 1)), reply = typeof j.reply === "string" ? j.reply.trim() : "";
+    if (j.question === true && (reply || isAck(m.text)) && !/\n\nAttached images from the owner \(/.test(m.text)) return { reply, question: true };
+    if (reply) return { reply, question: false };
+  } catch (err) { console.error(`chat brain: ${err}`); } finally { clearTimeout(timer); conv?.close(); }
+  return { reply: hears ? L("Passed on to the agent at work on it.", "已转给正在干活的 Agent。") : L("Noted. It gets to it when this run ends.", "记下了，这一轮跑完就处理。"), question: false };
+}
+
 /** A create_task whose work is already an open task (same project or PR): the brain is told to amend that task instead.
  *  Only asked in rounds that can still answer (on the last one the task is created, the message is never lost). */
 export function duplicate(st: ToolStore, op: WriteOp): string | undefined {
