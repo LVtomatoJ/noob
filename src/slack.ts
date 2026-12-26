@@ -271,6 +271,8 @@ export function cardRefusal(id: string, d: Answered | undefined, task: string | 
   if (d.task && task && d.task !== task) return `${id} belongs to another task`;
   // "忽略" sets the card aside, it does not approve the draft
   if (/^(C\b|忽略|ignore\b)/i.test(d.answer.trim())) return "the owner chose not to reply";
+  // closing or cancelling the card's task closes the card with one of these words
+  if (/^(已完成|已取消|Done|Cancelled)$/i.test(d.answer.trim())) return `${id} was closed without choosing a reply`;
   if (used.includes(id)) return `${id} already sent its reply; one card covers one reply`;
   return null;
 }
@@ -390,14 +392,24 @@ export async function replyCmd(cfg: Cfg, r: ReplyReq, host: string): Promise<str
   }
   const why = checkReply(r, s, cfg, today, decision);
   if (why) { journal(host, `🚫 Slack reply refused in ${r.channel}:${r.thread}: ${why}`); throw new Error(`refused: ${why}`); }
+  // The card is used up before the message goes out, so a second command at the same time cannot send it too. The listener
+  // writes this file as well: every change goes on a copy read just before.
+  const mark = (change: (now: SlackState) => void) => { const now = readState(); change(now); writeState(now); };
+  if (r.decision) {
+    if (readState().cards?.includes(r.decision)) throw new Error(`refused: ${r.decision} already sent its reply; one card covers one reply`);
+    mark((n) => { n.cards = [...(n.cards ?? []), r.decision!].slice(-500); });
+  }
   // the run that calls this is told its agent and model (runAgent), so the signature names them as on GitHub
-  const ts = await c.send(r.channel, replyBlocks(r.text, signature(cfg, self, process.env.NOOB_MODEL)), r.thread);
-  s.ours = [...(s.ours ?? []), ts].slice(-500);
-  s.threads[`${r.channel}:${r.thread}`] = { ...s.threads[`${r.channel}:${r.thread}`], replied: ts };
-  if (r.decision) s.cards = [...(s.cards ?? []), r.decision].slice(-500);
-  else s.sent[today] = (s.sent[today] ?? 0) + 1;
-  s.replies = { [today]: (s.replies?.[today] ?? 0) + 1 };
-  writeState(s);
+  const ts = await c.send(r.channel, replyBlocks(r.text, signature(cfg, self, process.env.NOOB_MODEL)), r.thread).catch((e) => {
+    if (r.decision) mark((n) => { n.cards = n.cards?.filter((id) => id !== r.decision); });
+    throw e;
+  });
+  mark((n) => {
+    n.ours = [...(n.ours ?? []), ts].slice(-500);
+    n.threads[`${r.channel}:${r.thread}`] = { ...n.threads[`${r.channel}:${r.thread}`], replied: ts };
+    if (!r.decision) n.sent[today] = (n.sent[today] ?? 0) + 1;
+    n.replies = { [today]: (n.replies?.[today] ?? 0) + 1 };
+  });
   journal(host, `💬 Slack reply sent in ${r.channel}:${r.thread}${r.decision ? ` (${r.decision})` : ` (${r.kind})`}`);
   return ts;
 }
