@@ -54,7 +54,7 @@ export function pageOf(d: Desk, r: Route): JSX.Element {
     case "tasks": return old(L("All tasks", "全部任务"), <TaskHistory hub={d.hub} wide={d.wide()} state={r.state} onTask={(id) => d.open({ name: "task", id })} />);
     case "reports": return old(L("Reports", "报告"), <ReportsPage docs={[]} wide={false} width={0} onOpen={d.read} />);
     case "project": return old(r.slug, <ProjectTasks desk={d} slug={r.slug} />);
-    case "about": return old(r.slug, <ProjectAbout desk={d} slug={r.slug} />);
+    case "about": return <ProjectAbout desk={d} slug={r.slug} />;
     case "automation": return old(r.id, <AutomationPage desk={d} id={r.id} />);
     case "skill": return old(r.id, <SkillPage desk={d} id={r.id} />);
     case "doc": return old(r.path, <DocPage desk={d} path={r.path} />);
