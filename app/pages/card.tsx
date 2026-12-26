@@ -10,7 +10,7 @@ import { isDoc, recentDocs } from "../files";
 import { answerOf, asksOf, automationOf, cardText, choicesOf, type HubEvent, mediaUrl, merge, offered, recommended, TAGS, type TaskInfo } from "../hub";
 import { L } from "../i18n";
 import { MediaRow } from "../media";
-import { answerText, askLine, type Option, optionName, optionOf, optionWords, pressable, roomOf, shortGitHubRefs } from "../message";
+import { answerText, askLine, buttonWords, type Option, optionName, optionOf, optionWords, pressable, roomOf, shortGitHubRefs } from "../message";
 import { ago } from "../parts";
 import { BarButton, Button, Card, colors, dense, focusRing, footRoom, Group, H, Icon, Kbd, key, Para, Row, RowLine, Screen, Story, T, touch, V } from "../ui";
 import { Approved, Offers, offersOf } from "./offers";
@@ -135,6 +135,22 @@ const Ignore = (props: { d: Desk; id: string }) => <Button testID={`ignore-${pro
 const onPage: ((c: string) => void)[] = [];
 export const optionsNow = () => onPage.at(-1);
 
+/** What each button at the foot means, where it holds only a short name. */
+const Meanings = (props: { options: Option[] }) => (
+  <Group title={L("Options", "选项")} testID="meanings">
+    <Each of={props.options} key={(o) => o.id}>{(o) => (
+      <V gap={3} style={{ paddingHorizontal: dense() ? 14 : 16, paddingVertical: dense() ? 11 : 13 }}>
+        <RowLine inset={dense() ? 14 : 16} />
+        <H gap={8} style={{ flexWrap: "wrap", rowGap: 2 }}>
+          <T t="row" w={600} style={{ flexShrink: 1 }}>{o().name || o().whole}</T>
+          <If when={o().best}><T t="foot" w={600} c={colors.youText}>{L("Recommended", "推荐")}</T></If>
+        </H>
+        <If when={o().name && o().more}><T t={dense() ? "body" : "subh"} c={colors.muted} select>{o().more}</T></If>
+      </V>
+    )}</Each>
+  </Group>
+);
+
 /** Options in full, one picked. `first` is where the first of them stands, told again whenever that may have changed. */
 function Choices(props: { id: string; options: Option[]; picked: string | null; onPick: (c: string) => void; first: (r: ViewRef) => void }) {
   let top: ViewRef | undefined;
@@ -212,6 +228,8 @@ function Question(props: { d: Desk; e: HubEvent }) {
   const rec = recommended(e), ordered = offered(e);
   /** Options that are whole instructions: a list to read and pick from, with one button that sends the pick. */
   const list = e.kind === "decision" && !pressable(e) ? ordered.map((c) => optionOf(e, c)) : null;
+  const words = (c: string) => (e.kind === "decision" && buttonWords(e, c)) || optionWords(e, c);
+  const meanings = e.kind === "decision" && !list && ordered.some((c) => words(c) !== optionOf(e, c).whole) ? ordered.map((c) => optionOf(e, c)) : null;
   const choice = signal(list?.find((o) => o.best)?.id ?? null);
   /** The button sends an option only once the first one has stood on the screen to its end. Until then it leads there. */
   const seen = signal(false);
@@ -233,11 +251,11 @@ function Question(props: { d: Desk; e: HubEvent }) {
     return <Button testID={`send-${id}`} size="lg" variant={seen() ? "you" : "secondary"} grow={!d.wide()} disabled={seen() && (!o || d.hub.offline())} onPress={go}
       label={!seen() ? L(`See the ${list!.length} options`, `看 ${list!.length} 个选项`) : !o ? L("Pick one above", "先在上面选一个") : o.name && roomOf(o.name) <= 28 ? o.name : L("Go with this", "就按这个办")} />;
   };
-  const long = () => !!list || ordered.length > 3 || ordered.some((c) => optionWords(e, c).length > (d.wide() ? 48 : 30));
+  const long = () => !!list || ordered.length > 3 || ordered.some((c) => words(c).length > (d.wide() ? 48 : 30));
   // the number that picks it is its place here, the recommended one first
   const digit = (c: string) => { const n = ordered.indexOf(c) + 1; return touch || n > 9 ? undefined : String(n); };
-  const button = (c: string, grow = false) => <Button testID={`opt-${id}-${c}`} label={optionWords(e, c)} kbd={digit(c)} variant={c === rec ? "you" : "secondary"}
-    size="lg" grow={grow} disabled={d.hub.offline()} accessibilityLabel={c === rec ? L(`${optionWords(e, c)}, recommended`, `${optionWords(e, c)}，推荐`) : optionWords(e, c)} onPress={() => choose(c)} />;
+  const button = (c: string, grow = false) => <Button testID={`opt-${id}-${c}`} label={words(c)} kbd={digit(c)} variant={c === rec ? "you" : "secondary"}
+    size="lg" grow={grow} disabled={d.hub.offline()} accessibilityLabel={c === rec ? L(`${words(c)}, recommended`, `${words(c)}，推荐`) : words(c)} onPress={() => choose(c)} />;
   const no = () => <Button testID={`opt-${id}-none`} size="lg" grow={!d.wide()} disabled={d.hub.offline()} label={L("None", "都不要")} onPress={() => choose(e.kind === "menu" ? "都不要" : "none")} />;
   const yes = () => <Button testID={`approve-${id}`} label={L(`Approve selected (${picked().size})`, `批准所选（${picked().size}）`)}
     size="lg" variant="you" disabled={!picked().size || d.hub.offline()} onPress={() => choose([...picked()].sort((a, b) => a - b).join(","))} />;
@@ -250,7 +268,7 @@ function Question(props: { d: Desk; e: HubEvent }) {
       <If when={d.hub.offline()}><T t="subh" c={colors.muted} style={{ textAlign: "center" }}>{L("No answers can leave now. Pick once connected.", "现在发不出答复，连上后再选。")}</T></If>
       <If when={items.length} else={<>
         <If when={list}><H>{send()}</H></If>
-        <If when={!long() && ordered.length}>{button(ordered[0])}<If when={ordered.length > 1}><H gap={10}><Each of={ordered.slice(1)}>{(c) => button(c(), true)}</Each></H></If></If>
+        <If when={!long() && ordered.length}>{button(ordered[0])}<If when={ordered.length > 1}><H gap={10} style={{ flexWrap: "wrap", alignItems: "stretch" }}><Each of={ordered.slice(1)}>{(c) => button(c(), true)}</Each></H></If></If>
         <H gap={8}>{reply()}{leave()}</H>
       </>}>
         {yes()}<H gap={10}>{no()}{reply()}</H>
@@ -322,6 +340,7 @@ function Question(props: { d: Desk; e: HubEvent }) {
       <If when={media.length}><MediaRow hub={d.hub} paths={media} gap={10} /></If>
       <If when={open() && !writing()}>
         <If when={list}><Choices id={id} options={list!} picked={choice()} onPick={(c) => { seen.set(true); pick(c); }} first={(r) => { first = r; look(); }} /></If>
+        <If when={meanings}><Meanings options={meanings!} /></If>
         <If when={!items.length && !list && long()}><V gap={8}><Each of={ordered}>{(c) => button(c())}</Each></V></If>
         <If when={id.startsWith("D-")}><Ignore d={d} id={id} /></If>
       </If>

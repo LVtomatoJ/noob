@@ -211,7 +211,8 @@ const edge26 = (): ViewStyle => { const g = isDark() ? "#0e0e10" : "#f6f6f8"; re
 /** What a phone's page fades into at the bottom, so its words never run under what floats there. */
 export const Fade = (props: { height: number }) => {
   const g = () => (isDark() ? "#050506" : "#eeeef2");
-  return <View style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: props.height, pointerEvents: "none", backgroundImage: `linear-gradient(180deg, ${alpha(g(), 0)}, ${alpha(g(), 0.94)} 40%, ${g()} 58%)` }} />;
+  const turn = () => Math.min(40, 4400 / props.height); // within 44 points, however high the buttons stand
+  return <View style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: props.height, pointerEvents: "none", backgroundImage: `linear-gradient(180deg, ${alpha(g(), 0)}, ${alpha(g(), 0.94)} ${turn()}%, ${g()} ${turn() + 18}%)` }} />;
 };
 
 /** What floats at the bottom of a phone's page. */

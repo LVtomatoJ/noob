@@ -22,10 +22,10 @@ describe("the small window at the tray icon", () => {
     for (const id of ["tray-first-D-0001", "tray-D-0009", "tray-T-0007"]) expect(app.shows(`id:${id}`)).toBe(true);
     expect(app.count("text:Running a command")).toBe(1);
     const tall = app.window("tray").state()!.bounds.size.height;
-    await app.keyboard.press("2");
+    await app.keyboard.press("1");
     // the next card takes its place, and the second press of a double one does not answer it
     expect(app.shows("id:tray-first-D-0009")).toBe(true);
-    await app.keyboard.press("2");
+    await app.keyboard.press("1");
     expect(app.shows("id:tray-first-D-0009")).toBe(true);
     expect(app.count("text:Answered: B: 升级")).toBe(1);
     await app.clock!.runFor(5100);
@@ -62,6 +62,19 @@ describe("the small window at the tray icon", () => {
     await app.submit("id:tray-field");
     await app.clock!.runFor(5100);
     expect(said(posts)).toEqual(["查 1 下日志"]);
+  });
+
+  test("of options too long for a button it offers the recommended one, whose words stand above it", async () => {
+    const more = "stop the old service tonight, move the files and point the address at the new one", posts: Post[] = [];
+    const ask = { ...branch, text: "Move the files?\n\nRecommended: *A*", options: [`A: ${more}`, `B: Not now — ${more}`] };
+    const app = await start(posts, { network: { ...hub(posts, [ask]), [`GET ${URL}/api/status`]: { body: { ...now, decisions: [now.decisions.at(-1)] } } } });
+    await app.keyboard.press("f12");
+    await app.waitFor(`text:Recommended: ${more}`);
+    expect(app.shows("id:tray-answer-B")).toBe(false);
+    await app.clock!.runFor(600);
+    await app.keyboard.press("1");
+    await app.clock!.runFor(8000);
+    expect(said(posts)).toEqual(["D-0009 A"]);
   });
 
   test("says that there is no connection, where an answer would do nothing; and an answer can be taken back though an earlier message failed", async () => {

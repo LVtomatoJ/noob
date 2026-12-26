@@ -7,13 +7,13 @@ import type { Result } from "../src/runner";
 import { choice } from "../src/waits";
 
 const W = mkdtempSync(join(tmpdir(), "hub-decisions-"));
-let judgeReply: any = null;
+let judgeReply: any = null, namesReply: any = null, namesAsked = 0;
 const sent: string[] = [];
 let drawn: unknown, items: unknown;
 let lastOpts: Record<string, any> | undefined;
 let onSent: (() => void) | undefined;
 const realRunner = { ...(await import("../src/runner")) };
-mock.module("../src/runner", () => ({ ...realRunner, ask: async () => judgeReply }));
+mock.module("../src/runner", () => ({ ...realRunner, ask: async () => judgeReply, quickAsk: async () => { namesAsked++; return namesReply; } }));
 const realNotify = { ...(await import("../src/notify")) };
 mock.module("../src/notify", () => ({ ...realNotify, openDecisionIds: () => new Set<string>(), pollReplies: async () => [], notify: async (t: string, _: unknown, o?: Record<string, any>) => { sent.push(t); drawn = o?.blocks; items = o?.items; lastOpts = o; onSent?.(); return ["test"]; } }));
 
@@ -478,4 +478,21 @@ test("a decision of an urgent task goes out with priority urgent; normal tasks a
   await dec.routeDecision(menu, cfg, "h");
   expect(lastOpts?.priority).toBeUndefined();
   rmSync(core.P("tasks", "blocked", "T-0803.md"), { force: true });
+});
+
+test("long options get a short name for the owner to press, and the card keeps the agent's own words", async () => {
+  judgeReply = { verdict: "hold", reason: "new" };
+  const a = "merge at abc1234 once the nightly job is over, deploy to both hosts and watch the error rate for an hour", b = "wait until Monday and ask again with the numbers of the weekend";
+  const ask = (options: string[]) => dec.openDecision({ id: `T-${7000 + ++n}`, agent: "lead" }, { status: "blocked", summary: "ctx", question: `Merge part ${n}?`, recommendation: "A", options } as any, "h");
+  let n = 0;
+  const route = async (id: string) => { await dec.routeDecision(id, cfg, "h", undefined, await dec.nameOptions(id, cfg)); return { options: lastOpts!.options, kept: core.readDoc(core.P("decisions", "open", `${id}.md`)).meta.options }; };
+
+  namesReply = { A: "Merge tonight", B: "Ask on Monday" };
+  expect(await route(ask([`A: ${a}`, `B: ${b}`]))).toEqual({ options: [`A: Merge tonight — ${a}`, `B: Ask on Monday — ${b}`], kept: `A: ${a} | B: ${b}` });
+  // what cannot be a name leaves the option as it was: too long, two alike, no answer
+  for (const bad of [{ A: a, B: "x | y" }, { A: "Go", B: "Go" }, null]) { namesReply = bad; expect((await route(ask([`A: ${a}`, `B: ${b}`]))).options).toEqual([`A: ${a}`, `B: ${b}`]); }
+  // named by the agent, or short: nobody is asked
+  namesAsked = 0;
+  expect((await route(ask([`A: Merge tonight — ${a}`, "B: Wait"]))).options).toEqual([`A: Merge tonight — ${a}`, "B: Wait"]);
+  expect(namesAsked).toBe(0);
 });

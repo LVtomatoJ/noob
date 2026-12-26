@@ -28,7 +28,7 @@ policies/autonomy.md says what has to be asked. This is about asking well. Every
 
 - `question`: under 30 characters, with the object in it: "Merge owner/repo#12?", not "Approve?". It is the headline, and a later run that looks for a precedent finds only this and the option they chose. A routine that raises the same standing question again keeps the wording: that refreshes its open card instead of adding one.
 - `summary`: what it changes for the people who use it, what is verified and what is not, what is at stake. Two or three sentences with full links. Leave out the history, how you got there, internal names, and why you are asking.
-- `options`: two to four, the recommended one first, each as `A: <name> — <exactly what happens, and its consequence>`. The name is what a button shows: at most 12 Chinese characters or 25 letters, and it says how this option differs from the others.
+- `options`: two to four, the recommended one first, each as `A: <name> — <exactly what happens, and its consequence>`. The name is what a button shows: at most 8 Chinese characters or 16 letters, and it says how this option differs from the others.
   - The capital letter with a colon makes the button. Numbers or small letters give no button on this kind of card.
   - Never write ` | ` inside an option. It is the separator, and the option falls into two.
   - Only one letter counts. If a combination makes sense, it is an option of its own.

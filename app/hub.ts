@@ -89,15 +89,15 @@ function stepWords(a: Activity): string {
 /** What a running agent is doing, in one line; that it has gone quiet where it has. "" when nothing is known. */
 export function doing(a: Activity | undefined, now = Date.now()): string {
   const line = activityLine(a, now);
-  return line?.quiet ? line.text : a ? stepWords(a) || line?.text || "" : "";
+  return line?.quiet ? line.short! : a ? stepWords(a) || line?.text || "" : "";
 }
 
 /** "最近：Bash · gh pr checks 814 · 2 分钟前"; quiet for 10+ minutes reads as such (the fleet stops it at 20 and runs it again). */
-export function activityLine(a: Activity | undefined, now = Date.now()): { text: string; quiet: boolean } | null {
+export function activityLine(a: Activity | undefined, now = Date.now()): { text: string; quiet: boolean; /** For a row. */ short?: string } | null {
   if (!a?.at) return null;
   const min = Math.max(0, Math.floor((now - Date.parse(a.at)) / 60_000));
   const step = stepWords(a), when = min < 1 ? L("just now", "刚刚") : L(`${min} min ago`, `${min} 分钟前`);
-  if (min >= 10) return { text: L(`Quiet for ${min} min${step ? `, last step: ${step}` : ""}; after 20 min it is stopped and run again`, `已经 ${min} 分钟没有动静${step ? `，最后一步：${step}` : ""}；20 分钟没动静会自动中止并接着跑`), quiet: true };
+  if (min >= 10) return { text: L(`Quiet for ${min} min${step ? `, last step: ${step}` : ""}; after 20 min it is stopped and run again`, `已经 ${min} 分钟没有动静${step ? `，最后一步：${step}` : ""}；20 分钟没动静会自动中止并接着跑`), quiet: true, short: L(`Quiet for ${min} min`, `已经 ${min} 分钟没有动静`) };
   return { text: step ? L(`Latest: ${step} · ${when}`, `最近：${step} · ${when}`) : L(`Output · ${when}`, `最近有输出 · ${when}`), quiet: false };
 }
 

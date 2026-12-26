@@ -3,9 +3,9 @@
 import { effect, keymap, platform, Scroll, signal, untracked, View } from "nsh";
 import { readBlocks } from "./blocks";
 import type { Desk, Route, Waiting } from "./desk";
-import { choicesOf, doing, isQueued } from "./hub";
+import { doing, isQueued } from "./hub";
 import { L } from "./i18n";
-import { optionOf, type Outgoing, pressable } from "./message";
+import { answersHere, type Outgoing } from "./message";
 import { isStopped, until } from "./offline";
 import { asks, change, claim, type Compare, figure, skillLine } from "./pages/today";
 import { since } from "./parts";
@@ -20,8 +20,8 @@ const ROWS = 4;
 /** The field's row. */
 const FOOT = 54;
 
-/** The answers one press may give to a waiting card, as the card itself offers them: a decision's options. What needs a choice of several, a sign-in, options too long for a button, or a card whose words have not arrived is opened instead. */
-export const answersOf = (w: Waiting) => { const e = w.event; return e?.kind === "decision" && pressable(e) ? choicesOf(e).slice(0, 9).map((id) => { const o = optionOf(e, id); return { id, label: o.whole, best: o.best }; }) : []; };
+/** The answers one press may give to a waiting card. What needs a choice of several, a sign-in, or a card whose words have not arrived is opened instead. */
+export const answersOf = (w: Waiting) => (w.event ? answersHere(w.event) : []);
 
 export function TrayPanel(props: { desk: Desk; frame: TrayFrame; says: (o: Outgoing) => string }) {
   const d = props.desk, f = props.frame, s = d.hub.status;
@@ -139,6 +139,7 @@ function Lead(props: { w: Waiting; /** No connection: an answer would not leave.
           )}
         </If>
       </View>
+      <If when={answersOf(props.w).find((a) => a.best)?.says}>{(says) => <T testID="tray-says" t="subh" c={colors.onYou} lines={8}>{`${L("Recommended: ", "建议：")}${says()}`}</T>}</If>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 7 }}>
         <Each of={answersOf(props.w)} key={(x) => x.id}>
           {(x, i) => (

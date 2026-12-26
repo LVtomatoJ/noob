@@ -311,7 +311,7 @@ export function Shell(props: { hub: Hub; boxes: Boxes; openRef?: string | null; 
   const panel: TrayChat["panel"] = (frame) => <TrayPanel desk={desk} frame={frame} says={says} />;
   effect(() => props.onTray?.({
     waits: desk.waits(), review, settings: () => desk.openSettings(), panel,
-    cards: waiting().map((w) => ({ title: asks(w).title, open: () => goto(w.id), answers: hub.offline() ? [] : answersOf(w).map((a) => ({ label: a.label, give: () => desk.answer(w.id, a.id) })) })),
+    cards: waiting().map((w) => ({ title: asks(w).title, open: () => goto(w.id), answers: hub.offline() || !w.event || !pressable(w.event) ? [] : answersOf(w).map((a) => ({ label: a.label, give: () => desk.answer(w.id, a.id) })) })),
   }));
   cleanup(() => props.onTray?.(null));
 

@@ -74,13 +74,13 @@ test("the longest card stays under Apple's 4096 bytes", async () => {
   expect(sent[1].body.aps).toEqual({ alert: { title: "Needs your call", body: "Which one?" }, badge: 0, "thread-id": "D-0002" }); // too many for buttons: the app shows them
 });
 
-test("an option is answered from a notification only where all of it can be read there", async () => {
-  const h = await hubWithPhone(), short = ["A: Merge it", "B: Wait"], exact = ["A: Merge now — merge at abc1234", "B: Wait"], long = [`A: Merge now — ${"and then the next thing ".repeat(8)}`, "B: Wait"];
+test("a notification offers each option whole, else by its short name, else not at all", async () => {
+  const h = await hubWithPhone(), short = ["A: Merge it", "B: Wait"], exact = ["A: Merge now — merge at abc1234", "B: Wait"], long = [`A: Merge now — ${"and then the next thing ".repeat(8)}`, "B: Wait"], nameless = [`A: ${"and then the next thing ".repeat(8)}`, "B: Wait"];
   const web = (options: string[]) => (h.hub.notification({ kind: "decision", ref: "D-0003", text: "Merge?", options } as any)!.payload as any).options;
-  expect([short, exact, long].map(web)).toEqual([short, [], []]);
-  await card(h, { options: exact }); await settle(); await card(h, { ref: "D-0002", options: long }); await settle();
-  expect(sent.map((s) => s.body.aps.category)).toEqual(["noob.AB", undefined]);
-  expect(sent[0].body.aps.alert.body).toContain(exact[0]);
+  expect([short, exact, long, nameless].map(web)).toEqual([short, ["A: Merge now", "B: Wait"], ["A: Merge now", "B: Wait"], []]);
+  await card(h, { options: exact }); await settle(); await card(h, { ref: "D-0002", options: long }); await settle(); await card(h, { ref: "D-0003", options: nameless }); await settle();
+  expect(sent.map((s) => s.body.aps.category)).toEqual(["noob.AB", "noob.AB", undefined]);
+  expect(sent.map((s) => s.body.aps.alert.body.split("\n")[1])).toEqual([exact[0], "A: Merge now", undefined]);
 });
 
 test("only two or three lettered options get buttons", () => {

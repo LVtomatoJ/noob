@@ -603,20 +603,20 @@ test("Later goes on to every question that waits, then starts again", async () =
   for (const n of [1, 2, 3, 1]) { await app.waitFor(`id:card-D-000${n}`); await app.press("id:later"); }
 });
 
-test("options too long for a button: the button leads to them first, and sends only what has been on the screen", async () => {
+test("options too long for a button and without a short name: the button leads to them first, and sends only what has been on the screen", async () => {
   for (const at of [phone, { ...wide, height: 620 }]) {
     const posts: Posts = [], more = "with every step written out so that nothing about it has to be guessed later on";
     const app = await open("./App.tsx", { ...at, network: one(posts, { ref: "D-0009", kind: "decision", text: `Move the pictures?\n\n${"Proof that has to be read before the options. ".repeat(40)}\n\nRecommended: *A*`,
-      options: [`A: Half first — ${more}`, `B: All at once — ${more}`, `C: Not now — ${more}`] }) });
+      options: [`A: Half first, ${more}`, `B: All at once, ${more}`, `C: Not now, ${more}`] }) });
     if (at === phone) await app.press("id:first-open");
     await app.waitFor("id:send-D-0009 >> text:See the 3 options");
     await app.press("id:send-D-0009");
     await app.clock!.runFor(1000);
-    await app.waitFor("id:send-D-0009 >> text:Half first");
+    await app.waitFor("id:send-D-0009 >> text:Go with this");
     await app.clock!.runFor(8000);
     expect(posts).toEqual([]);
     await app.press("id:opt-D-0009-B");
-    await app.press("id:send-D-0009 >> text:All at once");
+    await app.press("id:send-D-0009 >> text:Go with this");
     await app.clock!.runFor(8000);
     await app.waitUntil(() => posts.length === 1);
     expect(posts[0]).toMatchObject({ text: "D-0009 B" });

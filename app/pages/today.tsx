@@ -1,13 +1,13 @@
 // 今天: what waits for the owner, what went wrong, what is under way and what came out of it, in that order. On a phone a
 // page; in a window the list beside what is picked in it.
-import { effect, platform, untracked, View } from "nsh";
+import { computed, effect, platform, untracked, View } from "nsh";
 import { BigCap } from "../big-cap";
 import { amount, type Block, readBlocks } from "../blocks";
 import { Composer, composerNow } from "../composer";
 import type { Desk, Route, Waiting } from "../desk";
-import { automationTitle, cardText, choicesOf, cliName, dateTimeOf, dayKey, doing, everyLabel, isQueued, recommended, type TaskInfo, timeOf, weekday } from "../hub";
+import { automationTitle, cardText, cliName, dateTimeOf, dayKey, doing, everyLabel, isQueued, type TaskInfo, timeOf, weekday } from "../hub";
 import { L } from "../i18n";
-import { askLine, type Option, optionOf, roomOf, shortGitHubRefs } from "../message";
+import { answersHere, askLine, shortGitHubRefs } from "../message";
 import { ago, since } from "../parts";
 import { pendingCardBody } from "./skills-common";
 import { headline, type Problem, problems, results } from "../today";
@@ -62,28 +62,28 @@ export type Compare = Extract<Block, { type: "compare" }>;
 function First(props: { desk: Desk; w: Waiting; settled: () => boolean }) {
   const d = props.desk, a = () => asks(props.w);
   const e = () => props.w.event;
-  /** The recommended option, where a button holds its name and there is room for the rest of it. */
-  const best = (): Option | null => {
-    const x = e(), c = x?.kind === "decision" ? choicesOf(x).find((k) => k === recommended(x)) : undefined, o = c ? optionOf(x!, c) : null;
-    return o?.name && roomOf(o.name) <= 28 && roomOf(o.more) <= 160 ? o : null;
-  };
+  const answers = computed(() => (e() ? answersHere(e()!) : []));
+  const best = () => answers().find((a) => a.best);
+  const button = (a: () => ReturnType<typeof answersHere>[number], testID: string) => <Button testID={testID} size={a().id === answers()[0]?.id ? "lg" : "md"} variant={a().best ? "onYou" : "youLine"} grow label={a().label} accessibilityLabel={[a().label, a().says, a().best ? L("Recommended", "推荐") : ""].filter(Boolean).join(L(", ", "，"))}
+    onPress={() => { if (props.settled() && d.card(props.w.id)?.id === e()?.id && !d.answered().has(props.w.id)) d.answer(props.w.id, a().id); }} />;
   const figures = () => readBlocks(e()?.blocks).blocks.find((b): b is Compare => b.type === "compare");
   const route = (): Route => ({ name: "card", id: props.w.id });
   return (
     <View testID={`first-${props.w.id}`} style={{ gap: 14, paddingTop: 18, paddingHorizontal: 16, paddingBottom: 16 }}>
-      <View role="button" onPress={() => d.pick(route())} activeStyle={{ opacity: 0.8 }} focusStyle={focusRing()} style={{ gap: 12 }}>
-        <T t="title2" c={colors.onYou} lines={4}>{a().title}</T>
+      <View role="button" testID="first-open" onPress={() => d.pick(route())} activeStyle={{ opacity: 0.8 }} focusStyle={focusRing()} style={{ gap: 12 }}>
+        <H gap={10} style={{ alignItems: "flex-start" }}>
+          <T t="title2" c={colors.onYou} lines={4} style={{ flex: 1 }}>{a().title}</T>
+          <View style={{ height: 28, justifyContent: "center" }}><Icon name="chevron" size={17} weight={2.4} tint={colors.onYou} /></View>
+        </H>
         <If when={figures()} else={<If when={a().sub}><T t="subh" c={colors.onYou} lines={3}>{a().sub}</T></If>}>{(f) => <Figures of={f()} />}</If>
+        <If when={best()?.says}>{(says) => <T testID="first-more" t="subh" c={colors.onYou}>{`${L("Recommended: ", "建议：")}${says()}`}</T>}</If>
       </View>
-      <If when={best()?.more}>{(more) => <T testID="first-more" t="subh" c={colors.onYou}>{`${best()!.name}${L(": ", "：")}${more()}`}</T>}</If>
-      <H gap={10}>
-        <If when={best()} else={<Button testID="first-open" size="lg" variant="onYou" grow label={L("Take a look", "看看")} onPress={() => d.pick(route())} />}>
-          {(o) => <>
-            <Button testID="first-yes" size="lg" variant="onYou" grow label={o().name} onPress={() => { if (props.settled() && d.card(props.w.id)?.id === e()?.id && !d.answered().has(props.w.id)) d.answer(props.w.id, o().id); }} />
-            <Button testID="first-open" size="lg" variant="youLine" label={L("See why", "看依据")} onPress={() => d.pick(route())} />
-          </>}
-        </If>
-      </H>
+      <If when={answers()[0]} else={<H><Button testID="first-look" size="lg" variant="onYou" grow label={L("Take a look", "看看")} onPress={() => d.pick(route())} /></H>}>{(a) => (
+        <V gap={10}>
+          <H>{button(a, "first-yes")}</H>
+          <If when={answers().length > 1}><H gap={10} style={{ flexWrap: "wrap" }}><Each of={answers().slice(1)} key={(a) => a.id}>{(a) => button(a, `first-${a().id}`)}</Each></H></If>
+        </V>
+      )}</If>
     </View>
   );
 }

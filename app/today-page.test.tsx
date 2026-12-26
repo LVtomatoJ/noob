@@ -36,6 +36,29 @@ describe("today", () => {
     expect(posts.map((p) => p.text)).toEqual(["D-0001 B", "D-0002 A"]);
   });
 
+  test("one press answers with any option by its short name; without names the advice stands in full above its button, and one that fills the screen is read on its page", async () => {
+    const more = "stop the old service tonight, move the 12 GB of files, point the address at the new one and keep the old one for 30 days", long = `${more}. `.repeat(4).trim();
+    const show = async (options: string[]) => {
+      const posts: { text: string }[] = [], ask = { id: "n", ts: ts(9), from: "hub", kind: "decision", ref: "D-0003", text: "Move the files?\n\nRecommended: *A*", options };
+      const app = await open("./App.tsx", { ...phone, clock: {}, network: { ...hub(posts, [ask]), [`GET ${URL}/api/status`]: { body: { ...status, decisions: [{ id: "D-0003", kind: "decision", held: true }] } } } });
+      await app.waitFor("id:first-D-0003");
+      await app.clock!.runFor(600); // it took the place of another card a moment ago
+      return { app, sent: async (id: string) => { await app.press(`id:${id}`); await app.clock!.runFor(8000); await app.waitUntil(() => posts.length === 1); return posts[0].text; } };
+    };
+    const named = await show([`A: Move tonight — ${more}`, `B: Half first — ${more}`, `C: Not now — ${long}`]);
+    expect([named.app.shows("id:first-yes >> text:Move tonight"), named.app.shows("id:first-C >> text:Not now"), named.app.shows(`text:Recommended: ${more}`)]).toEqual([true, true, false]);
+    expect(await named.sent("first-B")).toBe("D-0003 B");
+
+    const bare = await show([`A: ${more}`, `B: ${more} instead`]);
+    expect([bare.app.shows(`text:Recommended: ${more}`), bare.app.shows("id:first-B")]).toEqual([true, false]);
+    expect(await bare.sent("first-yes")).toBe("D-0003 A");
+
+    const full = await show([`A: ${long}`, `B: ${more}`]);
+    expect(full.app.shows("id:first-yes")).toBe(false);
+    await full.app.press("id:first-look");
+    await full.app.waitFor("id:card-D-0003");
+  });
+
   test("the figures on the first card are rounded, named, and said to be the agent's", async () => {
     const blocks = [{ type: "compare", title: "Monthly cost", from: "Before", to: "After", rows: [{ label: "Hosting", from: 1234567.891, to: 99.5, unit: "USD" }] }];
     const app = await open("./App.tsx", { ...phone, network: { ...hub([]), [`GET ${URL}/api/feed`]: { body: { events: [{ id: "c", ts: ts(9), from: "hub", kind: "decision", ref: "D-0001", text: "Move?", options: ["A: Yes"], blocks }] } } } });

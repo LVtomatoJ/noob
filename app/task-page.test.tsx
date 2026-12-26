@@ -135,6 +135,8 @@ test("a short conversation in a window sits on the box with the task title at th
 
 test("Talk names the automation that started a run and links to it", async () => {
   const app = await open("./App.tsx", { ...phone, storage: demo });
+  await app.waitFor("id:running-T-0118");
+  await app.scroll("id:today", 400);   // out from under the tab bar
   await see(app, "running-T-0118");
   await app.press("id:task-talk");
   await app.waitFor("id:task-origin >> text:deps");
@@ -145,6 +147,8 @@ test("Talk names the automation that started a run and links to it", async () =>
 
 test("a running task takes words from Progress, opens Talk and shows when Noob heard them", async () => {
   const app = await open("./App.tsx", { ...phone, storage: demo, clock: {} });
+  await app.waitFor("id:running-T-0118");
+  await app.scroll("id:today", 400);   // out from under the tab bar
   await see(app, "running-T-0118");
   await app.type("id:composer", "价格页也看看");
   await app.press("id:send");

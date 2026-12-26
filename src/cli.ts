@@ -12,7 +12,7 @@ import {
   type Cfg, type HostBeat, P, ROOT, _commitPush, _pull, agentName, asText, chooseCli, claim, commitPush, guardMemory, heartbeat, hostCaps, hostName, journal,
   list, loadConfig, locked, lastSeen, matches, newTask, now, onlineHosts, onlineWorkers, optText, pickTask, exclusiveRunning, isExclusive, benchRunning, isBench, pull, readDoc, workerDisabled, writeDoc,
 } from "./core";
-import { amendDecision, closeDecision, IGNORE, ignoreDecision, judge, openDecision, overrideJudge, ownerPickedMenu, recentJudgeIds, routeDecision } from "./decisions";
+import { amendDecision, closeDecision, IGNORE, ignoreDecision, judge, nameOptions, openDecision, overrideJudge, ownerPickedMenu, recentJudgeIds, routeDecision } from "./decisions";
 import { notify, openDecisionIds, pollReplies } from "./notify";
 import { type Brief, briefFor } from "./briefing";
 import { startScopes, stopScopes } from "./scope";
@@ -1451,12 +1451,12 @@ async function routeNow(cfg: Cfg, host: string) {
     const f = P("decisions", "open", `${id}.md`);
     if (!existsSync(f)) continue;
     const asked = readFileSync(f, "utf8");
-    const verdict = await judge(id, cfg); // not under the lock: everything else that syncs would wait for the model
+    const [verdict, names] = await Promise.all([judge(id, cfg), nameOptions(id, cfg)]); // not under the lock: everything else that syncs would wait for the model
     await locked(async () => {
       await _pull();
       // answered, or asked again with other content, while the judge was thinking: its verdict is about the old card
       if (!existsSync(f) || readFileSync(f, "utf8") !== asked) return;
-      await routeDecision(id, cfg, host, verdict);
+      await routeDecision(id, cfg, host, verdict, names);
       await _commitPush(`[${host}] route ${id}`);
     });
   }

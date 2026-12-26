@@ -3,7 +3,7 @@
 import { Clipboard, cleanup, computed, type JSX, Scroll, signal, type Signal, View, type ViewStyle } from "nsh";
 import { Menu, Popover } from "nsh/base";
 import { Blocks } from "./blocks-view";
-import { type Attachment, type HubEvent, choiceLabel, isHub, asksOf, timeOf, isAsk, cardText, answerOf, merge, recommended, choicesOf } from "./hub";
+import { type Attachment, type HubEvent, choiceLabel, isHub, asksOf, timeOf, isAsk, cardText, answerOf, merge, offered, recommended, choicesOf } from "./hub";
 import { L } from "./i18n";
 import type { Hub } from "./look";
 import { MediaRow } from "./media";
@@ -107,8 +107,20 @@ export function optionOf(e: HubEvent, c: string): Option {
 }
 /** What stands for an option that was picked: its name, else its words. */
 export const optionName = (e: HubEvent, c: string) => { const o = optionOf(e, c); return o.name || o.whole; };
-/** Every option of a decision can be read whole on its button. Where not, an answer is given on the card's own page only, which shows them in full: a press never sends words that were cut. */
-export const pressable = (e: HubEvent) => choicesOf(e).every((c) => roomOf(optionOf(e, c).whole) <= 56);
+/** What an option's button says: all of it where that fits, else the short name its writer gave it. Empty where there is neither. */
+export const buttonWords = (e: HubEvent, c: string) => { const o = optionOf(e, c); return roomOf(o.whole) <= 56 ? o.whole : o.name && roomOf(o.name) <= 28 ? o.name : ""; };
+/** Every option has words for a button, so one press answers. Where not, the card's own page shows them in full and one is picked there. */
+export const pressable = (e: HubEvent) => choicesOf(e).every((c) => buttonWords(e, c));
+/** The answers one press gives where a question is only summed up (Today, the menu bar): every option by its short name, the
+ *  recommended one first; else the recommended one alone, if its words (`says`) fit above the button. */
+export function answersHere(e: HubEvent): { id: string; label: string; best: boolean; says: string }[] {
+  if (e.kind !== "decision") return [];
+  const all = offered(e).slice(0, 9).map((id) => {
+    const o = optionOf(e, id), label = o.more && o.name && roomOf(o.name) <= 28 ? o.name : buttonWords(e, id);
+    return { id, label, best: o.best, says: label ? "" : o.whole };
+  });
+  return all.every((a) => a.label) ? all : all.filter((a) => a.best && roomOf(a.says) <= 320).map((a) => ({ ...a, label: a.label || L("Do as advised", "按建议办") }));
+}
 /** What was answered to a card, in words. */
 const answered = (e: HubEvent | undefined, choice: string) => {
   const c = e?.kind === "decision" ? choicesOf(e).find((x) => x.toUpperCase() === choice.toUpperCase()) : undefined;
@@ -318,6 +330,7 @@ function WaitingCard(props: { event: HubEvent; context: string; whole?: boolean;
     : items.length === 1 ? L("Noob would like to do this", "Noob 想做这件事") : L(`Noob would like to do these ${items.length} things`, `Noob 想做这 ${items.length} 件事`);
   const body = () => (items.length ? "" : props.whole || e.kind === "login" ? more : lead(more)); // a link cut short leads nowhere
   const choices = choicesOf(e).slice(0, 12), rec = recommended(e), read = e.kind === "decision" && !pressable(e) && props.onOpen;
+  const words = (c: string) => buttonWords(e, c) || optionWords(e, c);
   const quiet = (label: string, testID: string, onPress: () => void, icon?: IconName) => (
     <View role="button" testID={testID} accessibilityLabel={label} onPress={onPress} hoverStyle={{ backgroundColor: colors.youFill }} activeStyle={{ backgroundColor: colors.youFill }} focusStyle={focusRing(-2)}
       style={{ height: dense() ? 32 : 44, flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, borderRadius: 22 }}>
@@ -335,9 +348,9 @@ function WaitingCard(props: { event: HubEvent; context: string; whole?: boolean;
         <If when={items.length} else={
           <If when={!read} else={<Button testID={`read-${e.ref}`} variant="onYou" label={L(`Read the ${choices.length} options`, `看 ${choices.length} 个选项`)} onPress={read as () => void} />}><If when={choices.length}>
             {/* one answer to a line: they are sentences, side by side they read as a jumble; a few words each share one */}
-            <View style={{ ...(short(choices.map((c) => optionWords(e, c))) ? { flexDirection: "row", flexWrap: "wrap" } : { alignItems: dense() ? "flex-start" : "stretch" }), gap: 8 }}>
+            <View style={{ ...(short(choices.map(words)) ? { flexDirection: "row", flexWrap: "wrap" } : { alignItems: dense() ? "flex-start" : "stretch" }), gap: 8 }}>
               <Each of={choices}>
-                {(c) => <Button testID={`opt-${e.ref}-${c()}`} variant={rec === c() ? "onYou" : "youLine"} label={rec === c() ? L(`${optionWords(e, c())} · Recommended`, `${optionWords(e, c())} · 推荐`) : optionWords(e, c())} onPress={() => props.onAnswer(c())} />}
+                {(c) => <Button testID={`opt-${e.ref}-${c()}`} variant={rec === c() ? "onYou" : "youLine"} label={rec === c() ? L(`${words(c())} · Recommended`, `${words(c())} · 推荐`) : words(c())} onPress={() => props.onAnswer(c())} />}
               </Each>
             </View>
           </If></If>
