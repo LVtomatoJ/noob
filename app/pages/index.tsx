@@ -37,7 +37,7 @@ export const PLACE: Record<Place, PlaceView> = {
   automations: { page: (d) => old(L("Automations", "自动化"), <AutomationsPage desk={d} />, true) },
   skills: { page: (d) => old("Skills", <SkillsPage desk={d} />) },
   knowledge: { page: (d) => old(L("Knowledge", "知识库"), <KnowledgePage desk={d} />) },
-  machines: { page: (d) => old(L("Machines", "执行节点"), <MachinesPage desk={d} />) },
+  machines: { page: (d) => <MachinesPage desk={d} /> },
   chat: { page: (d) => <ChatPage desk={d} /> },
   settings: {
     page: (d) => old(L("Settings", "设置"), d.wide()
