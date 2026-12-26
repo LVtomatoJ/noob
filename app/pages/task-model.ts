@@ -1,0 +1,141 @@
+// The status knows what is happening now. Only the task itself has the earlier conversation, runs and log.
+import { cleanup, computed, effect, lifecycle, signal, untracked } from "nsh";
+import { readBlocks } from "../blocks";
+import type { Desk } from "../desk";
+import { attachmentName, isImage } from "../files";
+import {
+  answeredIds, answerOf, asksOf, choiceLabel, type HubEvent, isHub, isVideo, merge, taskConversation, type TaskInfo,
+} from "../hub";
+import { L } from "../i18n";
+import { answerText, askLine, IGNORE, optionText } from "../message";
+import { failure } from "../parts";
+import { Frame } from "../ui";
+
+type Detail = TaskInfo & { events?: HubEvent[]; decisions?: string[] };
+type Action = "cancel" | "retry" | "restore";
+
+export function taskModel(d: Desk, id: string) {
+  const frame = Frame(), hub = d.hub, box = `task:${id}`;
+  const detail = signal<Detail | null>(null), error = signal(""), busy = signal(false), note = signal("");
+  const noRetry = signal(false), noRestore = signal(false);
+  const listed = computed(() => {
+    const s = hub.status(), active = s?.active?.find((x) => x.id === id);
+    return active ? { ...active, state: "active" } : s?.recent?.find((x) => x.id === id);
+  });
+  // After an action, the task file can show the outcome before the status does.
+  const behind = signal<string | undefined>(undefined);
+  const task = computed(() => {
+    const live = listed(), file = detail();
+    if (!live || live.state && live.state === behind()) return file;
+    if (!file) return live;
+    return { ...file, ...live, runs: file.runs ?? live.runs, request: file.request ?? live.request };
+  });
+  const state = computed(() => task()?.state);
+  const active = () => state() === "active";
+  const plan = () => (active() ? task()?.activity?.plan : task()?.plan) ?? [];
+  const steps = () => task()?.log?.length || task()?.steps?.length || 0;
+  let revision = 0, timer: ReturnType<typeof setTimeout> | undefined, gone = false;
+  cleanup(() => { gone = true; revision++; clearTimeout(timer); });
+  async function read(prefer = false) {
+    const mine = ++revision, before = untracked(listed);
+    const r = await hub.api("GET", `/api/tasks/get?id=${encodeURIComponent(id)}`);
+    if (mine !== revision) return;
+    if (r.ok && r.data?.id === id) {
+      detail.set(r.data as Detail);
+      if (prefer && before?.state === untracked(listed)?.state && before?.state !== r.data.state) behind.set(before?.state);
+      error.set("");
+    } else if (r.status !== 404 || !untracked(task)) {
+      error.set(r.status === 404 ? L(`Can’t find ${id}.`, `找不到 ${id}。`) : failure(r));
+    }
+  }
+  void read();
+  // A status can arrive before the file. Read the final log once, also when a cancelled task disappears.
+  const refresh = (prefer = false) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => void read(prefer).finally(() => busy.set(false)), 2000);
+  };
+  let previous = untracked(listed)?.state;
+  effect(() => {
+    if (!frame.top() || lifecycle() !== "active") return;
+    const now = listed()?.state;
+    if (previous !== now) behind.set(undefined);
+    if (previous && previous !== now && now !== "active") refresh();
+    previous = now;
+  });
+  async function act(action: Action, options: { done?: true; cli?: string } = {}) {
+    if (busy() || gone) return;
+    const before = listed()?.state;
+    busy.set(true);
+    note.set("");
+    const r = await hub.api("POST", `/api/tasks/${action}`, { id, ...options });
+    if (gone) return;
+    if (r.status === 404 && action !== "cancel") {
+      (action === "retry" ? noRetry : noRestore).set(true);
+    } else if (r.status === 409) {
+      await read(true);
+      if (action === "restore" && state() === "cancelled") noRestore.set(true);
+    } else if (!r.ok) note.set(failure(r));
+    else if (action === "cancel" && r.data.result && !["done", "cancelled"].includes(String(r.data.result))) {
+      note.set(L(`Couldn’t end this task (${r.data.result}).`, `没能结束任务（${r.data.result}）。`));
+    } else {
+      // The Worker accepted the request. Only a status or a fresh file can say it has taken effect.
+      refresh(before === listed()?.state);
+      return;
+    }
+    busy.set(false);
+  }
+
+  const cards = computed(() => {
+    const ids = new Set(detail()?.decisions);
+    if (task()?.decision) ids.add(task()!.decision!);
+    for (const w of hub.status()?.decisions ?? []) if (w.task === id) ids.add(w.id);
+    return ids;
+  });
+  const all = computed(() => merge(merge(detail()?.events ?? [], hub.events()), d.sender.events()));
+  const talk = computed(() => {
+    const refs = cards(), message = task()?.message;
+    return all().filter((e) => (e.id === message || e.ref === id || !!e.ref && refs.has(e.ref)) && (e.thread || !(isHub(e.from) && e.kind === "system")));
+  });
+  const conversation = computed(() => {
+    const t = task();
+    if (!t) return [];
+    const history = taskConversation(t, talk());
+    // Pending messages go last even if an old task file is ahead of this device's clock.
+    const local = new Set(d.sender.events().map((e) => e.id));
+    return local.size ? [...history.filter((e) => !local.has(e.id)), ...history.filter((e) => local.has(e.id))] : history;
+  });
+  const settled = computed(() => new Set([...d.answered(), ...answeredIds(talk()), ...(state() === "cancelled" ? cards() : [])]));
+  const waiting = computed(() => d.waiting().filter((w) => cards().has(w.id) && !settled().has(w.id)));
+  const pulls = computed(() => (task()?.pulls ?? []).flatMap((p) => {
+    const match = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/i.exec(p.url);
+    if (!match) return [];
+    // Only put a question on the PR itself when the card names its number and links to that exact repository.
+    const question = d.wide() && p.state === "open" ? waiting().find((w) => w.question?.match(/#\d+\b/g)?.includes(`#${match[2]}`)
+      && readBlocks(w.event?.blocks, true).blocks.some((b) => b.type === "sources" && b.items.some((item) => item.url === p.url))) : undefined;
+    return [{ ...p, repo: match[1], number: match[2], question }];
+  }));
+  const decisions = computed(() => asksOf(talk()).map((e) => {
+    const ref = e.ref!, a = answerOf(all(), ref);
+    const opt = a && a !== IGNORE ? optionText(e, a.split(/[\s,，]/)[0]) : "";
+    return { ref, ts: e.ts, question: askLine(e.text) || ref,
+      answer: a === null ? null : a === IGNORE ? L("Ignored", "忽略") : opt && opt !== choiceLabel(a) ? opt : answerText(`${ref} ${a}`) };
+  }));
+  // Words sent to a blocked task can answer its card, even before the question appears in the feed.
+  const suggestions = () => state() !== "blocked" && detail()?.state !== "blocked" && state() !== "cancelled" && !d.boxes.of(box).ref()
+    && !hub.status()?.decisions?.some((x) => cards().has(x.id)) && !decisions().some((x) => !settled().has(x.ref));
+  // A report sent again has a new storage timestamp. Only its latest copy counts.
+  const outputs = computed(() => {
+    const seen = new Set<string>(), out: string[] = [];
+    for (const e of [...talk()].reverse()) {
+      if (e.from === "owner") continue;
+      for (const p of [...(e.attachments ?? [])].reverse()) {
+        if (!p.startsWith("/media/") || isImage(p) || isVideo(p) || seen.has(attachmentName(p))) continue;
+        seen.add(attachmentName(p));
+        out.push(p);
+      }
+    }
+    return out;
+  });
+  return { d, id, box, task, state, active, plan, steps, error, read, act, busy, note, noRetry, noRestore, talk, conversation, settled, waiting, decisions, suggestions, outputs, pulls };
+}
+export type TaskModel = ReturnType<typeof taskModel>;

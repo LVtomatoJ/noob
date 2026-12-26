@@ -124,6 +124,7 @@ export function createBoxes() {
       const b = of(o.box ?? "");
       b.text.update((now) => [o.text, now].filter(Boolean).join("\n"));
       if (!o.box || o.box.startsWith("project:")) b.ref.set(o.ref);
+      if (o.box?.startsWith("task:")) b.ref.set(o.box === `task:${o.ref}` ? null : o.ref);
       b.note.set(null);
       b.files.list.update((a) => [...o.files, ...a]);
     },

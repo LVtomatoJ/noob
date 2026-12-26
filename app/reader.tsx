@@ -31,6 +31,8 @@ export type DocRef = {
   title?: string;
   /** When set, loaded via GET /api/files/read instead of a /media/ URL. */
   filePath?: string;
+  /** Shown in the column beside the page, not over it. */
+  beside?: boolean;
 };
 export type ReportEntry = DocRef & { ts: string };
 

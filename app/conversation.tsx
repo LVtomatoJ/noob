@@ -66,7 +66,7 @@ export function Conversation(props: {
   effect(() => { if (hub.conn() === "live" && untracked(feed).state === "failed") untracked(() => void read(limit())); });
 
   const shown = computed(() => {
-    const mine = d.sender.events().filter((e) => (e.channel ?? null) === slug);
+    const mine = d.sender.events().filter((e) => !e.thread && (e.channel ?? null) === slug);
     if (!slug) return merge(hub.events().filter((e) => !e.thread && !e.channel && !(e.kind === "system" && e.text.startsWith("⚙️ 设置已更新"))), mine);
     const refs = project()?.refs ?? project()?.items.filter((i) => i.kind !== "report").map((i) => i.id) ?? [];
     return merge(channelDigest(merge(feed().events, hub.events()), refs, slug, Infinity), mine);
@@ -160,7 +160,7 @@ export function Conversation(props: {
   });
   const mine = untracked(() => new Set(d.sender.events().map((e) => e.id)));
   effect(() => { // the owner just said something here: the end is where it stands
-    const fresh = d.sender.events().filter((e) => (e.channel ?? null) === slug && !mine.has(e.id));
+    const fresh = d.sender.events().filter((e) => !e.thread && (e.channel ?? null) === slug && !mine.has(e.id));
     for (const e of fresh) mine.add(e.id);
     if (fresh.length && untracked(atEnd)) { jump++; settle(); }
   });

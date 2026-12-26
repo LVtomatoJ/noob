@@ -8,7 +8,7 @@ import { clearNotification } from "./push";
 
 const UNDO_MS = 5000;
 /** An answer to a card by one of its options ("D-0041 A"), not words of the owner's. */
-export const isAnswer = (o: { text: string; ref: string | null }) => !o.ref && /^[DLP]-[A-Z]?\d{4,} \S+$/.test(o.text);
+export const isAnswer = (o: { text: string; ref: string | null }) => (!o.ref || o.text.startsWith(`${o.ref} `)) && /^[DLP]-[A-Z]?\d{4,} \S+$/.test(o.text);
 
 export type Message = { text: string; ref?: string | null; files?: Attachment[]; /** The project it is said in. */ channel?: string; /** The box it was written in, which gets it back. */ box?: string };
 
@@ -32,7 +32,7 @@ export function createSender(hub: Hub, putBack: (o: Outgoing) => void) {
     if (!o || o.state === "sending") return;
     outbox.update((l) => l.map((x) => (x.id === id ? { ...x, state: "sending" } : x)));
     try {
-      markSent(await hub.send(o.text, o.ref, o.files, false, id, o.channel));
+      markSent(await hub.send(o.text, o.ref, o.files, o.box?.startsWith("task:"), id, o.channel));
       delivered.update((d) => [...d.slice(-50), o]);
       outbox.update((l) => l.filter((x) => x.id !== id));
     } catch {
@@ -59,7 +59,7 @@ export function createSender(hub: Hub, putBack: (o: Outgoing) => void) {
     if (!isAnswer(o) || o.files.length) putBack(o);
     return true;
   }
-  const asEvent = (o: Outgoing): HubEvent => ({ id: o.id, ts: o.ts, from: "owner", kind: "owner", text: o.text, ref: o.ref ?? undefined, channel: o.channel, attachments: o.files.length ? o.files.map((f) => f.preview) : undefined });
+  const asEvent = (o: Outgoing): HubEvent => ({ id: o.id, ts: o.ts, from: "owner", kind: "owner", text: o.text, ref: o.ref ?? undefined, channel: o.channel, thread: o.box?.startsWith("task:"), attachments: o.files.length ? o.files.map((f) => f.preview) : undefined });
   return {
     outbox, send, undo, flush,
     resend: (id: string) => void deliver(id),

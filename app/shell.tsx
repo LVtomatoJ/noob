@@ -286,7 +286,11 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
   const doc = () => { const d = reading(); return d && d.at === readerAt() ? d : null; };
   const large = signal(false);
   const enlarge = () => { if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(180, "easeInEaseOut")); large.set(!untracked(large)); };
-  dialogLayer(() => !!doc(), () => reading.set(null));
+  const beside = () => !touch && !!doc()?.beside && !large() && windowSize().width >= 1024;
+  dialogLayer(() => !!doc() && !beside(), () => reading.set(null));
+  effect(() => {
+    if (beside() && !layers().length) cleanup(keymap.bind("escape", () => reading.set(null), { when: "notEditing" }));
+  });
   keymap.bind("shift+escape", () => { if (!touch && untracked(doc)) enlarge(); }, { when: "always" });
   const pane = () => <If when={doc()}>{(d) => <DocPane desk={desk} mode="dialog" doc={d()} wide={!touch} expanded={large()} onExpand={enlarge} onClose={() => reading.set(null)} />}</If>;
 
@@ -297,7 +301,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
     </If>
   );
   /** A phone's way back is the page below; in a window what was picked in the list needs none. */
-  const backOf = (r: Page) => () => (nav.routes().indexOf(r) > (wide() ? 1 : 0) ? desk.back : undefined);
+  const backOf = (r: Page) => () => (nav.routes().indexOf(r) > (wide() && PLACE[place()].List ? 1 : 0) ? desk.back : undefined);
   const list = () => PLACE[place()].List;
 
   /** What the note at the foot says: the last thing sent that could not leave, or can still be taken back; not where it is in sight. */
@@ -327,7 +331,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
       <If when={wide()}>
         <View onTouchStartCapture={releaseKeyboard} style={{ flexDirection: "row", flexShrink: 0 }}><Sidebar desk={desk} place={place} project={() => { const r = nav.routes()[1] as Route | undefined; return place() === "projects" && r?.name === "project" ? r.slug : null; }} rail={rail()} onFold={fold} /></View>
       </If>
-      <If when={wide() && list()}><View onTouchStartCapture={releaseKeyboard} style={{ flexDirection: "row", flexShrink: 0 }}><Each of={[place()]} key={(p) => p}>{(p) => PLACE[p()].List!(desk)}</Each></View></If>
+      <If when={wide() && list()}><View onTouchStartCapture={releaseKeyboard} style={{ flexDirection: "row", flexShrink: 0, display: beside() ? "none" : "flex" }}><Each of={[place()]} key={(p) => p}>{(p) => PLACE[p()].List!(desk)}</Each></View></If>
       <View testID="pane" style={{ flex: 1, minWidth: 0 }}>
         <NavStack state={nav} testID="pages" style={{ flex: 1, minWidth: 0 }}>
           {(page, index) => (
@@ -338,7 +342,10 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
         </NavStack>
       </View>
 
-      <If when={!touch}>
+      <If when={beside()}>
+        <View testID="task-reader" onTouchStartCapture={releaseKeyboard} style={{ width: Math.min(508, windowSize().width * 0.4), borderLeftWidth: 1, borderLeftColor: colors.line }}>{pane()}</View>
+      </If>
+      <If when={!touch && !beside()}>
         <Dialog testID="doc-dialog" open={!!doc()} animation="fade" onOpenChange={({ open }) => { if (!open) reading.set(null); }} backdropClass="bg-scrim" style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: large() ? 0 : 32, pointerEvents: "box-none" }}>
           <View testID="doc-side" style={{ width: large() ? "100%" : Math.min(windowSize().width - 64, READER_WIDTH + 120), height: "100%", maxHeight: large() ? "100%" : 1000, overflow: "hidden", borderCurve: "continuous", ...sheet(), borderRadius: large() ? 0 : corner.dialog }}>{pane()}</View>
         </Dialog>

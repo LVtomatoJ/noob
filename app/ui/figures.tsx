@@ -37,10 +37,17 @@ export function Big(props: { n: string; unit?: string; label: string; c?: string
 }
 
 /** Tries, one mark each: passed standing tall, failed short and amber. At most 100; more are drawn to scale. */
-export function Tries(props: { ok: number; of: number; label: string; quiet?: boolean; testID?: string }) {
+export function Tries(props: { ok: number; of: number; label: string; quiet?: boolean; grid?: boolean; testID?: string }) {
   const n = () => Math.min(100, Math.max(1, Math.round(props.of)));
   // which of them failed is not known: they are spread evenly, and the name of the drawing says only how many
   const failed = () => { const bad = props.ok >= props.of ? 0 : Math.max(1, Math.round((1 - props.ok / props.of) * n())); return new Set(Array.from({ length: bad }, (_, k) => Math.floor(((k + 0.5) * n()) / bad))); };
+  if (props.grid) return (
+    <View testID={props.testID} accessibilityLabel={`${props.label} ${props.ok} / ${props.of}`} style={{ flex: 1, flexDirection: "row", flexWrap: "wrap" }}>
+      {Array.from({ length: n() }, (_, k) => <View style={{ width: "10%", height: 16, alignItems: "center", justifyContent: "center" }}>
+        <View style={{ width: 10, height: 10, borderRadius: 5, ...(failed().has(k) ? { ...well(), backgroundColor: colors.warn } : key()) }} />
+      </View>)}
+    </View>
+  );
   return (
     <View testID={props.testID} accessibilityLabel={`${props.label} ${props.ok} / ${props.of}`} style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "flex-end", gap: n() > 60 ? 1 : dense() ? 3 : 2, height: dense() ? 44 : 34 }}>
       {Array.from({ length: n() }, (_, k) => (failed().has(k)

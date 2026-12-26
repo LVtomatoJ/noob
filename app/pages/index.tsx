@@ -17,7 +17,7 @@ import { MachinesPage } from "./machines";
 import { firstProject, NoProject, ProjectPage, ProjectsPage } from "./projects";
 import { firstSkill, SkillPage, SkillsList, SkillsNone, SkillsPage, SkillVersionsPage } from "./skills";
 import { NoobPage } from "./noob";
-import { TaskDetail } from "./task";
+import { TaskPage } from "./task";
 import { firstToday, TodayList, TodayPage } from "./today";
 
 export type PlaceView = {
@@ -51,7 +51,7 @@ export function pageOf(d: Desk, r: Route): JSX.Element {
   switch (r.name) {
     case "card": return <CardPage desk={d} id={r.id} />;
     case "change": return <SkillPage desk={d} id={r.id} />;
-    case "task": return old(r.id, <TaskDetail hub={d.hub} id={r.id} wide={d.wide()} onSkill={(id) => d.open({ name: "skill", id })} />);
+    case "task": return <TaskPage desk={d} id={r.id} />;
     case "tasks": return <TaskHistory desk={d} state={r.state} />;
     case "reports": return <ReportsPage desk={d} />;
     case "project": return <ProjectPage desk={d} slug={r.slug} />;
