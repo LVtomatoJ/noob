@@ -112,6 +112,7 @@ test("with larger text the figures of a card, the tabs and the settings' tiles s
 
 test("a sheet with a field stands right above the keyboard, not a keyboard higher", async () => {
   const app = await open("./App.tsx", { storage: STORAGE, width: 402, height: 874, platform: "ios", safeArea: { top: 62, bottom: 34 }, network: hub([]) });
+  await app.waitFor("id:tab-action");
   await app.press("id:tab-action");
   await app.waitFor("id:ask");
   await app.setKeyboardHeight(336);
@@ -125,6 +126,7 @@ test("a sheet with a field stands right above the keyboard, not a keyboard highe
 
 test("the form for a new project stays on the screen, its buttons right above the keyboard", async () => {
   const app = await open("./App.tsx", { storage: STORAGE, width: 402, height: 874, platform: "ios", safeArea: { top: 62, bottom: 34 }, network: hub([]) });
+  await app.waitFor("id:tab-projects");
   await app.press("id:tab-projects");
   await app.press("id:new-project");
   await app.waitFor("id:project-form");
