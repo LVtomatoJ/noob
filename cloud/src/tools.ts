@@ -238,7 +238,7 @@ export function listRoutines(st: ToolStore) {
     const change = ui[g("name") ?? ""] ?? {};
     return { name: g("name"), every: change.every ?? g("every"), at: g("at"), enabled: change.enabled ?? g("enabled") !== "false", about: about(change.desc || g("desc") || change.prompt || g("prompt")) };
   }).filter((r) => r.name);
-  const own = Object.entries(ui).flatMap(([name, r]) => (r?.every && r.prompt && !r.removed && !shared.some((x) => x.name === name) ? [{ name, every: r.every, at: undefined, enabled: r.enabled !== false, about: about(r.desc ?? r.prompt) }] : []));
+  const own = Object.entries(ui).flatMap(([name, r]) => (r?.every && r.prompt && !r.removed && !shared.some((x) => x.name === name) ? [{ name, every: r.every, at: undefined, enabled: r.enabled !== false, about: about(r.desc || r.prompt) }] : []));
   return [...shared, ...own];
 }
 /** Lines of the journal (journal/YYYY-MM-DD.md) that contain every word of the query, newest day first. */

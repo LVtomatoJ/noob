@@ -470,7 +470,7 @@ export function settingsShown(v: SettingsView): SettingsView {
       const clis_own = own(current.clis?.areas, r.name, r.clis_own), autonomy_own = own(current.autonomy?.areas, r.name, r.autonomy_own);
       const saved = current.routines?.[r.name]; // null: set back to how it was shipped
       // the next run of a schedule the primary has not taken over yet would be the old one's
-      return { ...r, ...saved, next: saved?.every && saved.every !== r.every ? undefined : r.next, clis_own, autonomy_own,
+      return { ...r, ...saved, titles: saved?.desc ? undefined : r.titles, next: saved?.every && saved.every !== r.every ? undefined : r.next, clis_own, autonomy_own,
         clis: clis_own ?? (r.clis_own || cliKey(r.clis ?? []) === cliKey(e.clis ?? []) ? general : r.clis), autonomy: autonomy_own ?? (r.autonomy_own || r.autonomy === e.autonomy ? level : r.autonomy) };
     }),
     max_parallel: current.host?.max_parallel ?? e.max_parallel,

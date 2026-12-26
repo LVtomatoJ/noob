@@ -183,6 +183,9 @@ describe("one automation", () => {
     await app.press("id:save-content");
     await app.waitUntil(() => s.puts.length === 2);
     expect(s.puts[1]).toEqual({ routines: { evolve: { desc: "Learn from the last 7 days of work" } } });
+    // named: also while the primary has not reported it yet
+    await app.waitUntil(() => !app.shows("id:save-content"));
+    expect(app.value("id:automation-desc")).toBe("Learn from the last 7 days of work");
     await app.back();
     await app.press("id:automation-focus-check");
     await app.waitUntil(() => app.value("id:automation-desc") === "我的重点");
