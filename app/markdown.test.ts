@@ -108,3 +108,10 @@ test("release disclosures can be opened and closed", async () => {
   await app.press("Contributors");
   expect(app.shows("@huacnlee @mizoreww @wabzqem")).toBe(false);
 });
+
+test("a message never loads a picture from an address in its text; a report does", () => {
+  const text = "See ![the chart](https://example.com/x.png?d=1)";
+  expect(JSON.stringify(parseHubMarkdown(text))).not.toContain("example.com");
+  expect(JSON.stringify(parseHubMarkdown(text))).toContain("the chart");
+  expect(JSON.stringify(parseHubMarkdown(text, true))).toContain("example.com");
+});
