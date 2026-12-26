@@ -2,7 +2,7 @@
 import { View, Text } from "nsh";
 import { Input } from "nsh/base";
 import { L } from "../i18n";
-import { mcpServers, type McpServer, joinCommand, formatPairs, mcpVars, parsePairs, splitCommand, mcpProblem } from "../mcp-servers";
+import { canSignIn, mcpServers, type McpServer, joinCommand, formatPairs, mcpVars, parsePairs, splitCommand, mcpProblem } from "../mcp-servers";
 import { MONO, SetRow, FieldLabel, fieldHover, fieldLook, FieldHint, FormDialog, Field } from "../parts";
 import { type Settings } from "./store";
 import { SettingsItem, colors, Button, Switch, Icon, fieldFocus, Segmented } from "../ui";
@@ -22,8 +22,6 @@ export function McpRows(props: { settings: Settings }) {
   const missingKeys = (s: McpServer) => { const have = new Set((props.settings.secrets() ?? []).map((k) => k.name)); return mcpVars(s).filter((v) => !have.has(v)); };
   const st = props.settings;
   void st.loadOAuth();
-  // a remote server with its own Authorization header does not sign in
-  const canSignIn = (s: McpServer) => s.type === "http" && !Object.keys(s.headers ?? {}).some((k) => k.toLowerCase() === "authorization");
   const signedIn = (name: string) => (st.oauth() ?? []).find((o) => o.name === name && o.signed_in);
   return (
     <>

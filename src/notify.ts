@@ -5,6 +5,8 @@ import { type Cfg, P, fileId, hostName, isPrimary, list } from "./core";
 import type { Block } from "../app/blocks";
 import type { Brief } from "./briefing";
 import { appendEvent, type Event, forwardEvent, storeMedia, uploadMedia } from "./server";
+import { NO_UNFURL } from "./slack";
+import { SUPPRESS_EMBEDS } from "./discord";
 
 export type NotifyOpts = { kind?: Event["kind"]; ref?: string; priority?: string; options?: string[]; items?: Event["items"]; attachments?: string[]; from?: string;
   /** Said inside this project, not in the main chat. */ channel?: string;
@@ -54,21 +56,21 @@ export async function notify(text: string, cfg: Cfg, o: NotifyOpts = {}): Promis
   } catch (e) { console.error("ntfy failed", e); }
   try {
     if (n.slack_bot_token && n.slack_channel) {
-      const r = await post("https://slack.com/api/chat.postMessage", { channel: n.slack_channel, text },
+      const r = await post("https://slack.com/api/chat.postMessage", { channel: n.slack_channel, text, ...NO_UNFURL },
         { Authorization: `Bearer ${n.slack_bot_token}` });
       if (r.ok) { ids.push(`slack:${r.ts}`); for (const f of files) await slackUpload(n, f, r.ts).catch(() => {}); }
       else console.error("slack:", r.error);
-    } else if (n.slack_webhook) { await post(n.slack_webhook, { text }); ids.push("slack:webhook"); }
+    } else if (n.slack_webhook) { await post(n.slack_webhook, { text, ...NO_UNFURL }); ids.push("slack:webhook"); }
   } catch (e) { console.error("slack notify failed", e); }
   try {
-    const content = text.replace(/\*/g, "**").slice(0, 1900);
+    const message = { content: text.replace(/\*/g, "**").slice(0, 1900), flags: SUPPRESS_EMBEDS };
     if (n.discord_bot_token && n.discord_channel) {
       const fd = new FormData();
-      fd.append("payload_json", JSON.stringify({ content }));
+      fd.append("payload_json", JSON.stringify(message));
       files.slice(0, 10).forEach((f, i) => fd.append(`files[${i}]`, Bun.file(f), basename(f)));
       const r = await (await fetch(`https://discord.com/api/v10/channels/${n.discord_channel}/messages`, { method: "POST", body: fd, headers: discordHeaders(n) })).json() as any;
       if (r.id) ids.push(`discord:${r.id}`); else console.error("discord:", r.message);
-    } else if (n.discord_webhook) { await post(n.discord_webhook, { content }); ids.push("discord:webhook"); }
+    } else if (n.discord_webhook) { await post(n.discord_webhook, message); ids.push("discord:webhook"); }
   } catch (e) { console.error("discord notify failed", e); }
   if (ids.length <= 1) console.log(`[notify]\n${text}`);
   return ids;

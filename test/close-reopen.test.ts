@@ -106,6 +106,7 @@ test("retry and restore keep notes and runs, clear gate overrides, and pin retry
     mock.module("./src/resources", () => ({ ...resources, sample: () => ({ loadRatio: 0 }), allowedParallel: () => 3, canRunHeavy: () => true, ensureDisk: async () => {} }));
     mock.module("./src/github", () => ({ ...github, githubStarved: async () => ({ starved: false }), taskPulls: async () => undefined, refreshOpenPulls: async (r) => r }));
     console.error = () => {};
+    Bun.which = (c) => "/bin/" + c; // the CLIs it names need not be installed
     const { closeTask, restoreTask, retryTask, tick } = await import("./src/cli");
 
     const doneAgent = 'console.log("\`\`\`json\\\\n" + JSON.stringify({ status: "done", summary: "finished on retry" }) + "\\\\n\`\`\`");';
