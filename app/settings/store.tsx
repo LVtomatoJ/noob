@@ -3,6 +3,7 @@ import { signal, openUrl } from "nsh";
 import { type SettingsView, settingsShown } from "../hub";
 import { L } from "../i18n";
 import { type Hub } from "../look";
+import { invalidatedOAuthServers } from "../mcp-servers";
 import { createSettingsToast } from "../settings-toast";
 import { type SettingsTab } from "./index";
 
@@ -68,7 +69,12 @@ export function createSettings(hub: Hub) {
     try {
       const request = writes.then(() => hub.settings(patch));
       writes = request.then(() => {}, () => {});
-      confirmed = await request;
+      const saved = await request;
+      if ("mcp_servers" in patch) {
+        const removed = invalidatedOAuthServers(confirmed?.current.mcp_servers, saved.current.mcp_servers);
+        if (removed.length) oauth.update((rows) => rows?.filter((r) => !removed.includes(r.name)) ?? null);
+      }
+      confirmed = saved;
     } catch (e) {
       error.set(e instanceof Error ? e.message : String(e));
     } finally {
