@@ -22,7 +22,7 @@ type TimelineRow = Row | { key: string; unread: true } | { key: string; more: nu
 const UNREAD: TimelineRow = { key: "unread", unread: true };
 const proposalSelection = new Map<string, Signal<Set<string>>>();
 
-type Shown = { toEnd: () => void; atEnd: () => boolean; shows: (id: string) => boolean; shown: () => boolean };
+type Shown = { pending: () => HubEvent | undefined; toEnd: () => void; atEnd: () => boolean; shows: (id: string) => boolean; shown: () => boolean };
 const mounted: Shown[] = [];
 /** The conversation on screen, for the keys and for the note about what was just sent. */
 export const conversationNow = () => mounted.findLast((c) => c.shown());
@@ -31,6 +31,8 @@ export function Conversation(props: {
   desk: Desk;
   /** A project's; the main chat without it. */
   slug?: string;
+  /** A project on a phone starts with its tasks, in the same scroll as its messages. */
+  header?: () => import("nsh").JSX.Element;
   /** What covers its top and bottom (`Screen`'s `fill`). */
   under: { top: number; bottom: number };
   /** The message to show first instead of the end. */
@@ -82,7 +84,7 @@ export function Conversation(props: {
     if (untracked(divider) !== undefined || !hub.loaded() || !d.reads.loaded() || (slug && !project())) return;
     divider.set(untracked(shown).find((e) => e.kind !== "owner" && !isRead(e, untracked(d.reads.state)))?.id ?? null);
   });
-  const atEnd = signal(!props.at), unseen = signal(0);
+  const atEnd = signal(!props.at && !props.header), unseen = signal(0);
   let built = new Map<string, TimelineRow>();
   const span = createTimelineWindow(PAGE);
   const timeline = computed((): TimelineRow[] => {
@@ -148,10 +150,10 @@ export function Conversation(props: {
   let count = 0, oldest = "";
   const incoming = (since = "") => shown().reduce((n, e) => n + (e.kind === "owner" || e.ts < since ? 0 : 1), 0);
   effect(() => {
-    const grew = incoming(oldest) > count; // earlier ones the reader asked for are not new
+    const oldestBefore = oldest, grew = incoming(oldest) > count; // earlier ones the reader asked for are not new
     oldest = shown()[0]?.ts ?? "";
     count = incoming();
-    if (grew && !untracked(atEnd)) unseen.update((u) => u + 1);
+    if (grew && !untracked(atEnd) && untracked(feed).state === "ready" && oldestBefore) unseen.update((u) => u + 1);
   });
   const mine = untracked(() => new Set(d.sender.events().map((e) => e.id)));
   effect(() => { // the owner just said something here: the end is where it stands
@@ -178,12 +180,12 @@ export function Conversation(props: {
     if (newest) d.reads.read(untracked(shown).filter((e) => e.ts <= newest));
   });
 
-  const me: Shown = { toEnd, atEnd, shown: frame.top, shows: (id) => untracked(shown).some((e) => e.id === id) };
+  const me: Shown = { pending: () => asksOf(shown()).findLast((e) => !answered().has(e.ref!)), toEnd, atEnd, shown: frame.top, shows: (id) => untracked(shown).some((e) => e.id === id) };
   mounted.push(me);
   cleanup(() => mounted.splice(mounted.indexOf(me), 1));
 
   /** The card the keys act on in here: the newest that waits. */
-  const target = () => asksOf(shown()).filter((e) => !answered().has(e.ref!)).at(-1)?.ref ?? null;
+  const target = () => me.pending()?.ref ?? null;
   const box = () => (slug ? `project:${slug}` : "");
   const reply = (ref: string, note?: string) => {
     const b = d.boxes.of(box());
@@ -218,7 +220,7 @@ export function Conversation(props: {
     );
   };
   const none = () => (
-    <If when={hub.loaded() && feed().state !== "loading"} else={<View testID="conversation-loading" style={{ alignItems: "center", paddingTop: 80 }}><Spinner size={22} tint={colors.muted} /></View>}>
+    <If when={hub.loaded() && feed().state === "ready"} else={<If when={feed().state !== "failed"}><View testID="conversation-loading" style={{ alignItems: "center", paddingTop: 80 }}><Spinner size={22} tint={colors.muted} /></View></If>}>
       <View testID="conversation-empty" style={{ gap: 6, paddingVertical: 32 }}>
         <T t="title3">{slug ? L("Nothing here yet", "这里还没有动静") : L("Say what you need", "说说你要做什么")}</T>
         <T c={colors.muted}>{slug ? L("This project’s results and decisions land here. What you say here stays with the project.", "这个项目的结果和决定会出现在这里。在这里说的话只留在项目里。") : L("Noob works in the background and answers here.", "Noob 在后台工作，会在这里回答。")}</T>
@@ -232,7 +234,8 @@ export function Conversation(props: {
         each={timeline()}
         keyExtractor={(r) => r.key}
         ref={(r) => { list = r; }}
-        alignment="bottom"
+        header={props.header}
+        alignment={slug ? "top" : "bottom"}
         maintainVisibleContentPosition={{ autoscrollToBottomThreshold: AT_END }}
         estimatedItemSize={120}
         viewabilityConfig={{ minimumViewTime: 300 }}

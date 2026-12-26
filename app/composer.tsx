@@ -103,6 +103,10 @@ export function createBoxes() {
     return b;
   };
   // what stood here when an update restarted the app
+  void Storage.getItem(KEYS.draft).then((text) => {
+    if (text && !untracked(of("").text)) of("").text.set(text);
+    if (text) void Storage.removeItem(KEYS.draft);
+  });
   void Storage.getItem(KEYS.drafts).then((v) => {
     if (!v) return;
     // before 1.2.1607 a project's words were kept under its bare slug
@@ -119,7 +123,7 @@ export function createBoxes() {
     putBack(o: Outgoing) {
       const b = of(o.box ?? "");
       b.text.update((now) => [o.text, now].filter(Boolean).join("\n"));
-      if ((o.box ?? "") === "") b.ref.set(o.ref);
+      if (!o.box || o.box.startsWith("project:")) b.ref.set(o.ref);
       b.note.set(null);
       b.files.list.update((a) => [...o.files, ...a]);
     },
