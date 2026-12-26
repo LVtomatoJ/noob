@@ -292,8 +292,8 @@ describe("tasks page", () => {
     });
     await toAllTasks(app);
     await app.press("id:task-more");
-    await app.waitFor("label:T-4060 Job 60");
-    await app.press("label:T-4060 Job 60");
+    await app.waitFor("text:Job 60");
+    await app.press("text:Job 60");
     await app.waitFor("id:task-page");
     app.onDialog(() => "Cancel task");
     await app.press("id:task-page >> id:task-more");
@@ -303,7 +303,7 @@ describe("tasks page", () => {
     await app.press("id:back");
     await app.waitFor("id:task-history >> text:Cancelled");
     expect(app.shows("id:task-history >> text:Queued")).toBe(true); // the filter's name alone
-    expect(app.shows("label:T-4069 Job 69")).toBe(true);
+    expect(app.shows("text:Job 69")).toBe(true);
     expect(asked).toEqual([":0+50", ":50+50", ":0+70"]);
   });
 
@@ -314,7 +314,7 @@ describe("tasks page", () => {
     await app.waitFor("Load more (20 left)");
     all = [all[69], ...all.slice(0, 69)];
     await app.press("id:task-more");
-    await app.waitFor("label:T-4069 Job 69");
+    await app.waitFor("text:Job 69");
     expect(app.count("id:task-row")).toBe(70);
     expect(app.shows("text:/Load more/")).toBe(false);
   });
