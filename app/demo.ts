@@ -179,7 +179,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
           { host: "win-pc", priority: 0, tags: [], caps: ["os:windows", "arch:x64", "cli:claude"] },
         ],
         max_parallel: 3,
-        tz: "Asia/Shanghai",
+        tz: new Intl.DateTimeFormat().resolvedOptions().timeZone, // clock() above uses this device’s local time
         media_days: 30,
         slack: {
           state: "connected", team: "Acme", user: L("you", "你"), received: 6, replied: 2, waiting: 0,

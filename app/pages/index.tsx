@@ -7,7 +7,7 @@ import { ReportsPage } from "../reader";
 import { PhoneSettings, PhoneSettingsSection, PhoneNotify, type PhoneSection, phoneSectionTitle } from "../settings/phone";
 import { TeamSettings } from "../settings";
 import { Screen } from "../ui";
-import { AutomationPage, AutomationsPage } from "./automations";
+import { AutomationPage, AutomationsList, AutomationsPage, firstAutomation, NoAutomation } from "./automations";
 import { CardPage } from "./card";
 import { ChatPage } from "./chat";
 import { TaskHistory } from "./history";
@@ -35,7 +35,7 @@ const old = (title: string, page: JSX.Element, root = false) => <Screen title={t
 export const PLACE: Record<Place, PlaceView> = {
   today: { page: (d) => <TodayPage desk={d} />, List: (d) => <TodayList desk={d} />, first: firstToday },
   projects: { page: (d) => <ProjectsPage desk={d} />, List: (d) => <ProjectsPage desk={d} />, first: firstProject, none: (d) => <NoProject desk={d} /> },
-  automations: { page: (d) => old(L("Automations", "自动化"), <AutomationsPage desk={d} />, true) },
+  automations: { page: (d) => <AutomationsPage desk={d} />, List: (d) => <AutomationsList desk={d} />, first: firstAutomation, none: (d) => <NoAutomation desk={d} /> },
   skills: { page: (d) => <SkillsPage desk={d} />, List: (d) => <SkillsList desk={d} />, first: firstSkill, none: (d) => <SkillsNone desk={d} /> },
   knowledge: { page: (d) => <KnowledgePage desk={d} />, List: (d) => <KnowledgeList desk={d} />, first: firstKnowledge, none: (d) => <KnowledgeNone desk={d} /> },
   machines: { page: (d) => <MachinesPage desk={d} /> },
@@ -56,7 +56,7 @@ export function pageOf(d: Desk, r: Route): JSX.Element {
     case "reports": return <ReportsPage desk={d} />;
     case "project": return <ProjectPage desk={d} slug={r.slug} />;
     case "about": return <ProjectPage desk={d} slug={r.slug} about />;
-    case "automation": return old(r.id, <AutomationPage desk={d} id={r.id} />);
+    case "automation": return <AutomationPage desk={d} id={r.id} />;
     case "skill": return <SkillPage desk={d} id={r.id} />;
     case "doc": return <DocPage desk={d} path={r.path} />;
     case "skill-versions": return <SkillVersionsPage desk={d} id={r.id} version={r.version} />;
