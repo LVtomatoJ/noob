@@ -492,7 +492,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       case "GET /api/files/history": {
         const path = q("path"), f = files.get(path);
         const all = past.get(path) ?? (f ? [{ seq: 1, version: f.version ?? 1, ts: f.updated, by: f.by ?? "studio", msg: "", content: f.content }] : []);
-        return ok({ history: all.slice(0, Number(q("limit")) || 50).map(({ content, ...h }) => ({ ...h, hash: String(h.seq), deleted: false, size: content.length, ...(q("content") === "1" ? { content } : {}) })) });
+        return ok({ history: all.slice(0, Number(q("limit")) || 50).map(({ content, ...h }) => ({ ...h, hash: String(h.seq), deleted: false, size: content.length, ...(q("content") === "1" ? { content: btoa(String.fromCharCode(...new TextEncoder().encode(content))) } : {}) })) });
       }
       case "POST /api/files/revert": {
         const path = String(b.path ?? ""), h = past.get(path)?.find((x) => x.seq === Number(b.seq)), f = files.get(path);

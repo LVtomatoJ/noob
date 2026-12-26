@@ -1,0 +1,49 @@
+// Today: what waits comes first, a card is answered where it stands, and every row leads somewhere.
+import { describe, expect, open, test } from "nsh/test";
+import { STORAGE, URL, go, hub, status, ts } from "./testing";
+
+const phone = { width: 390, height: 844, platform: "ios" as const, storage: STORAGE };
+const wide = { width: 1280, height: 860, platform: "macos" as const, storage: STORAGE };
+
+describe("today", () => {
+  test("a phone answers the first card in place; the answer can be taken back, and leaves once", async () => {
+    const posts: { text: string }[] = [];
+    const app = await open("./App.tsx", { ...phone, network: hub(posts), clock: {} });
+    await app.waitFor("1 waiting for you");
+    await app.press("id:first-yes");
+    await app.waitFor("id:sent-note >> text:Undo");
+    expect(app.shows("id:needs-you")).toBe(false);
+    await app.press("id:sent-note >> text:Undo");
+    await app.waitFor("id:needs-you");
+    await app.clock!.runFor(8000);
+    expect(posts).toEqual([]);
+    await app.press("id:first-yes");
+    await app.clock!.runFor(8000);
+    await app.waitUntil(() => posts.length === 1);
+    expect(posts[0]).toMatchObject({ text: "D-0001 B" });
+  });
+
+  test("a window opens with what waits, and a row of the list takes its place", async () => {
+    const app = await open("./App.tsx", { ...wide, network: hub([]) });
+    await app.waitFor("id:page-card");
+    await app.press("id:running-T-0007");
+    await app.waitFor("id:page-task");
+    await app.waitUntil(() => !app.shows("id:page-card"));
+    expect(app.shows("id:today-list")).toBe(true);
+  });
+
+  test("what failed is said, and no answer is asked for where none waits", async () => {
+    const calm = { ...status, decisions: [], active: [], recent: [{ id: "T-0011", title: "Publish the site", agent: "noob", state: "failed", updated: ts(50), summary: "The build broke" }] };
+    const app = await open("./App.tsx", { ...phone, network: { ...hub([]), [`GET ${URL}/api/feed`]: { body: { events: [] } }, [`GET ${URL}/api/status`]: { body: calm } } });
+    await app.waitFor("id:problem-T-0011");
+    expect(app.shows("id:needs-you")).toBe(false);
+    await app.press("id:problem-T-0011");
+    await app.waitFor("id:page-task");
+  });
+
+  for (const size of [phone, wide]) test(`${size.platform}: every place opens and leads back`, async () => {
+    const app = await open("./App.tsx", { ...size, network: hub([]) });
+    for (const place of ["projects", "skills", "knowledge", "machines", "chat", "settings", "automations", "today"] as const) await go(app, place);
+    await app.waitFor(size === phone ? "id:today" : "id:today-list");
+  });
+});
