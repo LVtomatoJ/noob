@@ -318,6 +318,18 @@ describe("AI accounts", () => {
     expect(app.shows("id:account-status-default-cooldown")).toBe(false);
   });
 
+  test("an account outside the order of use is not counted as available", async () => {
+    const until = new Date(Date.now() + 3600_000).toISOString();
+    const accounts = [...["claude", "codex"].map((cli) => ({ name: "default", cli, auth: "oauth", state: "cooldown", until })), { name: "default", cli: "agy", state: "ok" }];
+    const app = await open("./App.tsx", { ...wide, network: { ...server([]), [`GET ${URL}/api/status`]: { body: { ...status, hosts: [{ ...status.hosts[0], accounts }] } } } });
+    await go(app, "settings");
+    await app.waitFor("id:settings-tab-claude >> text:0 usable");
+    await app.press("id:settings-tab-claude");
+    await app.waitFor("id:accounts-other >> id:account-agy.default");
+    const texts = app.texts();
+    expect(texts[texts.indexOf("Available now") + 1]).toBe("0");
+  });
+
   test("a private Host stays hidden and removing it leaves the account until a separate confirmation", async () => {
     const prefix = "CLAUDE_ACCOUNT_STUDIO_";
     const values: Record<string, string> = { [prefix + "API_KEY"]: "test-key", [prefix + "BASE_URL"]: "https://api.example.com" };

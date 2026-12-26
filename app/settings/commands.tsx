@@ -17,6 +17,7 @@ export function CommandRows(props: { settings: Settings }) {
   };
   const refuse = (why: string) => { note.set(why); return false; };
   const save = async (remove = false) => {
+    if (!(await st.load())) return refuse(st.error());
     const n = clean(), t = text().trim(), list = saved();
     const i = list.findIndex((c) => c.name === editing());
     if (!isNew() && i < 0) return refuse(L("This command was removed.", "这条指令已被删除。"));

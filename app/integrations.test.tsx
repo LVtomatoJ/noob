@@ -65,6 +65,40 @@ describe("integrations", () => {
     expect(puts[2]).toEqual({ commands: [{ name: "今日", text: "把今天各项目的进展整理成日报发给我" }] });
   });
 
+  test("an edit of a list keeps what another device added since, and is not made on a list that cannot be read", async () => {
+    const http = (name: string) => ({ name, type: "http", url: `https://${name}.example/mcp` }), id = (n: number) => `220000000000000000${n}`;
+    const lists = { // each as it is when settings open, with an entry another device adds later; an edit of the first one; what is sent
+      commands: { at: "commands", was: [{ name: "a", text: "A" }], more: { name: "phone", text: "P" }, edit: async (app: any) => {
+        await app.press("id:command-row-a"); await app.type("id:command-text", "!"); await app.press("id:command-save");
+      }, puts: [{ commands: [{ name: "a", text: "A!" }, { name: "phone", text: "P" }] }] },
+      mcp_servers: { at: "mcp", was: [http("a")], more: http("phone"), edit: (app: any) => app.press("id:mcp-enabled-a"),
+        puts: [{ mcp_servers: [{ ...http("a"), headers: {}, enabled: false }, { ...http("phone"), headers: {}, enabled: true }] }] },
+      slack: { at: "slack", was: ["C0123ABCD"], more: "C0456EFGH", edit: (app: any) => app.press("id:slack-channel-remove-C0123ABCD"), puts: [{ slack: { channels: ["C0456EFGH"] } }] },
+      discord: { at: "discord", was: [{ id: "g1", name: "Acme", channels: [id(1)] }], more: { id: "g2", name: "Beta", channels: [id(2)] }, edit: (app: any) => app.press(`id:discord-channel-remove-${id(1)}`),
+        puts: [{ discord: { guilds: [{ id: "g2", name: "Beta", channels: [id(2)] }] } }] },
+    };
+    for (const [key, l] of Object.entries(lists)) {
+      const puts: unknown[] = [];
+      let now: unknown[] = l.was, up = true;
+      const link = { state: "connected", received: 0, replied: 0, waiting: 0, permissions: "0", rules: { enabled: true, channels: [], guilds: [], daily_limit: 10, signature: "" } };
+      const v = () => ({ ...view([]), effective: { ...view([]).effective, slack: link, discord: link }, current: { [key]: key === "slack" ? { channels: now } : key === "discord" ? { guilds: now } : now } });
+      const app = await open("./App.tsx", { ...wide, network: { ...server([]), [`GET ${URL}/api/settings`]: () => (up ? { body: v() } : { status: 500 }), [`PUT ${URL}/api/settings`]: (r: { body?: string | null }) => { puts.push(JSON.parse(r.body!)); return { body: v() }; } } });
+      await go(app, "settings");
+      await app.press(`id:settings-tab-${l.at}`);
+      await app.wait(200);
+      up = false;
+      await l.edit(app);
+      await app.waitFor("id:settings-note");
+      expect(puts).toEqual([]);
+      if (key === "commands") { await app.press("id:command-cancel"); await app.waitUntil(() => !app.shows("id:command-editor")); }
+      up = true;
+      now = [...l.was, l.more];
+      await l.edit(app);
+      await app.waitUntil(() => puts.length === 1);
+      expect(puts).toEqual(l.puts);
+    }
+  });
+
   test("a failed command save leaves the name and multiline text ready to retry", async () => {
     const puts: unknown[] = [];
     const app = await open("./App.tsx", { ...wide, network: {
@@ -150,6 +184,37 @@ describe("integrations", () => {
     await app.waitFor("id:mcp-signout-linear");
     await app.press("id:mcp-signout-linear");
     await app.waitFor("id:mcp-signin-linear");
+  });
+
+  test("a sign-in left unfinished in the browser holds up no other one; a sign-out that failed says so", async () => {
+    const starts: string[] = [], signed = new Set(["old"]), at = (name: string) => ({ name, type: "http", url: `https://${name}.example/mcp` });
+    let looks = 0;
+    const app = await open("./App.tsx", { ...wide, clock: {}, network: {
+      ...server([]),
+      [`GET ${URL}/api/settings`]: { body: { ...view([]), current: { mcp_servers: [at("one"), at("two"), at("old")] } } },
+      [`GET ${URL}/api/mcp-oauth`]: () => (looks++, { body: { servers: [...signed].map((name) => ({ name, signed_in: true, renewable: true })) } }),
+      [`POST ${URL}/api/mcp-oauth/start`]: (r: { body?: string | null }) => (starts.push(JSON.parse(r.body!).name), { body: { url: "https://auth.example.com/authorize" } }),
+      [`DELETE ${URL}/api/mcp-oauth?name=old`]: { status: 502 },
+    } });
+    await go(app, "settings");
+    await app.press("id:settings-tab-mcp");
+    await app.press("id:mcp-signin-one"); // and its page is closed there
+    await app.waitUntil(() => starts.length === 1 && app.enabled("id:mcp-signin-one"));
+    await app.press("id:mcp-signin-two");
+    await app.waitUntil(() => starts.length === 2 && app.enabled("id:mcp-signin-one"));
+    const before = looks;
+    await app.clock!.runFor(30_000);
+    expect(looks - before).toBeGreaterThan(5);
+    expect(looks - before).toBeLessThanOrEqual(10); // one look at a time for both
+    signed.add("one"); signed.add("two");
+    await app.waitFor("id:mcp-signout-one");
+    await app.waitFor("id:mcp-signout-two");
+    const done = looks;
+    await app.clock!.runFor(30_000);
+    expect(looks).toBe(done);
+    await app.press("id:mcp-signout-old");
+    await app.waitFor("text:Couldn’t sign out (502)");
+    expect(app.shows("id:mcp-signout-old")).toBe(true);
   });
 
   test("editing a signed-in MCP address offers sign-in again without reopening settings", async () => {

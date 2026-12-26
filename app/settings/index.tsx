@@ -1,6 +1,6 @@
 // Settings: what is set, said in words. On a phone an index whose rows open their pages; in a window a list beside the
 // section picked in it.
-import { type JSX, signal, View } from "nsh";
+import { effect, type JSX, lifecycle, signal, untracked, View } from "nsh";
 import type { Desk, Route, Section as Id } from "../desk";
 import { autonomyLabel, BUILTIN_COMMANDS, clock, type DiscordView, mediaDaysOf, savedCommands } from "../hub";
 import { L, LANGS, lang } from "../i18n";
@@ -65,10 +65,19 @@ const discordShort = (v: DiscordView | undefined) => {
   return { connecting: L("Connecting…", "连接中…"), setup: L("Needs the bot token", "要填 Bot 令牌"), error: L("Can’t connect", "连接失败"), off: L("Off", "未开启") }[v.state] ?? L("Off", "未开启");
 };
 
+/** Reads the settings as a page of them opens, and when the app is in front again: another device may have changed them. */
+function read(d: Desk) {
+  d.settings.load();
+  effect(() => { if (lifecycle() === "active") untracked(d.settings.load); });
+}
+
 /** What each section is set to now; nothing until it is known. Only from what the app has: the list asks for nothing. */
 function states(d: Desk) {
   const view = d.settings.view, notify = notifyModel(d.push, view, d.settings.save);
-  const accounts = () => accountsLine(d.settings.hostAccounts());
+  const accounts = () => { // as on their page: only what the order of use may take
+    const all = d.settings.hostAccounts(), order = view()?.effective.clis ?? ["claude", "codex"];
+    return accountsLine(all.filter((a) => order.includes(a.cli))) ?? (all.length ? { ok: 0, note: "" } : null);
+  };
   const say: Partial<Record<Id, () => string | undefined>> = {
     notify: notify.short,
     permissions: () => autonomyLabel(view()?.effective.autonomy ?? ""),
@@ -101,7 +110,7 @@ function Tile(props: { id: Id; desk: Desk; say: string; foot?: string; warn?: bo
 
 export function SettingsPage(props: { desk: Desk }) {
   const d = props.desk, s = states(d);
-  d.settings.load();
+  read(d);
   readEmail();
   const level = () => d.settings.view()?.effective.autonomy ?? "";
   const row = (id: Id) => <Row testID={`settings-section-${id}`} icon={SECTIONS()[id][1]} title={titleOf(id)} trail={s.of(id)} label={[titleOf(id), s.of(id)].filter(Boolean).join(L(", ", "，"))} go onPress={() => d.open(to(id))} />;
@@ -161,7 +170,7 @@ export const firstSetting = (): Route => to("notify");
 
 export function SettingPage(props: { desk: Desk; section: Id }) {
   const d = props.desk, id = props.section;
-  if (!d.wide()) d.settings.load(); // in a window the list beside it has read them
+  read(d);
   const own = { settings: d.settings }, team = { hub: d.hub, ...own, Wrap };
   const body = () => {
     switch (id) {

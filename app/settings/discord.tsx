@@ -29,8 +29,8 @@ const DISCORD_PORTAL = "https://discord.com/developers/applications";
 function Guilds(props: { st: Settings; view: DiscordView }) {
   const st = props.st, view = () => props.view;
   const watched = (id: string) => view().rules.guilds.find((g) => g.id === id)?.channels ?? [];
-  const set = (g: { id: string; name?: string }, c: string, on: boolean) => {
-    if (!st.saving()) void st.save(patches.discord({ guilds: toggleDiscordChannel(view().rules.guilds, g, c, on) }));
+  const set = async (g: { id: string; name?: string }, c: string, on: boolean) => {
+    if (!st.saving() && (await st.load())) await st.save(patches.discord({ guilds: toggleDiscordChannel(view().rules.guilds, g, c, on) }));
   };
   // When the bot loses access, the owner must still be able to remove a channel.
   const servers = () => {
@@ -54,13 +54,13 @@ function Guilds(props: { st: Settings; view: DiscordView }) {
                 end={<If when={available().length}>
                   <Dropdown testID={`discord-add-${g().id}`} label={L("Watch", "关注")} value={L("Add channel", "添加频道")}
                     options={available().map((c) => ({ id: c.id, label: name(c.id), detail: c.forum ? L("Forum", "论坛") : undefined, testID: `discord-add-${c.id}` }))}
-                    selected="" onPick={(id) => set(g(), id, true)} />
+                    selected="" onPick={(id) => void set(g(), id, true)} />
                 </If>} />
               <Each of={watched(g().id)} key={(id) => id}>
                 {(id) => <Row testID={`discord-channel-${id()}`} title={name(id())} lines={2} icon="chat"
                   sub={channel(id())?.forum ? L("Forum", "论坛") : undefined}
                   end={<IconButton testID={`discord-channel-remove-${id()}`} icon="close" label={L(`Stop watching ${name(id())}`, `不再关注 ${name(id())}`)}
-                    disabled={!!st.saving()} onPress={() => set(g(), id(), false)} />} />}
+                    disabled={!!st.saving()} onPress={() => void set(g(), id(), false)} />} />}
               </Each>
             </>
           );

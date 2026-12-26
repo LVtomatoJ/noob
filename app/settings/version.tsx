@@ -34,9 +34,10 @@ export function RevLink(props: { host: HostInfo }) {
   );
 }
 
+const revsOf = (hosts: HostInfo[] | undefined) => new Set((hosts ?? []).flatMap((h) => (h.rev ? [h.rev.slice(0, 7)] : [])));
 /** The commit the machines run, or how many different ones; nothing until one has reported. */
 export const revLine = (hosts: HostInfo[] | undefined) => {
-  const revs = new Set((hosts ?? []).flatMap((h) => (h.rev ? [h.rev.slice(0, 7)] : [])));
+  const revs = revsOf(hosts);
   return revs.size > 1 ? L(`${revs.size} versions`, `${revs.size} 个版本`) : [...revs][0];
 };
 
@@ -76,8 +77,14 @@ export function VersionSettings(props: { desk: Desk }) {
   cleanup(() => clearInterval(timer));
   const request = () => d.hub.status()?.update?.at;
   const summary = () => fleetLine(d.hub, clock());
-  const same = () => !!revLine(hosts()) && new Set(hosts().map((h) => h.rev)).size === 1;
-  const state = () => (!hosts().length ? L("No machine has reported yet", "还没有机器上报") : same() ? (away().length ? L("Every machine online runs the same code", "在线的机器都在同一版") : L("Every machine runs the same code", "所有机器在同一版")) : L("The machines run different code", "机器的版本不一样"));
+  const state = () => {
+    const all = hosts().length, mute = hosts().filter((h) => !h.rev).length;
+    if (!all) return L("No machine has reported yet", "还没有机器上报");
+    return [
+      revsOf(hosts()).size > 1 ? L("The machines run different code", "机器的版本不一样") : mute ? "" : away().length ? L("Every machine online runs the same code", "在线的机器都在同一版") : L("Every machine runs the same code", "所有机器在同一版"),
+      mute ? L(`${mute} of ${all} machines ${mute === 1 ? "has" : "have"} not reported a version`, `${all} 台机器里有 ${mute} 台没有上报版本`) : "",
+    ].filter(Boolean).join(L(". ", "，"));
+  };
   return (
     <>
       <H gap={16} style={{ flexWrap: "wrap", alignItems: "flex-end", rowGap: 12 }}>

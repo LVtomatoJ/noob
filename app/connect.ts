@@ -72,17 +72,21 @@ export const REAL = { url: "hub.real.url", token: "hub.real.token" };
 /** Set by App: swaps the connected hub without going through the login screen. */
 export let switchHub: (c: Config) => void = () => {};
 export const setSwitchHub = (f: typeof switchHub) => { switchHub = f; };
-/** Signed in: park the real session and open the on-device demo. In the demo: restore the parked session. */
-export async function toggleDemo(cur: Config) {
+/** That session, if one waits there. */
+export async function parked(): Promise<Config | null> {
+  const url = await Storage.getItem(REAL.url), token = await Storage.getItem(REAL.token);
+  return url && token ? { url, token } : null;
+}
+/** Signed in: park the real session and open the on-device demo. In the demo: restore the parked session; false without one. */
+export async function toggleDemo(cur: Config): Promise<boolean> {
   if (isDemo(cur.url)) {
-    const url = await Storage.getItem(REAL.url);
-    const token = await Storage.getItem(REAL.token);
-    if (!url || !token) return;
+    const real = await parked();
+    if (!real) return false;
     await Storage.removeItem(REAL.url);
     await Storage.removeItem(REAL.token);
-    await Storage.setItem(KEYS.url, url);
-    await Storage.setItem(KEYS.token, token);
-    switchHub({ url, token });
+    await Storage.setItem(KEYS.url, real.url);
+    await Storage.setItem(KEYS.token, real.token);
+    switchHub(real);
   } else {
     await Storage.setItem(REAL.url, cur.url);
     await Storage.setItem(REAL.token, cur.token);
@@ -90,8 +94,10 @@ export async function toggleDemo(cur: Config) {
     await Storage.setItem(KEYS.token, DEMO_TOKEN);
     switchHub({ url: DEMO_URL, token: DEMO_TOKEN });
   }
+  return true;
 }
-export const demoLabel = (cur: Config) => (isDemo(cur.url) ? L("Back to my server", "回到我的服务器") : L("Switch to demo", "切换到演示"));
+/** `back`: a session is parked. */
+export const demoLabel = (cur: Config, back: boolean) => (!isDemo(cur.url) ? L("Switch to demo", "切换到演示") : back ? L("Back to my server", "回到我的服务器") : L("Leave the demo", "离开演示"));
 
 type Conn = "connecting" | "live" | "offline" | "unauthorized" | "blocked";
 /** The Worker's IP allow-list (HUB_ALLOW_IPS) turned this device away; `ip` is its address as the Worker saw it. */
@@ -301,9 +307,10 @@ export function createHub(cfg: Config) {
     }
   }
 
+  /** Ends the session on its server, and the one parked behind the demo: this device forgets both. */
   async function logout() {
-    try {
-      await hubFetch(`${cfg.url}/api/auth/logout`, { method: "POST", headers });
+    for (const c of [cfg, await parked()]) if (c) try {
+      await hubFetch(`${c.url}/api/auth/logout`, { method: "POST", headers: { ...headers, Authorization: `Bearer ${c.token}` } });
     } catch {
       /* forgotten locally either way */
     }

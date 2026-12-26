@@ -1,6 +1,6 @@
 // Who is signed in, to which server, and what this device shows: private words, appearance and language.
 import { signal, Storage, View } from "nsh";
-import { demoLabel, KEYS, toggleDemo } from "../connect";
+import { demoLabel, KEYS, parked, toggleDemo } from "../connect";
 import { DEMO_EMAIL, isDemo } from "../demo";
 import type { Desk } from "../desk";
 import { L, lang, LANGS } from "../i18n";
@@ -39,21 +39,27 @@ export function Appearance() {
 export function AccountSettings(props: { desk: Desk }) {
   const d = props.desk, conn = d.hub.conn;
   readEmail();
-  const leaving = signal(false);
+  const leaving = signal(false), back = signal(false);
+  void parked().then((c) => back.set(!!c));
+  /** Once what already reads as sent has left. When it could not, the note about it says so, and the next press leaves all the same. */
+  const leave = async (go: () => unknown) => {
+    if (leaving()) return;
+    leaving.set(true);
+    try { if (await d.sender.flush()) await go(); } finally { leaving.set(false); }
+  };
   const signOut = async () => {
     const r = await showAlert({
       title: L("Sign out?", "退出登录？"),
       description: L("This device’s notifications are turned off, and opening Noob again takes a new sign-in. The machines keep working.", "这台设备会关闭通知，下次打开要重新登录。机器会继续干活。"),
       actions: [{ id: "cancel", label: L("Cancel", "取消"), role: "cancel" }, { id: "logout", label: L("Sign out", "退出登录"), role: "destructive" }],
     });
-    if (r.action !== "logout" || leaving()) return;
-    leaving.set(true);
-    try { await d.signOut(); } finally { leaving.set(false); }
+    if (r.action === "logout") await leave(d.signOut);
   };
   const host = () => hostText(d.hub.cfg.url);
   const said = (text: string, testID?: string) => <T testID={testID} t="subh" c={colors.muted} lines={1} style={{ flexShrink: 1, maxWidth: "76%" }}>{text}</T>;
   const shown = () => <Row title={L("Show addresses and emails", "显示地址和邮箱")} end={<PrivateSwitch />} sub={d.wide() ? L("Off, they show as ****, so a screenshot or a shared screen gives nothing away", "关着时显示为 ****，截图和共享屏幕时不会泄露") : undefined} />;
-  const demo = () => <Row testID="switch-demo" title={demoLabel(d.hub.cfg)} go={d.wide()} onPress={() => void toggleDemo(d.hub.cfg)} />;
+  const demo = () => <Row testID="switch-demo" title={demoLabel(d.hub.cfg, back())} go={d.wide()} disabled={leaving()}
+    onPress={() => void leave(async () => (await toggleDemo(d.hub.cfg)) || d.signOut())} />;
   return (
     <If when={d.wide()} else={
       <>

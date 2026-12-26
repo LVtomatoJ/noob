@@ -659,13 +659,12 @@ export const QUIET_PRESETS = (): { label: string; value: QuietHours }[] => [
 ];
 export const quietKey = (q: QuietHours) => (q ? `${q.start}-${q.end}` : "off");
 
-/** The saved preferences (every kind on and no quiet hours until the owner changes them). */
+/** The saved preferences (every kind on and no quiet hours until the owner changes them, which then are in `tz`). */
 export function notifyPrefsOf(view: SettingsView | null, tz: string): NotifyPrefs {
   const saved = (view?.current?.notify_prefs ?? {}) as Partial<NotifyPrefs>;
   const kinds = Object.fromEntries(NOTIFY_KIND_IDS.map((k) => [k, saved.kinds?.[k] ?? true])) as Record<NotifyKind, boolean>;
-  return { kinds, quiet_hours: saved.quiet_hours ?? null, tz: saved.tz ?? tz };
+  return { kinds, quiet_hours: saved.quiet_hours ?? null, tz: (saved.quiet_hours && saved.tz) || tz };
 }
-export const notifyPatch = (prefs: NotifyPrefs) => ({ notify_prefs: prefs });
 
 // ---------------------------------------------------------------- the team's rules and memory (read-only views)
 

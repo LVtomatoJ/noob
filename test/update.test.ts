@@ -265,6 +265,23 @@ test("check now runs the OTA flow and says what it found", async () => {
   expect(await shell.updates.checkNow()).toBe("shell");
 });
 
+test("check now waits for the check that runs and says what that one found", async () => {
+  const t = withPackages(pkg, false);
+  t.api.check = async () => null;
+  let arrive!: () => void;
+  t.packages.download = () => new Promise<void>((ok) => { arrive = ok; });
+  void t.updates.check(); // the one shortly after the start
+  await Promise.resolve();
+  const said = t.updates.checkNow();
+  await Bun.sleep(1);
+  arrive();
+  expect(await said).toBe("ready");
+  const off = withPackages(null);
+  off.api.check = async () => { await Bun.sleep(1); throw new Error("offline"); };
+  void off.updates.check();
+  expect(await off.updates.checkNow()).toBe("failed");
+});
+
 test("a failed OTA restart is reported as failed, not hidden behind the shell", async () => {
   const t = withPackages(pkg);
   await t.updates.check();

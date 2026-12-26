@@ -1,9 +1,9 @@
 // Notifications on this device: asking for them, showing them, and their settings.
-import { host, Notifications, Storage, platform, signal, untracked, View } from "nsh";
+import { cleanup, host, Notifications, Storage, platform, signal, untracked, View } from "nsh";
 import { Menu } from "nsh/base";
 import { hostCall, KEYS } from "./connect";
 import type { Desk } from "./desk";
-import { type SettingsView, NOTIFY_KINDS, type NotifyKind, QUIET_PRESETS, type QuietHours, quietKey, notifyPrefsOf, type NotifyPrefs, notifyPatch, timeOf } from "./hub";
+import { type SettingsView, NOTIFY_KINDS, type NotifyKind, QUIET_PRESETS, type QuietHours, quietKey, notifyPrefsOf, type NotifyPrefs, timeOf } from "./hub";
 import { L, lang } from "./i18n";
 import { type Hub } from "./look";
 import { Push as phonePush, registerPhone } from "./native-push";
@@ -147,9 +147,12 @@ export type Push = ReturnType<typeof createPush>;
 
 /** What the notification settings show and change, for both layouts. */
 export function notifyModel(push: Push, view: () => SettingsView | null, save: (patch: Record<string, unknown>) => void) {
-  const tz = "Asia/Singapore";
+  /** Quiet hours are the owner's: in the time zone of the device they were set on. */
+  const tz = new Intl.DateTimeFormat().resolvedOptions().timeZone;
   const prefs = () => notifyPrefsOf(view(), tz);
-  const setPrefs = (change: Partial<NotifyPrefs>) => save(notifyPatch({ ...prefs(), ...change }));
+  /** Only what changed: the server keeps the rest, which another device may have changed since. */
+  const setKind = (kind: NotifyKind, on: boolean) => save({ notify_prefs: { kinds: { [kind]: on } } });
+  const setQuiet = (quiet_hours: QuietHours) => save({ notify_prefs: { quiet_hours, tz } });
   const state = () => {
     const i = push.info();
     if (!i) return systemNotifications() ? L("System notifications aren’t available here (open Noob’s web page in a phone browser to get push)", "这个环境还不能发系统通知（可以在手机浏览器打开 Noob 的网页接收推送）") : L("Web push isn’t supported here (open Noob’s web page in a phone browser)", "这个环境不支持网页推送（请用手机浏览器打开 Noob 的网页）");
@@ -167,7 +170,7 @@ export function notifyModel(push: Push, view: () => SettingsView | null, save: (
     if (i.subscribed && push.remote() === "unset") return L("Push not set up yet", "推送还没设置好");
     return i.subscribed ? L("On", "已开启") : L("Off", "未开启");
   };
-  return { prefs, setPrefs, state, short };
+  return { prefs, setKind, setQuiet, state, short };
 }
 
 const KIND_DETAIL = (): Record<NotifyKind, string> => ({
@@ -204,10 +207,10 @@ export const quietParts = (q: QuietHours): [number, number][] => {
   const a = minutes(q.start) / 1440, b = minutes(q.end) / 1440;
   return a < b ? [[a, b]] : [[0, b], [a, 1]].filter(([x, y]) => y > x) as [number, number][];
 };
-/** A day in one groove, its quiet hours filled in; in a window with where the day is now. */
-function DayStrip(props: { quiet: QuietHours; tz: string }) {
+/** A day in one groove, its quiet hours filled in; in a window with where the day is `now`. */
+function DayStrip(props: { quiet: QuietHours; tz: string; now: number }) {
   const h = () => (dense() ? 28 : 8), ink = () => { const { boxShadow: _, ...rest } = key(); return rest; };
-  const now = () => minutes(clockIn(props.tz)) / 1440;
+  const now = () => minutes(clockIn(props.tz, new Date(props.now))) / 1440;
   return (
     <V gap={4}>
       <View testID="quiet-strip" style={{ height: h(), borderRadius: dense() ? 9 : 4, borderCurve: "continuous", overflow: "hidden", ...well() }}>
@@ -222,7 +225,9 @@ function DayStrip(props: { quiet: QuietHours; tz: string }) {
 /** Notifications: what they look like on this device, which are sent, and when none are. */
 export function NotifySettings(props: { desk: Desk }) {
   const d = props.desk, push = d.push, view = d.settings.view;
-  const { prefs, setPrefs, state } = notifyModel(push, view, d.settings.save);
+  const { prefs, setKind, setQuiet, state } = notifyModel(push, view, d.settings.save);
+  const now = signal(Date.now()), timer = setInterval(() => now.set(Date.now()), 5000);
+  cleanup(() => clearInterval(timer));
   void push.refresh(); // allowed or blocked in the system's settings meanwhile
   const on = () => !!push.info()?.subscribed;
   const device = () => push.info()?.device ?? L("This device", "本设备");
@@ -231,7 +236,7 @@ export function NotifySettings(props: { desk: Desk }) {
   const blocked = () => push.info()?.permission === "denied" && !push.needsHomeScreen();
   /** Why nothing arrives, where the reason is not simply that it is off. */
   const off = () => (push.info()?.supported && !blocked() && !push.needsHomeScreen() ? L(`${device()} gets no notifications.`, `这台设备（${device()}）收不到推送。`) : state());
-  const quiet = () => quietKey(prefs().quiet_hours), setQuiet = (id: string) => setPrefs({ quiet_hours: QUIET_PRESETS().find((q) => quietKey(q.value) === id)!.value });
+  const quiet = () => quietKey(prefs().quiet_hours), pickQuiet = (id: string) => setQuiet(QUIET_PRESETS().find((q) => quietKey(q.value) === id)!.value);
   const quietLabel = () => QUIET_PRESETS().find((q) => quietKey(q.value) === quiet())?.label ?? `${prefs().quiet_hours?.start}–${prefs().quiet_hours?.end}`;
   const how = () => (web ? (answers() ? L("A press opens the card it is about. You can also answer right on the notification.", "点开直接到这一条，也可以在通知上直接选。") : L("A press opens the card it is about.", "点开直接到这一条。"))
     : push.remote() === "on" ? L("They arrive with the app closed, too. Press and hold one with two or three options to answer it there.", "App 关着也会推送。有两三个选项的，长按通知就能直接答复。")
@@ -239,7 +244,7 @@ export function NotifySettings(props: { desk: Desk }) {
   const night = () => L("Sign-ins and urgent decisions are sent all the same.", "登录提醒和紧急决定照样推送。");
   const enable = (ink?: boolean) => <Button testID="push-enable" label={L("Turn on notifications", "开启通知")} icon="bell" variant={ink && push.canAsk() && !blocked() ? "primary" : undefined} size={ink ? "lg" : "md"} loading={push.busy()} disabled={!push.canAsk()} onPress={push.enable} />;
   const kinds = () => NOTIFY_KINDS().map(([k, title]) => (
-    <Row title={title} sub={d.wide() ? KIND_DETAIL()[k] : undefined} end={<Switch testID={`notify-${k}`} label={title} checked={prefs().kinds[k]} onChange={(v) => setPrefs({ kinds: { ...prefs().kinds, [k]: v } })} />} />
+    <Row title={title} sub={d.wide() ? KIND_DETAIL()[k] : undefined} end={<Switch testID={`notify-${k}`} label={title} checked={prefs().kinds[k]} onChange={(v) => setKind(k, v)} />} />
   ));
   /** What stands in the way, and what to do about it. */
   const Help = () => (
@@ -260,8 +265,8 @@ export function NotifySettings(props: { desk: Desk }) {
       <>
         <View testID="phone-notify" style={{ minHeight: 247, justifyContent: "space-between", gap: 8, paddingTop: 11, paddingHorizontal: 10, paddingBottom: 10, borderRadius: 34, borderCurve: "continuous", ...well() }}>
           <V style={{ alignItems: "center" }}>
-            <T w={700} num style={{ fontSize: 58, lineHeight: 58, letterSpacing: -2 }}>{timeOf(new Date().toISOString())}</T>
-            <T t="subh" c={colors.muted} align="center">{on() && prefs().quiet_hours ? L(`${quietLabel()} noted, not sent`, `${quietLabel()} 只记下，不推送`) : new Date().toLocaleDateString(lang() === "zh" ? "zh-CN" : "en-US", { weekday: "long" })}</T>
+            <T w={700} num style={{ fontSize: 58, lineHeight: 58, letterSpacing: -2 }}>{timeOf(new Date(now()).toISOString())}</T>
+            <T t="subh" c={colors.muted} align="center">{on() && prefs().quiet_hours ? L(`${quietLabel()} noted, not sent`, `${quietLabel()} 只记下，不推送`) : new Date(now()).toLocaleDateString(lang() === "zh" ? "zh-CN" : "en-US", { weekday: "long" })}</T>
           </V>
           <If when={on() && prefs().kinds.decision} else={
             <T testID="push-state" t="subh" c={colors.muted} align="center" style={{ paddingHorizontal: 20, paddingBottom: 46 }}>{on() ? L("Decisions are not sent. They wait for you in Today.", "决定不推送，只在「今天」里等你。") : off()}</T>
@@ -277,9 +282,9 @@ export function NotifySettings(props: { desk: Desk }) {
                 <Row title={L("Quiet hours", "免打扰时段")} trail={quietLabel()} end={<Icon name="updown" size={16} weight={2.2} tint={colors.muted} />} />
               </View>
             }>
-              <MenuPanel>{QUIET_PRESETS().map((q) => <MenuRow testID={`quiet-${quietKey(q.value)}`} label={q.label} checked={quietKey(q.value) === quiet()} onSelect={() => setQuiet(quietKey(q.value))} />)}</MenuPanel>
+              <MenuPanel>{QUIET_PRESETS().map((q) => <MenuRow testID={`quiet-${quietKey(q.value)}`} label={q.label} checked={quietKey(q.value) === quiet()} onSelect={() => pickQuiet(quietKey(q.value))} />)}</MenuPanel>
             </Menu>
-            <If when={prefs().quiet_hours}><View style={{ paddingHorizontal: 16, paddingBottom: 12, paddingTop: 2 }}><DayStrip quiet={prefs().quiet_hours} tz={prefs().tz} /></View></If>
+            <If when={prefs().quiet_hours}><View style={{ paddingHorizontal: 16, paddingBottom: 12, paddingTop: 2 }}><DayStrip quiet={prefs().quiet_hours} tz={prefs().tz} now={now()} /></View></If>
           </Group>
         </If>
         <If when={on()}>
@@ -306,8 +311,8 @@ export function NotifySettings(props: { desk: Desk }) {
         </H> : undefined}>{kinds()}</Group>
         <Group title={L("Quiet hours", "免打扰时段")} foot={L("Noted but not sent during these hours. ", "这段时间只记下，不推送；") + night() + L(` Time zone: ${prefs().tz}.`, `按 ${prefs().tz} 的时间。`)}>
           <V gap={14} style={{ padding: 14 }}>
-            <Segmented fill label={L("Quiet hours", "免打扰时段")} options={QUIET_PRESETS().map((q) => ({ value: quietKey(q.value), label: q.label, testID: `quiet-${quietKey(q.value)}` }))} value={quiet()} onChange={setQuiet} />
-            <DayStrip quiet={prefs().quiet_hours} tz={prefs().tz} />
+            <Segmented fill label={L("Quiet hours", "免打扰时段")} options={QUIET_PRESETS().map((q) => ({ value: quietKey(q.value), label: q.label, testID: `quiet-${quietKey(q.value)}` }))} value={quiet()} onChange={pickQuiet} />
+            <DayStrip quiet={prefs().quiet_hours} tz={prefs().tz} now={now()} />
           </V>
         </Group>
       </If>
