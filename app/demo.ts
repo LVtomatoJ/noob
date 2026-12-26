@@ -231,6 +231,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
   let update: { at: string; ts: string; state: string } | undefined;
   function status(): Status & { hub: { online: boolean; seen: string } } {
     const active = tasks.filter((t) => t.state === "active");
+    const slots = (settingsView.current.host as { max_parallel?: number } | undefined)?.max_parallel ?? settingsView.effective.max_parallel ?? 3;
     const host = (name: string, os: string, arch: string, clis: string[], primary: boolean) => ({
       host: name, caps: [`os:${os}`, `arch:${arch}`, ...clis.map((c) => `cli:${c}`)], primary, seen: iso(0),
       busy: active.filter((t) => t.host === name).length, os, arch, clis, lan: primary ? "192.168.1.10" : "192.168.1.23",
@@ -241,7 +242,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       ],
       running: active.filter((t) => t.host === name).map((t) => ({ id: t.id, title: t.title, agent: t.agent, started: t.started, activity: t.activity })),
       recent: tasks.filter((t) => t.host === name && t.state === "done").slice(0, 3).map((t) => ({ id: t.id, title: t.title, state: "done", finished: t.finished })),
-      update, slots: 3, free: Math.max(0, 3 - active.filter((t) => t.host === name).length),
+      update, slots, free: Math.max(0, slots - active.filter((t) => t.host === name).length),
       rev: "e2ddc14b7f0c3d9a8e6f5b4c3d2e1f0a9b8c7d6e", rev_url: "https://github.com/LVtomatoJ/noob",
     });
     return {
@@ -398,6 +399,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
           return o;
         };
         settingsView = { ...settingsView, current: deep(settingsView.current, b) };
+        if (b.host) pushStatus();
         return ok(settingsView);
       }
       case "GET /api/tasks": {

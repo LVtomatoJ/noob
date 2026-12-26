@@ -339,6 +339,15 @@ describe("machines", () => {
     expect(old.shows("text:/room for/")).toBe(false);
   });
 
+  test("the demo reports new capacity after changing the parallel limit", async () => {
+    const app = await demo();
+    await go(app, "machines");
+    await app.waitFor("id:parallel-inc");
+    await app.press("id:parallel-inc");
+    await app.waitFor("text:/还能再接 6 件/");
+    expect(app.shows("id:slots-studio >> text:1 / 4")).toBe(true);
+  });
+
   test("joining shows both installers and the command for an existing install", async () => {
     const app = await page({}, {}, phone);
     await app.press("id:join-machine");
