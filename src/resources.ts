@@ -279,10 +279,10 @@ export function taskIdsInName(name: string): string[] {
   return [...out];
 }
 
-/** Ids of tasks that may still use their scratch dir (active, waiting, blocked, inbox). */
+/** Ids of tasks that may still use their scratch dir (active, waiting, blocked, inbox, or back in proposed until the owner approves). */
 export function openTaskIds(): Set<string> {
   const ids = new Set<string>();
-  for (const st of ["active", "waiting", "blocked", "inbox"]) {
+  for (const st of ["active", "waiting", "blocked", "inbox", "proposed"]) {
     const d = P("tasks", st);
     if (existsSync(d)) for (const f of readdirSync(d)) if (f.endsWith(".md")) ids.add(f.slice(0, -3));
   }

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { scopeCommand, scopePrefix, scoped, startScopes } from "../src/scope";
+import { scopeCommand, scopePrefix, scoped, startScopes, stopScope } from "../src/scope";
 
 const ok = () => ({ exitCode: 0 });
 afterEach(() => { startScopes(ok, "darwin"); }); // off again for the other test files in this process
@@ -39,4 +39,11 @@ test.skipIf(!manager)("systemd-run hands over pid, stdin, arguments and the exit
   await s.stdout.getReader().read(); // the scope exists once its command runs
   Bun.spawnSync(["systemctl", "--user", "kill", "--signal=SIGKILL", `${scopePrefix()}${id}-2.scope`]);
   expect(await s.exited).toBe(137);
-});
+
+  // only the agent is killed (the kernel's choice): the command it started holds the output open until the scope is stopped
+  startScopes(undefined, "linux");
+  const k = Bun.spawn(scoped(["bash", "-c", "sleep 30 & kill -9 $$"], `${id}-3`), { stdout: "pipe" });
+  expect(await k.exited).toBe(137);
+  await stopScope(`${id}-3`);
+  expect(await new Response(k.stdout).text()).toBe("");
+}, 20_000);

@@ -1,6 +1,6 @@
 // Builds the prompt for an agent, runs Claude Code / Codex / Antigravity (`agy`) headless, parses the structured result.
 import { leaseHeld, registerAgent, unregisterAgent } from "./bench";
-import { scoped } from "./scope";
+import { scoped, stopScope } from "./scope";
 import { usesTaskTmp } from "./tasktmp";
 import { stallCheck } from "./stall";
 import { FLAGS_PER_DAY } from "./briefing";
@@ -390,7 +390,8 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   while (leaseHeld()) await Bun.sleep(2000);
   const agyJson = cli === "agy" && cmd.includes("stream-json");
   const input = promptStdin(agyJson ? agyUserMessage(prompt) : prompt);
-  const proc = Bun.spawn(scoped(unshim(cmd), `${logFile.split("/").pop()!.replace(/\.log$/, "")}-${Date.now()}`), {
+  const scope = `${logFile.split("/").pop()!.replace(/\.log$/, "")}-${Date.now()}`;
+  const proc = Bun.spawn(scoped(unshim(cmd), scope), {
     cwd: existsSync(dir) ? dir : ROOT, stdin: input.stdin, stdout: "pipe", stderr: "pipe",
     // Claude -p stops background subagents 10 min after the last turn; our own run limit bounds the run instead
     // NOOB_MODEL: the run's model, for signatures the agent's commands add (`noob slack reply`)
@@ -400,6 +401,8 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   if (mcp.file) void proc.exited.finally(() => { try { rmSync(mcp.file!, { force: true }); } catch {} });
   const tid = logFile.split("/").pop()!.match(/^([A-Z]-[\w]*?\d{4})-\d{10,}/)?.[1];
   if (tid) { agentProcs.set(tid, proc); try { registerAgent(tid, proc.pid); } catch {} }
+  // from here on, not after the streams end: a command the killed agent left behind may hold them open
+  const swept = proc.exited.then((code) => (code === 137 ? stopScope(scope) : undefined));
   void proc.exited.then(() => {
     if (tid && agentProcs.get(tid) === proc) agentProcs.delete(tid);
     if (tid) try { unregisterAgent(tid, proc.pid); } catch {}
@@ -543,6 +546,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   }, 30_000);
   const [raw, err] = await Promise.all([read(proc.stdout, json, true), read(proc.stderr, false)]);
   const code = await proc.exited;
+  await swept;
   clearTimeout(timer);
   clearInterval(watch);
   if (tid) agentActivity.delete(tid);

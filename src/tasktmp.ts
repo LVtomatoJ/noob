@@ -45,6 +45,7 @@ export function reapTaskTmp(inUse: (id: string) => boolean, root = taskTmpRoot()
   for (const name of names) {
     const dir = join(root, name);
     if (name.startsWith(TRASH)) { trash.push(dir); continue; } // left by a daemon that stopped halfway
+    if (!/^T-\w+$/.test(name)) continue; // not a task's folder: not ours to remove
     try {
       if (inUse(name)) { closedAt.delete(dir); continue; }
       if (!closedAt.has(dir)) closedAt.set(dir, Date.now());

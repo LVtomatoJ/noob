@@ -32,19 +32,19 @@ test("a Noob on another data folder has another root", () => {
 
 test("folders of closed tasks go once they stayed closed for the grace period, read-only parts and old leftovers too", async () => {
   const root = newRoot();
-  for (const id of ["T-open", "T-closed", ".trash-T-0-1"]) mkdirSync(join(root, id, "deep"), { recursive: true });
+  for (const id of ["T-open", "T-closed", ".trash-T-0-1", "mine"]) mkdirSync(join(root, id, "deep"), { recursive: true });
   writeFileSync(join(root, "T-closed", "deep", "f"), "");
   chmodSync(join(root, "T-closed", "deep"), 0o500);
   const open = (id: string) => id === "T-open";
   await reapTaskTmp(open, root);
-  expect(readdirSync(root).sort()).toEqual(["T-closed", "T-open"]);
+  expect(readdirSync(root).sort()).toEqual(["T-closed", "T-open", "mine"]);
   await Bun.sleep(60);
   await reapTaskTmp(() => true, root, 50); // reopened: the clock starts over
   await reapTaskTmp(open, root, 50);
-  expect(readdirSync(root).sort()).toEqual(["T-closed", "T-open"]);
+  expect(readdirSync(root).sort()).toEqual(["T-closed", "T-open", "mine"]);
   await Bun.sleep(60);
   await reapTaskTmp(open, root, 50);
-  expect(readdirSync(root)).toEqual(["T-open"]);
+  expect(readdirSync(root).sort()).toEqual(["T-open", "mine"]); // "mine" is no task's folder
   await reapTaskTmp(() => false, join(root, "missing")); // nothing made yet
 });
 

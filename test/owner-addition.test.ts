@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 const setup = `
   import { mock } from "bun:test";
   import assert from "node:assert/strict";
-  import { existsSync, mkdirSync } from "node:fs";
+  import { existsSync, mkdirSync, unlinkSync } from "node:fs";
   const core = { ...await import("./src/core") };
   const accounts = { ...await import("./src/accounts") };
   const resources = { ...await import("./src/resources") };
@@ -14,7 +14,8 @@ const setup = `
   const runner = { ...await import("./src/runner") };
   const { P, readDoc, writeDoc } = core;
   for (const d of ["agents", "journal", "tasks/inbox", "tasks/active", "decisions/closed"]) mkdirSync(P(d), { recursive: true });
-  mock.module("./src/core", () => ({ ...core, hostName: () => "worker" }));
+  let onPush = () => {}; // what the sync after a push brings back
+  mock.module("./src/core", () => ({ ...core, hostName: () => "worker", _commitPush: async (message, o) => { const ok = await core._commitPush(message, o); onPush(message); return ok; } }));
   const account = (name) => ({ cli: "bun", name, dir: P("account") });
   let spare = null, onNetworkBlock = () => {}; // the account a failover finds
   mock.module("./src/accounts", () => ({ ...accounts, pickAccount: () => account("one"), taskAccount: () => account("one"), failoverAccount: () => spare,
@@ -74,6 +75,31 @@ const cases: Record<string, string> = {
     await run("T-9604", [() => { say("T-9604", "also the docs"); return runner.STALLED + " no output for 20 minutes"; }]);
     requeuedWithMessage("T-9604");
     assert.equal(readDoc(file("inbox", "T-9604")).meta.stalls, "1");`,
+  "a requeue keeps a message that comes back with the claim, and closes the gate a changed answer revoked": `
+    let claim;
+    onPush = (message) => { // the primary pushed it just before; this machine had not pulled yet
+      if (!message.includes("requeue")) return;
+      onPush = () => {};
+      const queued = readDoc(file("inbox", "T-9610")); unlinkSync(file("inbox", "T-9610")); // on the primary there is only the claim
+      writeDoc(file("active", "T-9610"), claim.meta, claim.body);
+      say("T-9610", "also the docs"); amend("T-9610");
+      writeDoc(file("inbox", "T-9610"), queued.meta, queued.body);
+    };
+    await run("T-9610", [() => { claim = readDoc(file("active", "T-9610")); return QUOTA; }], { gate_override: "D-1" });
+    requeuedWithMessage("T-9610");
+    assert.equal(readDoc(file("inbox", "T-9610")).meta.gate_override, undefined);`,
+  "so does a rerun for an earlier message": `
+    let claim;
+    onPush = (message) => {
+      if (!message.endsWith("follow-up")) return;
+      onPush = () => {};
+      writeDoc(file("active", "T-9611"), claim.meta, claim.body);
+      say("T-9611", "second");
+    };
+    await run("T-9611", [() => { say("T-9611", "first"); claim = readDoc(file("active", "T-9611")); return result("done", "did it"); }]);
+    const { body } = readDoc(file("inbox", "T-9611"));
+    assert.deepEqual([count(body, "> first"), count(body, "> second"), count(body, "did it")], [1, 1, 1]);
+    assert.ok(!existsSync(file("active", "T-9611")));`,
   "a changed answer to a card runs the finished task again, without the old approval": `
     let onDisk; // what another run starts from when this one dies
     await run("T-9605", [() => { amend("T-9605"); onDisk = readDoc(file("active", "T-9605")).meta; return result("done", "merged"); }], { gate_override: "D-1" });
