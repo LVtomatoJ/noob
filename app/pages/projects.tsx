@@ -374,6 +374,7 @@ function Tasks(props: { desk: Desk; project: Channel; work: Work }) {
     total.set(Number(r.data.total ?? 0));
   };
   const live = () => props.work.all;
+  const paged = signal(d.wide());
   const open = computed(() => {
     const known = new Map(live().map((t) => [t.id, t]));
     for (const t of rows()) if (t.state === "proposed" && !known.has(t.id)) known.set(t.id, t);
@@ -384,7 +385,6 @@ function Tasks(props: { desk: Desk; project: Channel; work: Work }) {
     return data.filter((t) => byState(t) < 0 && !open().some((o) => o.id === t.id));
   });
   // A phone has the project's own recent items already. Only ask for older ones on demand.
-  const paged = signal(d.wide());
   const change = computed(() => live().filter((t) => byState(t) >= 0).map((t) => `${t.id} ${t.state}`).sort().join("\n"));
   effect(() => {
     if (!paged() || unavailable()) return;
