@@ -521,10 +521,13 @@ test("a number key sends nothing on a list to approve, where one item would turn
   const posts: Posts = [];
   const app = await open("./App.tsx", { ...wide, network: one(posts, jobs) });
   await app.waitFor("Approve selected (2)");
-  for (const key of ["1", "alt+1", "3", "4"]) await app.keyboard.press(key);
+  for (const place of ["today", "chat"] as const) {
+    await go(app, place);
+    for (const key of ["1", "alt+1", "3", "4"]) await app.keyboard.press(key);
+  }
   await app.clock!.runFor(8000);
   expect(posts).toEqual([]);
-  expect(app.shows("id:approve-P-0007")).toBe(true);
+  await app.waitFor("id:approve-P-0007");
 });
 
 test("a question about a list to approve leaves it open: only a pick answers it", async () => {
