@@ -40,8 +40,8 @@ import { githubStarved, refreshOpenPulls, taskPulls } from "./github";
 import { prMergeCmd, pushCmd } from "./merge";
 import { sharedSecrets } from "./secrets";
 import { doctor, visual } from "./visual";
-import { ackInbound, answerFromChat, appendEvent, cancelTask, feed, forwardEvent, handleOwnerMessage, mediaDays, wordsToAnsweredCard, pendingInbound, pruneMedia, recentChat, routineTitle, setApplyOp, setCancelTask, setRestoreTask, setRetryTask, setUpdateFleet, setRunRoutine, onSettingsSaved, startServer, status as hubStatus, uploadMedia } from "./server";
-import { addFollowUp, hasFollowUp, isAck, type Model, hearsWhileRunning, reopenTask, replyWhileRunning, routeWithoutModel, type BrainOut, createChatModel, systemPrompt, dataActs, localStore, githubItem, logBrain, think, warmLines } from "./brain";
+import { type OwnerTask, ackInbound, answerFromChat, appendEvent, cancelTask, feed, forwardEvent, handleOwnerMessage, mediaDays, wordsToAnsweredCard, pendingInbound, pruneMedia, recentChat, routineTitle, setApplyOp, setCancelTask, setRestoreTask, setRetryTask, setUpdateFleet, setRunRoutine, onSettingsSaved, startServer, status as hubStatus, uploadMedia } from "./server";
+import { addFollowUp, hasFollowUp, isAck, pickedModel, type Model, hearsWhileRunning, reopenTask, replyWhileRunning, routeWithoutModel, type BrainOut, createChatModel, systemPrompt, dataActs, localStore, githubItem, logBrain, think, warmLines } from "./brain";
 import { TASK_ID, isWrite, parseTaskBody, readRunLog, restoreTarget, runLogPath, runTool, type ToolStore } from "../cloud/src/tools";
 import { cloudDeploy, lastDeployError, startCloudBridge } from "./cloud";
 import { adoptCloudUrl, clockSkewMs, readHubToml } from "./sync";
@@ -1734,7 +1734,7 @@ export const restoreTask = (host: string, tid: string) => locked(async (): Promi
 /** A reply to a running task skips the chat model and all its tools. A card that opens while
  * the message is in transit keeps waiting for its own answer, with the request on the task. */
 export const appendFollowUp = (cfg: Cfg, tid: string, text: string,
-  opts: { message?: string; channel?: string; direct?: boolean; running?: boolean; sentAt?: string } = {}) => locked(async () => {
+  opts: { message?: string; channel?: string; direct?: boolean; running?: boolean; sentAt?: string; /** A line a model wrote and the owner pressed: it never answers a card. */ handed?: boolean } = {}) => locked(async () => {
   const host = hostName(cfg), file = (dir: string) => P("tasks", dir, `${tid}.md`);
   let running = opts.running || existsSync(file("active"));
   if (!opts.direct || running || existsSync(file("inbox"))) await _pull();
@@ -1747,6 +1747,7 @@ export const appendFollowUp = (cfg: Cfg, tid: string, text: string,
     if (opts.direct && !running) return ""; // let the chat model handle other conversations as before
     if (opts.message && hasFollowUp(body, text, opts.message)) return title;
     if (!running && dir === "blocked" && meta.decision && existsSync(P("decisions", "open", `${meta.decision}.md`))) {
+      if (opts.handed) return "";
       answerFromChat(String(meta.decision), text, false, opts.channel);
       return title;
     }
@@ -1864,19 +1865,42 @@ async function daemon(cfg: Cfg) {
   const chatBrain = createChatModel(cfg);
   const model = chatBrain.model;
   if (isPrimary(cfg, host)) chatBrain.warm(systemPrompt());
-  if (isPrimary(cfg, host)) startServer(cfg, async (text, { reply, answered, sentAt, thread, channel, message, running }) => {
+  /** The last question to a picked model in each conversation: the next one waits for its answer, and nothing else does. */
+  const asking = new Map<string, Promise<void>>();
+  if (isPrimary(cfg, host)) startServer(cfg, async (text, o) => {
+    const picked = o.mode === "do" ? null : pickedModel(loadConfig(), o.model);
+    if (!picked) return answer(text, o, null);
+    const where = (o.thread && o.reply) || o.channel || "", turn = (asking.get(where) ?? Promise.resolve()).catch(() => {}).then(() => answer(text, o, picked));
+    asking.set(where, turn);
+    void track(turn.catch((e) => console.error(`chat: ${e}`)).finally(() => { if (asking.get(where) === turn) asking.delete(where); }));
+  });
+  async function answer(text: string, { reply, answered, sentAt, thread, channel, message, running, mode }: Parameters<OwnerTask>[1], picked: ReturnType<typeof pickedModel>) {
     const got = Date.now();
     const room = channel ? channels().find((c) => c.slug === channel) : undefined;
-    const m = { text, replyTo: reply, answered, chat: recentChat(text, { channel }), sentAt, ...(room ? { channel: { slug: room.slug, name: room.name, goal: room.goal, ...(room.due ? { due: room.due } : {}) } } : {}) };
+    const m = { text, replyTo: reply, answered, mode, chat: recentChat(text, { channel, message }), sentAt, ...(room ? { channel: { slug: room.slug, name: room.name, goal: room.goal, ...(room.due ? { due: room.due } : {}) } } : {}) };
     // "hub" + "system" is what the app draws as a small grey note. An answer reads like one; about a task it stays a note
     // until the app knows `re`, or its page would take it for the task's result
-    const post = (r: string, ref?: string) => appendEvent({ from: ref ? "hub" : "Noob", kind: "system", text: r.slice(0, 20_000), ...(message ? { re: message } : {}), ...(ref ? { ref } : {}), ...(thread ? { thread } : {}), ...(room ? { channel: room.slug } : {}) });
-    if (reply && TASK_ID.test(reply) && await track(messageToRunning(cfg, reply, text, { message, running, sentAt, chat: m.chat }, store, model, post))) return; // tracked: a stop waits until the words are on the task
+    const post = (r: string, ref?: string, work?: string, by?: string) => appendEvent({ from: ref ? "hub" : "Noob", kind: "system", text: r.slice(0, 20_000), ...(message ? { re: message } : {}), ...(ref ? { ref } : {}), ...(thread ? { thread } : {}), ...(room ? { channel: room.slug } : {}), ...(work ? { do: work } : {}), ...(by ? { model: by } : {}) });
+    const task = reply && TASK_ID.test(reply) ? reply : undefined;
+    if (task && mode === "do") {
+      const hears = hearsWhileRunning(store, task);
+      if (await track(appendFollowUp(cfg, task, text, { message, running, sentAt, handed: true }))) return void post(!running ? L("On it.", "好，接着做。") : hears ? L("Passed on to the agent at work on it.", "已转给正在干活的 Agent。") : L("Noted. It gets to it when this run ends.", "记下了，这一轮跑完就处理。"), task);
+      if (existsSync(P("tasks", "blocked", `${task}.md`))) return void post(L("It waits for your answer to its card first.", "它在等你先回答那张卡片。"), task);
+    }
+    if (task && !mode && await track(messageToRunning(cfg, task, text, { message, running, sentAt, chat: m.chat }, store, model, post))) return; // tracked: a stop waits until the words are on the task
     const here = { message, text, chat: m.chat, reply, thread, channel: room?.slug };
     const thought = Date.now();
     let out: BrainOut;
     try {
-      out = await chatNow.run(here, () => think(m, store, model, post));
+      const usual = (said = "") => chatNow.run(here, () => think(m, store, model, (r, ref, work) => post(said + r, ref, work)));
+      out = !picked ? await usual() : await chatNow.run(here, () => think(m, store, picked.model, (r, ref, work) => post(r, ref, work, picked.name), true)).catch((err) => {
+        console.error(`chat brain: ${picked.id} failed (${err}); the usual model answers`);
+        return usual(L(`(${picked.name} is not available right now, so the usual model answers.)\n\n`, `（${picked.name} 暂时用不了，这次由平时的模型回答。）\n\n`));
+      });
+      const done = out.calls.find((c) => isWrite(c.tool) && c.ok);
+      if (mode === "do" && !done) throw new Error("no task was made of it");
+      // the app says "thinking" until something answers the message
+      if (!out.reply && done && message) post(done.tool === "create_task" ? L(`Handed over: ${done.args.title}`, `已交代：${done.args.title}`) : L("Noted.", "记下了。"), done.result?.id ?? reply);
       // out of rounds with no reply and nothing done (only lookups): the message would vanish, so it becomes work
       // or no reply, nothing done and more than an acknowledgement ("ok", "好的"): silence would lose the request
       if (!out.reply && !out.calls.some((c) => isWrite(c.tool) && c.ok) && (out.rounds >= 4 || !isAck(text))) throw new Error("no answer");
@@ -1884,7 +1908,7 @@ async function daemon(cfg: Cfg) {
       // no model (CLI missing, logged out, quota, timeout): the message still becomes work, never lost, never guessed onto some
       // other task. The owner is told where it went; the reason goes to the journal and brain.jsonl (stderr is not visible)
       console.error(`chat brain: ${err}`);
-      const routed = await chatNow.run(here, () => routeWithoutModel(store, { text, reply, why: err }));
+      const routed = await chatNow.run(here, () => routeWithoutModel(store, { text, reply, why: err, mode }));
       post(routed.note, routed.id ?? reply);
       await locked(async () => {
         await _pull();
@@ -1894,7 +1918,7 @@ async function daemon(cfg: Cfg) {
       out = { reply: routed.note, calls: [{ tool: "fallback", args: {}, ok: routed.ok, error: routed.why, result: { id: routed.id, amended: routed.amended } }], rounds: 0, ms: { model: [], total: Date.now() - got }, fallback: true };
     }
     logBrain(m, out, got, thought);
-  });
+  }
   startScopes(); // before the recovery below: it ends agents a killed daemon left running
   await locked(async () => { // recover tasks this host was running when it died/restarted
     await _pull();

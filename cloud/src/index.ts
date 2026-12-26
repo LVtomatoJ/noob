@@ -18,7 +18,7 @@
 // Guest workers (low-trust shared machines): /api/guest/* and /api/guests/* — see guests.ts.
 // MCP (Claude / ChatGPT connectors): /mcp + OAuth 2.1 at /oauth/* and /.well-known/oauth-* — see mcp.ts and docs/mcp.md.
 // Every other /api/* and /media/* needs Bearer <HUB_TOKEN|session> (or ?token= for WebSocket / <img>).
-import { readObject } from "./request";
+import { chatFields, readObject } from "./request";
 import { DurableObject } from "cloudflare:workers";
 import { type CommittedFile, b64dec, b64enc, handleFiles, handleReadFiles, initFilesSchema, writeOwnerFile } from "./files";
 import { BACKFILL_DAILY_STEPS, REPORT_INDEX_BYTES, backfillEvents, ensureBackfillCursor, ftsTokens, indexEvent, indexReport, initSearchSchema, isTextReport, searchHub } from "./search";
@@ -273,7 +273,7 @@ export class Hub extends DurableObject<Env> {
     return (this.skillsMeta ??= { rev: skillsRev(this.sql), mode: learningMode(this.sql), pending: pendingSkills(this.sql) });
   }
   statusView() {
-    return { ...(this.get("status") ?? {}), hub: { online: this.hostOnline(), seen: this.get("host_seen") },
+    return { ...(this.get("status") ?? {}), hub: { online: this.hostOnline(), seen: this.get("host_seen"), asks: true }, // asks: it passes `mode` and `model` of a message on
       skills: { ...this.skillsSummary() } };
   }
 
@@ -525,12 +525,12 @@ export class Hub extends DurableObject<Env> {
     for (const ws of this.ctx.getWebSockets("host")) try { ws.send('{"type":"inbox"}'); } catch {}
   }
 
-  ownerMessage(text: string, ref?: string, attachments?: string[], thread = false, clientId?: string, channel?: string): Ev {
+  ownerMessage(text: string, ref?: string, attachments?: string[], thread = false, clientId?: string, channel?: string, how: ReturnType<typeof chatFields> = {}): Ev {
     if (clientId) {
       const previous = this.sql.exec("SELECT json FROM events WHERE json_extract(json, '$.client_id') = ? LIMIT 1", clientId).toArray()[0];
       if (previous) return JSON.parse(previous.json as string) as Ev;
     }
-    const ev = this.append({ from: "owner", kind: "owner", text, ref, ...(clientId ? { client_id: clientId } : {}), ...(attachments?.length ? { attachments } : {}), ...(thread ? { thread } : {}), ...(channel ? { channel } : {}) });
+    const ev = this.append({ from: "owner", kind: "owner", text, ref, ...(clientId ? { client_id: clientId } : {}), ...(attachments?.length ? { attachments } : {}), ...(thread ? { thread } : {}), ...(channel ? { channel } : {}), ...how });
     this.toInbox({ type: "message", event: ev });
     if (!this.hostOnline()) this.append({ from: "hub", kind: "system", text: L("Got it. The team's machines are all offline right now, this will be handled as soon as one is back.", "收到。团队的电脑暂时都不在线，上线后会马上处理。"), ref: ev.id, ...(channel ? { channel } : {}) });
     return ev;
@@ -1090,7 +1090,7 @@ export class Hub extends DurableObject<Env> {
 
     if (p === "/api/messages" && m === "POST") { // the owner's words answer cards: a run that finds the machine key cannot speak for them
       if (who === "machine") return json({ error: "forbidden" }, 403);
-      const { text = "", reply_to, attachments, thread, client_id, channel } = await readObject(req) ?? {};
+      const { text = "", reply_to, attachments, thread, client_id, channel, mode, model } = await readObject(req) ?? {};
       if (typeof text !== "string" || (reply_to !== undefined && typeof reply_to !== "string")) return json({ error: "bad message" }, 400);
       const room = typeof channel === "string" && channel ? [...listChannelRows(this.mcp.store()), ...this.newChannels()].find((c) => c.slug === channel)?.slug : undefined;
       if (channel !== undefined && channel !== "" && !room) return json({ error: "channel not found" }, 400);
@@ -1101,7 +1101,7 @@ export class Hub extends DurableObject<Env> {
       if (files.some((f) => !this.sql.exec("SELECT 1 FROM media WHERE id = ? LIMIT 1", f.slice(7)).toArray().length))
         return json({ error: "attachment not found" }, 400);
       if (!text.trim() && !files.length) return json({ error: "text required" }, 400);
-      return json(this.ownerMessage(text, reply_to, files, thread === true && /^T-/.test(reply_to ?? ""), client_id as string | undefined, room));
+      return json(this.ownerMessage(text, reply_to, files, thread === true && /^T-/.test(reply_to ?? ""), client_id as string | undefined, room, chatFields(mode, model)));
     }
 
     // The owner's images for a message (paste / drop / pick in the app): images only, ≤ 10 MB, kept with the media.

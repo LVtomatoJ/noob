@@ -137,6 +137,17 @@ const cases: Record<string, string> = {
     assert.match(readDoc(task).body, /> A/);
     assert.ok(existsSync(card));
     assert.deepEqual(pendingInbound(), []);`,
+  "a line a model wrote goes on with a finished task, and never answers the card of a stopped one": `
+    const { pendingInbound } = await import("./src/server");
+    const card = P("decisions", "open", "D-0002.md");
+    writeDoc(card, { id: "D-0002", task: "T-9617" }, "approve?");
+    writeDoc(file("blocked", "T-9617"), { id: "T-9617", decision: "D-0002" }, "work");
+    assert.equal(await appendFollowUp(cfg, "T-9617", "A", { message: "m-1", handed: true }), "");
+    assert.ok(existsSync(card) && existsSync(file("blocked", "T-9617")));
+    assert.deepEqual(pendingInbound(), []);
+    writeDoc(file("done", "T-9618"), { id: "T-9618", title: "Slow page", finished: "2026-01-01T00:00:05Z" }, "work");
+    assert.ok(await appendFollowUp(cfg, "T-9618", "Cut the fonts down", { message: "m-2", handed: true }));
+    assert.match(readDoc(file("inbox", "T-9618")).body, /> Cut the fonts down/);`,
   "a message that wins the race with a completed run keeps the report and requests only the late work": `
     let claim;
     onPush = (message) => {
