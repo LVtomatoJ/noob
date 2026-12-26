@@ -89,7 +89,7 @@ A version never changes once it is stored. The skill points at the version in us
 | `proposed` | waits for the owner |
 | `active` | in use |
 | `superseded` | replaced by a later version or a newer proposal |
-| `rejected` | turned down; the same content is not accepted as a proposal again |
+| `rejected` | turned down; the same content is not accepted as a proposal again, but the owner can let it wait again |
 | `rolled_back` | was in use and was taken back; the same content, proposed again, waits for the owner |
 
 Each version also has an origin: `builtin` (shipped with Noob, in the first fill or a later release), `owner` (saved by the owner) or `learned` (came in as a proposal, also after the owner approved it).

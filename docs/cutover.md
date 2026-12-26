@@ -202,7 +202,7 @@ git revert -m 1 <合并提交>
 
 **退回客户端。** App 不接受比自己旧的版本，只能修好之后发一个更高的版本。
 
-**退回单个文件。** 先从第 0 步的备份里取。Worker 也留着历史（最多 90 天，每个文件最多 30 个版本；总存储超过 500 MB（设了 `[cloud] plan = "paid"` 是 5 GB）时只留最新一版，规则、记忆、知识和设置留最近十版；日志、心跳、`memory/experience/`、`memory/lessons.md` 和 `memory/judge-feedback.md` 没有），但 App 和命令行里都没有入口，只能带着登录会话调用 `/api/files/history` 和 `/api/files/revert`。
+**退回单个文件。** 先从第 0 步的备份里取。Worker 也留着历史（最多 90 天，每个文件最多 30 个版本；总存储超过 500 MB（设了 `[cloud] plan = "paid"` 是 5 GB）时只留最新一版，规则、记忆、知识和设置留最近十版；日志、心跳、`memory/experience/`、`memory/lessons.md` 和 `memory/judge-feedback.md` 没有），新版 App 的「知识库」里可以看到规则、记忆和知识文件的旧版本并退回；`config.toml` 和 `settings.json` 不在那里，只能带着登录会话调用 `/api/files/history` 和 `/api/files/revert`。
 
 ## 只有你同意才会发生的事
 
