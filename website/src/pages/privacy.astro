@@ -10,7 +10,8 @@ const updated = 'December 25, 2026';
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content="How Noob handles your data." />
-    <meta name="theme-color" content="#101114" />
+    <meta name="theme-color" content="#0a0a0b" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f3f3f6" media="(prefers-color-scheme: light)" />
     <title>Noob — Privacy Policy</title>
     <link rel="canonical" href={canonical} />
     <link rel="icon" type="image/png" href={`${base}/icon.png`} />
@@ -20,11 +21,14 @@ const updated = 'December 25, 2026';
       document.documentElement.dataset.theme = (mode === 'light' || (mode !== 'dark' && matchMedia('(prefers-color-scheme: light)').matches)) ? 'light' : 'dark';
     </script>
     <style>
+      body { background: none; }
       main { max-width: 720px; padding-block: 48px 96px; }
-      h1 { font-size: 36px; margin: 32px 0 8px; }
+      h1 { font-size: 42px; margin: 32px 0 8px; }
       h2 { font-size: 20px; margin: 40px 0 8px; }
-      li { color: var(--secondary); margin-bottom: 6px; }
-      .updated { color: var(--muted); font-size: 13px; }
+      ul { display: grid; gap: 12px; }
+      li { color: var(--muted); }
+      strong { color: var(--text); }
+      .updated { font-size: 14px; margin-bottom: 24px; }
     </style>
   </head>
   <body>

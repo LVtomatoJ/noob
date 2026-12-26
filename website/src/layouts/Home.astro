@@ -1,5 +1,9 @@
 ---
 import '../styles/global.css';
+import regular from '../fonts/NoobSans-Regular-latin.woff2?url';
+import bold from '../fonts/NoobSans-Bold-latin.woff2?url';
+import Mark from '../components/Mark.astro';
+import Shot from '../components/Shot.astro';
 import { copy } from '../lib/copy';
 interface Props { language: 'en' | 'zh-CN' }
 const { language } = Astro.props;
@@ -31,6 +35,17 @@ const panels = [
     { label: 'Windows', script: 'install-client.ps1', command: `irm ${scripts}/install-client.ps1 | iex` },
   ], downloads: [{ label: t.intelMac, href: `${latest}/noop-macos-x86_64.zip` }] },
 ];
+// The places' icons, as the app draws them (app/ui/icons.tsx), in the order of its sidebar.
+const icons = [
+  'M3 13.5 5.6 5.8A2 2 0 0 1 7.5 4.5h9a2 2 0 0 1 1.9 1.3L21 13.5V17a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17zM3 13.5h5.2a3.8 3.8 0 0 0 7.6 0H21',
+  'M3 7.5A2.5 2.5 0 0 1 5.5 5h3.4l2 2.2h7.6A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z',
+  'M4.2 9.2A8.5 8.5 0 1 1 3.5 13M4 4.5v4.8h4.8M12 8v4.4l3 1.8',
+  'M4 5.5h6v6H4zM4 14h6v6H4zM12.5 14h6v6h-6zM15.5 3.2l4.3 4.3-4.3 4.3-4.3-4.3z',
+  'M12 6.5C10 5 7 4.5 3.5 4.7v13.5c3.5-.2 6.5.3 8.5 1.8 2-1.5 5-2 8.5-1.8V4.7C17 4.5 14 5 12 6.5zM12 6.5V20',
+  'M5.5 4.5h13A1.5 1.5 0 0 1 20 6v3.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 9.5V6a1.5 1.5 0 0 1 1.5-1.5zM5.5 13h13a1.5 1.5 0 0 1 1.5 1.5V18a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18v-3.5A1.5 1.5 0 0 1 5.5 13zM7.5 7.8h.01M7.5 16.3h.01',
+  'M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4A2 2 0 0 1 4 14z',
+];
+const groups = [t.places.slice(0, 3), t.places.slice(3)];
 ---
 <!doctype html>
 <html lang={language} data-theme="dark">
@@ -38,12 +53,14 @@ const panels = [
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content={t.description} />
-    <meta name="theme-color" content="#101114" />
+    <meta name="theme-color" content="#0a0a0b" />
     <title>Noob — {t.title}</title>
     <link rel="canonical" href={canonical} />
     <link rel="alternate" hreflang="en" href={new URL(asset(''), Astro.site)} />
     <link rel="alternate" hreflang="zh-CN" href={new URL(asset('zh-CN/'), Astro.site)} />
     <link rel="alternate" hreflang="x-default" href={new URL(asset(''), Astro.site)} />
+    <link rel="preload" href={regular} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={bold} as="font" type="font/woff2" crossorigin />
     <link rel="icon" type="image/png" href={asset('icon.png')} />
     <link rel="apple-touch-icon" href={asset('icon.png')} />
     <meta property="og:title" content={`Noob — ${t.title}`} />
@@ -61,54 +78,71 @@ const panels = [
   <body>
     <a class="skip" href="#main">{t.skip}</a>
     <header><div class="shell nav-row">
-      <a href={asset(language === 'en' ? '' : 'zh-CN/')} class="brand" aria-label="Noob"><img class="brand-mark" src={asset('icon.png')} width="28" height="28" alt="" />Noob</a>
+      <a href={asset(language === 'en' ? '' : 'zh-CN/')} class="brand" aria-label="Noob"><Mark />Noob</a>
       <nav aria-label={t.nav}>
-        <a class="icon-control" href={repo} aria-label="GitHub" title="GitHub"><svg aria-hidden='true' fill='currentColor' xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12'/></svg></a>
+        <a class="icon-control" href={repo} aria-label="GitHub" title="GitHub"><svg class="filled" aria-hidden="true" viewBox="0 0 24 24"><path d='M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12'/></svg></a>
         <div class="language-control">
-          <button id="language-toggle" class="icon-control" type="button" aria-label={t.language} title={t.language} aria-haspopup="menu" aria-expanded="false" aria-controls="language-menu"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 5h12M9 2v3M5 5c1 6 5 10 10 12M13 5c-1 6-5 10-10 12M14 21l4-11 4 11M15.5 17h5"/></svg></button>
+          <button id="language-toggle" class="icon-control" type="button" aria-label={t.language} title={t.language} aria-haspopup="menu" aria-expanded="false" aria-controls="language-menu"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h12M9 2v3M5 5c1 6 5 10 10 12M13 5c-1 6-5 10-10 12M14 21l4-11 4 11M15.5 17h5"/></svg></button>
           <div id="language-menu" role="menu" aria-label={t.language} hidden>
             <a role="menuitemradio" aria-checked={language === 'en' ? 'true' : 'false'} tabindex="-1" href={asset('')} lang="en" hreflang="en">English</a>
             <a role="menuitemradio" aria-checked={language === 'zh-CN' ? 'true' : 'false'} tabindex="-1" href={asset('zh-CN/')} lang="zh-CN" hreflang="zh-CN">简体中文</a>
           </div>
         </div>
-        <button id="theme-toggle" class="icon-control" type="button" aria-label={t.darkMode} title={t.darkMode} aria-pressed="true"><svg class="moon-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg><svg class="sun-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>
+        <button id="theme-toggle" class="icon-control" type="button" aria-label={t.darkMode} title={t.darkMode} aria-pressed="true"><svg class="moon-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/></svg><svg class="sun-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4"/></svg></button>
       </nav>
     </div></header>
     <main id="main" class="shell">
       <section class="hero" aria-labelledby="hero-title">
-        <div class="hero-copy"><p class="eyebrow">{t.eyebrow}</p><h1 id="hero-title">{language === 'zh-CN' ? <><span>它干活，</span><span>你拿主意</span></> : t.title}</h1><p class="intro">{t.intro}</p><div class="get-app"><div class="store-buttons" role="group" aria-label={t.storeLinks}><a class="store-button primary" id="desktop-download" href={desktop[0].href} data-platform="macos"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M5 20h14"/></svg><span><small>{t.downloadFor}</small><b id="desktop-label">macOS</b></span></a><a class="store-button" id="set-up" href="#install"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 7 5 5-5 5M13 17h6"/></svg><span><small>{t.setUpWhere}</small><b>{t.setUp}</b></span></a></div><p class="get-app-note"><span>{t.desktopAll} {desktop.map(({ label, href }, index) => <>{index > 0 && ' · '}<a class="text-link" href={href}>{label}</a></>)}</span><span>{t.phone}</span></p></div><p class="note">{t.note}</p></div>
-        <figure class="decision" aria-label={t.illustration}>
-          <div class="decision-status" aria-hidden="true"><i></i>{t.card.status}</div>
-          <div class="decision-card" aria-hidden="true">
-            <div class="decision-head"><span class="decision-tag">{t.card.tag}</span><span class="decision-id">{t.card.id}</span><span class="decision-replied">✓ {t.card.replied}</span></div>
-            <p class="decision-question">{t.card.question}</p>
-            <p class="decision-body">{t.card.body}</p>
-            <ol class="decision-options">{t.card.options.map(([key, label, hint], index) => <li class:list={{ 'decision-chosen': index === 0 }}><b>{key}</b><span>{label}</span>{hint && <em>{hint}</em>}</li>)}</ol>
+        <div class="hero-copy">
+          <h1 id="hero-title">{t.heading.map((part, i) => <>{i > 0 && language === 'en' && ' '}<span>{part}</span></>)}</h1>
+          <p class="intro">{t.intro}</p>
+          <div class="get-app">
+            <div class="buttons" role="group" aria-label={t.storeLinks}>
+              <a class="button key" id="desktop-download" href={desktop[0].href} data-platform="macos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg><span>{t.downloadFor} <b id="desktop-label">macOS</b></span></a>
+              <a class="button" id="set-up" href="#install">{t.setUp}</a>
+            </div>
+            <p class="get-app-note"><span>{t.desktopAll} {desktop.map(({ label, href }, index) => <>{index > 0 && ' · '}<a href={href}>{label}</a></>)}</span><span>{t.phone}</span></p>
           </div>
-        </figure>
+        </div>
+        <Shot name="today" alt={t.shots.today} language={language} class="phone" />
       </section>
-      <section id="install" class="quick-install" aria-labelledby="install-title">
-        <div class="install-heading"><h2 id="install-title">{t.terminal}</h2><div class="install-tabs" role="tablist" aria-label={t.tabs}>
+      <section id="install" class="card install" aria-labelledby="install-title">
+        <div class="install-heading"><h2 id="install-title">{t.terminal}</h2><div class="tabs" role="tablist" aria-label={t.tabs}>
           {panels.map(({ id, label }, index) => <button id={`tab-${id}`} type="button" role="tab" aria-controls={`panel-${id}`} aria-selected={index === 0 ? 'true' : 'false'} tabindex={index === 0 ? 0 : -1}>{label}</button>)}
         </div></div>
         {panels.map(({ id, note, requirements, rows, downloads, deploy }, index) => <div id={`panel-${id}`} role="tabpanel" aria-labelledby={`tab-${id}`} tabindex="0" hidden={index !== 0}>
-          {deploy && <div class="command-row"><div class="command-label"><span>{t.cloudflareFirst}</span><a class="script-link" href={`${repo}/tree/main/deploy/cloudflare`}>{t.cloudflareSource} ↗</a></div><a class="deploy-button" href={deploy} target="_blank" rel="noopener"><img src="https://deploy.workers.cloudflare.com/button" height="32" alt={t.cloudflareButton} /></a></div>}
-          {rows.map(({ label, script, command }, row) => <div class="command-row"><div class="command-label"><span>{label}</span><a class="script-link" href={`${repo}/blob/main/${script}`}>{t.readScript} ↗</a></div><div class="command-block"><pre id={`command-${id}-${row}`}><code>{command}</code></pre><button type="button" class="copy-button" data-copy={`command-${id}-${row}`} data-copied={t.copied} data-error={t.copyFailed}>{t.copy}</button></div></div>)}
-          <div class="install-meta"><p>{note}{downloads && <span class="downloads">{downloads.map(({ label, href }) => <a class="text-link" href={href}>{label} ↓</a>)}</span>}</p></div>{requirements && <p class="requirements">{requirements}</p>}
+          {deploy && <div class="command-row"><div class="command-label"><span>{t.cloudflareFirst}</span><a href={`${repo}/tree/main/deploy/cloudflare`}>{t.cloudflareSource} ↗</a></div><a class="button small" href={deploy} target="_blank" rel="noopener">{t.cloudflareButton}</a></div>}
+          {rows.map(({ label, script, command }, row) => <div class="command-row"><div class="command-label"><span>{label}</span><a href={`${repo}/blob/main/${script}`}>{t.readScript} ↗</a></div><div class="command-block"><pre id={`command-${id}-${row}`}><code>{command}</code></pre><button type="button" class="button small copy-button" data-copy={`command-${id}-${row}`} data-copied={t.copied} data-error={t.copyFailed}>{t.copy}</button></div></div>)}
+          <p class="fine">{note}{downloads?.map(({ label, href }) => <> <a href={href}>{label} ↓</a></>)}</p>{requirements && <p class="fine">{requirements}</p>}
         </div>)}
         <p id="copy-status" class="sr-only" role="status" aria-live="polite"></p>
-        <p class="requirements"><a class="text-link" href={`${repo}#install`}>{t.guide} ↗</a></p>
+        <p class="fine"><a href={`${repo}#install`}>{t.guide} ↗</a></p>
       </section>
-      {t.shots.map(([file, alt]) => <figure class="app-screenshot"><img src={asset(file)} width="2000" height="1390" loading="lazy" decoding="async" alt={alt} /></figure>)}
-      <section class="places" aria-labelledby="places-title"><div class="places-heading"><h2 id="places-title">{t.placesTitle}</h2><p>{t.placesIntro}</p></div><ul>{t.places.map(([title, body]) => <li><h3>{title}</h3><p>{body}</p></li>)}</ul></section>
-      <section id="workflow" class="section workflow">
-        <div class="section-heading"><span class="index" aria-hidden="true">01 /</span><h2>{t.workflow}</h2><p>{t.workflowIntro}</p></div>
-        <ol class="steps">{t.steps.map(([title, body], i) => <li><span class="step-number" aria-hidden="true">0{i + 1}</span><div><h3>{title}</h3><p>{body}</p></div></li>)}</ol>
+      <section class="places" aria-labelledby="places-title">
+        <h2 id="places-title">{t.placesTitle}</h2><p class="lead">{t.placesIntro}</p>
+        <Shot name="window" alt={t.shots.window} language={language} class="window" />
+        <Shot name="today" alt={t.shots.today} language={language} class="phone narrow" />
+        <div class="groups">{groups.map((places, g) => <div><p class="group-title" id={`group-${g}`}>{t.groups[g]}</p><ul class="card rows" aria-labelledby={`group-${g}`}>{places.map(([title, body], i) => <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d={icons[g * 3 + i]} /></svg><div><h3>{title}</h3><p>{body}</p></div></li>)}</ul></div>)}</div>
       </section>
-      <section class="section details"><div class="section-heading"><span class="index" aria-hidden="true">02 /</span><h2>{t.details}</h2></div><dl>{t.facts.map(([title, body]) => <div><dt>{title}</dt><dd>{body}</dd></div>)}</dl></section>
-      <section id="guest" class="section details guest"><div class="section-heading"><span class="index" aria-hidden="true">03 /</span><h2>{t.guest}</h2><p>{t.guestIntro}</p></div><div class="guest-body"><dl>{t.guestFacts.map(([title, body]) => <div><dt>{title}</dt><dd>{body}</dd></div>)}</dl><pre class="guest-commands"><code>{t.guestCommands}</code></pre><p class="requirements"><a class="text-link" href={`${repo}/blob/main/docs/guest-workers.md`}>{t.guestGuide} ↗</a></p></div></section>
+      <section id="workflow" class="beside">
+        <div>
+          <h2>{t.workflow}</h2><p class="lead">{t.workflowIntro}</p>
+          <ol class="steps">{t.steps.map(([title, body], i) => <li><span class="step-number" aria-hidden="true">{i + 1}</span><div><h3>{title}</h3><p>{body}</p></div></li>)}</ol>
+        </div>
+        <Shot name="card" alt={t.shots.card} language={language} class="phone" />
+      </section>
+      <section class="beside picture-first">
+        <div><h2>{t.details}</h2><dl>{t.facts.map(([title, body]) => <div><dt>{title}</dt><dd>{body}</dd></div>)}</dl></div>
+        <Shot name="skill" alt={t.shots.skill} language={language} class="phone" />
+      </section>
+      <section id="guest" class="guest">
+        <h2>{t.guest}</h2><p class="lead">{t.guestIntro}</p>
+        <dl>{t.guestFacts.map(([title, body]) => <div><dt>{title}</dt><dd>{body}</dd></div>)}</dl>
+        <pre class="well"><code>{t.guestCommands}</code></pre>
+        <p class="fine"><a href={`${repo}/blob/main/docs/guest-workers.md`}>{t.guestGuide} ↗</a></p>
+      </section>
     </main>
-    <footer><div class="shell"><span>Noob · {t.footer} · {t.origin} <a class="text-link" href="https://github.com/huacnlee/noop">huacnlee/noop</a></span><span>{t.built} <a class="text-link" href="https://nsh.dev">Native Shell</a> · <a class="text-link" href={repo}>{t.source}</a></span></div></footer>
+    <footer><div class="shell"><span>Noob · {t.footer} · {t.origin} <a href="https://github.com/huacnlee/noop">huacnlee/noop</a></span><span>{t.built} <a href="https://nsh.dev">Native Shell</a> · <a href={repo}>{t.source}</a></span></div></footer>
     <script define:vars={{ desktop }}>
       const desktopLink = document.querySelector('#desktop-download');
       const ua = `${navigator.userAgentData?.platform ?? ''} ${navigator.platform} ${navigator.userAgent}`;
@@ -117,7 +151,7 @@ const panels = [
       // Phones can't use a desktop download: hide it and highlight setting Noob up.
       if (/Android|iPhone|iPad|iPod/i.test(ua) && desktopLink) {
         desktopLink.hidden = true;
-        document.querySelector('#set-up')?.classList.add('primary');
+        document.querySelector('#set-up')?.classList.add('key');
       } else if (desktopLink && target) {
         desktopLink.href = target.href;
         desktopLink.dataset.platform = target.id;
@@ -134,7 +168,7 @@ const panels = [
         root.setAttribute('data-theme-changing', '');
         root.dataset.theme = light ? 'light' : 'dark';
         toggle?.setAttribute('aria-pressed', String(!light));
-        document.querySelector('meta[name="theme-color"]')?.setAttribute('content', light ? '#ffffff' : '#101114');
+        document.querySelector('meta[name="theme-color"]')?.setAttribute('content', light ? '#f3f3f6' : '#0a0a0b');
         requestAnimationFrame(() => requestAnimationFrame(() => root.removeAttribute('data-theme-changing')));
       }
       applyMode(root.dataset.theme === 'light');

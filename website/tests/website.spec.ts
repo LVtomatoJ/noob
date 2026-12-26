@@ -41,22 +41,117 @@ test('published installers are the repository installers', async ({ page }) => {
   }
 });
 
-test('the six places are described in both languages', async ({ page }) => {
-  for (const [route, name, first] of [['./', 'One workspace, six places', 'Workbench'], ['./zh-CN/', '一个工作台，六个页面', '工作台']]) {
+test('the seven places are described in both languages, in the order of the app', async ({ page }) => {
+  // PLACES in app/desk.ts, with the names the app gives them
+  for (const [route, name, order] of [
+    ['./', 'One app, seven places', ['Today', 'Projects', 'Automations', 'Skills', 'Knowledge', 'Machines', 'Chat']],
+    ['./zh-CN/', '一个应用，七个页面', ['今天', '项目', '自动化', 'Skills', '知识库', '执行节点', '对话']],
+  ] as const) {
     await page.goto(route);
     const places = page.getByRole('region', { name });
-    await expect(places.getByRole('listitem')).toHaveCount(6);
-    await expect(places.getByRole('heading', { level: 3 }).first()).toHaveText(first);
+    await expect(places.getByRole('listitem')).toHaveCount(7);
+    await expect(places.getByRole('heading', { level: 3 })).toHaveText([...order]);
   }
 });
 
-test('the pictures of the app load', async ({ page }) => {
-  await page.goto('./');
-  const images = page.locator('.app-screenshot img');
-  await expect(images).toHaveCount(2);
-  for (const image of await images.all()) {
-    await image.scrollIntoViewIfNeeded();
-    await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(2000);
+for (const [width, count] of [[390, 3], [1280, 4]]) for (const colorScheme of ['light', 'dark'] as const) {
+  test(`the pictures of the app load at ${width}px in ${colorScheme}, in the page's language`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme });
+    const alts = new Set<string>();
+    for (const [route, language] of [['./', 'en'], ['./zh-CN/', 'zh']]) {
+      const asked: string[] = [];
+      page.on('request', request => { if (request.url().includes('/shots/')) asked.push(request.url()); });
+      await page.goto(route);
+      const images = page.locator('.shot img:visible');
+      await expect(images).toHaveCount(count);
+      for (const image of await images.all()) {
+        await image.scrollIntoViewIfNeeded();
+        // the declared size is the real one, so nothing moves when a picture arrives
+        await expect.poll(() => image.evaluate((img: HTMLImageElement) => `${img.naturalWidth}x${img.naturalHeight}`))
+          .toBe(await image.evaluate(img => `${img.getAttribute('width')}x${img.getAttribute('height')}`));
+        const alt = await image.getAttribute('alt');
+        expect(alt!.length).toBeGreaterThan(20);
+        alts.add(alt!);
+      }
+      // the other appearance and the pictures for other widths are not loaded
+      expect(asked).toHaveLength(count);
+      for (const url of asked) expect(url).toContain(`-${language}-${colorScheme}.webp`);
+      page.removeAllListeners('request');
+    }
+    expect(alts.size).toBe(count * 2);
+  });
+}
+
+test('every character has its glyph in the fonts of the site', async ({ page }) => {
+  const have = new Set(readFileSync(new URL('../src/fonts/characters.txt', import.meta.url), 'utf8'));
+  for (const route of ['./', './zh-CN/', './privacy/']) {
+    await page.goto(route);
+    const shown = await page.evaluate(() => {
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, node =>
+        node.parentElement!.closest('pre, script, style') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT);
+      let text = [...document.querySelectorAll<HTMLElement>('[data-copied]')].map(button => button.dataset.copied).join('');
+      while (walker.nextNode()) text += walker.currentNode.textContent;
+      return text;
+    });
+    // Something is missing here? Run scripts/fonts.py (README.md).
+    expect([...new Set(shown)].filter(c => c.trim() && !have.has(c))).toEqual([]);
+  }
+});
+
+test('the site loads nothing from anywhere else, and English no Chinese font', async ({ page, baseURL }) => {
+  const asked: string[] = [];
+  page.on('request', request => asked.push(request.url()));
+  for (const route of ['./privacy/', './', './zh-CN/']) {
+    if (route === './zh-CN/') expect(asked.filter(url => /chinese.*woff2/.test(url))).toEqual([]);
+    await page.goto(route, { waitUntil: 'networkidle' });
+    for (const heading of await page.locator('h2:visible').all()) await heading.scrollIntoViewIfNeeded();
+    expect(await page.context().cookies()).toEqual([]);
+  }
+  await page.waitForLoadState('networkidle');
+  expect(asked.filter(url => /chinese.*woff2/.test(url))).toHaveLength(2);
+  expect(asked.filter(url => new URL(url).origin !== new URL(baseURL!).origin)).toEqual([]);
+});
+
+test('text has enough contrast in both appearances', async ({ page }) => {
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    for (const route of ['./', './zh-CN/', './privacy/']) {
+      await page.goto(route);
+      const poor = await page.evaluate(() => {
+        const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+        // what a stack of colours looks like, the lowest first
+        const mix = (colours: string[]) => {
+          context.clearRect(0, 0, 1, 1);
+          for (const colour of colours) { context.fillStyle = colour; context.fillRect(0, 0, 1, 1); }
+          return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
+        };
+        const luminance = (rgb: number[]) => {
+          const [r, g, b] = rgb.map(v => v / 255).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
+          return .2126 * r + .7152 * g + .0722 * b;
+        };
+        const poor: string[] = [];
+        document.querySelectorAll<HTMLElement>('[hidden]').forEach(element => { element.hidden = false; });
+        for (const element of document.querySelectorAll<HTMLElement>('body *')) {
+          if (element.closest('script, style, svg') || ![...element.childNodes].some(node => node.nodeType === 3 && node.textContent!.trim())) continue;
+          // Every colour behind the text; of a gradient each stop, because the text may stand on any of them.
+          let behind: string[][] = [[]];
+          for (let at: HTMLElement | null = element; at; at = at.parentElement) {
+            const { backgroundColor, backgroundImage } = getComputedStyle(at);
+            const stops = at === document.body || backgroundImage === 'none' ? [] : backgroundImage.match(/rgba?\([^)]*\)/g) ?? [];
+            behind = behind.flatMap(under => (stops.length ? stops : ['transparent']).map(stop => [backgroundColor, stop, ...under]));
+          }
+          const colour = getComputedStyle(element).color;
+          const worst = Math.min(...behind.map(under => {
+            const [a, b] = [luminance(mix(under)), luminance(mix([...under, colour]))].sort((x, y) => y - x);
+            return (a + .05) / (b + .05);
+          }));
+          if (worst < 4.5) poor.push(`${worst.toFixed(2)} ${element.textContent!.trim().slice(0, 40)}`);
+        }
+        return poor;
+      });
+      expect(poor, `${route} ${colorScheme}`).toEqual([]);
+    }
   }
 });
 
@@ -158,7 +253,9 @@ for (const width of [360, 768, 1440]) {
       await page.goto(route);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       await expect(page.locator('h1')).toBeVisible();
-      if (width > 680) await expect(page.locator('.decision-replied')).toHaveCSS('opacity', '1');
+      expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
+      await expect(page.locator('html')).toHaveCSS('scroll-behavior', 'auto');
+      for (const heading of await page.locator('h2').all()) await expect(heading).toHaveCSS('opacity', '1');
     }
   });
 }
@@ -180,14 +277,14 @@ for (const [device, userAgent] of [['iPhone', 'Mozilla/5.0 (iPhone; CPU iPhone O
     const page = await context.newPage();
     await page.goto('./');
     await expect(page.locator('#desktop-download')).toBeHidden();
-    await expect(page.locator('#set-up')).toHaveClass(/primary/);
+    await expect(page.locator('#set-up')).toHaveClass(/\bkey\b/);
     await context.close();
   });
 }
 
 test('Chinese headings have no trailing full stop', async ({ page }) => {
   await page.goto('./zh-CN/');
-  for (const text of await page.locator('h1, h2, h3, .eyebrow').allTextContents()) {
+  for (const text of await page.locator('h1, h2, h3, dt').allTextContents()) {
     expect(text.trim()).not.toMatch(/。/);
   }
 });
