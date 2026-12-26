@@ -86,7 +86,7 @@ function Version(props: { desk: Desk; h: Machine; now: number }) {
   const copy = async () => {
     if (!revealed() || !h().lan) return;
     const ok = await Clipboard.writeText(h().lan!).then(() => true, () => false);
-    props.desk.settings.toast.show(ok ? L("Copied", "已拷贝") : L("Couldn’t copy the address", "没能拷贝地址"));
+    props.desk.settings.toast.show(ok ? L("Copied", "已复制") : L("Couldn’t copy the address", "没能复制地址"));
   };
   return (
     <If when={h().rev || h().lan || update()}>
@@ -97,7 +97,7 @@ function Version(props: { desk: Desk; h: Machine; now: number }) {
             <H gap={12} style={{ paddingHorizontal: 16, minHeight: 50, flexGrow: 1, borderLeftWidth: h().rev ? 1 : 0, borderColor: colors.line }}>
               <T t="subh" c={colors.muted}>IP</T>
               <T testID={`lan-${h().host}`} select num t="subh">{priv(h().lan!)}</T>
-              <If when={revealed()}><IconButton icon="copy" label={L("Copy LAN IP", "拷贝局域网 IP")} testID="copy-lan" onPress={copy} /></If>
+              <If when={revealed()}><IconButton icon="copy" label={L("Copy LAN IP", "复制局域网 IP")} testID="copy-lan" onPress={copy} /></If>
             </H>
           </If>
         </H>

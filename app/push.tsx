@@ -33,7 +33,7 @@ export function setBadge(count: number) {
 }
 export const DEVICES: Record<string, string> = { macos: "Mac", ios: "iPhone", android: "Android", windows: "Windows", linux: "Linux" };
 
-type PushInfo = { supported: boolean; ios: boolean; standalone: boolean; permission: string; subscribed: boolean; endpoint: string | null; device: string };
+type PushInfo = { supported: boolean; ios: boolean; standalone: boolean; permission: string; subscribed: boolean; endpoint: string | null; device: string; /** A browser that shows buttons on a notification. */ answers?: boolean };
 
 async function systemInfo(): Promise<PushInfo | null> {
   try {
@@ -175,7 +175,7 @@ const KIND_DETAIL = (): Record<NotifyKind, string> => ({
   login: L("An account needs signing in again", "某个账号要重新登录"), result: L("A task is done, or could not be done", "任务做完了，或者没做成"),
 });
 
-/** A notification as it arrives. `answers`: a browser's has buttons; the iPhone's come with a long press. */
+/** A notification as it arrives. `answers`: some browsers show buttons; the iPhone's come with a long press. */
 function Arrives(props: { answers: boolean }) {
   const n = () => notificationFor({ kind: "decision", text: dense() ? L("Merge PR #42 (fix for the flaky login test)?", "合并 PR #42（登录测试修复）吗？") : L("Merge PR #42 (fix for the flaky login test)? A small change, CI is green. Recommended: merge", "合并 PR #42（登录测试修复）吗？改动很小，CI 全绿。建议：合并") }, { lang: lang() })!;
   const mark = () => (dense() ? 38 : 40);
@@ -227,13 +227,13 @@ export function NotifySettings(props: { desk: Desk }) {
   const on = () => !!push.info()?.subscribed;
   const device = () => push.info()?.device ?? L("This device", "本设备");
   const count = () => Object.values(prefs().kinds).filter(Boolean).length;
-  const web = !systemNotifications();
+  const web = !systemNotifications(), answers = () => !!push.info()?.answers;
   const blocked = () => push.info()?.permission === "denied" && !push.needsHomeScreen();
   /** Why nothing arrives, where the reason is not simply that it is off. */
   const off = () => (push.info()?.supported && !blocked() && !push.needsHomeScreen() ? L(`${device()} gets no notifications.`, `这台设备（${device()}）收不到推送。`) : state());
   const quiet = () => quietKey(prefs().quiet_hours), setQuiet = (id: string) => setPrefs({ quiet_hours: QUIET_PRESETS().find((q) => quietKey(q.value) === id)!.value });
   const quietLabel = () => QUIET_PRESETS().find((q) => quietKey(q.value) === quiet())?.label ?? `${prefs().quiet_hours?.start}–${prefs().quiet_hours?.end}`;
-  const how = () => (web ? L("A press opens the card it is about. You can also answer right on the notification.", "点开直接到这一条，也可以在通知上直接选。")
+  const how = () => (web ? (answers() ? L("A press opens the card it is about. You can also answer right on the notification.", "点开直接到这一条，也可以在通知上直接选。") : L("A press opens the card it is about.", "点开直接到这一条。"))
     : push.remote() === "on" ? L("They arrive with the app closed, too. Press and hold one with two or three options to answer it there.", "App 关着也会推送。有两三个选项的，长按通知就能直接答复。")
     : L("While Noob is running, what needs your call appears as a system notification. A press opens it.", "Noob 运行时，需要你拍板的事会发系统通知，点开直接到这一条。"));
   const night = () => L("Sign-ins and urgent decisions are sent all the same.", "登录提醒和紧急决定照样推送。");
@@ -265,7 +265,7 @@ export function NotifySettings(props: { desk: Desk }) {
           </V>
           <If when={on() && prefs().kinds.decision} else={
             <T testID="push-state" t="subh" c={colors.muted} align="center" style={{ paddingHorizontal: 20, paddingBottom: 46 }}>{on() ? L("Decisions are not sent. They wait for you in Today.", "决定不推送，只在「今天」里等你。") : off()}</T>
-          }><Arrives answers={web} /></If>
+          }><Arrives answers={answers()} /></If>
         </View>
         <Help />
         <If when={!on()}>{enable(true)}</If>
@@ -296,7 +296,7 @@ export function NotifySettings(props: { desk: Desk }) {
           <T testID="push-state" t="huge" header style={dense() ? { fontSize: 34, lineHeight: 42 } : undefined}>{!on() ? (blocked() ? L("Blocked", "通知被拦截了") : L("Nothing is sent here", "不会收到通知")) : !view() ? L("On", "已开启") : count() === 5 ? L("All five kinds are sent", "五种都会推送") : count() ? L(`${count()} of 5 kinds are sent`, `推送其中 ${count()} 种`) : L("No kind is sent", "哪种都不推送")}</T>
           <If when={!on() && !blocked() && !push.canAsk()}><T c={colors.muted}>{state()}</T></If>
         </V>
-        <If when={on()} else={enable()}><Arrives answers={web} /></If>
+        <If when={on()} else={enable()}><Arrives answers={answers()} /></If>
       </H>
       <Help />
       <If when={view()} else={<NotRead settings={d.settings} />}>

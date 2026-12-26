@@ -251,6 +251,8 @@ export function dateTimeOf(iso: string, now = new Date()): string {
   const date = y === now.getFullYear() ? L(`${mon} ${day}`, `${m} 月 ${day} 日`) : L(`${mon} ${day}, ${y}`, `${y} 年 ${m} 月 ${day} 日`);
   return `${date} ${timeOf(iso)}`;
 }
+/** The same, or only its time when it is today; "" for no date. */
+export const clock = (iso: string, now = new Date()) => (Number.isNaN(Date.parse(iso)) ? "" : dayKey(iso) === dayKey(now.toISOString()) ? timeOf(iso) : dateTimeOf(iso, now));
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 export function dayLabel(key: string, now = new Date()): string {
   if (key === dayKey(now.toISOString())) return L("Today", "今天");
@@ -558,7 +560,7 @@ export const slackCreateUrl = (manifest: unknown) => `https://api.slack.com/apps
 /** Channel IDs typed by the owner ("C0123ABCD, C0456" or links to them) → the IDs. */
 export const slackChannels = (text: string): string[] => [...new Set((text.toUpperCase().match(/\b[CGD](?=[A-Z0-9]*\d)[A-Z0-9]{6,14}\b/g) ?? []))];
 /** How Noob's default signature reads in Slack (src/slack.ts `signature`), for the settings preview. */
-export const slackSignature = (user?: string) => `🤖 Noob (lead) · Opus 5.6 acting for @${user || "you"}`;
+export const slackSignature = (user?: string) => `🤖 Noob · Opus 5.6 acting for @${user || "you"}`;
 
 export type DiscordGuildRule = { id: string; name?: string; channels: string[] };
 export type DiscordRules = { enabled: boolean; guilds: DiscordGuildRule[]; daily_limit: number; signature: string; keywords?: string[] };
@@ -703,7 +705,7 @@ export function groupRules(lists: Record<string, DataFile[]>): RuleGroup[] {
     { key: "knowledge", title: L("Projects", "项目知识"), hint: L("Facts about one project. Work on it finds them first.", "某个项目的事实，做这个项目时优先查到。"), items: md("knowledge/").map(item("knowledge/")), older: [] },
     { key: "experience", title: L("Experience", "经验"), hint: L("Lessons from finished work. Newer ones have replaced the older ones.", "做过的工作留下的教训。更早的已经被后来的取代。"), items: live.filter((it) => !about.includes(it)), older: memory.filter((it) => isArchived(it.path)) },
     { key: "policies", title: L("Rules", "规则"), hint: L("What is allowed and what waits for you. Only you change these.", "哪些可以做、哪些要等你。只有你能改。"), items: md("policies/").map(item("policies/")), older: [] },
-    { key: "decisions", title: L("Precedents", "决策先例"), hint: L("Settled decisions, newest first; similar questions follow them.", "已经拍板的决策，最新的在前，之后同类问题照此处理。"), items: decisions.slice(0, RECENT_PRECEDENTS), older: decisions.slice(RECENT_PRECEDENTS) },
+    { key: "decisions", title: L("Past decisions", "以前的决定"), hint: L("Settled decisions, newest first; similar questions follow them.", "已经拍板的决定，最新的在前，之后同类问题照此处理。"), items: decisions.slice(0, RECENT_PRECEDENTS), older: decisions.slice(RECENT_PRECEDENTS) },
     { key: "roles", title: L("Old notes", "以前的笔记"), hint: L("Kept from an earlier version. Looked up when a task needs them.", "旧版本留下的，任务需要时才会查。"), items: [], older: md("agents/").map(item("agents/")) },
   ].filter((g) => g.key !== "roles" || g.older.length);
 }
@@ -719,6 +721,9 @@ export function needsLabel(needs = ""): string {
   if (o && parts.length === 1) return L(`${os[o.slice(3)] ?? o.slice(3)} machine`, `${os[o.slice(3)] ?? o.slice(3)} 机器`);
   return L(`A machine with ${parts.join(" + ")}`, `有 ${parts.join(" + ")} 的机器`);
 }
+
+/** The same inside a sentence: "Waiting for a machine with docker". */
+export const needsWords = (needs?: string) => needsLabel(needs).replace(/^A /, "a ");
 
 /** Not finished and not running now: queued, waiting on sub-tasks or something slow, or waiting for a machine that can run it. */
 export const isQueued = (state?: string) => state === "inbox" || state === "waiting" || state === "parked" || state === "nohost";

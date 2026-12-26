@@ -41,8 +41,11 @@ function slots(every: string, now: ReturnType<typeof local>) {
   if (m[2] && !days.includes(m[2].toUpperCase())) return;
   const on = days.map((d, i) => m[2] ? d === m[2].toUpperCase() : m[1].toLowerCase() !== "weekdays" || i < 5);
   const time = `${m[3]}:${m[4]}`;
-  const first = now && Array.from({ length: 8 }, (_, i) => i).find((i) => on[(now.at + i) % 7] && (i || now.minutes < +m[3] * 60 + +m[4]));
-  return { on, time, first: first == null || !now ? "" : `${!first ? today() : first === 1 ? tomorrow() : day((now.at + first) % 7)} ${time}` };
+  // The runs of the next 7 days, in days from today: a time that has passed today comes again on day 7.
+  const past = !now || now.minutes >= +m[3] * 60 + +m[4];
+  const runs = Array.from({ length: 8 }, (_, i) => i).filter((i) => on[((now?.at ?? 6) + i) % 7] && (i ? i < 7 || past : !past));
+  const first = runs[0]!;
+  return { on, time, runs, first: !now ? "" : `${!first ? today() : first === 1 ? tomorrow() : day((now.at + first) % 7)} ${time}` };
 }
 
 /** A new interval starts at creation. For an existing automation we don't know its last run. */
@@ -71,9 +74,10 @@ function Offer(props: { d: Desk; id: string; item: ProposalItem; on: boolean; di
   const schedule = computed(() => x.every ? slots(x.every, local(d.settings.view()?.effective.tz)) : null);
   const first = () => schedule()?.first || interval(x)?.first;
   const existing = () => d.settings.view()?.effective.routines.find((r) => r.name === x.automation);
+  const name = () => existing() ? automationTitle(existing()!) : x.automation;
   const change = () => !x.every || !x.automation ? "" : existing()?.enabled === false && existing()?.every === x.every
     ? L("Already set up. Approval turns it on.", "已有这一条，批准后打开。")
-    : L(`Updates ${x.automation} on approval.`, `批准后更新 ${x.automation}。`);
+    : L(`Updates “${name()}” on approval.`, `批准后更新「${name()}」。`);
   const when = () => [x.every && everyLabel(x.every), x.project || x.every ? project() : ""].filter(Boolean).join(" · ");
   const fact = (label: string, value: string) => <H gap={8}><T t="subh" c={colors.muted}>{label}</T><T t="subh" w={500} num align="right" style={{ flex: 1 }}>{value}</T></H>;
   return (
@@ -125,7 +129,12 @@ function Week(props: { d: Desk; items: ProposalItem[] }) {
     const s = interval(item);
     return s ? [{ ...s, item }] : [];
   }));
-  const count = () => plan().reduce((n, x) => n + x.on.filter(Boolean).length, 0) + intervals().reduce((n, x) => n + x.count, 0);
+  // From today while something still runs today, else from tomorrow; day 7 beside today only for a time that has passed today.
+  const columns = computed(() => {
+    const runs = plan().flatMap((x) => x.runs), now = runs.includes(0);
+    return Array.from({ length: 8 }, (_, i) => i).filter((i) => i ? i < 7 || !now || runs.includes(7) : now);
+  });
+  const count = () => plan().reduce((n, x) => n + x.runs.length, 0) + intervals().reduce((n, x) => n + x.count, 0);
   return <If when={plan().length || intervals().length}>
     <V testID="next-week" gap={12}>
       <V gap={2}>
@@ -137,12 +146,12 @@ function Week(props: { d: Desk; items: ProposalItem[] }) {
           <H gap={8}><T t="row" style={{ flex: 1 }}>{x().item.title}</T><T t="subh" c={colors.muted}>{x().first || everyLabel(x().item.every!)}</T></H>}</Each>
       </If>
       <If when={plan().length && windowSize().width >= 1060}><H gap={6} style={{ alignItems: "stretch" }}>
-        <Each of={days}>{(_, i) => {
-          const at = () => ((now()?.at ?? 6) + 1 + i()) % 7;
+        <Each of={columns()}>{(i) => {
+          const at = () => ((now()?.at ?? 6) + i()) % 7;
           return <V gap={6} style={{ flex: 1 }}>
-            <T t="cap" c={colors.muted} align="center">{now() && !i() ? tomorrow() : day(at())}</T>
+            <T t="cap" c={colors.muted} align="center">{now() && !i() ? today() : now() && i() === 1 ? tomorrow() : day(at())}</T>
             <V gap={4} style={{ flex: 1, minHeight: 64, borderRadius: corner.item, backgroundColor: colors.codeFill, padding: 4 }}>
-              <Each of={plan().filter((x) => x.on[at()])} key={(x) => x.item.n}>{(x) =>
+              <Each of={plan().filter((x) => x.runs.includes(i()))} key={(x) => x.item.n}>{(x) =>
                 <V gap={1} style={{ padding: 6, borderRadius: corner.icon, ...soft() }}>
                   <T t="cap" w={600} lines={2}>{x().item.title}</T>
                   <T t="cap" num c={colors.muted}>{x().time}</T>

@@ -1,5 +1,5 @@
 // The clock on the primary and the schedule the owner is editing.
-import { timeOf } from "../hub";
+import { dateTimeOf, timeOf } from "../hub";
 import { L } from "../i18n";
 import { nextRun, validEvery } from "../schedule";
 
@@ -62,12 +62,12 @@ export function fleetClock(tz?: string) {
     return slot ? (gap ? Date.parse(slot) : instant(new Date(slot))) : undefined;
   };
   const at = (ms: number, now: number) => {
-    const d = wall(ms), today = wall(now), days = dateNumber(d) - dateNumber(today);
+    const d = wall(ms), today = wall(now), days = dateNumber(d) - dateNumber(today), far = days > 7 || days < -1;
     const day = days === 0 ? L("Today", "今天") : days === 1 ? L("Tomorrow", "明天") : days === -1 ? L("Yesterday", "昨天")
-      : days > 7 || days < 0 ? `${d.getMonth() + 1}/${d.getDate()}`
+      : far ? `${d.getMonth() + 1}/${d.getDate()}`
       : (today.getDay() + 6) % 7 + days >= 7 ? L(`Next ${short(d)}`, `下${short(d)}`) : short(d);
     const time = timeOf(d.toISOString());
-    return { day, time, label: `${day} ${time}` };
+    return { day, time, label: far ? dateTimeOf(d.toISOString(), today) : `${day} ${time}` };
   };
   const ahead = (every: string, next: number | undefined, now: number) => {
     const today = wall(now);

@@ -441,6 +441,14 @@ describe("version", () => {
     expect(app.shows("id:version-shell")).toBe(false);
   });
 
+  test("with a machine offline, only the ones online are said to run the same code", async () => {
+    const view = settingsView(), hosts = [{ host: "linux-box", priority: 0 }, { host: "win-pc", priority: 0 }];
+    const app = await open("./App.tsx", { ...desk, network: settingsServer([], { ...view, effective: { ...view.effective, hosts } as typeof view.effective }) });
+    await section(app, "version");
+    await app.waitFor("id:version-win-pc");
+    expect(app.shows("Every machine online runs the same code")).toBe(true);
+  });
+
   test("says what every machine runs, and updates them all after a confirm", async () => {
     let updates = 0;
     const app = await open("./App.tsx", { ...desk, network: { ...noSettings(), [`POST ${URL}/api/fleet/update`]: () => { updates++; return { body: { ok: true } }; } } });
@@ -495,7 +503,7 @@ describe("version", () => {
 });
 
 describe("notifications", () => {
-  type Info = { supported: boolean; ios: boolean; standalone: boolean; permission: string; subscribed: boolean; endpoint: string | null; device: string };
+  type Info = { supported: boolean; ios: boolean; standalone: boolean; permission: string; subscribed: boolean; endpoint: string | null; device: string; answers?: boolean };
   const device = (over: Partial<Info> = {}): Info => ({
     supported: true, ios: false, standalone: false, permission: "default", subscribed: false, endpoint: null, device: "Android · Chrome", ...over,
   });
@@ -580,6 +588,13 @@ describe("notifications", () => {
     expect(quietParts(null)).toEqual([]);
     expect(quietParts({ start: "22:00", end: "08:00" })).toEqual([[0, 8 / 24], [22 / 24, 1]]);
     expect(quietParts({ start: "00:00", end: "09:00" })).toEqual([[0, 9 / 24]]);
+  });
+
+  for (const answers of [true, false]) test(`answering on the notification is ${answers ? "" : "not "}promised where the browser shows ${answers ? "" : "no "}buttons`, async () => {
+    const app = await open("./App.tsx", { ...desk, host: { handlers: browser(device({ subscribed: true, permission: "granted", answers })) }, network: server(newLog()) });
+    await section(app, "notify");
+    await app.waitFor("text:/^A press opens the card it is about/");
+    expect([app.shows("text:/answer right on the notification/"), app.shows("id:notify-preview >> text:Merge")]).toEqual([answers, answers]);
   });
 
   test("a refused permission is explained", async () => {

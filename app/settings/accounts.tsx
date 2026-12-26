@@ -8,7 +8,7 @@ import { Editor } from "./editor";
 import { maskSecret, CredentialRow, priv, privName } from "./parts";
 import type { Settings } from "./store";
 
-export const ACCOUNT_STATE = (): Record<string, [string, "neutral" | "warn" | "danger"]> => ({ ok: [L("Available", "可用"), "neutral"], cooldown: [L("Cooling down", "冷却中"), "warn"], login: [L("Sign-in needed", "需要登录"), "danger"], off: [L("Paused", "已暂停"), "neutral"] });
+export const ACCOUNT_STATE = (): Record<string, [string, "neutral" | "warn" | "danger"]> => ({ ok: [L("Available", "可用"), "neutral"], cooldown: [L("Out of quota", "额度用完"), "warn"], login: [L("Sign-in needed", "需要登录"), "danger"], off: [L("Paused", "已暂停"), "neutral"] });
 /** An account's name as Settings → AI accounts shows it: the owner's label, else the built-in name. */
 export const accountTitle = (a: { cli: string; name: string; label?: string }) => a.label || (a.name !== "default" && a.name !== "api" ? a.name
   : a.cli === "claude" && a.name === "api" ? "Claude API" : cliName(a.cli));
@@ -116,7 +116,7 @@ function accounts(st: Settings) {
     if (cool.length) {
       const until = cool.map((a) => a.until ?? "").filter((x) => Number.isFinite(Date.parse(x))).sort()[0];
       const which = cool.length < xs.length ? ` · ${where(cool)}` : "";
-      lines.push({ id: "cooldown", text: until ? L(`Cooling down${which} until ${clock(until)}`, `额度用完${which}，${clock(until)} 恢复`) : L(`Cooling down${which}`, `额度用完${which}`), warn: true });
+      lines.push({ id: "cooldown", text: until ? L(`Out of quota${which}, back at ${clock(until)}`, `额度用完${which}，${clock(until)} 恢复`) : L(`Out of quota${which}`, `额度用完${which}`), warn: true });
     }
     if (!lines.length) lines.push({ id: "ok", text: ready(r).length ? L("Available", "可用") : L("No report", "暂无上报"), warn: false });
     return lines;
@@ -249,7 +249,7 @@ function MachineReports(props: { st: Settings; a: Accounts; r: AccountRow; busy:
   const detail = (h: Report) => {
     const state = a.state(h);
     const text = state === "ok" && h.active ? L("In use", "在用") : ACCOUNT_STATE()[state]?.[0];
-    return [text, state === "cooldown" && h.until && clock(h.until), h.identity && priv(h.identity), h.model].filter(Boolean).join(" · ");
+    return [text, state === "cooldown" && h.until && L(`back at ${clock(h.until)}`, `${clock(h.until)} 恢复`), h.identity && priv(h.identity), h.model].filter(Boolean).join(" · ");
   };
   return (
     <If when={reports().length}>

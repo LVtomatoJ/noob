@@ -2,7 +2,7 @@
 // section picked in it.
 import { type JSX, signal, View } from "nsh";
 import type { Desk, Route, Section as Id } from "../desk";
-import { autonomyLabel, BUILTIN_COMMANDS, dateTimeOf, type DiscordView, mediaDaysOf, savedCommands, timeOf } from "../hub";
+import { autonomyLabel, BUILTIN_COMMANDS, clock, type DiscordView, mediaDaysOf, savedCommands } from "../hub";
 import { L, LANGS, lang } from "../i18n";
 import { themePref, themeTitle } from "../look";
 import { mcpServers } from "../mcp-servers";
@@ -52,7 +52,7 @@ export function accountsLine(list: { cli: string; name: string; state: string; u
   if (!best.size) return null;
   const of = (state: string) => [...best.values()].filter((a) => a.state === state);
   const login = of("login").length, out = of("cooldown").length, next = of("cooldown").map((a) => a.until).filter(Boolean).sort()[0];
-  const back = next ? (new Date(next).toDateString() === new Date(now).toDateString() ? timeOf(next) : dateTimeOf(next, new Date(now))) : "";
+  const back = next ? clock(next, new Date(now)) : "";
   return { ok: of("ok").length, note: [
     login ? L(`${login} to sign in`, `${login} 个要登录`) : "",
     out ? (back ? (out === 1 ? L(`1 back at ${back}`, `1 个 ${back} 恢复`) : L(`${out} out of quota, back from ${back}`, `${out} 个额度用完，最早 ${back} 恢复`)) : L(`${out} out of quota`, `${out} 个额度用完`)) : "",

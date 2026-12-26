@@ -268,7 +268,7 @@ export function Conversation(props: {
       <If when={feed().state === "failed"}><View style={{ position: "absolute", top: props.under.top + 8, left: side(), right: side() }}><Problem testID="channel-failed" text={L("Couldn’t load the earlier messages", "更早的消息没读出来")} again={() => read(untracked(limit))} /></View></If>
       <If when={!atEnd() && shown().length > 0 && (!props.scrolled || props.scrolled() || unseen())}>
         <View style={{ position: "absolute", left: 0, right: 0, bottom: props.under.bottom + 10, alignItems: "center", pointerEvents: "box-none" }}>
-          <View testID="to-end" role="button" accessibilityLabel={unseen() ? L(`${unseen()} new messages`, `${unseen()} 条新消息`) : L("Back to bottom", "回到底部")} onPress={toEnd} activeStyle={{ opacity: 0.8 }} focusStyle={focusRing()}
+          <View testID="to-end" role="button" accessibilityLabel={unseen() ? L(`${unseen()} new ${unseen() === 1 ? "message" : "messages"}`, `${unseen()} 条新消息`) : L("Back to bottom", "回到底部")} onPress={toEnd} activeStyle={{ opacity: 0.8 }} focusStyle={focusRing()}
             style={{ height: touch ? 44 : 32, flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: unseen() ? 16 : touch ? 12 : 8, borderRadius: 22, ...float() }}>
             <Icon name="arrow-down" size={touch ? 20 : 16} weight={2.2} tint={colors.text} />
             <If when={unseen()}><T t="subh" w={600}>{L(`${unseen()} new`, `${unseen()} 条新消息`)}</T></If>

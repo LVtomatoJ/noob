@@ -11,7 +11,7 @@ import { hubFetch } from "./demo";
 import type { Desk } from "./desk";
 import { attachmentName, docTitle, isDoc } from "./files";
 import {
-  type DataFile, dayKey, dayRangeLabel, dateTimeOf, groupByDay, type HubEvent, mediaUrl, stripFrontMatter, timeOf,
+  clock, type DataFile, dayKey, dayRangeLabel, dateTimeOf, groupByDay, type HubEvent, mediaUrl, stripFrontMatter, timeOf,
 } from "./hub";
 import { L } from "./i18n";
 import type { Hub } from "./look";
@@ -270,14 +270,6 @@ function whenOf(iso?: string): string {
   return dateTimeOf(iso, now);
 }
 
-/** Short list date: "12-01 14:05". */
-const docDay = (ts: string) => {
-  const d = new Date(ts);
-  if (Number.isNaN(d.getTime())) return "";
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-};
-
 // ---------------------------------------------------------------- composer & message attachment rows
 
 /** A long paste waiting in the composer: a Markdown file tile the size of an image thumbnail. */
@@ -513,7 +505,7 @@ export function DocPane(props: DocPaneProps) {
     const text = untracked(() => body().text);
     if (!text) return;
     await Clipboard.writeText(text).catch(() => {});
-    note(L("Copied full text", "已拷贝全文"));
+    note(L("Copied full text", "已复制全文"));
   };
 
   const downloadDoc = async () => {
@@ -529,7 +521,7 @@ export function DocPane(props: DocPaneProps) {
     }
     if (text) {
       await Clipboard.writeText(text).catch(() => {});
-      note(L("Copied full text", "已拷贝全文"));
+      note(L("Copied full text", "已复制全文"));
     }
   };
 
@@ -691,7 +683,7 @@ export function DocPane(props: DocPaneProps) {
                 }
               >
                 <MenuPanel>
-                  <MenuRow testID="doc-copy" icon="copy" label={L("Copy full text", "拷贝全文")} disabled={!body().text} onSelect={() => void copyAll()} />
+                  <MenuRow testID="doc-copy" icon="copy" label={L("Copy full text", "复制全文")} disabled={!body().text} onSelect={() => void copyAll()} />
                   <MenuRow testID="doc-download" icon="download" label={L("Download", "下载")} onSelect={() => void downloadDoc()} />
                 </MenuPanel>
               </Menu>
@@ -831,7 +823,7 @@ export function DocPane(props: DocPaneProps) {
                   return (
                     <MenuRow testID="doc-switch-item" icon={d().src === props.doc.src ? "check" : "document"} onSelect={() => props.onPick?.(d())}>
                       <T t="row" w={d().src === props.doc.src ? 600 : 400} lines={1} style={{ flex: 1 }}>{label()}</T>
-                      <T t="cap" c={colors.faint} num>{docDay(d().ts)}</T>
+                      <T t="cap" c={colors.faint} num>{clock(d().ts)}</T>
                     </MenuRow>
                   );
                 })}
@@ -846,7 +838,7 @@ export function DocPane(props: DocPaneProps) {
         {btn({ id: "doc-zoom-out", icon: "zoom-out", label: L("Smaller text", "缩小文字"), disabled: step() === 0, onPress: () => step.set(Math.max(0, step() - 1)) })}
         <T testID="doc-scale" t="cap" c={colors.muted} num align="center" style={{ width: 38 }}>{`${Math.round(scale() * 100)}%`}</T>
         {btn({ id: "doc-zoom-in", icon: "zoom-in", label: L("Larger text", "放大文字"), disabled: step() === DOC_SCALES.length - 1, onPress: () => step.set(Math.min(DOC_SCALES.length - 1, step() + 1)) })}
-        {btn({ id: "doc-copy", icon: "copy", label: L("Copy full text", "拷贝全文"), disabled: !body().text, onPress: () => void copyAll() })}
+        {btn({ id: "doc-copy", icon: "copy", label: L("Copy full text", "复制全文"), disabled: !body().text, onPress: () => void copyAll() })}
         {btn({ id: "doc-download", icon: "download", label: L("Download", "下载"), onPress: () => void downloadDoc() })}
         <If when={props.mode !== "page" && props.onExpand}>
           {btn({ id: "doc-expand", icon: props.expanded ? "minimize" : "maximize", label: props.expanded ? L("Restore reader", "还原阅读栏") : L("Maximize reader", "放大阅读栏"), on: props.expanded, onPress: () => props.onExpand?.() })}
@@ -893,7 +885,7 @@ export function DocPane(props: DocPaneProps) {
                               <T t="row" w={on() ? 600 : 400} lines={2}>{label()}</T>
                               <H gap={6}>
                                 <If when={taskText()}><T t="cap" w={400} c={colors.muted} lines={1} style={{ flex: 1 }}>{taskText()}</T></If>
-                                <T t="cap" w={400} c={colors.faint} num style={{ flexShrink: 0 }}>{g().newest === g().oldest ? timeOf(d().ts) : docDay(d().ts)}</T>
+                                <T t="cap" w={400} c={colors.faint} num style={{ flexShrink: 0 }}>{g().newest === g().oldest ? timeOf(d().ts) : clock(d().ts)}</T>
                               </H>
                             </View>
                           );
@@ -1026,7 +1018,7 @@ export function ReportsPage(props: { desk: Desk }) {
                               icon="document"
                               title={label()}
                               sub={taskLabelOf(r().task) || undefined}
-                              trail={g().newest === g().oldest ? timeOf(r().ts) : docDay(r().ts)}
+                              trail={g().newest === g().oldest ? timeOf(r().ts) : clock(r().ts)}
                               go
                               onPress={() => picked.set(r().src)}
                             />

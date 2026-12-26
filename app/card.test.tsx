@@ -182,6 +182,21 @@ test("a proposal starts checked, its weekly preview follows the picks and the se
   expect(posts[0].text).toBe("P-0007 6");
 });
 
+test("the week starts today while a run is still due today, and a proposal names the automation it changes by its title", async () => {
+  const at = (tz: string) => ({ effective: { tz, autonomy: "assisted", clis: ["claude"], routines: [{ name: "links", desc: "Check broken links", every: "daily 09:00", enabled: true }] }, current: {}, options: { clis: [], autonomy: [] } });
+  const items = [{ n: 1, title: "Fix links", every: "daily 08:00", automation: "links" }, { n: 2, title: "Summarize", every: "weekly SAT 05:00" }];
+  const app = await open("./App.tsx", { ...wide, clock: { time: Date.parse("2026-12-26T05:48:00Z") }, network: { // a Saturday
+    ...one([], { ref: "P-0023", kind: "proposals", text: "Approve?", items }), [`GET ${URL}/api/settings`]: { body: at("UTC") },
+  } });
+  await app.waitFor("id:next-week >> text:Today");
+  expect(app.shows("id:next-week >> text:8 runs")).toBe(true);
+  expect([app.count("id:next-week >> text:08:00"), app.count("id:next-week >> text:05:00"), app.count("id:next-week >> text:Sat")]).toEqual([7, 1, 1]);
+  expect(app.shows("Updates “Check broken links” on approval.")).toBe(true);
+  await app.press("id:proposal-P-0023-1"); // the other one's time has passed today
+  await app.waitFor("id:next-week >> text:1 run");
+  expect(app.shows("id:next-week >> text:Today")).toBe(false);
+});
+
 test("a login link opens its destination without sending a reply", async () => {
   const posts: Posts = [];
   const app = await open("./App.tsx", { ...wide, network: one(posts, { ref: "L-0003", kind: "login", text: "Sign in to Codex on studio\n1. Open: https://example.com/login\n2. Enter the device code." }) });

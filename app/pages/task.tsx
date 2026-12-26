@@ -3,7 +3,7 @@ import { cleanup, Clipboard, computed, effect, type JSX, keyboardFrame, lifecycl
 import { Menu } from "nsh/base";
 import { Composer, composerNow } from "../composer";
 import type { Desk } from "../desk";
-import { activityLine, automationOf, cliName, dayLabel, isQueued, needsLabel, type Row as TalkRow, rows, type TaskInfo } from "../hub";
+import { activityLine, automationOf, cliName, dayLabel, isQueued, needsWords, type Row as TalkRow, rows, type TaskInfo } from "../hub";
 import { L } from "../i18n";
 import { Message, OwnerBubble, under } from "../message";
 import { ago, clock, since, STATE_OF } from "../parts";
@@ -114,12 +114,12 @@ function Actions(props: { c: Controls }) {
   const c = props.c, m = c.m;
   const menu = signal(false);
   const stop = () => m.d.wide() && c.canEnd() && !c.failed();
-  const copy = () => void Clipboard.writeText(m.id).then(() => m.d.settings.toast.show(L("Task ID copied", "已拷贝任务编号")), () => m.d.settings.toast.show(L("Couldn’t copy", "拷贝失败")));
+  const copy = () => void Clipboard.writeText(m.id).then(() => m.d.settings.toast.show(L("Task ID copied", "已复制任务编号")), () => m.d.settings.toast.show(L("Couldn’t copy", "复制失败")));
   return <>
     <If when={stop()}><BarButton testID="cancel-task" text={cancelLabel()} label={cancelLabel()} icon="stop" disabled={m.busy()} onPress={() => void c.end()} /></If>
     <Menu open={menu()} onOpenChange={(e) => menu.set(e.open)} align="end" margin={8} popupStyle={menuBox()} popupStartingStyle={menuEnter()} trigger={<View><BarButton testID="task-more" icon="more" label={L("More", "更多")} selected={menu()} onPress={() => menu.set(true)} /></View>}>
       <MenuPanel>
-        <MenuRow icon="copy" testID="copy-task" label={L("Copy task ID", "拷贝任务编号")} onSelect={copy} />
+        <MenuRow icon="copy" testID="copy-task" label={L("Copy task ID", "复制任务编号")} onSelect={copy} />
         <MenuRow icon="layers" label={L("Task details", "任务详情")} onSelect={() => c.details.set(true)} />
         <If when={c.failed() && !m.noRetry()}><MenuRow icon="refresh" label={otherLabel()} disabled={m.busy()} onSelect={() => c.choose.set(true)} /></If>
         <If when={c.canEnd()}>
@@ -292,7 +292,7 @@ function Summary(props: { c: Controls }) {
         <If when={!dense() && m.plan().length}><Plan m={m} /></If>
       </If>
       <If when={m.state() === "nohost"}>
-        <Group testID="task-nohost"><Row icon="clock" title={t().needs ? L(`Waiting for ${needsLabel(t().needs)}`, `等 ${needsLabel(t().needs)}`) : label("nohost")} lines={0}
+        <Group testID="task-nohost"><Row icon="clock" title={t().needs ? L(`Waiting for ${needsWords(t().needs)}`, `等 ${needsWords(t().needs)}`) : label("nohost")} lines={0}
           sub={L("It starts automatically when a machine that can do this comes online.", "符合条件的机器上线后，任务会自动开始。")} subLines={0} /></Group>
       </If>
       <If when={m.state() === "blocked" && !m.waiting().length && !m.decisions().length}>

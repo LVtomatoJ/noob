@@ -54,6 +54,13 @@ describe("today", () => {
     expect(app.accessibility("role:status")!.children).toEqual([]);
   });
 
+  test("the next automation of today is said by its time, without a date", async () => {
+    const calm = { ...status, decisions: [], active: [], recent: [] }, routine = { name: "deps", desc: "Dependency audit", every: "daily 14:00", enabled: true, next: new Date(2026, 11, 26, 14).toISOString() };
+    const app = await open("./App.tsx", { ...wide, clock: { time: new Date(2026, 11, 26, 9) }, network: { ...hub([]), [`GET ${URL}/api/feed`]: { body: { events: [] } }, [`GET ${URL}/api/status`]: { body: calm },
+      [`GET ${URL}/api/settings`]: { body: { effective: { autonomy: "assisted", clis: ["claude"], routines: [routine] }, current: {}, options: { clis: [], autonomy: [] } } } } });
+    await app.waitFor("Next automation · Today 14:00");
+  });
+
   for (const size of [phone, wide]) test(`${size.platform}: every place opens and leads back`, async () => {
     const app = await open("./App.tsx", { ...size, network: hub([]) });
     for (const place of ["projects", "skills", "knowledge", "machines", "chat", "settings", "automations", "today"] as const) await go(app, place);

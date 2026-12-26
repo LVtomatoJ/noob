@@ -605,7 +605,7 @@ describe("a project's conversation", () => {
     for (let i = 300; i < 420; i++) said.push({ id: `m${i}`, ts: ago(2000 - i), from: "Noob@studio", kind: "system", text: `Message ${i}.`, channel: "shop" });
     last = ago(1);
     await app.clock!.runFor(120000);
-    await app.waitFor("label:1 new messages");
+    await app.waitFor("label:1 new message");
     await app.waitFor("text:Message 0.");
   });
 

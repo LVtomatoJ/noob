@@ -64,6 +64,7 @@ async function pushState() {
     subscribed: false,
     endpoint: null,
     device: deviceLabel(),
+    answers: typeof Notification !== "undefined" && Notification.maxActions > 0, // Safari shows no buttons
   };
   if (!state.supported) return state;
   try {

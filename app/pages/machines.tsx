@@ -154,7 +154,7 @@ function edits(d: Desk, hosts: () => HostRow[]) {
   return { priority, tags, problem };
 }
 type Edits = ReturnType<typeof edits>;
-const priorityHint = () => L("Higher numbers take work first. Other machines wait up to 10 minutes while a preferred machine is online and has room. Tasks sent to a specific machine still go there.", "数字大的先接任务。它在线且有余力时，其他机器最多等它 10 分钟。指定了机器的任务不受影响。");
+const priorityHint = () => L("Machines with a higher priority number take work first. Other machines wait up to 10 minutes while a preferred machine is online and has room. Tasks sent to a specific machine still go there.", "优先级数字大的先接任务。它在线且有余力时，其他机器最多等它 10 分钟。指定了机器的任务不受影响。");
 const tagsHint = () => L("Add missing capabilities with commas between them. Use “-tag” to remove one. Only machines with a required tag get the task.", "用逗号分隔标签。没认出来的在这里补，认错的写「-标签」去掉。需要某个标签的任务只派给有它的机器。");
 
 function Priority(props: { row: HostRow; edit: Edits }) {

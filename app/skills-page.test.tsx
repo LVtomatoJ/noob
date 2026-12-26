@@ -29,7 +29,7 @@ describe("skills in the demo", () => {
     await app.waitFor("id:page-change");
   });
 
-  test("an edit becomes a new version; going back shows what would be lost and asks first", async () => {
+  test("an edit becomes a new version; going back shows what would change and asks first", async () => {
     const app = await library();
     await app.press("id:skill-review-pr");
     await app.waitFor("id:skill-edit-open");
@@ -46,6 +46,7 @@ describe("skills in the demo", () => {
     await app.waitFor("id:skill-versions-rail");
     await app.press("id:version-1");
     await app.waitFor("id:rollback-diff");
+    await says(app, "和 v2 比，会有这些变化");
     await says(app, "先看测试。"); // shows what going back to v1 removes before confirming
     await app.waitFor("id:rollback-1");
     app.onDialog(() => "取消");

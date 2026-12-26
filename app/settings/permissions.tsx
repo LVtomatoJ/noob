@@ -9,7 +9,7 @@ import { colors, focusRing, Group, H, Icon, type IconName, key, Note, raise, Row
 import { NotRead } from "./parts";
 
 /** A level in a few words, where its sentence has no room. */
-export const LEVEL_SHORT = (): Record<string, string> => ({ onboarding: L("Asks you first", "多数先问你"), assisted: L("Decides small things", "小问题自己定"), autonomous: L("Never waits", "后续也不问") });
+export const LEVEL_SHORT = (): Record<string, string> => ({ onboarding: L("Asks you first", "多数先问你"), assisted: L("Decides small things", "小问题自己定"), autonomous: L("Follow-ups don’t wait", "后续也不问") });
 /** What is asked about at every level (src/gates.ts holds the line, not this page). */
 const YOURS = (): [string, IconName][] => [[L("Merges", "合并"), "merge"], [L("Releases", "发布"), "share"], [L("Money", "付款"), "flag"], [L("Secrets", "密钥"), "key"], [L("Production", "生产环境"), "machine"]];
 

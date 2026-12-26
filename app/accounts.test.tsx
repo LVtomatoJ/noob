@@ -171,7 +171,7 @@ describe("AI accounts", () => {
     await app.press("id:settings-tab-claude");
     await app.waitFor("id:account-status-gw-cooldown");
     expect(app.shows("text:In use · studio")).toBe(true);
-    expect(app.shows("text:/^Cooling down · linux-box until /")).toBe(true);
+    expect(app.shows("text:/^Out of quota · linux-box, back at /")).toBe(true);
     // the heartbeat still says "cooldown" but its time is over: no badge claiming a past time
     expect(app.count("id:account-status-old-cooldown")).toBe(0);
   });

@@ -259,6 +259,7 @@ function Summary(props: { d: Desk }) {
   const when = (iso: string) => {
     const minutes = Math.ceil((Date.parse(iso) - Date.now()) / 60_000);
     if (minutes < 60) return L(`In ${minutes} min`, `${minutes} 分钟后`);
+    if (dayKey(iso) === dayKey(new Date().toISOString())) return L(`Today ${timeOf(iso)}`, `今天 ${timeOf(iso)}`);
     if (dayKey(iso) === dayKey(new Date(Date.now() + 86400000).toISOString())) return L(`Tomorrow ${timeOf(iso)}`, `明天 ${timeOf(iso)}`);
     return dateTimeOf(iso);
   };
@@ -269,7 +270,7 @@ function Summary(props: { d: Desk }) {
       <V gap={14} style={{ paddingTop: 10 }}>
         <V gap={6}>
           <T t="large" header>{L(`${m.today()} finished today`, `今天做完了 ${m.today()} 件`)}</T>
-          <T c={colors.muted}>{[running() && L(`${running()} running`, `${running()} 件在做`), next()[0] && L(`Next automation · ${when(next()[0].next!)}`, `${when(next()[0].next!)}自动开始下一件`)].filter(Boolean).join(" · ")}</T>
+          <T c={colors.muted}>{[running() && L(`${running()} running`, `${running()} 件在做`), next()[0] && L(`Next automation · ${when(next()[0].next!)}`, `下一次自动运行：${when(next()[0].next!)}`)].filter(Boolean).join(" · ")}</T>
         </V>
         <Composer desk={d} box={box} commands placeholder={L("Hand over a job, like reviewing open pull requests", "交代一件事，例如：审查一遍待处理的 PR")}
           send={(text, files) => d.sender.send({ text, files, box })} />

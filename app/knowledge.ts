@@ -83,12 +83,12 @@ export function ageLabel(iso?: string, now = Date.now()): string {
   if (!Number.isFinite(t)) return "";
   const m = Math.max(0, Math.round((now - t) / 60_000));
   if (m < 1) return L("just now", "刚刚");
-  if (m < 60) return L(`${m}m ago`, `${m} 分钟前`);
+  if (m < 60) return L(`${m} min ago`, `${m} 分钟前`);
   const h = Math.floor(m / 60);
-  if (h < 24) return L(`${h}h ago`, `${h} 小时前`);
+  if (h < 24) return L(`${h} h ago`, `${h} 小时前`);
   const d = Math.floor(h / 24);
   if (d === 1) return L("Yesterday", "昨天");
-  return L(`${d}d ago`, `${d} 天前`);
+  return L(`${d} d ago`, `${d} 天前`);
 }
 
 /** Group files from `/api/files/list` by the knowledge sections, displaying `title` instead of filename. */

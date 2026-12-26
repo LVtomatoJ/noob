@@ -91,7 +91,7 @@ export async function toggleDemo(cur: Config) {
     switchHub({ url: DEMO_URL, token: DEMO_TOKEN });
   }
 }
-export const demoLabel = (cur: Config) => (isDemo(cur.url) ? L("Back to my hub", "回到我的服务器") : L("Switch to demo", "切换到演示"));
+export const demoLabel = (cur: Config) => (isDemo(cur.url) ? L("Back to my server", "回到我的服务器") : L("Switch to demo", "切换到演示"));
 
 type Conn = "connecting" | "live" | "offline" | "unauthorized" | "blocked";
 /** The Worker's IP allow-list (HUB_ALLOW_IPS) turned this device away; `ip` is its address as the Worker saw it. */

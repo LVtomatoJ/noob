@@ -18,8 +18,8 @@ const why = (d: Desk) => {
     : c === "offline" ? L("Lost connection. Reconnecting…", "连接断开了，正在自动重连…") : L("Connecting…", "正在连接…");
 };
 const blocked = (d: Desk) => L(
-  `This device's public IP ${d.hub.blockedIp()} isn't on the Worker's allow-list (HUB_ALLOW_IPS). Add it under Settings › IP allow-list on a device that can connect (or on the host); Noob reconnects by itself.`,
-  `这台设备的出口 IP ${d.hub.blockedIp()} 不在允许名单（HUB_ALLOW_IPS）里。在能连上的设备的 设置 › IP 白名单 里把它加进去（或在主机上加），Noob 会自动重连。`);
+  `This device's public IP ${d.hub.blockedIp()} isn't on the Worker's allow-list (HUB_ALLOW_IPS). Add it under Settings › Account & connection › IP allow-list on a device that can connect (or on the host); Noob reconnects by itself.`,
+  `这台设备的出口 IP ${d.hub.blockedIp()} 不在允许名单（HUB_ALLOW_IPS）里。在能连上的设备的 设置 › 账号与连接 › IP 白名单 里把它加进去（或在主机上加），Noob 会自动重连。`);
 const again = () => L("Connect now", "现在重连");
 const copyIp = (d: Desk) => <Button testID="copy-ip" size="sm" label={L("Copy IP", "复制 IP")} onPress={() => void Clipboard.writeText(d.hub.blockedIp())} />;
 

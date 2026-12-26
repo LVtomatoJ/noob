@@ -105,7 +105,7 @@ describe("the connection", () => {
     const get = (body: unknown) => () => (up ? { body } : { error: "offline" });
     const network = { [`GET ${URL}/api/feed`]: get({ events }), [`GET ${URL}/api/feed?*`]: get({ events: [] }), [`GET ${URL}/api/status`]: get(status) };
     const app = await open("./App.tsx", { ...phone, storage: { ...STORAGE, ...kept() }, network });
-    await app.waitFor("text:/01-02 09:27/");
+    await app.waitFor("text:/Jan 2.* 09:27/");
     expect(app.shows("要不要升级依赖？")).toBe(true);
     expect(app.shows("No answers can leave now")).toBe(true);
     expect(app.shows("id:first-yes")).toBe(false);

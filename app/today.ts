@@ -1,7 +1,7 @@
 // What the Today page says, worked out from the pushed status: no UI and no I/O, so the repository's bun tests run it.
 import { L } from "./i18n";
 import type { Route } from "./route";
-import { cliName, needsLabel, type Status, type TaskInfo } from "./hub";
+import { cliName, clock, needsWords, type Status, type TaskInfo } from "./hub";
 
 export type Problem = { id: string; tone: "danger" | "warn"; title: string; detail?: string; /** Where it is dealt with. */ route?: Route };
 
@@ -34,7 +34,7 @@ export function problems(s: Status | null, now = Date.now()): Problem[] {
     if (!mine.length || mine.some((a) => a.state !== "cooldown")) continue;
     const until = mine.map((a) => a.until ?? "").filter(Boolean).sort()[0];
     out.push({ id: `quota:${cli}`, tone: "warn", title: L(`${cliName(cli)} is out of quota on every account`, `${cliName(cli)} 所有账号的额度都用完了`),
-      detail: until ? L(`Back ${when(until)}. Work goes to the next runner in its order, or waits.`, `${when(until)} 恢复。期间任务换用顺序里的下一个运行器，没有就等着。`) : undefined, route: { name: "setting", section: "claude" } });
+      detail: until ? L(`Back ${clock(until, new Date(now))}. Work goes to the next runner in its order, or waits.`, `${clock(until, new Date(now))} 恢复。期间任务换用顺序里的下一个运行器，没有就等着。`) : undefined, route: { name: "setting", section: "claude" } });
   }
   for (const h of s.hosts) {
     const free = h.stats?.diskFreeGB;
@@ -42,12 +42,11 @@ export function problems(s: Status | null, now = Date.now()): Problem[] {
   }
   const stranded = new Map<string, TaskInfo[]>();
   for (const t of s.recent ?? []) if (t.state === "nohost") stranded.set(t.needs ?? "", [...(stranded.get(t.needs ?? "") ?? []), t]);
-  for (const [needs, tasks] of stranded) out.push({ id: `nohost:${needs}`, tone: "warn", title: L(`${tasks.length} ${tasks.length === 1 ? "task waits" : "tasks wait"} for: ${needsLabel(needs)}`, `${tasks.length} 个任务在等 ${needsLabel(needs)}`), detail: tasks.map((t) => t.title).join(L(", ", "、")), route: tasks.length === 1 ? { name: "task", id: tasks[0].id } : { name: "tasks", state: "waiting" } });
+  for (const [needs, tasks] of stranded) out.push({ id: `nohost:${needs}`, tone: "warn", title: L(`${tasks.length} ${tasks.length === 1 ? "task waits" : "tasks wait"} for: ${needsWords(needs)}`, `${tasks.length} 个任务在等 ${needsWords(needs)}`), detail: tasks.map((t) => t.title).join(L(", ", "、")), route: tasks.length === 1 ? { name: "task", id: tasks[0].id } : { name: "tasks", state: "waiting" } });
   return out.sort((a, b) => Number(a.tone !== "danger") - Number(b.tone !== "danger"));
 }
 
 const firstLine = (s: string) => s.split("\n").find((l) => l.trim())?.replace(/[*`#]/g, "").trim() ?? "";
-const when = (iso: string) => { const d = new Date(iso), p = (n: number) => String(n).padStart(2, "0"); return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 
 /** Finished work worth reading: newest first, without runs that found nothing to do. */
 export const results = (s: Status | null, max = 8): TaskInfo[] => (s?.recent ?? []).filter((t) => t.state === "done" && !t.quiet).slice(0, max);

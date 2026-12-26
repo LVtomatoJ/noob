@@ -94,7 +94,7 @@ function Machines(props: { desk: Desk; fleet: ReturnType<typeof fleet> }) {
     const name = warn && cliName(warn.cli);
     return {
       title: ready ? L(`${ready} available`, `${ready} 可用`) : L("Machines and quota", "执行节点与额度"),
-      sub: !warn ? "" : warn.cooling && warn.next ? L(`One ${name} account back at ${warn.next}`, `${name} 有账号额度用完，${warn.next} 恢复`) : `${name} · ${warn.warning}`,
+      sub: !warn ? "" : warn.cooling && warn.next ? L(warn.cooling === 1 ? `One ${name} account is out of quota, back at ${warn.next}` : `${warn.cooling} ${name} accounts are out of quota, the first back at ${warn.next}`, `${name} 有账号额度用完，${warn.next} 恢复`) : `${name} · ${warn.warning}`,
     };
   });
   return (
@@ -165,7 +165,7 @@ export function NoobPage(props: { desk: Desk }) {
             <Each of={active()?.slice(0, 4) ?? []} key={(s) => s.id}>{(s) => (
               <V gap={4}>
                 <H gap={6}><T t="foot" lines={1} style={{ flex: 1 }}>{s().name}</T><T t="foot" c={colors.muted} num>{String(s().uses)}</T></H>
-                <Meter pct={100 * s().uses / most()} label={L(`${s().uses} uses`, `用过 ${s().uses} 次`)} />
+                <Meter pct={100 * s().uses / most()} label={L(`${s().uses} ${s().uses === 1 ? "use" : "uses"}`, `用过 ${s().uses} 次`)} />
               </V>
             )}</Each>
           </If>
