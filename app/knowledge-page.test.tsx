@@ -28,7 +28,7 @@ type Hist = { seq: number; version: number; ts: string; by: string; task?: strin
 
 function server(
   files: Record<string, Stored>,
-  opts: { denied?: string; old?: boolean; noWrite?: boolean; listed?: string[]; events?: object[]; history?: Record<string, Hist[]> } = {},
+  opts: { denied?: string; old?: boolean; noWrite?: boolean; listed?: string[]; events?: object[]; history?: Record<string, Hist[]>; status?: object; /** How long the answer to a save takes. */ slow?: number } = {},
 ) {
   const writes: { path: string; content: string; version: number }[] = [];
   const reverts: { path: string; seq?: number; version?: number }[] = [];
@@ -41,10 +41,11 @@ function server(
   return {
     writes,
     reverts,
+    hist,
     network: {
       [`GET ${URL}/api/feed`]: { body: { events: opts.events ?? [] } },
       [`GET ${URL}/api/feed?*`]: { body: { events: [] } },
-      [`GET ${URL}/api/status`]: { body: { tasks: { proposed: 0, inbox: 0, active: 0, blocked: 0, failed: 0, done: 0 }, active: [], decisions: [], recent: [], hosts: [] } },
+      [`GET ${URL}/api/status`]: { body: { tasks: { proposed: 0, inbox: 0, active: 0, blocked: 0, failed: 0, done: 0 }, active: [], decisions: [], recent: [], hosts: [], ...opts.status } },
       [`GET ${URL}/api/files/list?*`]: (r: { url: string }) => {
         const prefix = query(r.url, "prefix");
         if (prefix === opts.denied) return { status: 403, body: { error: "prefix not readable" } };
@@ -75,7 +76,7 @@ function server(
         const rows = hist[path] ?? (files[path] ? [{ seq: 1, version: files[path].version, ts: updated, by: files[path].by ?? "owner", content: files[path].content }] : []);
         return {
           body: {
-            history: rows.map(({ content, ...h }) => ({
+            history: rows.slice(0, Number(query(r.url, "limit")) || 50).map(({ content, ...h }) => ({
               ...h,
               hash: String(h.seq),
               deleted: false,
@@ -109,16 +110,17 @@ function server(
         if (old && !hist[b.path]) hist[b.path] = [{ seq: ++nextSeq, version: live, ts: updated, by: old.by ?? "owner", content: old.content }];
         files[b.path] = { ...old, content: b.content, version: live + 1, by: "owner" };
         hist[b.path] = [{ seq: ++nextSeq, version: live + 1, ts: new Date().toISOString(), by: "owner", content: b.content }, ...(hist[b.path] ?? [])];
-        return { body: { path: b.path, version: live + 1, updated: new Date().toISOString() } };
+        return { delay: opts.slow, body: { path: b.path, version: live + 1, updated: new Date().toISOString() } };
       },
     },
   };
 }
 
-const at = async (s: ReturnType<typeof server>, look: Look = {}) => {
+const at = async (s: Pick<ReturnType<typeof server>, "network">, look: Look = {}, clock?: object) => {
   const app = await open("./App.tsx", {
     storage: { "hub.url": URL, "hub.token": "tok", "hub.notifyAsked": "1", "hub.lang": "zh" },
     network: s.network,
+    clock,
     width: look.width ?? 1280,
     height: look.height ?? 860,
     platform: platformOf(look),
@@ -451,5 +453,100 @@ describe("a document", () => {
     await app.waitFor("id:doc-readonly");
     expect(app.shows("id:doc-edit")).toBe(false);
     expect(app.shows("text:/只读：以前的笔记/")).toBe(true);
+  });
+
+  test("undoing stops when the file moved on after the page opened, and shows what it says now", async () => {
+    const path = "knowledge/site.md", at_ = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
+    const files: Record<string, Stored> = { [path]: { content: "# 网站\n\n- 一\n- 二\n", version: 3, title: "网站", by: "studio" } };
+    const s = server(files, { history: { [path]: [
+      { seq: 30, version: 3, ts: at_(1), by: "studio", content: "# 网站\n\n- 一\n- 二\n" },
+      { seq: 20, version: 2, ts: at_(5), by: "studio", content: "# 网站\n\n- 一\n" },
+    ] } });
+    const app = await at(s);
+    await app.waitFor("id:doc-revert");
+    files[path] = { ...files[path]!, content: "# 网站\n\n- 一\n- 二\n- 三\n", version: 4 };
+    s.hist[path]!.unshift({ seq: 40, version: 4, ts: at_(0), by: "linux-box", content: files[path]!.content });
+    app.onDialog((d) => (d.title === "撤掉这次修改？" ? "撤掉" : null));
+    await app.press("id:doc-revert");
+    await app.waitFor("id:doc-text >> text:/三/");
+    await app.waitFor("text:/没有撤掉/");
+    expect(s.reverts).toEqual([]);
+    // the change on screen is the new one now: undoing takes back that one alone
+    await app.waitFor("id:doc-last-diff >> text:/三/");
+    await app.press("id:doc-revert");
+    await app.waitUntil(() => s.reverts.length === 1);
+    expect(s.reverts[0]).toEqual({ path, seq: 30 });
+  });
+
+  test("the history compares its oldest entry with the one before, and offers no change where that is gone", async () => {
+    const path = "knowledge/site.md", text = (v: number) => `# 网站\n\n${Array.from({ length: v }, (_, i) => `- 第 ${i + 1} 行\n`).join("")}`;
+    const entries = (from: number, to: number) => Array.from({ length: from - to + 1 }, (_, i) => ({ seq: from - i, version: from - i, ts: new Date(Date.now() - i * 3600_000).toISOString(), by: "studio", content: text(from - i) }));
+    const s = server({ [path]: { content: text(40), version: 40, title: "网站" }, "knowledge/two.md": { content: text(30), version: 30, title: "二" } }, { history: { [path]: entries(40, 11), "knowledge/two.md": entries(30, 29) } });
+    const app = await at(s, { height: 3000 });
+    await app.waitFor("id:doc-history >> text:最近 15 个版本");
+    await app.press("id:doc-history-toggle");
+    expect([app.shows("id:history-v26"), app.shows("id:history-v25")]).toEqual([true, false]);
+    await app.press("id:history-diff-26");
+    await app.waitFor("id:history-lines-26 >> text:/第 26 行/");
+    expect(app.shows("id:history-lines-26 >> text:/第 25 行/")).toBe(false);
+    await app.press("id:file-knowledge/two.md");
+    await app.waitFor("id:doc-history >> text:2 个版本");
+    await app.press("id:doc-history-toggle");
+    expect([app.shows("id:history-diff-30"), app.shows("id:history-diff-29")]).toEqual([true, false]);
+  });
+
+  for (const back of [false, true])
+    test(`a save answered after its page was left is no longer unsaved${back ? ", also on the page opened again meanwhile" : ""}`, async () => {
+      const path = "knowledge/site.md", s = server({ [path]: { content: "- 一\n", version: 1, title: "网站" } }, { slow: 3000 });
+      // what is read before the save lands is the file as it was
+      const network = { ...s.network, [`GET ${URL}/api/files/read?*`]: { body: { path, content: "- 一\n", version: 1 } } } as unknown as typeof s.network;
+      const app = await at({ network }, { width: 390, height: 844, platform: "ios" }, {});
+      await app.press(`id:file-${path}`);
+      await app.press("id:doc-edit");
+      await app.type("id:doc-editor", "- 二\n");
+      await app.press("id:doc-save");
+      await app.back();
+      await app.waitFor("id:unsaved");
+      if (back) { await app.press(`id:unsaved-${path}`); await app.waitFor("id:doc-editor"); }
+      await app.clock!.runFor(3500);
+      if (back) { await app.waitFor("id:doc-text >> text:/二/"); await app.back(); }
+      await app.waitUntil(() => !app.shows("id:unsaved"));
+      expect(s.writes.length).toBe(1);
+    });
+
+  test("the rules lead to the permissions, and name no question as theirs", async () => {
+    const s = server({ "policies/autonomy.md": { content: "# 自主\n\n先问。\n", version: 1, title: "自主" }, "policies/gates.md": { content: "# 门禁\n\n合并先问。\n", version: 1, title: "门禁" } },
+      { status: { decisions: [{ id: "D-0001", kind: "decision", question: "周末的菜单用哪一个？", held: true }] } });
+    const settings = { body: { current: {}, effective: { autonomy: "assisted", max_parallel: 2, routines: [] }, options: { clis: [], autonomy: ["assisted"] } } };
+    const app = await at({ network: { ...s.network, [`GET ${URL}/api/settings`]: settings } as typeof s.network });
+    await app.press("id:file-policies/gates.md");
+    await app.waitFor("id:doc-text >> text:/合并先问/");
+    expect(app.shows("id:doc-context")).toBe(false);
+    await app.press("id:file-policies/autonomy.md");
+    await app.press("id:doc-context >> text:权限");
+    await app.waitFor("始终由你决定");
+  });
+
+  test("a task the status no longer holds is not marked as done", async () => {
+    const s = server({ "knowledge/site.md": { content: "- 一\n", version: 1, title: "网站", used: ["T-0009", "T-0010", "T-0011"] } },
+      { status: { active: [{ id: "T-0011", title: "在做的" }], recent: [{ id: "T-0010", title: "修好了", state: "done" }] } });
+    const app = await at(s);
+    await app.waitFor("id:doc-used");
+    expect(["T-0009", "T-0010", "T-0011"].map((id) => app.shows(`id:used-${id} >> label:done`))).toEqual([false, true, false]);
+  });
+
+  test("a phone's card about you follows the file, and is asked for again when it could not be read", async () => {
+    const files: Record<string, Stored> = { "memory/owner.md": { content: "- 喜欢短句\n", version: 1, title: "关于我" } };
+    const s = server(files), read = `GET ${URL}/api/files/read?*`, answer = s.network[read] as (r: { url: string }) => object;
+    let down = true;
+    const app = await at({ ...s, network: { ...s.network, [read]: (r: { url: string }) => (down ? { status: 503, body: {} } : answer(r)) } as typeof s.network }, { width: 390, height: 844, platform: "ios" });
+    const again = async () => { await go(app, "today"); await enter(app); };
+    await app.waitFor("id:file-memory/owner.md");
+    down = false;
+    await again();
+    await app.waitFor("喜欢短句");
+    files["memory/owner.md"] = { content: "- 喜欢长信\n", version: 2, title: "关于我" };
+    await again();
+    await app.waitFor("喜欢长信");
   });
 });

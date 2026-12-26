@@ -143,6 +143,30 @@ describe("search", () => {
     expect(app.value("id:composer")).toBe("a flying carpet");
   });
 
+  test("something said before what the chat still holds opens in its task, else it is shown where it was found", async () => {
+    const messages = [{ id: "old1", ts: ts(-9000), from: "noob@mac", text: "The cookie of the login test was late", ref: "T-0900" }, { id: "old2", ts: ts(-9001), from: "owner", text: "Never store a cookie" }];
+    const app = await open("./App.tsx", { ...phone, clock: {}, network: server([], { [`GET ${URL}/api/search?*`]: { body: { messages, reports: [] } }, [`GET ${URL}/api/tasks/get?*`]: { body: { id: "T-0900", title: "Login test", state: "done", updated: ts(-9000), runs: [] } } }) });
+    const asked: string[] = [];
+    app.onDialog((d) => { asked.push(`${d.title} ${d.message}`); return "OK"; });
+    const find = async () => { await app.press("id:search"); await app.type("id:search-field", "cookie"); await app.clock!.runFor(400); };
+    await app.waitFor("id:needs-you");
+    await find();
+    await app.press("id:hit-old2");
+    await app.waitUntil(() => asked.length === 1);
+    expect(asked[0]).toMatch(/^You, .*Never store a cookie/s);
+    expect([app.shows("id:search-panel"), app.shows("id:chat")]).toEqual([true, false]);
+    await app.press("id:hit-old1");
+    await app.waitFor("id:page-task");
+    expect(app.shows("id:search-panel")).toBe(false);
+    await app.press("id:back");
+    // what the chat holds opens there
+    await app.press("id:search");
+    await app.type("id:search-field", "很快");
+    await app.press("id:hit-e1");
+    await app.waitFor("id:chat");
+    expect(asked.length).toBe(1);
+  });
+
   test("what was searched and opened last is kept on the device for this server alone", async () => {
     const app = await open("./App.tsx", { ...phone, network: server([]), storage: { ...STORAGE, "hub.search:http://other.test": JSON.stringify({ words: ["secret"], opened: [] }) }, clock: {} });
     await app.waitFor("id:needs-you");

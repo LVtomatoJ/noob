@@ -12,7 +12,7 @@ import { toggleTheme } from "../look";
 import { askLine } from "../message";
 import { ago, since, STATE_OF } from "../parts";
 import { skillSummary } from "../skills";
-import { alpha, Button, colors, corner, dialogLayer, focusRing, Group, ground, H, hovered, Icon, IconButton, type IconName, isWide, Kbd, Live, Ring, Row, RowLine, SearchField, sheet, Spinner, T, touch, type TypeName, V, words as uiWords } from "../ui";
+import { alpha, Button, colors, corner, dialogLayer, focusRing, Group, ground, H, hovered, Icon, IconButton, type IconName, isWide, Kbd, Live, Ring, Row, RowLine, SearchField, sheet, showAlert, Spinner, T, touch, type TypeName, V, words as uiWords } from "../ui";
 import { asks } from "./today";
 
 const open = signal(false), query = signal("");
@@ -67,7 +67,8 @@ function saidHit(d: Desk, e: { id: string; ts: string; from: string; text: strin
   const task = /^T-/.test(e.ref ?? "") ? [...(s?.active ?? []), ...(s?.recent ?? [])].find((t) => t.id === e.ref) : undefined, where = project(d, e.channel) ?? task?.title;
   return {
     id: e.id, kind: "talk", icon: "bubble", title: near(e.text, words), text: all?.text ?? e.text,
-    to: e.channel ? { name: "project", slug: e.channel } : (all?.thread ?? e.thread) && e.ref ? { name: "task", id: e.ref } : { name: "chat", at: e.id },
+    // the chat holds only the newest: an older word about a task stands in that task's own conversation
+    to: e.channel ? { name: "project", slug: e.channel } : e.ref && (all ? all.thread : e.thread || /^T-/.test(e.ref)) ? { name: "task", id: e.ref } : { name: "chat", at: e.id },
     sub: (where ? (mine ? L(`You, in “${where}”`, `你在「${where}」里说的`) : L(`Noob, in “${where}”`, `Noob 在「${where}」里说的`)) : mine ? L("You", "你说的") : L("Noob", "Noob 说的")) + L(", ", "，") + ago(e.ts),
   };
 }
@@ -228,6 +229,9 @@ function model(d: Desk) {
     if (!h) return;
     if (h.stay) return h.run!();
     remember();
+    const { to: at } = h;
+    if (at?.name === "chat" && at.at && !untracked(d.hub.events).some((e) => e.id === at.at))
+      return void showAlert({ title: h.sub, description: `${h.text ?? h.title}\n\n${L("The chat does not go back that far, so it shows here only.", "对话里已经翻不到这么早的消息，只能在这里看。")}`, actions: [{ id: "ok", label: L("OK", "好"), role: "cancel" }] });
     open.set(false);
     if (h.run) return h.run();
     const { id, kind, icon, title, to } = h;

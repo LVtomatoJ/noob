@@ -69,11 +69,15 @@ export const accountState = (a: Account, now: number) => ({
   login: L("Sign-in needed", "需要登录"), off: L("Paused", "已暂停"),
 })[stateOf(a, now)] ?? a.state;
 
+/** The accounts a run may use on a machine, as `applyMode` in src/accounts.ts: a pin leaves only its own, unless that one is switched off or gone. */
+const inReach = (h: Machine, cli: string) => {
+  const on = (h.accounts ?? []).filter((a) => a.cli === cli && a.state !== "off"), pinned = on.filter((a) => !a.mode || a.mode === "auto" || [a.name, a.auth ?? "oauth"].includes(a.mode));
+  return pinned.length ? pinned : on;
+};
 /** Count a shared login once, at its best state on any of these machines. A local login belongs to its own machine. */
 export function quota(hosts: Machine[], cli: string, now: number) {
   const best = new Map<string, Account>(), rank = ["ok", "cooldown", "login"];
-  for (const h of hosts) for (const a of h.accounts ?? []) {
-    if (a.cli !== cli || a.state === "off") continue;
+  for (const h of hosts) for (const a of inReach(h, cli)) {
     const key = a.identity?.includes("@") ? a.identity : cli === "claude" ? a.name : `${h.host}/${a.name}`, was = best.get(key);
     const order = (x: Account) => rank.indexOf(stateOf(x, now));
     if (!was || order(a) < order(was) || (order(a) === order(was) && (a.until || "~") < (was.until || "~"))) best.set(key, a);
@@ -83,8 +87,7 @@ export function quota(hosts: Machine[], cli: string, now: number) {
   const next = of("cooldown").map((a) => a.until ?? "").filter(Boolean).sort()[0];
   const installed = hosts.some((h) => runners(h).includes(cli));
   const paused = !best.size && hosts.some((h) => h.accounts?.some((a) => a.cli === cli && a.state === "off"));
-  // A usable login can still be out of reach if the owner pinned another one.
-  const ready = hosts.some((h) => !h.worker_disabled && h.accounts?.some((a) => a.cli === cli && stateOf(a, now) === "ok" && (!a.mode || a.mode === "auto" || a.active)));
+  const ready = hosts.some((h) => !h.worker_disabled && inReach(h, cli).some((a) => stateOf(a, now) === "ok"));
   const note = [
     ok ? L(`${ok} ${ok === 1 ? "account" : "accounts"} usable`, `${ok} 个账号可用`) : "",
     cooling ? L(`${cooling} out of quota`, `${cooling} 个额度用完`) + (next && cooling > 1 ? L(`, the first back at ${clock(next)}`, `，最早 ${clock(next)} 恢复`) : backAt(next)) : "",
