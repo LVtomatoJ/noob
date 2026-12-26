@@ -14,6 +14,7 @@ routes = [
 #   HUB_TOKEN        machine (fleet) credential
 #   HUB_OWNER_EMAIL  owner allow-list for email-code login (comma-separated) — from [email] to
 #   HUB_SMTP         JSON {host, port, secure, user, pass, from} — from [email]
+#   APNS_KEY, APNS_KEY_ID, APNS_TEAM_ID   pushes to the iPhone app; set by hand (docs/ios-push.md), a deploy keeps them
 #   HUB_PLAN         "paid" or "free" — from [cloud] plan; which daily limits the Worker measures against
 
 [assets]
