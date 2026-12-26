@@ -1,5 +1,5 @@
 // The connection to a hub: the saved address and session, the live feed and status, and the demo switch.
-import { computed, host, setColorScheme, Storage, signal, untracked, effect, lifecycle } from "nsh";
+import { computed, host, localeSettings, setColorScheme, Storage, signal, untracked, effect, lifecycle } from "nsh";
 import { isDemo, DEMO_URL, DEMO_TOKEN, type Socket, hubFetch, openSocket } from "./demo";
 import { asksOf, normalizeUrl, tidyTitles, type HubEvent, type Status, merge, wsUrl, type Attachment, type SettingsView } from "./hub";
 import { LANG_KEY, lang, L } from "./i18n";
@@ -41,7 +41,7 @@ export async function loadConfig(): Promise<Boot> {
     if (saved === "light" || saved === "dark") { setColorScheme(saved); themePref.set(saved); }
   }
   const saved = await Storage.getItem(LANG_KEY);
-  if (saved === "en" || saved === "zh") lang.set(saved);
+  lang.set(saved === "en" || saved === "zh" ? saved : /^zh\b/i.test(localeSettings().languages[0] ?? "") ? "zh" : "en");
   revealed.set((await Storage.getItem(PRIVATE_KEY)) === "1");
   let url = (await Storage.getItem(KEYS.url)) ?? "";
   const token = (await Storage.getItem(KEYS.token)) ?? "";

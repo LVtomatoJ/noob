@@ -1,4 +1,4 @@
-// The client's language: English by default, Simplified Chinese on request. Strings are written in place as
+// The client's language: the device's until the owner picks one, English where it is not Chinese. Strings are written in place as
 // L("English", "中文") so each text keeps both versions side by side; nothing is looked up by key.
 import { signal } from "nsh";
 

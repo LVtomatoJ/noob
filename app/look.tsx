@@ -17,7 +17,7 @@ export function pickLang(id: string) {
   Storage.setItem(LANG_KEY, id);
 }
 
-/** English or Chinese; the app speaks English until the owner picks. */
+/** English or Chinese; the app speaks the language of the device until the owner picks. */
 export function LangChoices() {
   return (
     <SettingsChoices

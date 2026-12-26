@@ -6,7 +6,7 @@ describe("login", () => {
   test("email and authenticator codes log in and keep the session", async () => {
     const log = newLog();
     const app = await open("./App.tsx", { network: { ...hub([]), ...auth(log) } });
-    await app.waitFor("Sign in to Noob");
+    await app.waitFor("id:send-code");
     await app.clear("id:url");
     await app.type("id:url", "hub.test:8787/");
     await app.type("id:email", "ceo@example.com");
@@ -26,6 +26,12 @@ describe("login", () => {
     expect(app.storage()["hub.email"]).toBe("ceo@example.com");
   });
 
+  test("it starts in the language of the device, until one is picked", async () => {
+    const zh = await open("./App.tsx", { locale: "zh-Hans-CN" }), en = await open("./App.tsx", { locale: "zh-Hans-CN", storage: { "hub.lang": "en" } });
+    await zh.waitFor("同意并发送验证码");
+    await en.waitFor("Agree and send code");
+  });
+
   test("served by the hub: no address field; a pasted code with spaces works", async () => {
     const log = newLog();
     const app = await open("./App.tsx", {
@@ -33,7 +39,7 @@ describe("login", () => {
       storage: { "hub.email": "ceo@example.com" },
       network: { ...hub([]), ...auth(log) },
     });
-    await app.waitFor("Sign in to Noob");
+    await app.waitFor("id:send-code");
     expect([app.shows("id:url"), app.shows("id:privacy")]).toEqual([false, false]);
     expect(app.value("id:email")).toBe("ceo@example.com");
     await app.submit("id:email");

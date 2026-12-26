@@ -404,7 +404,7 @@ describe("account and connection", () => {
     expect(log.logouts).toBe(0);
     app.onDialog((d) => (d.title === "Sign out?" ? "Sign out" : null));
     await app.press("id:logout");
-    await app.waitFor("Sign in to Noob");
+    await app.waitFor("id:send-code");
     expect(log.logouts).toBe(1);
     expect(app.storage()["hub.token"]).toBe(undefined);
   });
@@ -758,7 +758,7 @@ describe("notifications", () => {
     await section(app, "account");
     app.onDialog((d) => (d.title === "Sign out?" ? "Sign out" : null));
     await app.press("id:logout");
-    await app.waitFor("Sign in to Noob");
+    await app.waitFor("id:send-code");
     expect(app.dialogs()[0].title).toBe("Sign out?");
     expect(log.unsubs).toEqual([{ endpoint: "https://push.test/e1" }]);
   });

@@ -131,7 +131,7 @@ export function Login(props: { url: string; served: boolean; email: string; noti
 
   const blade = createBlade(busy);
   const ready = () => code().length === CODE_LEN && totp().length === 6;
-  const title = () => (step() === "email" ? L("Sign in to Noob", "登录 Noob") : L("Enter the codes", "输入验证码"));
+  const title = () => (step() === "email" ? L("Sign in", "登录") : L("Enter the codes", "输入验证码"));
   const says = () =>
     step() === "email" ? L("We’ll email you an 8-character code.", "我们会发一个 8 位验证码到你的邮箱。")
       : viaDemo() ? L(`Demo server: enter ${DEMO_CODE} and ${DEMO_TOTP}.`, `演示服务器：验证码填 ${DEMO_CODE}，两步验证码填 ${DEMO_TOTP}。`)
