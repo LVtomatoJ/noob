@@ -3,7 +3,7 @@ import { afterAll, beforeEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { channels, createChannel, plannedChannels, resolveChannels, taskChannels } from "../src/channels";
 import { P, writeDoc } from "../src/core";
-import { appendEvent, recentChat } from "../src/server";
+import { appendEvent, recentChat, startServer } from "../src/server";
 import { needsApproval } from "../src/autonomy";
 import { level } from "../src/work";
 import { channelFeed, channelsView, feedLimit, taskHistory } from "../cloud/src/tools";
@@ -180,4 +180,28 @@ test("Worker: a project's conversation is read a page at a time, counts as activ
   try { h.hub.ctx.storage.sql.exec("INSERT INTO events (seq, ts, json) VALUES (12000, '2026-10-02T00:00:00Z', '{\"from\":\"hub\",\"text\":\"old\"}'), (20000, '2026-10-02T00:00:00Z', '{\"from\":\"hub\",\"text\":\"new\"}')"); h.hub.append({ from: "hub", kind: "system", text: "x" }); } finally { Math.random = random; }
   expect(h.hub.ctx.storage.sql.exec("SELECT 1 FROM events WHERE seq = 12000").toArray()).toEqual([]);
   expect((await h.owner("/api/channels/feed?slug=shop&limit=400")).json.events.length).toBe(150);
+});
+
+test("Worker and local server: POST/GET /api/channels validate, store and clear due dates", async () => {
+  const h = await localHub();
+  for (const bad of ["2026-02-29", "not-a-date", 123])
+    expect((await h.owner("/api/channels", { body: { name: "Launch", due: bad } })).status).toBe(400);
+  expect((await h.owner("/api/channels", { body: { name: "Launch", goal: "Ship", due: "2026-12-31" } })).status).toBe(200);
+  expect((await h.owner("/api/channels")).json.channels).toMatchObject([{ slug: "launch", due: "2026-12-31" }]);
+  expect((await h.owner("/api/channels", { body: { slug: "launch", due: "" } })).status).toBe(200);
+  expect((await h.owner("/api/channels")).json.channels[0].due).toBeUndefined();
+  await h.machine("/api/files/commit", { body: { msg: "m", changes: [{ path: "channels/launch.md", base_version: 0, content: btoa("---\nname: Launch\ngoal: Ship\nstatus: active\ndue: 2026-12-31\n---\n") }] } });
+  expect((await h.owner("/api/channels")).json.channels).toMatchObject([{ slug: "launch", due: "2026-12-31" }]);
+
+  const srv = startServer({ server: { host: "127.0.0.1", port: 0, token: "test" } } as any, async () => {})!;
+  const call = (method: string, body?: unknown) => fetch(`http://127.0.0.1:${srv.port}/api/channels`, {
+    method, headers: { Authorization: "Bearer test", ...(body ? { "Content-Type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  try {
+    expect((await call("POST", { name: "Site", due: "2026-02-30" })).status).toBe(400);
+    expect((await call("POST", { name: "Site", goal: "Go live", due: "2026-12-31" })).status).toBe(200);
+    expect(((await (await call("GET")).json()) as any).channels).toMatchObject([{ slug: "site", due: "2026-12-31" }]);
+    expect((await call("POST", { slug: "site", due: "" })).status).toBe(200);
+    expect(((await (await call("GET")).json()) as any).channels[0].due).toBeUndefined();
+  } finally { srv.stop(true); }
 });

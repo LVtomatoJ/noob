@@ -52,3 +52,25 @@ test("metrics attribute retained rejected tasks to their recorded disposition", 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("restoring a cancelled task removes it from rejected metrics while unapproved proposals stay refused", () => {
+  const proc = Bun.spawnSync([process.execPath, "--preload", "./test/preload.ts", "--eval", `
+    import assert from "node:assert/strict";
+    import { existsSync, mkdirSync } from "node:fs";
+    const { P, writeDoc, now } = await import("./src/core");
+    const { closeTask, restoreTask } = await import("./src/cli");
+    const { computeMetrics } = await import("./src/metrics");
+    for (const d of ["tasks/inbox", "tasks/rejected", "decisions/open", "decisions/closed", "journal"]) mkdirSync(P(d), { recursive: true });
+    writeDoc(P("tasks", "inbox", "T-9801.md"), { id: "T-9801", title: "To cancel", created: now() }, "work");
+    writeDoc(P("tasks", "rejected", "T-9802.md"), { id: "T-9802", title: "Unapproved", approval: "rejected:P-1", created: now() }, "proposal");
+    assert.equal(await closeTask("studio", "T-9801"), "cancelled");
+    assert.equal(computeMetrics(1).rejected_task_reasons.cancelled, 1);
+    assert.deepEqual(await restoreTask("studio", "T-9802"), { error: "not cancelled" });
+    assert.deepEqual(await restoreTask("studio", "T-9801"), { ok: true, state: "inbox" });
+    assert.equal(computeMetrics(1).rejected_task_reasons.cancelled, 0);
+    assert.ok(existsSync(P("tasks", "rejected", "T-9802.md")));
+    process.exit(0);
+  `], { cwd: join(import.meta.dir, ".."), stdout: "pipe", stderr: "pipe", timeout: 30_000 });
+  expect(proc.stderr.toString()).toBe("");
+  expect(proc.exitCode).toBe(0);
+});

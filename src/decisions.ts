@@ -4,8 +4,10 @@ import {
   type Cfg, L, P, agentName, journal, list, newTask, nextId, now, precedents, readPolicies, readMemory, readDoc, readTail, today, writeDoc,
 } from "./core";
 import { notify } from "./notify";
+import { similarDecisions } from "./recall";
 import { ask, codexSkillNames, unmentionSkills, type Result } from "./runner";
-import { judgeMayDecide, retireParkedCopy } from "./autonomy";
+import { judgeMayDecide, resolveProposals, retireParkedCopy } from "./autonomy";
+import { cardOffers, howToPick, offers, proposalLine, publicItems } from "./proposals";
 import { AGENT, areaOf } from "./work";
 import { choice, isMergeCard, mergeHeadline, mergesPr } from "./waits";
 
@@ -16,7 +18,7 @@ import { choice, isMergeCard, mergeHeadline, mergesPr } from "./waits";
 function supersedeOlderMenus(newTaskId: string, keep: string) {
   for (const p of list(P("decisions", "open"))) {
     const { meta, body } = readDoc(p);
-    if (meta.kind !== "menu" || meta.id === keep) continue;
+    if (meta.kind !== "menu" || meta.suggestion || meta.id === keep) continue;
     writeDoc(P("decisions", "closed", `${meta.id}.md`),
       { ...meta, answer: "superseded (refreshed)", answered_by: "system", answered: now(), superseded_by: keep },
       `${body}\n## Answer (system)\nsuperseded (refreshed): replaced by ${keep}, the menu ${newTaskId} raises; its options are stale.\n`);
@@ -35,18 +37,22 @@ function supersedeOlderMenus(newTaskId: string, keep: string) {
 /** The same question text across runs differs only in spacing or the final mark ("…改哪几项？" / "…改哪几项?"). */
 const questionKey = (s?: string) => (s ?? "").replace(/\s+/g, "").replace(/[?？!！。.]+$/, "");
 
-/** Where a card's task came from, for cards opened before the card itself recorded it (D-0201, D-0001). */
-const taskSource = (task?: string) => {
-  if (!task) return "";
+/** Metadata of a card's task, wherever it currently lives. */
+const taskMeta = (task?: string) => {
+  if (!task) return null;
   for (const state of ["inbox", "active", "waiting", "blocked", "proposed", "done", "rejected"]) {
     const p = P("tasks", state, `${task}.md`);
-    if (existsSync(p)) return readDoc(p).meta.source ?? "";
+    if (existsSync(p)) return readDoc(p).meta;
   }
-  return "";
+  return null;
 };
 
+/** Where a card's task came from, for cards opened before the card itself recorded it (D-0201, D-0001). */
+const taskSource = (task?: string) => taskMeta(task)?.source ?? "";
+
 export function openDecision(task: Record<string, string>, res: Result, host: string): string {
-  const opts = res.options?.length ? res.options : ["A: approve", "B: reject"];
+  const items = offers(res.items).slice(0, 7);
+  const opts = items.length ? items.map(proposalLine) : res.options?.length ? res.options : ["A: approve", "B: reject"];
   const open = list(P("decisions", "open")).map((p) => readDoc(p).meta);
   // One task, one card. A task that asks again (a resumed run, a re-plan, a judge send-back) used to open a
   // second card for the same question: T-0008 left both D-0008 and D-0007 open within ten minutes, and the
@@ -57,7 +63,7 @@ export function openDecision(task: Record<string, string>, res: Result, host: st
     // focus-check left D-0201 (2026-11-16) and D-0212 (2026-11-23) open with identical text, and uptime-watch left
     // D-0001 and D-0004. Refresh that card and list both runs, so one answer resumes both. The routine source must
     // match: two one-off tasks that both ask a generic "Merge?" about different work still get a card each.
-    ?? (task.kind || !(task.source ?? "").startsWith("routine:") ? undefined : open.find((m) =>
+    ?? (task.kind || items.length || !(task.source ?? "").startsWith("routine:") ? undefined : open.find((m) =>
       !m.kind && questionKey(m.question) !== "" && questionKey(m.question) === questionKey(res.question)
       && (m.source || taskSource(m.task)) === task.source));
   const id = prior?.id ?? nextId("D", P("decisions"));
@@ -68,11 +74,14 @@ export function openDecision(task: Record<string, string>, res: Result, host: st
   writeDoc(P("decisions", "open", `${id}.md`), {
     id, task: task.id, tasks: tasks.length > 1 ? tasks.join(",") : undefined, agent: task.agent || AGENT, host,
     created: prior?.created ?? now(), source: task.source, channels: task.channels || undefined, gate_channels: task.gate_channels,
+    priority: task.priority === "urgent" || prior?.priority === "urgent" ? "urgent" : undefined,
     question: res.question ?? "", recommendation: res.recommendation ?? "", options: opts.join(" | "),
-    owner_approval_required: res.owner_approval_required === true || prior?.owner_approval_required === "yes" ? "yes" : undefined,
+    owner_approval_required: items.length || res.owner_approval_required === true || prior?.owner_approval_required === "yes" ? "yes" : undefined,
     attachments: (res.attachments ?? []).join(" | ") || undefined,
     blocks: res.blocks?.length ? JSON.stringify(res.blocks) : undefined, // this run's: a refreshed card keeps none of the old ones
-    kind: task.kind === "menu" ? "menu" : undefined,
+    kind: task.kind === "menu" || items.length ? "menu" : undefined,
+    suggestion: task.kind !== "menu" && items.length ? "yes" : undefined,
+    proposals: items.length ? JSON.stringify(items) : undefined,
   }, `## Context\n${res.summary}\n\n## Options\n${opts.map((o) => `- ${o}`).join("\n")}\n`);
   return id;
 }
@@ -199,6 +208,7 @@ export function closeDecision(id: string, answer: string, by: string, note = "")
   const src = P("decisions", "open", `${id}.md`);
   if (!existsSync(src)) return false;
   const { meta, body } = readDoc(src);
+  if (meta.proposals) return resolveProposals(id, answer, by);
   const duplicates = duplicateSupervisorWaits(meta);
   writeDoc(P("decisions", "closed", `${id}.md`), { ...meta, answer, answered_by: by, answered: now(), ...learn(meta, answer, by) },
     `${body}\n## Answer (${by})\n${answer}\n${note}`);
@@ -239,6 +249,7 @@ export function ignoreDecision(id: string, by: string): boolean {
   const src = P("decisions", "open", `${id}.md`);
   if (!existsSync(src)) return false;
   const { meta, body } = readDoc(src);
+  if (meta.proposals) return resolveProposals(id, "none", by);
   const duplicates = duplicateSupervisorWaits(meta);
   writeDoc(P("decisions", "closed", `${id}.md`), { ...meta, answer: IGNORE, answered_by: by, answered: now(), ignored: "yes" },
     `${body}\n## Answer (${by})\n${IGNORE}: the owner skipped this card without choosing. Not a rejection; the agent decides. Do not ask it again.\n`);
@@ -266,7 +277,7 @@ export function amendDecision(id: string, text: string, by: string): string | nu
   if (!existsSync(d)) return null;
   const { meta: dm, body: db } = readDoc(d);
   const tid = dm.task;
-  if (!tid) return null;
+  if (!tid || dm.proposals) return null;
   for (const dir of ["inbox", "active", "blocked", "done"]) {
     const t = P("tasks", dir, `${tid}.md`);
     if (!existsSync(t)) continue;
@@ -344,12 +355,18 @@ export async function routeDecision(id: string, cfg: Cfg, host: string, verdict?
   }
   // hold → ask the human
   const opts = (meta.options ?? "").split(" | ").filter(Boolean);
-  const menu = meta.kind === "menu";
+  const menu = meta.kind === "menu", items = cardOffers(meta);
+  // Older agents still submit numbered options. Leave how those cards resume alone.
+  const visible = items.length ? publicItems(items) : opts.flatMap((o) => {
+    const m = o.match(/^(\d+)[.、]\s*(.+)$/);
+    return m ? [{ n: Number(m[1]), title: m[2].slice(0, 120) }] : [];
+  });
   const context = body.match(/## Context\n([\s\S]*)\n## Options\n/)?.[1]?.trim() ?? body.match(/## Context\n([\s\S]*)/)?.[1]?.trim() ?? "";
   const text = menu ? [
-    L(`*${id}* · ${agentName(meta.agent)}: the team is idle, what should come next?`, `*${id}* · ${agentName(meta.agent)}：团队空闲了，下一步做哪些？`),
-    ...opts.map((o) => `${o}`),
-    L(`Recommended: *${meta.recommendation || "-"}*`, `建议：*${meta.recommendation || "-"}*`),
+    meta.suggestion ? `*${id}* · ${meta.question}` : L(`*${id}* · ${agentName(meta.agent)}: the team is idle, what should come next?`, `*${id}* · ${agentName(meta.agent)}：团队空闲了，下一步做哪些？`),
+    ...opts,
+    ...(meta.recommendation ? [L(`Recommended: *${meta.recommendation}*`, `建议：*${meta.recommendation}*`)] : []),
+    items.length ? howToPick(id, items.length) :
     L(`Reply \`${id} 1,3\` (several allowed) or \`${id} <other instructions>\``, `回复 \`${id} 1,3\`（可多选）或 \`${id} <其他指示>\``),
   ].join("\n") : [
     // the card already shows the id, the agent and the options as buttons: the question, then the agent's account of
@@ -360,9 +377,11 @@ export async function routeDecision(id: string, cfg: Cfg, host: string, verdict?
     // the app marks this option 推荐 (and drops the line); chat channels show it as written
     meta.recommendation ? L(`\nRecommended: *${meta.recommendation}*`, `\n建议：*${meta.recommendation}*`) : "",
   ].filter(Boolean).join("\n");
+  const similar = menu ? [] : similarDecisions(meta.question ?? "", { exclude: id, projects: (meta.channels ?? "").split(",") });
+  const urgent = !menu && (meta.priority === "urgent" || cardTasks(meta).some((t) => taskMeta(t)?.priority === "urgent"));
   const ids = await notify(text, cfg, { kind: menu ? "menu" : "decision", ref: id, options: opts,
     attachments: (meta.attachments ?? "").split(" | ").filter(Boolean), from: `${agentName(meta.agent)}@${meta.host}`,
-    ...(menu ? {} : { brief: { tag: "decide" as const }, blocks: cardBlocks(meta) }) });
+    ...(menu ? { items: visible } : { brief: { tag: "decide" as const }, blocks: cardBlocks(meta), ...(similar.length ? { similar } : {}), ...(urgent ? { priority: "urgent" } : {}) }) });
   if (!existsSync(P("decisions", "open", `${id}.md`))) return; // answered while the message went out: do not open it again
   writeDoc(P("decisions", "open", `${id}.md`), { ...meta, held: now(), notified: ids.join(",") }, body);
   journal(host, `📨 ${id} held for owner: ${meta.question}`);

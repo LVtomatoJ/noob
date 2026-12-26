@@ -62,3 +62,42 @@ test("the body is plain and short", () => {
   expect(body.startsWith("merge 1 pr y")).toBe(true);
   expect(body.length).toBe(140);
 });
+
+test("notify() preserves login ref, urgent priority and similar; Worker lets login and urgent decisions through quiet hours", async () => {
+  const { existsSync, readFileSync, rmSync, writeFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { DATA } = await import("../src/core");
+  const { notify } = await import("../src/notify");
+  const { feed } = await import("../src/server");
+  const { localHub } = await import("./hub-local");
+  const feedFile = join(DATA, "..", "feed", `${new Date().toLocaleDateString("sv-SE")}.jsonl`);
+  const prevFeed = existsSync(feedFile) ? readFileSync(feedFile) : undefined;
+  const cfg = { fleet: { primary: "studio" }, host: { name: "studio" } } as any;
+  let loginEv: any, decEv: any;
+  try {
+    await notify("sign in link", cfg, { kind: "login", ref: "L-0042" });
+    const sim = [{ id: "D-0010", question: "Roll back?", answer: "A: Yes", at: "2026-12-20T10:00:00Z" }];
+    await notify("roll back now?", cfg, { kind: "decision", ref: "D-0042", priority: "urgent", from: "Noob@studio", similar: sim });
+    const evs = feed("", 50);
+    loginEv = evs.find((e) => e.ref === "L-0042")!;
+    decEv = evs.find((e) => e.ref === "D-0042")!;
+    expect(loginEv).toMatchObject({ kind: "login", ref: "L-0042" });
+    expect(decEv).toMatchObject({ kind: "decision", ref: "D-0042", priority: "urgent", similar: sim });
+  } finally {
+    if (prevFeed) writeFileSync(feedFile, prevFeed);
+    else rmSync(feedFile, { force: true });
+  }
+
+  // Worker push rules under quiet hours covering the current UTC clock
+  const h = await localHub();
+  const hh = (d: Date) => d.toISOString().slice(11, 16);
+  const nowMs = Date.now();
+  const quietNow = { start: hh(new Date(nowMs - 3600_000)), end: hh(new Date(nowMs + 3600_000)) };
+  await h.owner("/api/settings", { method: "PUT", body: { notify_prefs: { kinds: { decision: true, login: true, result: true }, quiet_hours: quietNow, tz: "UTC" } } });
+  expect(h.hub.notification({ id: "1", ts: "", from: "Noob@studio", kind: "decision", ref: "D-0041", text: "normal?" })).toBeNull();
+  expect(h.hub.notification(decEv as any)).toMatchObject({ urgency: "high", payload: { kind: "decision", ref: "D-0042", url: "/?ref=D-0042", tag: "D-0042" } });
+  expect(h.hub.notification(loginEv as any)).toMatchObject({ urgency: "high", payload: { kind: "login", ref: "L-0042", url: "/?ref=L-0042", tag: "L-0042" } });
+  // turning off login in settings still silences login pushes
+  await h.owner("/api/settings", { method: "PUT", body: { notify_prefs: { kinds: { login: false } } } });
+  expect(h.hub.notification(loginEv as any)).toBeNull();
+});

@@ -22,6 +22,8 @@ on:
       - install-client.ps1
       - nsh.json
       - app/build-web.sh
+      - app/native-push.ts
+      - native/**
   workflow_dispatch:
 
 permissions:
@@ -36,6 +38,7 @@ env:
   # build from source), so switching needs no commit: `gh variable set NSH_VERSION -R LVtomatoJ/noob -b v0.10.0`.
   # A release tag reuses that release's prebuilt CLI and runtimes, so a release does not compile NSH.
   # Every job resolves it the same way, so all client runtimes and the OTA package share one commit.
+  # native/push-answers/Cargo.toml names the same release (`nsh-core`): change them together.
   NSH_REF: ${{ vars.NSH_VERSION || 'v0.10.0' }}
   # Installed apps refuse a build older than any they ran, across reinstalls too, and upstream's builds are in the
   # hundreds: this fork's start above them.
@@ -222,8 +225,10 @@ jobs:
             ~/.nsh/nshms
             ~/.nsh/builds
             ~/.nsh/target
-          key: nsh-ios-${{ env.NSH_REF }}-${{ hashFiles('nsh.lock') }}
+          key: nsh-ios-${{ env.NSH_REF }}-${{ hashFiles('nsh.lock', 'native/**') }}
           restore-keys: nsh-ios-${{ env.NSH_REF }}-
+      # An app with a crate of its own (native/push-answers) builds in its checkout: this keeps it in the cache above.
+      - run: echo "CARGO_TARGET_DIR=$HOME/.nsh/target" >> "$GITHUB_ENV"
       - run: bash scripts/pin-nsh-core.sh
       - name: Package
         env:

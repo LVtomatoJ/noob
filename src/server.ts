@@ -11,25 +11,32 @@
 //   POST /api/fleet/update               → every machine updates to the latest code; the designated host redeploys the cloud
 //   POST /api/media (multipart file)      → { url }   (workers upload screenshots/recordings here)
 //   GET  /media/<file>                    → attachment
-//   GET  /api/files/list?prefix=  · GET /api/files/read?path=   → read-only rules & memory (same shape as the Worker)
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+//   GET  /api/files/list?prefix=  · GET /api/files/read?path=  · GET /api/files/history?path=  · POST /api/files/revert
+//   GET  /api/search?q=           → { messages, reports }
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import type { ProposalItem } from "../app/hub";
 import type { ServerWebSocket } from "bun";
+import { Database } from "bun:sqlite";
 import { type AccountInfo, type AuthMode, AUTH_FILE, accountsInfo, validMode } from "./accounts";
-import { cliCommand, startModel } from "./runner";
+import { cliCommand, liveRuns, startModel } from "./runner";
 import { TITLES } from "./builtin-routines";
-import { type Cfg, DATA, JOURNAL_DAY, L, P, _commitPush, _pull, hm, isAgentCli, allowedClis, hostName, hostPriority, ownerTags, TAG_GLOSSARY, locked, list, loadConfig, onlineHosts, readDoc, UPDATE_REQUEST, watchCli } from "./core";
+import { type Cfg, type HostBeat, DATA, JOURNAL_DAY, L, P, _commitPush, _pull, agentActivity, hm, isAgentCli, allowedClis, hostName, hostPriority, ownerTags, TAG_GLOSSARY, locked, list, loadConfig, localTimeZone, onlineHosts, readDoc, UPDATE_REQUEST, watchCli } from "./core";
 import { mediaResponse, ownerAttachments, sniffImage, uploadId, uploadProblem } from "../cloud/src/uploads";
 import { timingSafeEqual } from "node:crypto";
-import { SEARCHED, editProblem, readable, searchFiles, validPath } from "../cloud/src/files";
-import { channelDigest, channelEdit, channelFeed, channelsView, feedLimit, historyQuery, parseTaskBody, TASK_ID, taskHistory, taskInfo, taskOrigin } from "../cloud/src/tools";
+import { EDITABLE, READABLE, SEARCHED, b64enc, editProblem, pageTitle, prefixEnd, readable, searchFiles, taskOfMsg, usedBy, validPath } from "../cloud/src/files";
+import { REPORT_INDEX_BYTES, type SearchMessage, type SearchReport, type SearchResult, isSearchableEvent, isTextReport, matchLine, queryWords, reportSample, textHasAll } from "../cloud/src/search";
+import { attachmentName, docTitle } from "../app/files";
+import { channelDigest, channelEdit, channelFeed, channelsView, feedLimit, historyQuery, parseTaskBody, TASK_ID, taskHistory, taskInfo, taskOrigin, taskPlan, taskProducts } from "../cloud/src/tools";
 import { channels, updateChannel } from "./channels";
 import { localStore } from "./brain";
 import { AREA, type Brief, briefFeedback } from "./briefing";
 import { acceptRule, guardRules } from "./guard";
-import { nextRun } from "./schedule";
+import { nextRun, scheduleBase } from "./schedule";
 import { localSkills, skillStore } from "./skills";
+import { isPick } from "./autonomy";
+import { IGNORE } from "./decisions";
 import { level, routineOf } from "./work";
 import { ensureWebClient } from "./webclient";
 import { localSecretList, localSecretPut, localSecretReveal } from "./secrets";
@@ -40,7 +47,7 @@ import { type McpServer, mcpProblem, mcpServers } from "../app/mcp-servers";
 
 export type Event = {
   id: string; ts: string; from: string; kind: "notice" | "decision" | "menu" | "proposals" | "login" | "owner" | "system";
-  text: string; ref?: string; client_id?: string; options?: string[]; attachments?: string[];
+  text: string; ref?: string; priority?: string; client_id?: string; options?: string[]; items?: ProposalItem[]; attachments?: string[];
   /** Said inside a task's own conversation: shown on the task page, not in the main channel. */
   thread?: boolean;
   /** Said in a channel (its slug): shown in that channel only, never in the main chat. */
@@ -49,6 +56,8 @@ export type Event = {
   brief?: Brief;
   /** What the app draws under the text (app/blocks.ts). Everything a reader needs is in `text` too. */
   blocks?: (Block | null)[];
+  /** Earlier owner-answered decisions like this one, best match first (at most 3). */
+  similar?: { id: string; question: string; answer: string; at: string }[];
 };
 
 export const MEDIA = join(DATA, "..", "media");
@@ -87,7 +96,7 @@ const enqueue = (r: Inbound) => queue([...pendingInbound(), r]);
 /** A chat message goes to the chat brain (src/brain.ts), which replies and acts through noob's tools. `reply`: the task
  * whose message the owner replied to ("T-0125"), or whose page they wrote on; `answered`: the decision the owner answered
  * moments ago (the message may change that answer); `sentAt`: when the owner sent it (for latency). */
-type OwnerTask = (text: string, o: { reply?: string; answered?: string; sentAt?: string; thread?: boolean; channel?: string }) => Promise<void>;
+type OwnerTask = (text: string, o: { message?: string; running?: boolean; reply?: string; answered?: string; sentAt?: string; thread?: boolean; channel?: string }) => Promise<void>;
 let ownerTask: OwnerTask | null = null;
 
 const today = () => new Date().toLocaleDateString("sv-SE");
@@ -235,12 +244,14 @@ export function taskView(path: string, state: string, log = new Map<string, stri
       const text = raw.slice(lead.length).replace(new RegExp(`^${m.id}\\b[:：]?\\s*`), "").trim();
       return { day: x[1], time: x[2], host: x[3], kind, text };
     });
+  if (state === "waiting" && m.after_run) state = "inbox";
   if (state === "waiting" && (m.wake_at || m.wait_kind)) state = "parked"; // waiting on something slow (CI, a release), not on sub-tasks
   // queued, but no online machine can run it (a task that needs Windows while none is up): it waits for one, not for a turn
   const needs = state === "inbox" && m.parked && m.requires ? String(m.requires) : undefined;
   if (needs) state = "nohost";
   return { id: m.id, title: m.title, agent: m.agent, host: m.claimed_by, state, needs, waiting_on: m.waiting_on, wake_at: m.wake_at, started: m.started, created: m.created, cli: m.cli_used, model: m.model,
-    finished: m.finished, updated: m.finished ?? m.started ?? m.created, attempt: m.attempt, decision: m.decision, ...taskOrigin(m, state, runs.at(-1)?.summary), request, runs, steps };
+    plan: state === "failed" || state === "blocked" ? taskPlan(m) : undefined,
+    finished: m.finished, updated: m.finished ?? m.started ?? m.created, attempt: m.attempt, decision: m.decision, ...taskOrigin(m, state, runs.at(-1)?.summary), ...taskProducts(m), request, runs, steps };
 }
 
 type TaskView = ReturnType<typeof taskView>;
@@ -251,13 +262,21 @@ const taskStore = () => localStore({ acts: {}, status: () => ({}), feed: () => [
 /** The fleet's primary: the one [fleet] primary names, else this machine (only the primary serves the API). */
 const primaryHost = (cfg: Cfg | null) => String(cfg?.fleet?.primary ?? "") || (cfg ? hostName(cfg) : "");
 
-function hostViews(active: TaskView[], finished: TaskView[]) {
+function beats() { try { return onlineHosts(loadConfig()); } catch { return []; } }
+function activeProgress(t: { id: string; host?: string; started?: string }, hosts: HostBeat[]) {
+  const a = agentActivity.get(t.id) ?? hosts.find((h) => h.host === t.host)?.activity?.[t.id];
+  if (!a || (t.started && Date.parse(a.at) < Date.parse(t.started))) return {}; // heartbeat from a previous run
+  const { findings, ...activity } = a;
+  return { activity, findings };
+}
+
+function hostViews(active: (TaskView & ReturnType<typeof activeProgress>)[], finished: TaskView[]) {
   let cfg: Cfg | null = null;
   try { cfg = loadConfig(); } catch {}
   const me = cfg ? hostName(cfg) : "";
   const primary = primaryHost(cfg);
   const ran = (t: TaskView, h: string) => t.host === h || t.runs.some((r) => r.host === h);
-  return onlineHosts(cfg ?? {}).map((h) => ({
+  return onlineHosts(cfg ?? {}).map(({ activity: _, ...h }) => ({
     ...h,
     primary: h.host === primary,
     os: h.caps.find((c) => c.startsWith("os:"))?.slice(3),
@@ -268,7 +287,7 @@ function hostViews(active: TaskView[], finished: TaskView[]) {
       const list = (cfg && h.host === me ? accountsInfo(cfg) : (h.accounts ?? [])) as AccountInfo[];
       return cfg ? list.map((a) => ({ ...a, model: startModel(a.cli, cliCommand(a.cli, cfg!)) })) : list;
     } catch { return undefined; } })(),
-    running: active.filter((t) => t.host === h.host).map((t) => ({ id: t.id, title: t.title, agent: t.agent, started: t.started, activity: h.activity?.[t.id] })),
+    running: active.filter((t) => t.host === h.host).map((t) => ({ id: t.id, title: t.title, agent: t.agent, started: t.started, activity: t.activity })),
     recent: finished.filter((t) => ran(t, h.host)).slice(0, 8).map((t) => ({ id: t.id, title: t.title, state: t.state, finished: t.finished ?? t.updated })),
   }));
 }
@@ -277,9 +296,9 @@ export function status() {
   const log = journalLines();
   const count = (f: string) => list(P("tasks", f), /^T-.*\.md$/).length;
   // a running task carries its agent's latest sign of life (from the heartbeat of the machine running it)
-  const beats = (() => { try { return onlineHosts(loadConfig()); } catch { return []; } })();
+  const hosts = beats();
   const active = list(P("tasks", "active"), /^T-.*\.md$/).map((p) => taskView(p, "active", log))
-    .map((t) => ({ ...t, activity: beats.find((h) => h.host === t.host)?.activity?.[t.id] }));
+    .map((t) => ({ ...t, ...activeProgress(t, hosts) }));
   const others = ["done", "failed", "blocked", "waiting", "inbox"].flatMap((f) => list(P("tasks", f), /^T-.*\.md$/).map((p) => taskView(p, f, log)))
     .sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? ""));
   const good = new Map<string, string>(); // automation → when it last went well: a failure before that is over
@@ -337,6 +356,7 @@ export function settingsView() {
   return {
     current: saved,
     effective: {
+      tz: localTimeZone(),
       agents: [], // apps from before skills list the fleet's roles from here
       autonomy: cfg.autonomy?.level ?? "onboarding",
       /** The CLIs of work nobody set a list for, in order. */
@@ -349,7 +369,7 @@ export function settingsView() {
           titles: r.desc ? undefined : TITLES[r.name], // the app has a language of its own
           every: r.every, enabled: r.enabled !== false, builtin: !!r.builtin, custom: !!r.custom, readonly: !!r.readonly,
           prompt: r.prompt, project: r.project, requires: r.requires, only_if: r.only_if, on_change: !!r.signal, each: (r.scheduler ?? (r.kind === "learn" ? "each" : "")) === "each", task: !r.kind || r.kind === "learn",
-          last: last[r.name], next: r.enabled === false ? undefined : nextRun(r.every, last[r.name]),
+          last: last[r.name], next: r.enabled === false ? undefined : nextRun(r.every, scheduleBase(last[r.name], r.created)),
           clis: r.cli ? [r.cli] : allowedClis(meta, cfg), clis_own: own(cfg.clis, r.name), autonomy: level(cfg, meta), autonomy_own: own(cfg.autonomy, r.name),
         };
       }),
@@ -391,7 +411,8 @@ export function accountPrefsPatch(v: unknown): Record<string, unknown> {
   return out;
 }
 
-export async function saveSettings(patch: Record<string, unknown>) {
+/** A card answer commits its settings together with the card. A direct save calls the hook below. */
+export function writeSettings(patch: Record<string, unknown>) {
   guardRules(); // the owner's change must not carry an agent's along
   const cur = existsSync(P("settings.json")) ? JSON.parse(readFileSync(P("settings.json"), "utf8")) : {};
   const deep = (a: any, b: any): any => {
@@ -424,8 +445,20 @@ export async function saveSettings(patch: Record<string, unknown>) {
     clean.mcp_servers = list;
   }
   const next = deep(cur, clean);
+  if (clean.routines) {
+    const known = new Set(loadConfig().routine.map((r: any) => r.name));
+    for (const name of Object.keys(clean.routines)) {
+      const r = next.routines[name];
+      if (r?.every && r.prompt && !r.removed && !known.has(name)) r.created = new Date().toISOString();
+    }
+  }
   writeFileSync(P("settings.json"), JSON.stringify(next, null, 2) + "\n");
   acceptRule("settings.json");
+  return clean;
+}
+
+export async function saveSettings(patch: Record<string, unknown>) {
+  const clean = writeSettings(patch);
   await settingsHook?.(JSON.stringify(clean));
   return settingsView();
 }
@@ -439,18 +472,27 @@ export const setCancelTask = (fn: (tid: string, done?: boolean) => Promise<strin
 /** The owner cancels a task (queued, waiting, blocked, proposed or running). */
 /** done: the owner finished it himself (merged by hand, …): it ends as done, not cancelled. */
 export const cancelTask = async (tid: string, done = false) => (cancelHook ? cancelHook(tid, done) : "not available");
+let retryHook: ((tid: string, cli?: string) => Promise<"ok" | "not failed">) | null = null;
+export const setRetryTask = (fn: (tid: string, cli?: string) => Promise<"ok" | "not failed">) => { retryHook = fn; };
+/** The owner retries a failed task, optionally pinned to one runner for that run only. */
+export const retryTask = async (tid: string, cli?: string): Promise<"ok" | "not failed" | "not available"> => (retryHook ? retryHook(tid, cli) : "not available");
+let restoreHook: ((tid: string) => Promise<{ ok: true; state: string } | { error: string }>) | null = null;
+export const setRestoreTask = (fn: (tid: string) => Promise<{ ok: true; state: string } | { error: string }>) => { restoreHook = fn; };
+/** The owner undoes a cancel: puts a cancelled task back to its prior state (or the queue). */
+export const restoreTask = async (tid: string): Promise<{ ok: true; state: string } | { error: string }> => (restoreHook ? restoreHook(tid) : { error: "not available" });
 let opHook: ((op: any) => Promise<unknown>) | null = null;
 export const setApplyOp = (fn: (op: any) => Promise<unknown>) => { opHook = fn; };
 /** A write the cloud MCP server handed over (create/amend/cancel a task, remember, …): performed here, where the data lives. */
 export const applyOp = async (op: any) => (opHook ? opHook(op) : null);
 let updateHook: (() => Promise<number>) | null = null;
 export const setUpdateFleet = (fn: () => Promise<number>) => { updateHook = fn; };
-let routineHook: ((name: string) => Promise<string>) | null = null;
-export const setRunRoutine = (fn: (name: string) => Promise<string>) => { routineHook = fn; };
+type RunRoutine = (name: string) => Promise<{ id: string; queued: boolean } | string>;
+let routineHook: RunRoutine | null = null;
+export const setRunRoutine = (fn: RunRoutine) => { routineHook = fn; };
 /** The owner runs an automation now (Automations → Run now): the new task's id, or why there is none, told in the chat. */
-export async function runRoutineNow(name: string): Promise<{ id?: string; error?: string }> {
+export async function runRoutineNow(name: string): Promise<{ id?: string; queued?: boolean; error?: string }> {
   const r = routineHook ? await routineHook(name) : "not available";
-  if (/^T-/.test(r)) return { id: r };
+  if (typeof r !== "string") return r;
   appendEvent({ from: "hub", kind: "system", text: L(`Automation ${name} was not started: ${r}`, `自动化 ${name} 没有启动：${r}`) });
   return { error: r };
 }
@@ -546,29 +588,36 @@ export async function handleOwnerMessage(
   text: string, reply_to?: string, noAmend = false,
   att: { paths?: string[]; key?: string; fetch?: FetchAttachment; sentAt?: string; thread?: boolean; channel?: string } = {},
 ) {
+  const replyTask = reply_to && TASK_ID.test(reply_to) ? reply_to : undefined;
+  const running = !!replyTask && existsSync(P("tasks", "active", `${replyTask}.md`));
   if (att.paths?.length) {
     const files = await saveAttachments(att.key ?? crypto.randomUUID(), att.paths, att.fetch);
     text = withAttachments(text, files, att.paths.length - files.length);
   }
-  const m = text.match(ID);
+  // A message addressed to a task can quote a card id. Never parse that as a card answer.
+  const m = replyTask ? null : text.match(ID);
   const id = m?.[1] ?? (reply_to && /^[DLP]-[A-Z]?\d{4,}$/.test(reply_to) ? reply_to : null);
-  // a reply to an agent's message about a task (or a message on its page): it goes to that task, whatever came just before
-  const replyTask = !id && reply_to && TASK_ID.test(reply_to) ? reply_to : undefined;
   const answer = (m ? m[2] : text).trim();
-  // a proposals card takes item numbers, all or none; words ("just the docs one", "1 no 2 yes") go to the brain, which sees the items
-  const words = !!ownerTask && !!id?.startsWith("P-") && !/^(all|none)\b|^[\d\s,，]+$/i.test(answer);
+  // a card with items takes their numbers, all or none; words ("just the docs one", "1 no 2 yes") go to the brain, which sees the items
+  const words = !!ownerTask && !!id && (id.startsWith("P-") ? !/^(all|none)\b|^[\d\s,，]+$/i.test(answer) : openMenu(id) && answer !== IGNORE && !isPick(answer));
   if (id && !words && !wordsToAnsweredCard(id, answer)) {
     enqueue({ id, answer, source: "chat", ...(att.channel ? { channel: att.channel } : {}) });
     if (id.startsWith("D-")) lastAnswer = { id, at: Date.now() };
   } else if (ownerTask && id?.startsWith("D-") && !words) {
     // words to a card that is already answered (a reply on an old card, or "D-0001 <sentence>"): not an answer, a new
     // message about that card's work. As an answer it was dropped ("already answered"), and the owner's request with it.
-    await ownerTask(answer, { reply: id, sentAt: att.sentAt, ...(att.channel ? { channel: att.channel } : {}) });
+    await ownerTask(answer, { reply: id, sentAt: att.sentAt, ...(att.channel ? { channel: att.channel } : {}), ...(att.key ? { message: att.key } : {}) });
   } else if (ownerTask) {
     // everything else goes to the chat brain: it answers, looks things up, and creates or adjusts work through the tools
     const answered = !words && !noAmend && !replyTask && lastAnswer && Date.now() - lastAnswer.at < AMEND_MS ? lastAnswer.id : undefined;
-    await ownerTask(words ? `${id} ${answer}` : text, { reply: replyTask, answered, sentAt: att.sentAt, thread: !!(att.thread && replyTask), ...(att.channel ? { channel: att.channel } : {}) });
+    await ownerTask(words ? `${id} ${answer}` : text, { message: att.key, running, reply: replyTask, answered, sentAt: att.sentAt, thread: !!(att.thread && replyTask), ...(att.channel ? { channel: att.channel } : {}) });
   }
+}
+
+/** An open D- card whose items are picked by number. */
+function openMenu(id: string) {
+  const card = P("decisions", "open", `${id}.md`);
+  return id.startsWith("D-") && existsSync(card) && !!readDoc(card).meta.proposals;
 }
 
 /** The card was answered already and `text` is more than that answer again (a bare letter, the same words, 忽略):
@@ -583,19 +632,208 @@ export function wordsToAnsweredCard(id: string, text: string): boolean {
 
 export const setOwnerTask = (fn: OwnerTask) => { ownerTask = fn; };
 
-// ---------------------------------------------------------------- read-only rules & memory (mirrors the Worker's /api/files/list|read)
-export function listDataFiles(prefix: string, root = DATA) {
-  if (prefix && !prefix.endsWith("/")) prefix += "/";
-  if (!readable(prefix)) return null;
-  const out: { path: string; size: number; updated: string; version: number }[] = [];
+// ---------------------------------------------------------------- local search & file history (mirrors the Worker's /api/search and /api/files/*)
+const LOCAL_HISTORY_KEEP = 30;
+const historyDbPath = (root = DATA) => join(root, "..", "file-history.sqlite");
+const sha256 = (b: Uint8Array | null) => (b ? new Bun.CryptoHasher("sha256").update(b).digest("hex") : "");
+const hostOrLocal = () => { try { return hostName(loadConfig()); } catch { return "local"; } };
+
+function readHead(abs: string, max: number): Uint8Array | null {
+  let fd = -1;
+  try {
+    fd = openSync(abs, "r");
+    const buf = Buffer.allocUnsafe(max);
+    const n = readSync(fd, buf, 0, max, 0);
+    return new Uint8Array(buf.buffer, buf.byteOffset, n);
+  } catch { return null; } finally { if (fd >= 0) try { closeSync(fd); } catch {} }
+}
+
+function withHistoryDb<T>(root: string, create: boolean, fn: (db: Database) => T): T | undefined {
+  const file = historyDbPath(root);
+  if (!create && !existsSync(file)) return undefined;
+  mkdirSync(dirname(file), { recursive: true });
+  const db = new Database(file, { create });
+  try {
+    db.exec(`PRAGMA busy_timeout = 5000;
+      CREATE TABLE IF NOT EXISTS history (seq INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL, version INTEGER NOT NULL,
+        hash TEXT NOT NULL, content BLOB, ts TEXT NOT NULL, by TEXT NOT NULL, msg TEXT NOT NULL, task TEXT);
+      CREATE INDEX IF NOT EXISTS history_path ON history (path, seq);`);
+    return fn(db);
+  } finally { db.close(); }
+}
+
+function recordRow(db: Database, path: string, content: Uint8Array | null, by: string, msg: string, ts: string, task?: string): { seq: number; version: number } {
+  const hash = sha256(content), del = content == null ? 1 : 0;
+  const last = db.query("SELECT seq, version, hash, content IS NULL AS deleted FROM history WHERE path = ? ORDER BY seq DESC LIMIT 1").get(path) as { seq: number; version: number; hash: string; deleted: number } | null;
+  if (last && last.hash === hash && last.deleted === del) return { seq: last.seq, version: last.version };
+  const version = (last?.version ?? 0) + 1;
+  const tid = by === "owner" ? null : (task || taskOfMsg(msg) || null);
+  const row = db.query("INSERT INTO history (path, version, hash, content, ts, by, msg, task) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq")
+    .get(path, version, hash, content, ts, by, msg.slice(0, 500), tid) as { seq: number };
+  db.query("DELETE FROM history WHERE path = ? AND seq NOT IN (SELECT seq FROM history WHERE path = ? ORDER BY seq DESC LIMIT ?)").run(path, path, LOCAL_HISTORY_KEEP);
+  return { seq: row.seq, version };
+}
+
+/** Record one readable page's version in the machine-local history store (no-op if unchanged). */
+export function recordLocalHistory(path: string, content: Uint8Array | null, by: string, msg: string, root = DATA, ts = new Date().toISOString(), task?: string) {
+  if (!validPath(path) || !readable(path)) return null;
+  return withHistoryDb(root, true, (db) => recordRow(db, path, content, by, msg, ts, task)) ?? null;
+}
+
+/** Snapshot changed readable pages (memory/lessons.md, knowledge/*, policies/*, …) into local history on commit. */
+export function snapshotLocalHistory(msg: string, by: string, root = DATA, only?: { path: string; bytes: Uint8Array | null }[]) {
+  const ts = new Date().toISOString();
+  const fromItems = only ? [...new Set(only.flatMap((c) => { const m = c.path.match(/^tasks\/(?:done|failed|blocked|waiting|active)\/(T-[^/]+)\.md$/); return m ? [m[1]] : []; }))] : [];
+  const task = by === "owner" ? undefined : taskOfMsg(msg) ?? (fromItems.length === 1 ? fromItems[0] : undefined);
+  if (only) {
+    const mine = only.filter((c) => validPath(c.path) && readable(c.path));
+    if (!mine.length) return;
+    withHistoryDb(root, true, (db) => { for (const c of mine) recordRow(db, c.path, c.bytes, by, msg, ts, task); });
+    return;
+  }
+  const live = new Map<string, string>();
   const walk = (rel: string) => {
     let names: string[] = [];
     try { names = readdirSync(join(root, rel)).sort(); } catch { return; }
     for (const n of names) {
       if (n.startsWith(".")) continue;
-      const r = rel + n, st = statSync(join(root, r));
+      const r = rel + n, abs = join(root, r);
+      let st;
+      try { st = statSync(abs); } catch { continue; }
       if (st.isDirectory()) walk(r + "/");
-      else if (out.length < 2000) out.push({ path: r, size: st.size, updated: st.mtime.toISOString(), version: Math.floor(st.mtimeMs) });
+      else if (st.isFile() && st.size <= 1_500_000) live.set(r, abs);
+    }
+  };
+  for (const pre of READABLE) walk(pre);
+  if (!live.size && !existsSync(historyDbPath(root))) return;
+  withHistoryDb(root, true, (db) => {
+    for (const [rel, abs] of live) {
+      try { recordRow(db, rel, new Uint8Array(readFileSync(abs)), by, msg, ts, task); } catch {}
+    }
+  });
+}
+
+export function fileHistory(path: string, opts: { limit?: number; content?: boolean; root?: string } = {}) {
+  if (!validPath(path) || !readable(path)) return null;
+  const root = opts.root ?? DATA, limit = Math.min(500, Math.max(1, Number(opts.limit) || 50)), withContent = !!opts.content;
+  const rows = (withHistoryDb(root, false, (db) =>
+    db.query("SELECT seq, version, hash, content, ts, by, msg, task FROM history WHERE path = ? ORDER BY seq DESC LIMIT ?").all(path, limit) as any[],
+  ) ?? []);
+  const abs = join(root, path);
+  if (existsSync(abs)) {
+    try {
+      const st = statSync(abs);
+      if (st.isFile()) {
+        const cur = new Uint8Array(readFileSync(abs)), h = sha256(cur);
+        if (!rows.length || rows[0].hash !== h || rows[0].content == null) {
+          rows.unshift({ seq: 0, version: (rows[0]?.version ?? 0) + 1, hash: h, content: cur, ts: st.mtime.toISOString(), by: hostOrLocal(), msg: "", task: null });
+          rows.splice(limit);
+        }
+      }
+    } catch {}
+  }
+  return rows.map((r) => {
+    const c: Uint8Array | null = r.content == null ? null : r.content instanceof Uint8Array ? r.content : new Uint8Array(r.content);
+    const task = (typeof r.task === "string" && r.task) || (r.by !== "owner" ? taskOfMsg(r.msg) : undefined);
+    return { seq: Number(r.seq), version: Number(r.version), hash: String(r.hash ?? ""), ts: String(r.ts ?? ""), by: String(r.by ?? ""), msg: String(r.msg ?? ""),
+      deleted: c == null, size: c?.length ?? 0, ...(task ? { task } : {}), ...(withContent ? { content: c ? b64enc(c) : null } : {}) };
+  });
+}
+
+export function revertLocalFile(path: string, target: { seq?: number; version?: number }, root = DATA): { status: number; data: Record<string, unknown> } {
+  if (!validPath(path) || !EDITABLE.test(path)) return { status: 400, data: { error: "this file cannot be edited here" } };
+  const bySeq = Number.isInteger(target.seq) && target.seq! > 0, byVer = Number.isInteger(target.version) && target.version! >= 0;
+  if (!bySeq && !byVer) return { status: 400, data: { error: "{path, seq|version} required" } };
+  const out = withHistoryDb(root, false, (db) => {
+    const h = (bySeq
+      ? db.query("SELECT version, content FROM history WHERE path = ? AND seq = ? LIMIT 1").get(path, target.seq!)
+      : db.query("SELECT version, content FROM history WHERE path = ? AND version = ? ORDER BY seq DESC LIMIT 1").get(path, target.version!)) as { version: number; content: Uint8Array | null } | null;
+    if (!h) return null;
+    const abs = join(root, path);
+    if (existsSync(abs)) try {
+      const st = statSync(abs);
+      if (st.isFile()) recordRow(db, path, new Uint8Array(readFileSync(abs)), hostOrLocal(), "", st.mtime.toISOString());
+    } catch {}
+    const content = h.content == null ? null : h.content instanceof Uint8Array ? h.content : new Uint8Array(h.content);
+    if (content) { mkdirSync(dirname(abs), { recursive: true }); writeFileSync(abs, content); }
+    else rmSync(abs, { force: true });
+    if (path.startsWith("policies/") && root === DATA) acceptRule(path);
+    const rec = recordRow(db, path, content, "owner", `revert ${path} to v${h.version}`, new Date().toISOString());
+    return { path, version: rec.version };
+  });
+  return out ? { status: 200, data: out } : { status: 404, data: { error: `no history for ${path}` } };
+}
+
+/** Plain scan of the local feed and uploaded media reports, newest first, 20 each. */
+export function searchLocal(query: string, opts: { feedDir?: string; mediaDir?: string } = {}): SearchResult {
+  const words = queryWords(query);
+  if (!words.length) return { messages: [], reports: [] };
+  const feedDir = opts.feedDir ?? FEED_DIR, mediaDir = opts.mediaDir ?? MEDIA;
+  const messages: SearchMessage[] = [];
+  if (existsSync(feedDir)) {
+    for (const f of readdirSync(feedDir).filter((n) => n.endsWith(".jsonl")).sort().reverse()) {
+      if (messages.length >= 20) break;
+      const lines = readFileSync(join(feedDir, f), "utf8").split("\n");
+      for (let i = lines.length - 1; i >= 0 && messages.length < 20; i--) {
+        if (!lines[i]) continue;
+        let ev: Event;
+        try { ev = JSON.parse(lines[i]) as Event; } catch { continue; }
+        if (!isSearchableEvent(ev) || !textHasAll(ev.text, words)) continue;
+        messages.push({ id: ev.id, ts: ev.ts, from: ev.from, text: matchLine(ev.text, words),
+          ...(ev.ref ? { ref: ev.ref } : {}), ...(ev.channel ? { channel: ev.channel } : {}) });
+      }
+    }
+  }
+  const reports: SearchReport[] = [];
+  if (existsSync(mediaDir)) {
+    const entries = readdirSync(mediaDir).filter((n) => isTextReport(n)).flatMap((name) => {
+      const abs = join(mediaDir, name);
+      try {
+        const st = statSync(abs);
+        if (!st.isFile()) return [];
+        const stamp = /^(\d{13})-/.exec(name)?.[1];
+        return [{ name, abs, sort: stamp ? Number(stamp) : st.mtimeMs, ts: st.mtime.toISOString() }];
+      } catch { return []; }
+    }).sort((a, b) => b.sort - a.sort);
+    for (const e of entries) {
+      if (reports.length >= 20) break;
+      const head = readHead(e.abs, REPORT_INDEX_BYTES), sample = head ? reportSample(head) : null;
+      if (!sample) continue;
+      const title = docTitle(sample) || attachmentName(e.name);
+      if (!textHasAll(`${title}\n${sample}`, words)) continue;
+      reports.push({ path: `/media/${e.name}`, title, line: matchLine(sample, words, true), ts: e.ts });
+    }
+  }
+  return { messages, reports };
+}
+
+export function listDataFiles(prefix: string, root = DATA) {
+  if (prefix && !prefix.endsWith("/")) prefix += "/";
+  if (!readable(prefix)) return null;
+  const byMap = new Map<string, string>();
+  withHistoryDb(root, false, (db) => {
+    const rows = db.query(`SELECT h.path, h.by FROM history h
+      INNER JOIN (SELECT path, MAX(seq) AS seq FROM history WHERE path >= ? AND path < ? GROUP BY path) m ON h.seq = m.seq`)
+      .all(prefix, prefixEnd(prefix)) as { path: string; by: string }[];
+    for (const r of rows) if (r.by) byMap.set(r.path, r.by);
+  });
+  const usedMap = usedBy(localStore({ acts: {}, status: () => ({}), feed: () => [], root }).lines("tasks/"), prefix);
+  const dec = new TextDecoder();
+  const out: { path: string; title?: string; size: number; updated: string; version: number; by?: string; used?: string[] }[] = [];
+  const walk = (rel: string) => {
+    let names: string[] = [];
+    try { names = readdirSync(join(root, rel)).sort(); } catch { return; }
+    for (const n of names) {
+      if (n.startsWith(".")) continue;
+      const r = rel + n, abs = join(root, r), st = statSync(abs);
+      if (st.isDirectory()) walk(r + "/");
+      else if (out.length < 2000) {
+        const head = readHead(abs, 2048);
+        const title = head ? pageTitle(dec.decode(head)) : undefined;
+        const by = byMap.get(r), used = usedMap.get(r);
+        out.push({ path: r, ...(title ? { title } : {}), size: st.size, updated: st.mtime.toISOString(), version: Math.floor(st.mtimeMs),
+          ...(by ? { by } : {}), ...(used?.length ? { used } : {}) });
+      }
     }
   };
   walk(prefix);
@@ -649,6 +887,7 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
         return mediaResponse(req, file, file.type, basename(f));
       }
       if (url.pathname === "/api/feed") return json({ events: feed(url.searchParams.get("since") ?? undefined) });
+      if (url.pathname === "/api/search" && req.method === "GET") return json(searchLocal(url.searchParams.get("q") ?? ""));
       if (url.pathname === "/api/status") return json({ ...status(), skills: await localSkills() });
       if (url.pathname === "/api/files/list" && req.method === "GET") {
         const files = listDataFiles(url.searchParams.get("prefix") ?? "");
@@ -657,6 +896,21 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
       if (url.pathname === "/api/files/read" && req.method === "GET") {
         const f = readDataFile(url.searchParams.get("path") ?? "");
         return f ? json(f) : f === null ? json({ error: "path not readable" }, 403) : json({ error: "not found" }, 404);
+      }
+      if (url.pathname === "/api/files/history" && req.method === "GET") {
+        const path = url.searchParams.get("path") ?? "";
+        if (!validPath(path)) return json({ error: "path required" }, 400);
+        const history = fileHistory(path, { limit: Number(url.searchParams.get("limit")) || 50, content: url.searchParams.get("content") === "1" });
+        return history ? json({ history }) : json({ error: "path not readable" }, 403);
+      }
+      if (url.pathname === "/api/files/revert" && req.method === "POST") {
+        const b = (await req.json().catch(() => null)) as { path?: string; seq?: number; version?: number } | null;
+        const r = await locked(async () => {
+          const out = revertLocalFile(String(b?.path ?? ""), { seq: b?.seq, version: b?.version });
+          if (out.status === 200) await _commitPush(`revert ${b!.path}`);
+          return out;
+        });
+        return json(r.data, r.status);
       }
       if (url.pathname === "/api/files/search" && req.method === "GET") {
         const files = SEARCHED.flatMap((pre) => listDataFiles(pre)!).map((f) => ({ ...f, text: readDataFile(f.path)?.content ?? "" }));
@@ -668,9 +922,14 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
         const r = await locked(async () => {
           const cur = readDataFile(b.path)?.version ?? 0;
           if (cur !== (Number(b.version) || 0)) return { error: "the file changed meanwhile", version: cur };
+          if (existsSync(P(b.path))) try {
+            const st = statSync(P(b.path));
+            if (st.isFile()) recordLocalHistory(b.path, new Uint8Array(readFileSync(P(b.path))), hostOrLocal(), "", DATA, st.mtime.toISOString());
+          } catch {}
           mkdirSync(dirname(P(b.path)), { recursive: true });
           writeFileSync(P(b.path), b.content);
           if (b.path.startsWith("policies/")) acceptRule(b.path);
+          recordLocalHistory(b.path, new TextEncoder().encode(b.content), "owner", `owner edited ${b.path}`);
           await _commitPush(`owner edited ${b.path}`);
           const now = readDataFile(b.path)!;
           return { path: b.path, version: now.version, updated: now.updated };
@@ -696,12 +955,26 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
         const t = taskInfo(taskStore(), url.searchParams.get("id") ?? "");
         if (!t) return json({ error: "not found" }, 404);
         const refs = new Set([t.id, ...t.decisions]);
-        return json({ ...t, events: feed("", 2000).filter((e) => e.ref && refs.has(e.ref)) });
+        const active = t.state === "active" ? activeProgress(t, beats()) : {};
+        const log = t.state === "active" ? liveRuns.get(t.id)?.withLog(t, t.runs.length) : undefined;
+        return json({ ...t, ...active, ...log, events: feed("", 2000).filter((e) => e.ref && refs.has(e.ref)) });
       }
       if (url.pathname === "/api/tasks/cancel" && req.method === "POST") {
         const { id, done } = (await req.json().catch(() => ({}))) as { id?: string; done?: boolean };
         if (!id || !/^T-[\w]*\d{4}$/.test(id)) return json({ error: "id required" }, 400);
         return json({ ok: true, result: await cancelTask(id, done === true) });
+      }
+      if (url.pathname === "/api/tasks/retry" && req.method === "POST") {
+        const { id, cli } = (await req.json().catch(() => ({}))) as { id?: unknown; cli?: unknown };
+        if (typeof id !== "string" || !TASK_ID.test(id)) return json({ error: "id required" }, 400);
+        const r = await retryTask(id, isAgentCli(cli) ? cli : undefined);
+        return r === "ok" ? json({ ok: true }) : json({ error: r }, r === "not failed" ? 409 : 503);
+      }
+      if (url.pathname === "/api/tasks/restore" && req.method === "POST") {
+        const { id } = (await req.json().catch(() => ({}))) as { id?: unknown };
+        if (typeof id !== "string" || !TASK_ID.test(id)) return json({ error: "id required" }, 400);
+        const r = await restoreTask(id);
+        return "ok" in r ? json(r) : json(r, r.error === "not cancelled" ? 409 : 503);
       }
       if (url.pathname === "/api/channels" && req.method === "GET") {
         const last = new Map(feed("", 5000).flatMap((e) => (e.channel ? [[e.channel, e.ts] as const] : [])));
@@ -719,7 +992,7 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
       }
       if (url.pathname === "/api/routines/run" && req.method === "POST") {
         const r = await runRoutineNow(String(((await req.json().catch(() => ({}))) as { name?: unknown }).name ?? ""));
-        return r.error ? json(r, 409) : json({ ok: true, id: r.id });
+        return r.error ? json(r, 409) : json({ ok: true, ...r });
       }
       if (url.pathname === "/api/briefing/feedback" && req.method === "POST") {
         const { agent, useful } = (await req.json().catch(() => ({}))) as { agent?: unknown; useful?: unknown };
@@ -775,7 +1048,7 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
         if (!text.trim() && !files.length) return json({ error: "text required" }, 400);
         const thread = inThread === true && /^T-/.test(reply_to ?? "");
         const ev = appendEvent({ from: "owner", kind: "owner", text, ref: reply_to, ...(client_id ? { client_id: client_id as string } : {}), ...(files.length ? { attachments: files } : {}), ...(thread ? { thread } : {}), ...(channel ? { channel } : {}) });
-        await handleOwnerMessage(text, reply_to, false, { paths: files, key: ev.id, thread, channel: ev.channel });
+        await handleOwnerMessage(text, reply_to, false, { paths: files, key: ev.id, sentAt: ev.ts, thread, channel: ev.channel });
         return json(ev);
       }
       return json({ error: "not found" }, 404);

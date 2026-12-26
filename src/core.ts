@@ -204,6 +204,7 @@ export type TaskOpts = {
   agent?: string; cli?: string; host?: string; requires?: string; soft_pins?: string; prefer?: string; weight?: string; repo?: string; priority?: string; source?: string;
   /** The projects whose autonomy level counts (kept as `gate_channels`), where that is not simply the task's: a run may file its follow-up under any project, not start it under that one's level. */
   gate?: string;
+  propose?: boolean;
   extra?: Record<string, string>;
 };
 
@@ -335,7 +336,8 @@ export function newTask(title: string, body = "", o: TaskOpts = {}): string {
   const requires = normalizeRequires(optText(o.requires)), repo = optText(o.repo);
   const id = nextId("T", P("tasks"));
   // work the owner asked for (directly or via a delegated parent) never needs re-approval
-  const folder = o.extra?.origin !== "owner" && ("gate" in o ? approvalGate(o.source ?? "owner", o.gate, optText(o.extra?.channels) ?? "") : approvalGate(o.source ?? "owner", optText(o.extra?.channels))) ? "proposed" : "inbox";
+  const ask = o.extra?.origin !== "owner" && ("gate" in o ? approvalGate(o.source ?? "owner", o.gate, optText(o.extra?.channels) ?? "") : approvalGate(o.source ?? "owner", optText(o.extra?.channels)));
+  const folder = o.propose || ask ? "proposed" : o.extra?.after_run ? "waiting" : "inbox";
   writeDoc(P("tasks", folder, `${id}.md`), {
     id, title, agent: optText(o.agent) || AGENT, cli: o.cli ?? "auto", host: optText(o.host) ?? "any",
     // stored at creation so hosts without the repo checked out still know what it needs
@@ -403,9 +405,11 @@ export function fleetClis(caps: string[][]): string[] {
   return [...AGENT_CLIS].filter((c) => caps.some((cs) => cs.includes(`cli:${c}`)));
 }
 
-/** May quota/login failover switch this task to `cli`? Not when the owner's list for this work leaves that CLI out: work
- *  set to ["claude"] waits for Claude instead of silently running on Codex. Without a list any CLI may take over. */
+/** May quota/login failover switch this task to `cli`? Not when the owner pinned one runner for this retry, or when the
+ *  owner's list for this work leaves that CLI out: work set to ["claude"] waits for Claude instead of silently running on
+ *  Codex. Without a list any CLI may take over. */
 export function failoverAllowed(meta: Record<string, string>, cfg: Cfg): (cli: string) => boolean {
+  if (meta.cli_restore !== undefined && meta.cli && meta.cli !== "auto") return (cli) => cli === meta.cli;
   const set = clisFor(meta, cfg);
   return (cli) => !set || set.includes(cli);
 }
@@ -420,6 +424,7 @@ export const workerDisabled = (cfg: Cfg): boolean =>
   (cfg.host?.max_parallel ?? 1) <= 0;
 
 export type HostBeat = { host: string; caps: string[]; seen: string; busy: number; version: string; stats?: any;
+  /** How many tasks it may run at once, and how many more it would take now. */ slots?: number; free?: number;
   /** True when this host has disabled task execution; older heartbeats omit it. */ worker_disabled?: boolean;
   /** The noob code this host runs: its commit and that commit's page. */ rev?: string; rev_url?: string;
   /** Its private IPv4 address on the local network; absent when none can be found. */ lan?: string;
@@ -427,12 +432,11 @@ export type HostBeat = { host: string; caps: string[]; seen: string; busy: numbe
   /** Per running task: when its agent last showed a sign of life and what it was doing. */ activity?: Record<string, Activity>;
   /** Its AI accounts: how each signs in, as whom, its state, and which one runs next (src/accounts.ts accountsInfo). */ accounts?: unknown[] };
 
-/** A running agent's latest sign of life: any output; for Claude also the step it took ("Bash · gh pr checks 814"). */
-export type Activity = { at: string; step?: string; steps: number;
+/** A running agent's latest sign of life and what it is doing. */
+export type Activity = { at: string; /** When the agent last read a message the owner sent into the run. */ heard?: string; step?: string; command?: string; steps: number;
   /** The model actually answering (Claude reports it in its stream; Codex: the one it was started with). */ model?: string;
-  /** Claude's own plan for the run, from its latest TodoWrite: each item and whether it is done, in progress or not started. */
-  plan?: PlanItem[] };
-export type PlanItem = { text: string; state: "done" | "active" | "todo" };
+  plan?: PlanItem[]; findings?: { at: string; text: string }[] };
+export type PlanItem = { text: string; state: "done" | "active" | "todo"; at?: string };
 /** This process's running agents (written by runAgent, published in the heartbeat). */
 export const agentActivity = new Map<string, Activity>();
 
@@ -496,13 +500,15 @@ export const setBeatAccounts = (fn: (cfg: Cfg) => unknown[]) => { beatAccounts =
 
 /** The heartbeat's `seen` is stamped in the server's time: other machines judge "online" by it, and a machine with a
  *  wrong clock otherwise drops off the fleet while it runs (T-12561). */
-export function heartbeat(cfg: Cfg, busy: number, stats?: unknown) {
+export function heartbeat(cfg: Cfg, busy: number, stats?: unknown, cap?: { slots: number; free: number }) {
   let accounts: unknown[] | undefined;
   try { accounts = beatAccounts?.(cfg); } catch {}
   const host = hostName(cfg);
   const f = P("fleet", "hosts", `${host}.json`);
   mkdirSync(dirname(f), { recursive: true });
-  writeFileSync(f, JSON.stringify({ host, caps: hostCaps(cfg), seen: new Date(Date.now() + sync.clockSkewMs()).toISOString().replace(/\.\d+Z$/, "Z"), busy, version: "1", worker_disabled: workerDisabled(cfg) || undefined, stats, ...runningRev(), lan: lanAddress(), update: updateState(), activity: agentActivity.size ? Object.fromEntries(agentActivity) : undefined, accounts } satisfies HostBeat, null, 2));
+  const hasAccount = !accounts || accounts.some((a) => (a as { active?: boolean }).active);
+  const slots = cap ? { slots: cap.slots, free: hasAccount ? cap.free : 0 } : {};
+  writeFileSync(f, JSON.stringify({ host, caps: hostCaps(cfg), seen: new Date(Date.now() + sync.clockSkewMs()).toISOString().replace(/\.\d+Z$/, "Z"), busy, version: "1", worker_disabled: workerDisabled(cfg) || undefined, stats, ...slots, ...runningRev(), lan: lanAddress(), update: updateState(), activity: agentActivity.size ? Object.fromEntries(agentActivity) : undefined, accounts } satisfies HostBeat, null, 2));
 }
 
 /** Caps of every machine that has ever written a heartbeat. Offline hosts stay listed, so a routine pinned to a

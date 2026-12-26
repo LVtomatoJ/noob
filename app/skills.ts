@@ -23,6 +23,8 @@ export type SkillVersion = {
   note: string; evidence: string[]; risk: { owner: boolean; reasons: string[] } | null; by: string; ts: string; prev?: number;
   /** How the runs that opened it ended. */
   outcomes: { done?: number; failed?: number; reopened?: number; blocked?: number };
+  /** The change in one short sentence, by whoever proposed it. */
+  headline?: string;
 };
 export type SkillUse = { version: number; task: string; host?: string; cli?: string; outcome: string; ts: string };
 export type SkillLog = { ts: string; skill?: string; version: number; action: string; by: string; note?: string };

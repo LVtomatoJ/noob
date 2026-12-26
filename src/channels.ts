@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { P, list, now, readDoc, writeDoc } from "./core";
 import { routineOf } from "./work";
-import { CHANNEL_SLUG, type ChannelEdit, type ChannelRow, parseChannel, slugify } from "../cloud/src/tools";
+import { CHANNEL_SLUG, type ChannelEdit, type ChannelRow, isDate, parseChannel, slugify } from "../cloud/src/tools";
 
 export function channels(): ChannelRow[] {
   return list(P("channels")).map((f) => parseChannel(`channels/${f.split(/[\\/]/).pop()}`, readFileSync(f, "utf8"))).filter((c): c is ChannelRow => !!c);
@@ -29,6 +29,11 @@ export function updateChannel(slug: string, patch: Partial<Record<keyof ChannelE
   if (typeof patch.archived === "boolean") { meta.status = patch.archived ? "archived" : "active"; if (patch.archived) meta.archived = now(); else delete meta.archived; }
   if (Array.isArray(patch.repos)) { if (patch.repos.length) meta.repos = patch.repos.join(", "); else delete meta.repos; }
   if (typeof patch.notes === "string") { meta.goal ??= body.trim(); body = patch.notes; }
+  if (patch.due !== undefined) {
+    if (patch.due === "") delete meta.due;
+    else if (typeof patch.due === "string" && isDate(patch.due)) meta.due = patch.due;
+    else return "due must be YYYY-MM-DD";
+  }
   writeDoc(file(slug), meta, body);
   return parseChannel(`channels/${slug}.md`, readFileSync(file(slug), "utf8"))!;
 }
@@ -71,11 +76,13 @@ export function plannedChannels(meta: { source?: string; channels?: string; gate
   return taskChannels(meta, picked) || (from.length === 1 && meta.source !== SLACK_SOURCE ? from[0] : "");
 }
 
+const goalWithDue = (c: { goal: string; due?: string }) => (c.due ? `${c.goal}${c.goal ? " " : ""}(due ${c.due})` : c.goal);
+
 /** What a run is told about projects: its own in full, the others by name, which is enough to file the result. */
 export function projectPrompt(slugs = ""): string {
   const act = channels().filter((c) => c.status === "active"), mine = slugs.split(",").map((s) => s.trim());
   const own = act.filter((c) => mine.includes(c.slug)).map((c) =>
-    `${c.name} (\`${c.slug}\`): ${c.goal}${c.repos.length ? `\nRepositories: ${c.repos.join(", ")}` : ""}${c.notes ? `\n${c.notes.slice(0, 3000)}` : ""}`);
+    `${c.name} (\`${c.slug}\`): ${goalWithDue(c)}${c.repos.length ? `\nRepositories: ${c.repos.join(", ")}` : ""}${c.notes ? `\n${c.notes.slice(0, 3000)}` : ""}`);
   const rest = act.filter((c) => !mine.includes(c.slug)).map((c) => `\`${c.slug}\` (${c.name})`);
   return `# Projects
 ${own.length ? `This task belongs to:\n${own.join("\n\n")}\n` : ""}${rest.length ? `${own.length ? "Others" : "Known projects"}: ${rest.join(", ")}.\n` : ""}In the result, "channels" names the projects this work belongs to, by the slugs above. Only the owner opens a project: when none fits, name none. Zero to three; none for the fleet's own chores. Name one only when the result is news for it: the whole report shows up there, so a project you merely looked at and found fine is not named. A run that covers several projects writes one short summary line for each, starting with its name.`;
@@ -84,7 +91,7 @@ ${own.length ? `This task belongs to:\n${own.join("\n\n")}\n` : ""}${rest.length
 /** For the planner and the chat, which file work: every active channel with its goal. */
 export function channelPrompt(): string {
   const act = channels().filter((c) => c.status === "active");
-  const lines = act.map((c) => `- \`${c.slug}\` ${c.name}: ${c.goal}`).join("\n");
+  const lines = act.map((c) => `- \`${c.slug}\` ${c.name}: ${goalWithDue(c)}`).join("\n");
   return `# Channels (the owner's projects)
 ${lines || "(none yet)"}
 In the result JSON, set "channels" to the projects this task's work belongs to, by the goals above: slugs from the list and nothing else, because only the owner opens a project. Zero to three; [] when none fits. When a run covers several projects (PR review, CI sweeps), write the summary as one short line per project, each starting with the project name, so nothing is buried.`;

@@ -5,15 +5,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const sent: string[] = [];
-const realNotify = await import("../src/notify");
-mock.module("../src/notify", () => ({ ...realNotify, openDecisionIds: () => new Set<string>(), pollReplies: async () => [], notify: async (t: string) => { sent.push(t); return []; } }));
+let offered: unknown;
+const realNotify = { ...(await import("../src/notify")) };
+mock.module("../src/notify", () => ({ ...realNotify, openDecisionIds: () => new Set<string>(), pollReplies: async () => [], notify: async (t: string, _: unknown, o?: { items?: unknown }) => { offered = o?.items; sent.push(t); return []; } }));
 const core = await import("../src/core");
 const A = await import("../src/autonomy");
 const { P, readDoc, writeDoc, nextId, setIdTag, idTagFor } = core;
 // test/preload.ts points DATA at a temp dir; refuse to run against anything else (e.g. a live ~/.agent-hub)
 if (!core.DATA.startsWith(tmpdir())) throw new Error(`refusing to run: DATA=${core.DATA} is not a temp dir`);
 
-afterAll(() => rmSync(core.DATA, { recursive: true, force: true }));
+afterAll(() => { rmSync(core.DATA, { recursive: true, force: true }); mock.module("../src/notify", () => realNotify); }); // the next test file gets the real one
 beforeEach(() => { rmSync(core.DATA, { recursive: true, force: true }); mkdirSync(P("journal"), { recursive: true }); sent.length = 0; setIdTag(""); });
 
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
@@ -563,3 +564,10 @@ test("a run that names a freer project gains nothing by it, not after a wait, on
   expect(proc.stderr.toString()).toBe("");
   expect(proc.exitCode).toBe(0);
 }, 120_000);
+
+test("a proposal event carries the same numbered choices as its text and leaves private prompts out", async () => {
+  writeDoc(P("tasks/proposed/T-0001.md"), { id: "T-0001", title: "Report", source: "followup:T-0000", created: ago(60), why: "It is Friday.", every: "weekly FRI 17:00" }, "Write the full summary.");
+  await A.proposeBatch(cfg, "studio");
+  expect(JSON.parse(JSON.stringify(offered))).toEqual([{ n: 1, title: "Report", why: "It is Friday.", every: "weekly FRI 17:00" }]);
+  expect(sent[0]).toMatch(/1\. Report.*weekly FRI 17:00.*It is Friday/);
+});

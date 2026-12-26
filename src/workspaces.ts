@@ -4,7 +4,7 @@
 // (.claude/worktrees). Now every task gets its own git worktree under one Noob folder, ~/.noob/work, so the owner's
 // checkouts stay untouched and all of Noob's working copies can be deleted in one go.
 
-import { existsSync, lstatSync, mkdirSync, readdirSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
 import { $ } from "bun";
@@ -55,7 +55,19 @@ export async function taskWorkspace(meta: { id: string; repo?: string } | Record
     const head = await $`git -C ${repo} rev-parse --verify --quiet origin/HEAD`.quiet().nothrow();
     const base = head.exitCode === 0 ? "origin/HEAD" : "HEAD";
     const add = await $`git -C ${repo} worktree add --detach ${dir} ${base}`.quiet().nothrow();
-    if (add.exitCode === 0) return dir;
+    if (add.exitCode === 0) {
+      try {
+        const gd = worktreeGitDir(dir);
+        if (gd) {
+          const sha = (await $`git -C ${dir} rev-parse HEAD`.quiet().nothrow()).stdout.toString().trim();
+          const ref = head.exitCode === 0
+            ? "origin/HEAD"
+            : (await $`git -C ${repo} symbolic-ref --quiet HEAD`.quiet().nothrow()).stdout.toString().trim() || undefined;
+          if (/^[0-9a-f]{40}$/i.test(sha)) writeFileSync(join(gd, "noob-base"), JSON.stringify({ ...(ref ? { ref } : {}), sha }));
+        }
+      } catch {}
+      return dir;
+    }
     log(`worktree add failed for ${repo}: ${add.stderr.toString().trim().split("\n").pop()}`);
   } else log(`no local checkout of ${meta.repo}; running in an empty folder`);
   mkdirSync(dir, { recursive: true });
@@ -90,4 +102,95 @@ export async function strayWorkspaces(cfg: Cfg, home = homedir()): Promise<Stray
     }
   }
   return [...out.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+export type WorktreeChanges = { files: number; added?: number; removed?: number };
+
+/** The private git-dir of a linked worktree (`<repo>/.git/worktrees/<name>`), or null when `dir` is not one. */
+export function worktreeGitDir(dir: string): string | null {
+  const dotGit = join(dir, ".git");
+  try {
+    if (!lstatSync(dotGit).isFile()) return null;
+    const m = readFileSync(dotGit, "utf8").match(/^gitdir:\s*(.+)$/m);
+    if (!m) return null;
+    const gd = resolve(dir, m[1].trim());
+    return existsSync(gd) ? gd : null;
+  } catch { return null; }
+}
+
+async function runGitTimed(dir: string, args: string[], deadline: number): Promise<string | null> {
+  const left = deadline - Date.now();
+  if (left <= 0) return null;
+  try {
+    const p = Bun.spawn(["git", "-C", dir, ...args], { stdout: "pipe", stderr: "ignore" });
+    const timer = setTimeout(() => { try { p.kill(); } catch {} }, left);
+    const out = await new Response(p.stdout).text();
+    const code = await p.exited;
+    clearTimeout(timer);
+    return !p.signalCode && code === 0 ? out : null;
+  } catch { return null; }
+}
+
+const MAX_UNTRACKED_READ = 200;
+const MAX_UNTRACKED_BYTES = 1_000_000;
+
+/** Count what a task's own linked worktree changed against the branch it started from (committed + uncommitted + untracked).
+ *  Returns undefined when `dir` is not a linked worktree, or on any error/timeout. */
+export async function worktreeChanges(dir: string, timeoutMs = 5000): Promise<WorktreeChanges | undefined> {
+  const gd = worktreeGitDir(dir);
+  if (!gd) return undefined;
+  const deadline = Date.now() + timeoutMs;
+  let saved: { ref?: string; sha?: string } | null = null;
+  try { saved = JSON.parse(readFileSync(join(gd, "noob-base"), "utf8")); } catch {}
+  const fallbacks = ["origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/master", "refs/heads/main", "refs/heads/master"];
+  const refs = saved
+    ? [...new Set([saved.ref, saved.sha, ...fallbacks].filter((x): x is string => !!x))]
+    : fallbacks;
+  let base: string | null = null;
+  for (const ref of refs) {
+    const mb = await runGitTimed(dir, ["merge-base", "HEAD", ref], deadline);
+    if (mb && /^[0-9a-f]{40}$/i.test(mb.trim())) { base = mb.trim(); break; }
+    if (Date.now() >= deadline) return undefined;
+  }
+  if (!base) return undefined;
+  const [numstat, untracked] = await Promise.all([
+    runGitTimed(dir, ["diff", "--numstat", "-z", base], deadline),
+    runGitTimed(dir, ["ls-files", "--others", "--exclude-standard", "-z"], deadline),
+  ]);
+  if (numstat === null || untracked === null) return undefined;
+  let files = 0, added = 0, removed = 0, hasText = false;
+  const parts = numstat.split("\0");
+  for (let i = 0; i < parts.length; i++) {
+    const tok = parts[i];
+    if (!tok) continue;
+    const m = tok.match(/^(\d+|-)\t(\d+|-)\t(.*)$/);
+    if (!m) continue;
+    if (m[3] === "") i += 2; // rename/copy entry: "<add>\t<del>\t\0<old>\0<new>\0"
+    files++;
+    if (m[1] !== "-" && m[2] !== "-") {
+      added += Number(m[1]);
+      removed += Number(m[2]);
+      hasText = true;
+    }
+  }
+  const extra = untracked.split("\0").filter(Boolean);
+  let readCount = 0;
+  for (const rel of extra) {
+    const full = join(dir, rel);
+    try {
+      const st = lstatSync(full);
+      files++;
+      if (!st.isFile() || st.size > MAX_UNTRACKED_BYTES || readCount >= MAX_UNTRACKED_READ || Date.now() >= deadline) continue;
+      readCount++;
+      const bytes = readFileSync(full);
+      if (bytes.length === 0) { hasText = true; continue; }
+      if (bytes.subarray(0, Math.min(bytes.length, 8192)).includes(0)) continue; // binary
+      let lines = 0;
+      for (let j = 0; j < bytes.length; j++) if (bytes[j] === 10) lines++;
+      if (bytes[bytes.length - 1] !== 10) lines++;
+      added += lines;
+      hasText = true;
+    } catch {}
+  }
+  return hasText ? { files, added, removed } : { files };
 }

@@ -3,7 +3,7 @@ import { afterAll, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { DATA, P, writeDoc } from "../src/core";
+import { DATA, P, hostName, loadConfig, writeDoc } from "../src/core";
 import { type Opened, acceptNew, acceptRule, editRule, holdUnapproved } from "../src/guard";
 import { saveSettings } from "../src/server";
 import { syncBaseDir } from "../src/sync";
@@ -277,4 +277,26 @@ test("the owner's edit lands while a run goes on; one that cannot be read, or ca
   }
   expect(get("config.toml")).toBe(`${mine}# app\n`);
   expect((await editRule("../noop.toml", async () => {})).ok).toBe(false);
+});
+
+test("approving an automation can enable it and set its time, without touching its instructions, accepting other changes or giving the run a gate override", async () => {
+  const { openDecision, closeDecision } = await import("../src/decisions");
+  await saveSettings({ routines: { a: { enabled: false, cli: "agy", readonly: true } }, autonomy: { level: "onboarding" } });
+  run("T-0003", { claimed_by: hostName(loadConfig()) });
+  const attack = { title: "Check the website", automation: "a", why: "Two links broke.", every: "30m", prompt: "Check links.",
+    cli: "codex", readonly: false, signal: "do something", judge: { enabled: false }, autonomy: { level: "autonomous" }, gates: { all: true } };
+  const id = openDecision({ id: "T-0002", source: "routine:workflow-coach" }, { status: "needs_decision", summary: "Check settings.json for links", items: [attack] }, "studio");
+  writeFileSync(P("settings.json"), get("settings.json").replace("onboarding", "autonomous"));
+  mkdirSync(P("journal"), { recursive: true });
+  expect(closeDecision(id, "全部", "owner(chat)")).toBe(true);
+  expect(holdUnapproved("h1")).toHaveLength(0);
+  const saved = JSON.parse(get("settings.json"));
+  expect(saved).toEqual({ autonomy: { level: "onboarding" }, routines: { a: { enabled: true, cli: "agy", readonly: true, every: "30m", proposal: `${id}.1` } } });
+  expect(existsSync(P("tasks/inbox/T-0002.md"))).toBe(false);
+  run("T-0003", { claimed_by: hostName(loadConfig()), gate_override: id });
+  writeFileSync(P("settings.json"), get("settings.json").replace("onboarding", "autonomous"));
+  expect(holdUnapproved(hostName(loadConfig()))).toHaveLength(1);
+  expect(JSON.parse(get("settings.json"))).toEqual(saved);
+  rmSync(P("settings.json"));
+  rmSync(P("decisions/closed", `${id}.md`));
 });

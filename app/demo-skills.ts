@@ -30,7 +30,7 @@ export function createDemoSkills(iso: (agoMin?: number) => string) {
 
   const skills: Entry[] = [
     skill("", "deliver-change", 31, [
-      version(3, "proposed", "learned", 35, [deliver(flaky), file("references/evidence.md", L("# Evidence\n\nWhat a reviewer needs to see.\n", "# 证据\n\n审查的人需要看到什么。\n"))], { note: L("Two flaky-test fixes were sent back because the failure already existed on main.", "有两次不稳定测试的修复被退回，因为主分支上本来就会失败。"), evidence: ["T-0116", "D-0038"], prev: 2 }),
+      version(3, "proposed", "learned", 35, [deliver(flaky), file("references/evidence.md", L("# Evidence\n\nWhat a reviewer needs to see.\n", "# 证据\n\n审查的人需要看到什么。\n"))], { headline: L("Check that the main branch is good first", "先确认主分支本来是好的"), note: L("Two flaky-test fixes were sent back because the failure already existed on main.", "有两次不稳定测试的修复被退回，因为主分支上本来就会失败。"), evidence: ["T-0116", "D-0038"], prev: 2 }),
       version(2, "active", "owner", 9 * DAY, [deliver(), file("references/evidence.md", L("# Evidence\n\nWhat a reviewer needs to see.\n", "# 证据\n\n审查的人需要看到什么。\n"))], { note: L("Say what the checks printed", "写明检查的输出"), outcomes: { done: 18, reopened: 2 }, prev: 1 }),
       version(1, "superseded", "builtin", 40 * DAY, [md("deliver-change", L("Take a code change to a pull request.", "把代码改动做成 PR。"), L("# Deliver a change\n\n- One change per pull request.", "# 交付一个改动\n\n- 一个 PR 只做一件事。"))], { risk: null, note: "shipped with Noob", outcomes: { done: 8, reopened: 3 } }),
     ], { pending: 3, recent: [
@@ -83,6 +83,11 @@ export function createDemoSkills(iso: (agoMin?: number) => string) {
     const v = s.versions.find((x) => x.version === Number(b.version));
     if ((act === "publish" || act === "reject") && v?.state !== "proposed") return v ? no(409, `version ${v.version} is ${v.state}`) : no(404, "no such version");
     if (act === "publish" && v) { activate(s, v, "approved"); return ok({ version: v.version }); }
+    if (act === "reopen" && v) {
+      if (v.state !== "rejected") return no(409, `version ${v.version} is ${v.state}`);
+      if (s.versions.some((x) => x.state === "proposed")) return no(409, "another change waits already");
+      v.state = "proposed"; if (!s.version) s.status = "proposed"; note(s, v.version, "proposed"); return ok();
+    }
     if (act === "reject" && v) { v.state = "rejected"; if (!s.version) s.status = "archived"; note(s, v.version, "rejected", "owner", String(b.note ?? "")); return ok(); }
     if (act === "rollback") {
       const to = v ?? s.versions.find((x) => x.version === current(s!)?.prev);

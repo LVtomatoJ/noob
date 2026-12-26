@@ -109,6 +109,7 @@ export function similarOpenTasks(st: ToolStore, title: string, repo?: string): T
     return [...mine].some((e) => theirs.has(e));
   }).slice(0, 5);
 }
+export const RUNS_KEPT = 5;
 export function parseTaskBody(title: string | undefined, body: string) {
   // the owner's words (a quote) or the task's own first paragraph; daemon notes ("Requeued after ...") are not the request
   // (new requeues keep their note in meta.requeue_note; older bodies still carry "> Requeued ..." / "> Attempt N failed" quotes)
@@ -117,8 +118,100 @@ export function parseTaskBody(title: string | undefined, body: string) {
   const quote = own.join("\n\n").match(/(^|\n)> [\s\S]*?(?=\n\n[^>]|$)/)?.[0];
   const request = (quote ?? (own.join("\n\n") || title || "")).replace(/^> ?/gm, "").trim().slice(0, 1200);
   const runs = [...body.matchAll(/## Run (\S+) · (\S+) · (\S+)\n\*\*(\w+)\*\* — ([^\n]*)/g)]
-    .map((r) => ({ ts: r[1], host: r[2], cli: r[3], status: r[4], summary: r[5] })).slice(-5);
+    .map((r) => ({ ts: r[1], host: r[2], cli: r[3], status: r[4], summary: r[5] })).slice(-RUNS_KEPT);
   return { request, runs };
+}
+
+export type TaskChanges = { files: number; added?: number; removed?: number };
+export type PullState = "draft" | "open" | "merged" | "closed";
+export type TaskPull = { url: string; title: string; state: PullState };
+export const MAX_PULLS = 6, MAX_PULL_TITLE = 120;
+const PULL_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/i;
+const PULL_STATES = new Set<PullState>(["draft", "open", "merged", "closed"]);
+
+/** Worktree change counts stored in task front matter. */
+export function parseChanges(raw?: string): TaskChanges | undefined {
+  if (!raw) return undefined;
+  try {
+    const v = JSON.parse(raw);
+    if (!v || typeof v !== "object" || !Number.isInteger(v.files) || v.files < 0) return undefined;
+    const added = Number.isInteger(v.added) && v.added >= 0 ? v.added : undefined;
+    const removed = Number.isInteger(v.removed) && v.removed >= 0 ? v.removed : undefined;
+    return { files: v.files, ...(added !== undefined ? { added } : {}), ...(removed !== undefined ? { removed } : {}) };
+  } catch { return undefined; }
+}
+
+/** Confirmed GitHub pull requests stored in task front matter. */
+export function parsePulls(raw?: string): TaskPull[] | undefined {
+  if (!raw) return undefined;
+  try {
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return undefined;
+    const seen = new Set<string>(), out: TaskPull[] = [];
+    for (const item of arr) {
+      if (!item || typeof item !== "object") continue;
+      const url = typeof item.url === "string" ? item.url.trim() : "";
+      const m = url.match(PULL_URL);
+      if (!m || !PULL_STATES.has(item.state)) continue;
+      const key = `${m[1].toLowerCase()}#${m[2]}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const rawTitle = typeof item.title === "string" ? item.title.replace(/\s+/g, " ").trim() : "";
+      const title = rawTitle.length > MAX_PULL_TITLE ? `${rawTitle.slice(0, MAX_PULL_TITLE - 1).trimEnd()}…` : rawTitle || `#${m[2]}`;
+      out.push({ url, title, state: item.state });
+      if (out.length >= MAX_PULLS) break;
+    }
+    return out.length ? out : undefined;
+  } catch { return undefined; }
+}
+
+/** Update already-recorded pulls from PR states the daemon learned elsewhere (e.g. supervisor `readPrState`). Pure. */
+export function applyLearnedPulls(raw: string | undefined, learned: Iterable<[string, string]>): string | undefined {
+  const cur = parsePulls(raw);
+  if (!cur?.length) return raw;
+  const byKey = new Map<string, string>();
+  for (const [ref, state] of learned) {
+    const m = ref.match(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/i) ?? ref.match(/^([\w.-]+\/[\w.-]+)#(\d+)$/);
+    if (m && state) byKey.set(`${m[1].toLowerCase()}#${m[2]}`, state.toUpperCase());
+  }
+  if (!byKey.size) return raw;
+  let changed = false;
+  const next = cur.map((p) => {
+    const m = p.url.match(PULL_URL);
+    const gh = m ? byKey.get(`${m[1].toLowerCase()}#${m[2]}`) : undefined;
+    if (!gh) return p;
+    const state: PullState = gh === "MERGED" ? "merged" : gh === "CLOSED" ? "closed" : gh === "OPEN" ? (p.state === "draft" ? "draft" : "open") : p.state;
+    if (state === p.state) return p;
+    changed = true;
+    return { ...p, state };
+  });
+  return changed ? JSON.stringify(next) : raw;
+}
+
+/** What a task produced (its checkout diff and pull requests) and the owner message it came from. */
+export function taskProducts(m: Record<string, string>): { changes?: TaskChanges; pulls?: TaskPull[]; message?: string } {
+  const changes = parseChanges(m.changes);
+  const pulls = parsePulls(m.pulls);
+  const message = m.message?.trim() || undefined;
+  return { ...(changes ? { changes } : {}), ...(pulls?.length ? { pulls } : {}), ...(message ? { message } : {}) };
+}
+
+/** Where a cancelled task returns on restore: the state it had before cancelling, else the queue (`inbox`). */
+export function restoreTarget(
+  meta: Record<string, string>,
+  hasCard: boolean,
+): { folder: "inbox" | "waiting" | "blocked" | "proposed" | "failed"; state: string } {
+  const from = meta.cancelled_from;
+  if (from === "failed" || (!from && meta.status === "failed")) return { folder: "failed", state: "failed" };
+  // an older version did not write down where a task was: one that never ran and waited for a yes goes on waiting for it
+  if (from === "proposed" || (!from && !meta.started && !meta.approval && meta.origin !== "owner" && /^(followup|routine):/.test(meta.source ?? ""))) return { folder: "proposed", state: "proposed" };
+  if (from === "waiting") {
+    const parked = !!(meta.cancelled_wake_at || meta.wake_at || meta.wait_kind);
+    return { folder: "waiting", state: parked ? "parked" : "waiting" };
+  }
+  if (from === "blocked" && hasCard) return { folder: "blocked", state: "blocked" };
+  const state = meta.parked && meta.requires ? "nohost" : "inbox";
+  return { folder: "inbox", state };
 }
 
 /** Where a task came from and what it used: its automation or request, projects, skills, and whether it found nothing to do. */
@@ -129,10 +222,10 @@ export const taskOrigin = (m: Record<string, string>, state: string, summary = "
 const HISTORY_STATES = [...TASK_STATES, "proposed", "rejected"] as const;
 const historyRow = (f: FileRow, folder: string) => {
   const { meta: m } = parseDoc(f.text);
-  const state = folder === "waiting" && m.wake_at ? "parked" : folder === "inbox" && m.parked && m.requires ? "nohost" : folder === "rejected" ? "cancelled" : folder;
+  const state = folder === "waiting" && m.after_run ? "inbox" : folder === "waiting" && m.wake_at ? "parked" : folder === "inbox" && m.parked && m.requires ? "nohost" : folder === "rejected" ? "cancelled" : folder;
   const summary = lastRunSummary(f.text);
   return { id: m.id || f.path.split("/").pop()!.replace(/\.md$/, ""), title: m.title ?? "", agent: m.agent, host: m.claimed_by, state, needs: state === "nohost" ? m.requires : undefined,
-    started: m.started, created: m.created, finished: m.finished ?? m.cancelled, updated: m.finished ?? m.cancelled ?? m.started ?? m.created ?? f.updated, attempt: m.attempt, cli: m.cli_used, model: m.model, summary, ...taskOrigin(m, state, summary) };
+    started: m.started, created: m.created, finished: m.finished ?? m.cancelled, updated: m.finished ?? m.cancelled ?? m.started ?? m.created ?? f.updated, attempt: m.attempt, cli: m.cli_used, model: m.model, summary, ...taskOrigin(m, state, summary), ...taskProducts(m) };
 };
 
 /** Clauses that say what did not happen, and words that say something did: "Merged #1; no schema changes" is news. */
@@ -151,16 +244,16 @@ function lastRunSummary(text: string): string | undefined {
 }
 
 /** One task as every list needs it, without its text: what the stores keep per file (`lines`). */
-export type TaskLine = ReturnType<typeof historyRow> & { path: string; priority?: string; repo?: string; reports?: string[] };
+export type TaskLine = ReturnType<typeof historyRow> & { path: string; priority?: string; repo?: string; reports?: string[]; files_used?: string };
 export type CardLine = { path: string; id: string; task?: string; title: string; updated: string };
 /** Raise it when a line gets another field: the Worker then reads its files again (mcp.ts listLines). */
-export const LINES_VERSION = 1;
+export const LINES_VERSION = 2;
 export function taskLine(f: FileRow): TaskLine | null {
   if (!TASK_PATH.test(f.path)) return null;
   const folder = folderOf(f.path), { meta, body } = parseDoc(f.text);
   if (!(HISTORY_STATES as readonly string[]).includes(folder) || (folder === "rejected" && !meta.cancelled)) return null; // rejected: a routine copy nobody approved is no work
   const reports = [...new Set([...body.matchAll(/\breports\/[\w./-]+\.md\b/g)].map((m) => m[0]))].filter((p) => !p.split("/").includes(".."));
-  return { ...historyRow(f, folder), path: f.path, ...(meta.priority ? { priority: meta.priority } : {}), ...(meta.repo ? { repo: meta.repo } : {}), ...(reports.length ? { reports } : {}) };
+  return { ...historyRow(f, folder), path: f.path, ...(meta.priority ? { priority: meta.priority } : {}), ...(meta.repo ? { repo: meta.repo } : {}), ...(reports.length ? { reports } : {}), ...(meta.files_used ? { files_used: meta.files_used } : {}) };
 }
 export function cardLine(f: FileRow): CardLine | null {
   const { meta } = parseDoc(f.text);
@@ -181,29 +274,66 @@ export const HISTORY_FILTERS: Record<string, string[]> = {
 };
 
 /** The history's query, as GET /api/tasks takes it. `routine` and `channel` narrow it to one automation or project. */
-export const historyQuery = (q: URLSearchParams) => ({ query: q.get("q") ?? "", offset: Number(q.get("offset")), limit: Number(q.get("limit")), state: q.get("state") ?? "", sort: q.get("sort") ?? "", routine: q.get("routine") ?? "", channel: q.get("channel") ?? "" });
-export function taskHistory(st: ToolStore, opts: { query?: string; offset?: number; limit?: number; state?: string; sort?: string; routine?: string; channel?: string } = {}) {
+export const historyQuery = (q: URLSearchParams) => ({ query: q.get("q") ?? "", offset: Number(q.get("offset")), limit: Number(q.get("limit")), state: q.get("state") ?? "", sort: q.get("sort") ?? "", routine: q.get("routine") ?? "", followups: q.get("followups") === "1", channel: q.get("channel") ?? "" });
+export function taskHistory(st: ToolStore, opts: { query?: string; offset?: number; limit?: number; state?: string; sort?: string; routine?: string; followups?: boolean; channel?: string } = {}) {
   const key = opts.sort === "created" ? "created" : "updated"; // newest last change, or newest first created
-  const q = (opts.query ?? "").trim().toLowerCase();
+  const words = (opts.query ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean);
   const states = HISTORY_FILTERS[opts.state ?? ""];
-  const all = historyLines(st)
-    .filter((t) => !q || `${t.id} ${t.title} ${t.agent ?? ""}`.toLowerCase().includes(q))
-    .filter((t) => !states || states.includes(String(t.state ?? "")))
-    .filter((t) => (!opts.routine || t.source === `routine:${opts.routine}` || t.source === `approved:routine:${opts.routine}`) && (!opts.channel || !!t.channels?.includes(opts.channel)))
+  const lines = historyLines(st);
+  const mine = (t: TaskLine) => t.source === `routine:${opts.routine}` || t.source === `approved:routine:${opts.routine}`;
+  // A follow-up's source survives approval. Match against all runs before search, state filters and paging.
+  const runs = opts.followups && opts.routine ? new Set(lines.filter(mine).map((t) => t.id)) : undefined;
+  const parent = (t: { source?: string }) => opts.followups ? t.source?.match(/^(?:approved:)?followup:(T-[\w-]+)$/)?.[1] : undefined;
+  const found = lines
+    .filter((t) => { if (!words.length) return true; const hay = `${t.id} ${t.title} ${t.agent ?? ""} ${t.summary ?? ""}`.toLowerCase(); return words.every((w) => hay.includes(w)); })
+    .filter((t) => (!opts.routine || mine(t) || runs?.has(parent(t) ?? "")) && (!opts.channel || !!t.channels?.includes(opts.channel)));
+  const inState = (list: string[]) => found.filter((t) => list.includes(String(t.state ?? "")));
+  // what each status filter would find; the lines are read already, so counting costs nothing more
+  const counts: Record<string, number> = { all: found.length, ...Object.fromEntries(Object.entries(HISTORY_FILTERS).map(([k, list]) => [k, inState(list).length])) };
+  const all = (states ? inState(states) : found)
     .sort((a, b) => String(b[key] ?? b.updated ?? "").localeCompare(String(a[key] ?? a.updated ?? "")) || laterId(a, b));
   const offset = Math.max(0, Number(opts.offset) || 0), limit = Math.max(1, Math.min(Number(opts.limit) || 50, 200));
-  return { tasks: all.slice(offset, offset + limit).map(({ path: _, reports: _r, repo: _o, priority: _p, ...t }) => t), total: all.length };
+  return { tasks: all.slice(offset, offset + limit).map(({ path: _, reports: _r, repo: _o, priority: _p, files_used: _f, ...t }) => opts.followups ? { ...t, parent: parent(t) } : t), total: all.length, counts };
+}
+
+/** Only short summaries stay in the task file. The step log has its own lifetime and no version history. */
+export const runLogPath = (id: string) => `fleet/runlogs/${id}.json`;
+export type RunLog = { log?: { at: string; text: string; item?: string; command?: string; run: number }[]; log_more?: boolean };
+export function readRunLog(text?: string): RunLog {
+  if (text) try {
+    const { log, log_more } = JSON.parse(text);
+    if (Array.isArray(log) && log.every((l) => typeof l?.text === "string" && typeof l.at === "string" && Number.isSafeInteger(l.run)
+      && (l.item === undefined || typeof l.item === "string") && (l.command === undefined || typeof l.command === "string")))
+      return { log, log_more: log_more === true || undefined };
+  } catch {}
+  return { log_more: true }; // expired or unreadable
+}
+export function taskPlan(meta: Record<string, string>) {
+  if (meta.plan) try {
+    const p = JSON.parse(meta.plan);
+    if (Array.isArray(p) && p.length <= 20 && p.every((t) => typeof t?.text === "string" && ["todo", "active", "done"].includes(t.state)
+      && (t.at === undefined || typeof t.at === "string"))) return p;
+  } catch {}
+}
+function taskFindings(meta: Record<string, string>) {
+  if (meta.findings) try {
+    const f = JSON.parse(meta.findings);
+    if (Array.isArray(f) && f.length <= 6 && f.every((t) => typeof t?.text === "string" && typeof t.at === "string")) return f;
+  } catch {}
 }
 
 /** One task for the app's task page, wherever it is. */
 export function taskInfo(st: ToolStore, id: string) {
+  if (!TASK_ID.test(id)) return null;
   for (const s of HISTORY_STATES) {
     const f = st.read(`tasks/${s}/${id}.md`);
     if (!f) continue;
     // the cards it asked: they belong to its conversation
     const decisions = st.lines("decisions/").filter((d) => d.task === id).map((d) => d.id);
     const { meta, body } = parseDoc(f.text);
-    return { ...historyRow(f, s), ...parseTaskBody(meta.title, body), decisions };
+    const details = s === "active" ? {} : { plan: taskPlan(meta), findings: taskFindings(meta) };
+    const log = meta.has_log ? readRunLog(st.read(runLogPath(id))?.text) : {};
+    return { ...historyRow(f, s), ...parseTaskBody(meta.title, body), decisions, ...details, ...log };
   }
   return null;
 }
@@ -372,7 +502,7 @@ export const TOOLS: Tool[] = [
     description: "Correct or delete one existing memory entry, when the owner says it is wrong, outdated or should go. New facts go in remember." },
   { name: "answer_decision", title: "Answer a decision", annotations: RW, write: true,
     inputSchema: obj({ id: str("Decision id, e.g. D-0025"), answer: str("An option letter (A, B, …) or a free-text answer") }, ["id", "answer"]),
-    description: "Answer a decision card (or change the answer the owner gave minutes ago), exactly like tapping an option in the Noob app. For a proposals card (P-…) the answer must start with the item numbers to do, all or none, then a colon and the owner's words: \"1,3: skip the rest\", \"2: not 1\"." },
+    description: "Answer a decision card (or change the answer the owner gave minutes ago), exactly like tapping an option in the Noob app. For a proposals card (P-…) or a card whose items are picked by number, the answer must start with the item numbers to do, all or none, then a colon and the owner's words: \"1,3: skip the rest\", \"2: not 1\"." },
 ];
 
 export const toolsFor = (where: "mcp" | "brain") => TOOLS.filter((t) => !t.only || t.only === where);
@@ -523,10 +653,20 @@ export async function runTool(st: ToolStore, name: string, a: any, base = ""): P
 // A channel is a work topic the AI opens (like a Slack channel in a company): "NSH i18n", "Omamail". Stored as
 // channels/<slug>.md (name, goal, status, created); tasks carry `channels: a,b`. Read-only drill-down views of the main chat.
 /** A project (a "channel" in files and code): a topic of work, its repositories, and notes every run on it is given. */
-export type ChannelRow = { slug: string; name: string; goal: string; status: "active" | "archived"; created: string; repos: string[]; notes: string };
+export type ChannelRow = { slug: string; name: string; goal: string; status: "active" | "archived"; created: string; repos: string[]; notes: string; due?: string };
 export type ChannelItem = { id: string; kind: "task" | "decision" | "report"; title: string; state: string; updated: string; task?: string };
 export const CHANNEL_SLUG = /^[a-z0-9][a-z0-9-]{0,47}$/;
 export const STALE_DAYS = 7;
+
+/** Real calendar date in YYYY-MM-DD (rejects e.g. 2026-02-29, 2026-13-01). */
+export function isDate(s: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!m) return false;
+  const y = +m[1], mo = +m[2], d = +m[3];
+  if (y < 1000) return false;
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+}
 
 export function slugify(name: string): string {
   const ascii = name.toLowerCase().normalize("NFKD").replace(/[^\x00-\x7f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48).replace(/-+$/, "");
@@ -542,10 +682,10 @@ export function parseChannel(path: string, text: string): ChannelRow | null {
   if (!CHANNEL_SLUG.test(slug)) return null;
   const { meta, body } = parseDoc(text);
   return { slug, name: meta.name || slug, goal: (meta.goal ?? body).trim(), status: meta.status === "archived" ? "archived" : "active", created: meta.created ?? "",
-    repos: (meta.repos ?? "").split(",").map((r) => r.trim()).filter(Boolean), notes: meta.goal === undefined ? "" : body.trim() };
+    repos: (meta.repos ?? "").split(",").map((r) => r.trim()).filter(Boolean), notes: meta.goal === undefined ? "" : body.trim(), ...(meta.due && isDate(meta.due) ? { due: meta.due } : {}) };
 }
 
-export type ChannelEdit = { slug: string; create?: true; name?: string; goal?: string; notes?: string; repos?: string[]; archived?: boolean };
+export type ChannelEdit = { slug: string; create?: true; name?: string; goal?: string; notes?: string; repos?: string[]; archived?: boolean; due?: string };
 /** The owner's edit of a project from the app, checked; without a slug it opens one. The problem as a string. */
 export function channelEdit(b: any): ChannelEdit | string {
   const line = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : undefined);
@@ -553,9 +693,11 @@ export function channelEdit(b: any): ChannelEdit | string {
   if (!b?.slug && !name) return "slug or name required";
   const slug = b.slug ? String(b.slug) : slugify(name!);
   if (!CHANNEL_SLUG.test(slug)) return "slug required";
+  if (b.due !== undefined && (typeof b.due !== "string" || (b.due !== "" && !isDate(b.due)))) return "due must be YYYY-MM-DD";
   const repos = Array.isArray(b.repos) ? b.repos.map((r: unknown) => String(r).trim().replace(/^https:\/\/github\.com\//, "").replace(/(?:\.git)?\/?$/, "")).filter((r: string) => /^[\w.~/-]{1,200}$/.test(r)).slice(0, 20) : undefined;
   return { slug, ...(b.slug ? {} : { create: true as const }), ...(name ? { name } : {}), ...(line(b.goal, 500) !== undefined ? { goal: line(b.goal, 500) } : {}),
-    ...(typeof b.notes === "string" ? { notes: b.notes.trim().slice(0, 8000) } : {}), ...(repos ? { repos } : {}), ...(typeof b.archived === "boolean" ? { archived: b.archived } : {}) };
+    ...(typeof b.notes === "string" ? { notes: b.notes.trim().slice(0, 8000) } : {}), ...(repos ? { repos } : {}), ...(typeof b.archived === "boolean" ? { archived: b.archived } : {}),
+    ...(b.due !== undefined ? { due: b.due } : {}) };
 }
 
 export function listChannelRows(st: ToolStore): ChannelRow[] {

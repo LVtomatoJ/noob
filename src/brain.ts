@@ -11,6 +11,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statS
 import { type Account, accountEnv, accounts, claudeAuthArgs, classify, reportFailure, sharedKeyId, usable } from "./accounts";
 import { AGY_FAST_FALLBACK_MODEL, AGY_FAST_MODEL, agyError, agyResult, agySettingsJson, agyUserMessage } from "./agy-output";
 import { codexExec, codexMessage, codexTurnError } from "./codex-output";
+import { messageMark } from "./steer";
 import { sharedSecrets } from "./secrets";
 import { channelPrompt } from "./channels";
 import { skillStore } from "./skills";
@@ -97,18 +98,28 @@ async function ghJson(args: string[]): Promise<any | null> {
 /** A task is one conversation: the owner's message on a finished task puts it back in the queue, same id, its runs as context. */
 export function reopenTask(file: string, text: string) {
   const { meta, body } = readDoc(file);
-  writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, claimed_by: undefined, status: undefined, finished: undefined, wake_at: undefined, decision: undefined, attempt: undefined, killed_runs: undefined, resumed: "yes" },
+  const pin = meta.cli_restore !== undefined
+    ? { cli: meta.cli_restore === "auto" ? undefined : meta.cli_restore, cli_restore: undefined }
+    : {};
+  writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, ...pin, claimed_by: undefined, status: undefined, finished: undefined, wake_at: undefined, decision: undefined, attempt: undefined, killed_runs: undefined, resumed: "yes" },
     `${body}\n\n## Owner follow-up ${now()}\n> ${text.replace(/\n/g, "\n> ")}\n\nReopened by the owner's message above: the earlier runs are your context, act on it now.\n`);
   unlinkSync(file);
 }
 
-/** The owner added to an open task: a queued or running one gets it on top of its request (a running one reruns with it after),
+const quoted = (text: string) => `> ${text.replace(/\n/g, "\n> ")}\n`;
+/** These words of the message are on the task already. One message can bring a task several additions. */
+export const hasFollowUp = (body: string, text: string, message: string) =>
+  body.split(/\n## Owner follow-up \S+\n/).some((part) => part.startsWith(`${quoted(text)}${messageMark(message)}\n`));
+
+/** The owner added to an open task: a queued or running one gets it on top of its request (a running one reruns if it missed it),
  * a waiting one is woken to act on it now. Their words never open a gate: only an answered card does (decisions.ts), and an
  * approval a card already gave stays (gates.ts). */
-export function addFollowUp(file: string, text: string, waiting: boolean) {
+export function addFollowUp(file: string, text: string, waiting: boolean, message?: string) {
   const { meta, body } = readDoc(file);
-  const added = `${body}\n\n## Owner follow-up ${now()}\n> ${text.replace(/\n/g, "\n> ")}\n`;
-  if (!waiting) return writeDoc(file, meta, added);
+  const mark = message && /^[\w:-]{1,100}$/.test(message) ? messageMark(message) : "";
+  if (mark && hasFollowUp(body, text, message!)) return;
+  const added = `${body}\n\n## Owner follow-up ${now()}\n${quoted(text)}${mark}`;
+  if (!waiting || meta.after_run) return writeDoc(file, meta, added);
   const kids = meta.children ? ` Its sub-tasks (${meta.children}) may still be open: check them, don't start them again.` : "";
   writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, claimed_by: undefined, status: undefined, wake_at: undefined, resumed: "yes" },
     `${added}\nWoken from waiting by the owner's message above: act on it now.${kids}\n`);
@@ -574,7 +585,7 @@ export type BrainIn = {
   /** When the owner sent it (feed ts), for latency. */
   sentAt?: string;
   /** Said inside a channel: the discussion and the work it starts stay there. */
-  channel?: { slug: string; name: string; goal: string };
+  channel?: { slug: string; name: string; goal: string; due?: string };
 };
 export type BrainOut = { reply: string; calls: { tool: string; args: any; ok: boolean; result?: any; error?: string }[]; rounds: number; ms: { first_reply?: number; model: number[]; total: number }; fallback?: boolean };
 
@@ -609,7 +620,7 @@ export function context(st: ToolStore, m: BrainIn): string {
     mem.length ? `Memory lines that may be relevant (read_memory for more):\n${mem.join("\n")}` : "",
     ids.length ? `Tasks mentioned in the channel: ${ids.join(", ")}` : "",
     `The channel just before (oldest first):\n${(m.chat ?? []).join("\n") || "(empty)"}`,
-    m.channel ? `The owner wrote this inside the channel #${m.channel.name} (\`${m.channel.slug}\`), goal: ${m.channel.goal || "(none)"}. Read it in that context; the conversation above is this channel's. Your reply and any task you create belong to this channel (it is added to the task's channels automatically).` : "",
+    m.channel ? `The owner wrote this inside the channel #${m.channel.name} (\`${m.channel.slug}\`), goal: ${m.channel.goal || "(none)"}${m.channel.due ? `, due: ${m.channel.due}` : ""}. Read it in that context; the conversation above is this channel's. Your reply and any task you create belong to this channel (it is added to the task's channels automatically).` : "",
     m.replyTo ? replyNote(st, m.replyTo) : "",
     `The owner's message:\n${m.text.slice(0, 4000)}`,
   ].filter(Boolean).join("\n\n");

@@ -95,3 +95,11 @@ test("failover stays inside the member's configured CLIs", () => {
   expect(failoverAllowed({ agent: "lead" }, cfg())("codex")).toBe(true);
   expect(failoverAllowed({ agent: "reviewer" }, cfg({ lead: ["claude"] }))("codex")).toBe(true);
 });
+
+test("a one-run retry pin overrides member policy and blocks failover to other CLIs", () => {
+  const pinned = { agent: "lead", cli: "codex", cli_restore: "auto" };
+  expect(allowedClis(pinned, cfg({ lead: ["claude"] }))).toEqual(["codex"]);
+  expect(failoverAllowed(pinned, cfg())("codex")).toBe(true);
+  expect(failoverAllowed(pinned, cfg())("claude")).toBe(false);
+  expect(failoverAllowed(pinned, cfg({ lead: ["claude", "codex"] }))("claude")).toBe(false);
+});
