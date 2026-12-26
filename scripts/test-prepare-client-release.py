@@ -6,6 +6,7 @@ import unittest
 
 SCRIPT = Path(__file__).with_name('prepare-client-release.py')
 CONFIG = SCRIPT.parent.parent / 'nsh.json'
+PUSH = CONFIG.parent / 'app' / 'native-push.ts'
 
 class ReleaseMetadataTest(unittest.TestCase):
     def test_channels_preserve_capabilities_and_trust(self):
@@ -21,6 +22,8 @@ class ReleaseMetadataTest(unittest.TestCase):
                 self.assertEqual(config['updater']['packages'], original['updater']['packages'])
                 self.assertNotIn('github', config['updater'])
                 self.assertIn('publicKey', config['updater'])
+                self.assertEqual(config['dependencies'], original['dependencies'])
+                self.assertNotIn('rust', config)
                 endpoint = 'store-latest.json' if channel == 'store' else '/direct/latest.json'
                 self.assertTrue(config['updater']['url'].endswith(endpoint))
                 self.assertIn('"1.0.1"', (app / 'version.ts').read_text())
@@ -33,6 +36,7 @@ class ReleaseMetadataTest(unittest.TestCase):
             app = Path(directory)
             original = json.loads(CONFIG.read_text())
             (app / 'nsh.json').write_text(json.dumps(original))
+            (app / 'native-push.ts').write_text(PUSH.read_text())
             subprocess.run(['python3', str(SCRIPT), '--app', directory, '--config', str(app / 'nsh.json'), '--version', '1.0.1', '--build', '3', '--channel', 'testflight'], check=True)
             config = json.loads((app / 'nsh.json').read_text())
             self.assertEqual((config['id'], config['version'], config['build']), ('com.lvtomatoj.noop', '1.0.1', 3))
@@ -40,6 +44,9 @@ class ReleaseMetadataTest(unittest.TestCase):
             self.assertEqual(config['capabilities'], original['capabilities'])
             self.assertNotIn('updater', config)
             self.assertIs(config['ios']['infoPlist']['ITSAppUsesNonExemptEncryption'], False)
+            self.assertEqual(config['dependencies']['nsh-extra']['features'], ['speech', 'push'])
+            self.assertTrue((CONFIG.parent / config['rust'] / 'Cargo.toml').is_file())
+            self.assertIn('Push: NativePush | null = native;', (app / 'native-push.ts').read_text())
 
     def test_bad_metadata_does_not_mutate_files(self):
         with tempfile.TemporaryDirectory() as directory:
