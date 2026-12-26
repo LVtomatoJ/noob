@@ -1,10 +1,11 @@
 // What the app's pages ask for: a project's edits, the owner's file edits and search, one automation's runs, "run now".
 import { afterAll, beforeEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
-import { channelEdit, parseChannel, taskHistory } from "../cloud/src/tools";
+import { channelEdit, parseChannel, taskHistory, taskInfo } from "../cloud/src/tools";
 import { localStore } from "../src/brain";
 import { channels, projectPrompt, updateChannel } from "../src/channels";
 import { DATA, P, writeDoc } from "../src/core";
+import { handleOwnerMessage, setOwnerTask, setRestoreTask, setRetryTask, startServer, status as hubStatus } from "../src/server";
 import { level } from "../src/work";
 import { localHub } from "./hub-local";
 
@@ -60,4 +61,106 @@ test("the Worker: the owner edits and searches rules and knowledge; machines can
   expect((await owner("/api/channels", { body: { name: "Mail app" } })).json).toEqual({ ok: true, slug: "mail-app" });
   expect((await owner("/api/routines/run", { body: { name: "watch" } })).status).toBe(200);
   expect((await owner("/api/routines/run", { body: {} })).status).toBe(400);
+});
+
+test("task changes, pulls and source message appear in status, tasks list and tasks/get locally and on the Worker", async () => {
+  const changes = { files: 2, added: 11, removed: 4 };
+  const pulls = [{ url: "https://github.com/acme/website/pull/42", title: "Fix login", state: "open" as const }];
+  const activeMeta = { id: "T-0201", title: "Active work", agent: "lead", claimed_by: "studio", started: "2026-12-20T10:00:00Z", created: "2026-12-20T09:59:00Z", message: "ev-msg-1", changes: JSON.stringify(changes), pulls: JSON.stringify(pulls) };
+  const doneMeta = { id: "T-0202", title: "Done work", agent: "lead", claimed_by: "studio", finished: "2026-12-20T11:00:00Z", created: "2026-12-20T10:00:00Z", message: "ev-msg-2", changes: JSON.stringify({ files: 3 }), pulls: JSON.stringify([{ url: "https://github.com/acme/website/pull/39", title: "Compress images", state: "merged" }]) };
+  writeDoc(P("tasks", "active", "T-0201.md"), activeMeta, "fix it");
+  writeDoc(P("tasks", "done", "T-0202.md"), doneMeta, "compress\n\n## Run 2026-12-20T11:00:00Z · studio · claude\n**done** — Compressed 3 images\n");
+
+  const s = hubStatus();
+  expect(s.active.find((t) => t.id === "T-0201")).toMatchObject({ changes, pulls, message: "ev-msg-1" });
+  expect(s.recent.find((t) => t.id === "T-0202")).toMatchObject({ changes: { files: 3 }, pulls: [{ url: "https://github.com/acme/website/pull/39", title: "Compress images", state: "merged" }], message: "ev-msg-2" });
+
+  const st = localStore({ acts: {}, status: () => ({}), feed: () => [], root: DATA });
+  expect(taskHistory(st).tasks.find((t) => t.id === "T-0201")).toMatchObject({ changes, pulls, message: "ev-msg-1" });
+  expect(taskInfo(st, "T-0202")).toMatchObject({ changes: { files: 3 }, pulls: [{ url: "https://github.com/acme/website/pull/39", title: "Compress images", state: "merged" }], message: "ev-msg-2" });
+
+  // handleOwnerMessage threads the owner's event id as `message`
+  const seen: (string | undefined)[] = [];
+  setOwnerTask(async (_text, o) => { seen.push(o.message); });
+  await handleOwnerMessage("please fix the login bug", undefined, false, { key: "ev-owner-99" });
+  expect(seen).toEqual(["ev-owner-99"]);
+
+  // Worker mirror serves the exact same fields on GET /api/tasks and GET /api/tasks/get
+  const { owner, machine } = await localHub();
+  const doc = (m: Record<string, string>, b: string) => Buffer.from(`---\n${Object.entries(m).map(([k, v]) => `${k}: ${v}`).join("\n")}\n---\n${b}`).toString("base64");
+  expect((await machine("/api/files/commit", { body: { msg: "seed", changes: [
+    { path: "tasks/active/T-0201.md", base_version: 0, content: doc(activeMeta, "fix it") },
+    { path: "tasks/done/T-0202.md", base_version: 0, content: doc(doneMeta, "compress\n\n## Run 2026-12-20T11:00:00Z · studio · claude\n**done** — Compressed 3 images\n") },
+  ] } })).status).toBe(200);
+  expect((await owner("/api/tasks")).json.tasks.find((t: any) => t.id === "T-0201")).toMatchObject({ changes, pulls, message: "ev-msg-1" });
+  expect((await owner("/api/tasks/get?id=T-0202")).json).toMatchObject({ changes: { files: 3 }, pulls: [{ url: "https://github.com/acme/website/pull/39", title: "Compress images", state: "merged" }], message: "ev-msg-2" });
+});
+
+test("Worker and local server enforce auth, state checks, and older-primary detection on retry and restore", async () => {
+  const { owner, machine } = await localHub();
+  const doc = (m: Record<string, string>, b = "body") => Buffer.from(`---\n${Object.entries(m).map(([k, v]) => `${k}: ${v}`).join("\n")}\n---\n${b}`).toString("base64");
+  expect((await machine("/api/files/commit", { body: { msg: "seed", changes: [
+    { path: "tasks/failed/T-0301.md", base_version: 0, content: doc({ id: "T-0301", title: "Failed job", created: "2026-12-20T10:00:00Z" }) },
+    { path: "tasks/done/T-0302.md", base_version: 0, content: doc({ id: "T-0302", title: "Done job", created: "2026-12-20T10:00:00Z" }) },
+    { path: "tasks/rejected/T-0303.md", base_version: 0, content: doc({ id: "T-0303", title: "Cancelled from failed", cancelled: "2026-12-20T11:00:00Z", cancelled_from: "failed" }) },
+    { path: "tasks/rejected/T-0304.md", base_version: 0, content: doc({ id: "T-0304", title: "Unapproved proposal", approval: "rejected:P-0001" }) },
+    { path: "tasks/rejected/T-0305.md", base_version: 0, content: doc({ id: "T-0305", title: "Cancelled from blocked", cancelled: "2026-12-20T11:00:00Z", cancelled_from: "blocked", decision: "D-0305" }) },
+    { path: "decisions/closed/D-0305.md", base_version: 0, content: doc({ id: "D-0305", task: "T-0305", cancelled_with: "T-0305", question: "Merge?" }) },
+    { path: "tasks/rejected/T-0306.md", base_version: 0, content: doc({ id: "T-0306", title: "Cancelled from waiting", cancelled: "2026-12-20T11:00:00Z", cancelled_from: "waiting", cancelled_wake_at: "2026-12-21T00:00:00Z" }) },
+  ] } })).status).toBe(200);
+
+  // machine key is forbidden
+  expect((await machine("/api/tasks/retry", { body: { id: "T-0301" } })).status).toBe(403);
+  expect((await machine("/api/tasks/restore", { body: { id: "T-0303" } })).status).toBe(403);
+  // bad id → 400
+  expect((await owner("/api/tasks/retry", { body: { id: "bad" } })).status).toBe(400);
+  expect((await owner("/api/tasks/restore", { body: {} })).status).toBe(400);
+
+  // older primary pushed status without announcing inbox capabilities → 404, nothing queued
+  await machine("/api/host/state", { method: "PUT", body: { status: { active: [], recent: [] } } });
+  expect((await owner("/api/tasks/retry", { body: { id: "T-0301", cli: "codex" } })).status).toBe(404);
+  expect((await owner("/api/tasks/restore", { body: { id: "T-0303" } })).status).toBe(404);
+  expect((await machine("/api/host/inbox?after=0")).json.items).toEqual([]);
+
+  // upgraded primary announces retry + restore support
+  await machine("/api/host/state", { method: "PUT", body: { status: { active: [], recent: [] }, inbox: ["retry", "restore"] } });
+  // wrong state → 409
+  expect((await owner("/api/tasks/retry", { body: { id: "T-0302" } })).status).toBe(409);
+  expect((await owner("/api/tasks/retry", { body: { id: "T-0303" } })).status).toBe(409);
+  expect((await owner("/api/tasks/restore", { body: { id: "T-0301" } })).status).toBe(409);
+  expect((await owner("/api/tasks/restore", { body: { id: "T-0304" } })).status).toBe(409);
+
+  // valid retries & restores enqueue primary inbox items
+  expect(await owner("/api/tasks/retry", { body: { id: "T-0301", cli: "codex" } })).toEqual({ status: 200, json: { ok: true } });
+  expect(await owner("/api/tasks/retry", { body: { id: "T-0301", cli: "not-a-cli" } })).toEqual({ status: 200, json: { ok: true } });
+  expect(await owner("/api/tasks/restore", { body: { id: "T-0303" } })).toEqual({ status: 200, json: { ok: true, state: "failed" } });
+  expect(await owner("/api/tasks/restore", { body: { id: "T-0305" } })).toEqual({ status: 200, json: { ok: true, state: "blocked" } });
+  expect(await owner("/api/tasks/restore", { body: { id: "T-0306" } })).toEqual({ status: 200, json: { ok: true, state: "parked" } });
+
+  const items = (await machine("/api/host/inbox?after=0")).json.items;
+  expect(items.map(({ seq: _s, ...x }: any) => x)).toEqual([
+    { type: "retry", id: "T-0301", cli: "codex" },
+    { type: "retry", id: "T-0301" },
+    { type: "restore", id: "T-0303" },
+    { type: "restore", id: "T-0305" },
+    { type: "restore", id: "T-0306" },
+  ]);
+
+  // local HTTP server mirrors the exact same contracts
+  const retried: [string, string | undefined][] = [];
+  setRetryTask(async (id, cli) => { retried.push([id, cli]); return id === "T-0301" ? "ok" : "not failed"; });
+  setRestoreTask(async (id) => (id === "T-0303" ? { ok: true, state: "inbox" } : { error: "not cancelled" }));
+  const srv = startServer({ server: { host: "127.0.0.1", port: 0, token: "tok" } }, async () => {})!;
+  try {
+    const post = async (path: string, body: unknown) => {
+      const r = await fetch(`http://127.0.0.1:${srv.port}${path}`, { method: "POST", headers: { Authorization: "Bearer tok", "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      return { status: r.status, json: await r.json() };
+    };
+    expect(await post("/api/tasks/retry", { id: "T-0301", cli: "agy" })).toEqual({ status: 200, json: { ok: true } });
+    expect(await post("/api/tasks/retry", { id: "T-0301", cli: "bogus" })).toEqual({ status: 200, json: { ok: true } });
+    expect((await post("/api/tasks/retry", { id: "T-0302" })).status).toBe(409);
+    expect(await post("/api/tasks/restore", { id: "T-0303" })).toEqual({ status: 200, json: { ok: true, state: "inbox" } });
+    expect((await post("/api/tasks/restore", { id: "T-0304" })).status).toBe(409);
+    expect(retried).toEqual([["T-0301", "agy"], ["T-0301", undefined], ["T-0302", undefined]]);
+  } finally { srv.stop(true); }
 });
