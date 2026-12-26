@@ -40,7 +40,7 @@ describe("demo server", () => {
     const ch = (await hub.handle("GET", "/api/channels")).data as { channels: { slug: string }[] };
     expect(ch.channels.map((c) => c.slug)).toEqual(["website"]);
     expect((await hub.handle("GET", "/api/files/read?path=memory%2Fpreferences.md")).status).toBe(200);
-    expect((await hub.handle("GET", "/media/demo-report.md")).text).toContain("PR #42");
+    expect((await hub.handle("GET", "/media/flaky-login-test.md")).text).toContain("PR #42");
     expect((await hub.handle("PUT", "/api/settings", { max_parallel: 2 })).status).toBe(200);
   });
 });

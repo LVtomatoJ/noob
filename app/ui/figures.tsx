@@ -1,9 +1,9 @@
 // What a page shows besides words: a figure, a meter, tries that passed or failed, a diff, a command, what somebody said.
-import type { JSX, TextStyle } from "nsh";
+import type { TextStyle } from "nsh";
 import { View } from "nsh";
 import { Icon as SetIcon } from "nsh-icon";
 import { T } from "./list";
-import { alpha, colors, isDark, key, mono, raise, tints, well } from "./theme";
+import { alpha, colors, isDark, key, mono, tints, well } from "./theme";
 import { dense } from "./tokens";
 
 /** The logo in its two colours: the cap in ink, the propeller in red. */
@@ -93,19 +93,6 @@ export function Code(props: { children: string; lines?: number; testID?: string 
     <View style={{ borderRadius: dense() ? 10 : 16, borderCurve: "continuous", paddingHorizontal: 14, paddingVertical: 10, backgroundColor: colors.codeFill }}>
       <T testID={props.testID} mono select lines={props.lines} style={{ fontSize: dense() ? 12.5 : 13, lineHeight: 20 }}>{props.children}</T>
     </View>
-  );
-}
-
-/** What was said: the owner's words on a card at the right, the answer as plain text with its time under it. */
-export function Say(props: { me?: boolean; time?: string; testID?: string; children: JSX.Element }) {
-  const words = () => (typeof props.children === "string" ? <T select>{props.children}</T> : props.children);
-  return (
-    <If when={props.me} else={<View testID={props.testID} style={{ gap: 4 }}>{words()}<If when={props.time}><T t="foot" c={colors.muted} num>{props.time!}</T></If></View>}>
-      <View testID={props.testID} style={{ alignSelf: "flex-end", maxWidth: "82%", gap: 3 }}>
-        <View style={{ borderRadius: dense() ? 16 : 22, borderCurve: "continuous", paddingHorizontal: dense() ? 14 : 16, paddingVertical: dense() ? 9 : 10, ...raise() }}>{words()}</View>
-        <If when={props.time}><T t="foot" c={colors.muted} num align="right" style={{ paddingHorizontal: 6 }}>{props.time!}</T></If>
-      </View>
-    </If>
   );
 }
 

@@ -3,7 +3,7 @@ import { type JSX, openUrl, View } from "nsh";
 import { amount, type Block, change, readBlocks, siteOf } from "./blocks";
 import type { HubEvent } from "./hub";
 import { L } from "./i18n";
-import { alpha, Big, Button, Card, colors, dense, H, isWide, key, Para, Row, RowLine, T, Tries, V, well } from "./ui";
+import { alpha, Big, Button, Card, colors, dense, H, isWide, Para, Row, RowLine, T, Tries, V } from "./ui";
 
 type Of<T extends Block["type"]> = Extract<Block, { type: T }>;
 const shown = (v: string | number, unit?: string) => typeof v === "number" ? amount(v, unit) : v;

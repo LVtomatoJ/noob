@@ -184,7 +184,7 @@ export function SettingPage(props: { desk: Desk; section: string }) {
   };
   return (
     <Screen testID={d.wide() ? `settings-${id}` : `phone-settings-${id}`} title={titleOf(id)} head="small" width={620} gap={d.wide() ? 24 : 18}
-      actions={id === "claude" ? <BarButton icon="plus" label={L("Add account", "添加账号")} testID="account-new" disabled={!d.settings.secrets()} onPress={() => d.settings.addAccount.set(true)} /> : undefined}>
+      actions={id === "claude" ? <BarButton icon="plus" label={L("Add account", "添加账号")} testID="account-new" disabled={!d.settings.secrets()} onPress={() => d.settings.addAccount.set(true)} /> : d.wide() ? <BarButton testID="ask-here" primary icon="compose" text={L("Hand over a job", "交代一件事")} label={L("Hand over a job", "交代一件事")} onPress={() => d.ask()} /> : undefined}>
       <Problem testID="settings-note" text={d.settings.error()} again={d.settings.view() ? undefined : d.settings.load} />
       {body()}
     </Screen>

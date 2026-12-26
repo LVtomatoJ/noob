@@ -1,7 +1,7 @@
 // What the Today page says, worked out from the pushed status: no UI and no I/O, so the repository's bun tests run it.
 import { L } from "./i18n";
 import type { Route } from "./route";
-import { cliName, isQueued, needsLabel, type Status, type TaskInfo } from "./hub";
+import { cliName, needsLabel, type Status, type TaskInfo } from "./hub";
 
 export type Problem = { id: string; tone: "danger" | "warn"; title: string; detail?: string; /** Where it is dealt with. */ route?: Route };
 

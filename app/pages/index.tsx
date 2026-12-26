@@ -2,11 +2,9 @@
 // window a list for the middle column with the page its last column opens with.
 import { type JSX } from "nsh";
 import type { Desk, Place, Route } from "../desk";
-import { L } from "../i18n";
 import { isStopped, OfflineToday } from "../offline";
 import { ReportsPage } from "../reader";
 import { firstSetting, SettingPage, SettingsList, SettingsPage } from "../settings";
-import { Screen } from "../ui";
 import { AutomationPage, AutomationsList, AutomationsPage, firstAutomation, NoAutomation } from "./automations";
 import { CardPage } from "./card";
 import { ChangePage } from "./change";

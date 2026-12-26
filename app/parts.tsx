@@ -1,35 +1,22 @@
 // The app's own building blocks, shared by App.tsx and the pages in app/pages/: rows, sections, dialogs and fields over
-// the gallery's UI layer (./ui), and what a page of the workbench is made of (Page, Head, Block, TaskLine).
-import { safeArea, Scroll, Text, token, View } from "nsh";
+// the UI layer (./ui).
+import { Text, token, View } from "nsh";
 import type { InputStyle, JSX, ViewStyle } from "nsh";
 import { Input, Menu } from "nsh/base";
 import { L } from "./i18n";
-import { autonomyLabel, cliKey, cliLabel, cliName, patches, type SettingsView, type TaskInfo } from "./hub";
+import { autonomyLabel, cliKey, cliLabel, cliName, patches, type SettingsView } from "./hub";
 import {
-  Badge, Button, colors, controlFont, corner, dense, edge, fieldBox, fieldFocus, focusRing, font, Group, H, hovered, Icon, type IndicatorStatus,
-  menuBox, menuEnter, MenuPanel, MenuRow, pageContent, Panel, Row, showAlert, size, soft, statusColor, T, TaskMark, touch,
+  Badge, Button, colors, controlFont, corner, dense, fieldBox, fieldFocus, focusRing, Icon, type IndicatorStatus,
+  menuBox, menuEnter, MenuPanel, MenuRow, Panel, showAlert, size, soft, statusColor, T, touch,
 } from "./ui";
 export { dialogLayer, layers, Meter, showAlert } from "./ui";
 
 export const MONO = "monospace";
 
-/**
- * Masks for a scroll's edge where no hairline parts it from what is beside it: its content fades out over that edge
- * rather than being cut off at it. A view takes one mask; a scroll that fades at both ends takes the top one on a view
- * around it.
- */
-/** One fade length everywhere, kept short so a screen has few blurred bands. */
-export const EDGE_FADE = 12;
-export const fadeTop = () => `linear-gradient(transparent, black ${EDGE_FADE}px)`;
-export const fadeBottom = () => `linear-gradient(to top, transparent, black ${EDGE_FADE}px)`;
-
 /** Links use a quiet, underlined accent shared by the app's themes. */
 export const linkColor = () => token("link");
 
-/** A task's state as a status dot: running blue, waiting yellow, done green, failed red, the rest grey. */
-export const TONE: Record<string, IndicatorStatus> = { active: "running", blocked: "waiting", failed: "error", done: "done", cancelled: "idle", inbox: "queued", waiting: "waiting", nohost: "waiting", parked: "waiting", proposed: "waiting" };
-
-/** A task's state: its label, color (its dot's, `TONE`) and mark. */
+/** A task's state: its label, color (its dot's) and mark. */
 export const STATE_OF = (): Record<string, [string, string, string]> => ({
   active: [L("In progress", "进行中"), statusColor("running"), "●"], inbox: [L("Queued", "排队中"), statusColor("queued"), "○"], waiting: [L("Waiting on subtasks", "等子任务"), statusColor("waiting"), "○"], nohost: [L("Waiting for a machine", "等机器"), statusColor("waiting"), "○"], parked: [L("Waiting on external result", "等外部结果"), statusColor("waiting"), "○"],
   blocked: [L("Needs your decision", "等你决定"), statusColor("waiting"), "!"], proposed: [L("Waiting for your approval", "等你批准"), statusColor("waiting"), "○"], failed: [L("Failed", "失败"), statusColor("error"), "✕"], done: [L("Done", "完成"), statusColor("done"), "✓"], cancelled: [L("Cancelled", "已取消"), statusColor("idle"), "✕"],
@@ -128,36 +115,6 @@ export function AutonomyPick(props: { hideLabel?: boolean; view: SettingsView; a
   );
 }
 
-/** A group of rows on its card, with the page's gutter. */
-export function Section(props: { title?: string; hint?: string; testID?: string; children: JSX.Element }) {
-  return <Group testID={props.testID} title={props.title} foot={props.hint} style={{ paddingHorizontal: 16 }}>{props.children}</Group>;
-}
-
-export function SetRow(props: {
-  label: string;
-  /** A tag right after the label (the primary machine). */
-  badge?: JSX.Element;
-  detail?: string;
-  value?: string;
-  /** Unused: a row draws its own line, which its card cuts off at the top. */
-  first?: boolean;
-  chevron?: boolean;
-  tone?: "danger" | "accent";
-  leading?: JSX.Element;
-  trailing?: JSX.Element;
-  /** Under the label and detail (a progress line). */
-  below?: JSX.Element;
-  inset?: number;
-  disabled?: boolean;
-  onPress?: () => void;
-  testID?: string;
-}) {
-  return (
-    <Row testID={props.testID} label={[props.label, props.value].filter(Boolean).join("，")} lead={props.leading} trail={props.value} end={props.trailing} go={props.chevron} below={props.below} disabled={props.disabled} onPress={props.onPress}
-      title={props.badge ? <H gap={8}><T t="row" lines={1} style={{ flexShrink: 1 }}>{props.label}</T>{props.badge}</H> : props.label} sub={props.detail} subLines={4} />
-  );
-}
-
 /** An editor over a page (a key, a server, a command): its fields, then a destructive action (`danger`) at the start and Cancel and the main action at the end. */
 export function FormDialog(props: { testID: string; open: boolean; title: string; subtitle?: string; /** The subtitle is an identifier (a key's name). */ mono?: boolean; width?: number; onClose: () => void; footer: JSX.Element; /** Unused: every panel scrolls when it outgrows the window. */ scroll?: boolean; children: JSX.Element }) {
   return (
@@ -238,38 +195,7 @@ export function PrimaryBadge(props: { host: string }) {
   );
 }
 
-// ---------------------------------------------------------------- a page of the workbench
-
-/** A page: one scrolling reading column, the same width and gutters on every page. */
-export function Page(props: { testID: string; wide: boolean; /** The height something floating covers at the bottom (the composer). */ foot?: () => number; children: JSX.Element }) {
-  return (
-    <Scroll testID={props.testID} style={{ flex: 1 }} contentStyle={pageContent} keyboardShouldPersistTaps="handled">
-      <View style={{ width: "100%", maxWidth: size.column + 64, alignSelf: "center", gap: props.wide ? 28 : 24, paddingHorizontal: props.wide ? 32 : 16, paddingTop: props.wide ? 28 : 16, paddingBottom: props.foot ? props.foot() + 24 : Math.max(40, safeArea().bottom + 24) }}>
-        {props.children}
-      </View>
-    </Scroll>
-  );
-}
-
-/** What the page is about: its name, one line under it, and its actions at the end. Without a `title` where the bar above already says all of it. */
-export function Head(props: { title?: string; detail?: string; badge?: JSX.Element; aside?: JSX.Element; testID?: string }) {
-  return (
-    <View testID={props.testID} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: props.title ? "flex-start" : "center", columnGap: 16, rowGap: 12 }}>
-      <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: props.title ? 200 : 160, minWidth: 0, gap: 4 }}>
-        <If when={props.title}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <Text role="header" style={{ flexShrink: 1, minWidth: 0, fontSize: 21, lineHeight: 28, fontWeight: "600", color: colors.text, letterSpacing: -0.2, userSelect: "text" }}>{props.title}</Text>
-            {props.badge}
-          </View>
-        </If>
-        <If when={props.detail}>
-          <Text style={{ fontSize: 14.5, lineHeight: 21, color: colors.muted, userSelect: "text" }}>{props.detail}</Text>
-        </If>
-      </View>
-      <If when={props.aside}><View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>{props.aside}</View></If>
-    </View>
-  );
-}
+// ---------------------------------------------------------------- the parts of a page
 
 /** A titled part of a page, with what it is for under the title. `aside` sits at the title's end: a filter, a quiet action. */
 export function Block(props: { title: string; count?: number; hint?: string; aside?: JSX.Element; testID?: string; children: JSX.Element }) {
@@ -312,59 +238,6 @@ export const giveUp = async () => (await showAlert({
   title: L("Discard what you typed?", "放弃你写的内容？"), description: L("Nothing of it is saved.", "这些内容都还没有保存。"),
   actions: [{ id: "keep", label: L("Keep editing", "继续编辑"), role: "cancel" }, { id: "discard", label: L("Discard", "放弃"), role: "destructive" }],
 })).action === "discard";
-
-/** One line of a list that opens something: a mark, a title, a quiet second line, and what stands at its end. */
-export function Line(props: { title: string; detail?: string; mark?: JSX.Element; end?: string; aside?: JSX.Element; dim?: boolean; onPress?: () => void; testID?: string; label?: string }) {
-  return (
-    <View
-      role={props.onPress ? "button" : undefined}
-      testID={props.testID}
-      accessibilityLabel={props.onPress ? props.label ?? props.title : undefined}
-      onPress={props.onPress}
-      hoverStyle={props.onPress ? hovered() : undefined}
-      style={{ minHeight: touch ? 48 : 40, flexDirection: "row", alignItems: "flex-start", gap: 12, paddingHorizontal: 10, paddingVertical: props.detail || !touch ? 9 : 13, marginHorizontal: -10, borderRadius: 10, borderCurve: "continuous" }}
-    >
-      <If when={props.mark}><View style={{ height: 21, justifyContent: "center" }}>{props.mark}</View></If>
-      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <View style={{ flexDirection: "row", alignItems: "baseline", gap: 10 }}>
-          <Text style={{ flex: 1, minWidth: 0, fontSize: 15, lineHeight: 21, fontWeight: "500", color: props.dim ? colors.muted : colors.text, numberOfLines: 1 }}>{props.title}</Text>
-          <If when={props.end}><Text style={{ flexShrink: 0, fontSize: 12.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{props.end}</Text></If>
-        </View>
-        <If when={props.detail}><Text style={{ fontSize: 13, lineHeight: 18, color: colors.muted, numberOfLines: 2 }}>{props.detail}</Text></If>
-      </View>
-      <If when={props.aside}><View style={{ alignSelf: "center" }}>{props.aside}</View></If>
-    </View>
-  );
-}
-
-/** A task in a list: its state, title, when it last changed, and its latest result in one line. */
-export function TaskLine(props: { task: TaskInfo; onPress: (id: string) => void }) {
-  const t = () => props.task;
-  return (
-    <View
-      role="button"
-      testID="task-row"
-      accessibilityLabel={`${t().id} ${t().title}`}
-      onPress={() => props.onPress(t().id)}
-      hoverStyle={hovered()}
-      style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, paddingHorizontal: 10, paddingVertical: 10, marginHorizontal: -10, borderRadius: 10 }}
-    >
-      {/* the dot sits on the title's line, the way a list marker does */}
-      <View style={{ height: 21, justifyContent: "center" }}><TaskMark state={t().state} /></View>
-      <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-        <View style={{ flexDirection: "row", alignItems: "baseline", gap: 10 }}>
-          <Text style={{ flex: 1, minWidth: 0, fontSize: 15, lineHeight: 21, fontWeight: "500", color: colors.text, numberOfLines: 1 }}>{t().title}</Text>
-          <Text style={{ flexShrink: 0, fontSize: 12.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{clock(t().updated ?? "")}</Text>
-        </View>
-        <View style={{ flexDirection: "row", alignItems: "baseline", gap: 6 }}>
-          <Text style={{ flexShrink: 0, fontSize: 13, lineHeight: 18, color: STATE_OF()[t().state ?? ""]?.[1] ?? colors.muted }}>{STATE_OF()[t().state ?? ""]?.[0] ?? ""}</Text>
-          <Text style={{ flexShrink: 0, fontFamily: MONO, fontSize: 12, color: colors.faint }}>{t().id}</Text>
-          <If when={t().summary}><Text style={{ flex: 1, minWidth: 0, fontSize: 13, lineHeight: 18, color: colors.muted, numberOfLines: 1 }}>{t().summary}</Text></If>
-        </View>
-      </View>
-    </View>
-  );
-}
 
 /** A field for text of several lines (a prompt, notes, a file). `mono` for anything read by a program. */
 export function TextArea(props: { label?: string; /** What a screen reader calls it where no label is shown. */ name?: string; value: string; onChange: (v: string) => void; placeholder?: string; mono?: boolean; minHeight?: number; hint?: string; disabled?: boolean; testID?: string }) {

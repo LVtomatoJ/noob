@@ -14,6 +14,4 @@ export * from "./list";
 export * from "./screen";
 export * from "./sheet";
 export * from "./figures";
-export * from "./sidebar";
 export * from "./settings";
-export * from "./page";

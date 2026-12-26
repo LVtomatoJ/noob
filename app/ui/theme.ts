@@ -42,17 +42,8 @@ export const alpha = (color: string, a: number) => `color-mix(in srgb, ${color} 
 /** Tints of the tones, for fills behind text. */
 export const tints = tokens({ accent: "brand-tint", info: "info-tint", warn: "warn-tint", danger: "destructive-tint", up: "up-tint", down: "down-tint" });
 
-export type Tone = "neutral" | "accent" | "info" | "warn" | "danger" | "up" | "down";
-export const toneColor = (tone: Tone) => (tone === "neutral" ? colors.muted : colors[tone]);
-
 /** The monospaced family, for code (commands, identifiers). Figures use the app's font with tabular numbers instead. */
 export const mono = "monospace";
-
-export const radius = {
-  get card() { return token("radius-card"); },
-  get inset() { return token("radius"); },
-  get control() { return token("radius-control"); },
-};
 
 // ---------------------------------------------------------------- materials
 // One light, from above. What is raised catches it on its top edge and drops a shadow pulled in under it; what is sunken

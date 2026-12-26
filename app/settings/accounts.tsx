@@ -23,10 +23,6 @@ export const CLAUDE_KEYS = [
   { name: "ANTHROPIC_API_KEY", label: () => "API Key", hint: () => L("Used when the subscription runs out", "订阅额度用尽时使用") },
   { name: "ANTHROPIC_BASE_URL", label: () => "Base URL", hint: () => L("Optional, for a gateway or proxy", "可选，用于网关或代理") },
 ];
-export const ACCOUNTS_HINT = () => L(
-  "Projects, automations and machines can use their own runner order.",
-  "项目、自动化和执行节点可以单独设置运行器顺序。",
-);
 
 /** One row of the Accounts list. `pref` is its key in settings.json (claude_accounts): "default" / "api" for the
  *  shared CLAUDE_CODE_OAUTH_TOKEN / ANTHROPIC_API_KEY, a named account's lowercase name, "codex.default" for Codex. */
@@ -42,8 +38,6 @@ export const TEAM_API_KEY = /^ANTHROPIC_(API_KEY|BASE_URL)(?:_([2-9]|[1-9]\d))?$
 const numberedNames = (all: { name: string }[], base: string) =>
   all.flatMap((k) => { const m = k.name.match(new RegExp(`^${base}(?:_([2-9]|[1-9]\\d))?$`)); return m ? [{ name: k.name, n: m[1] ? +m[1] : 1 }] : []; })
     .sort((a, b) => a.n - b.n);
-/** The plain name of a possibly numbered secret: ANTHROPIC_API_KEY_2 → ANTHROPIC_API_KEY. */
-const unnumbered = (name: string) => name.replace(/_(?:[2-9]|[1-9]\d)$/, "");
 type Report = ReturnType<Settings["hostAccounts"]>[number];
 type Pref = { label?: string; priority?: number; enabled?: boolean };
 const prefKey = (a: Report) => a.cli === "claude" ? a.name : `${a.cli}.${a.name}`;

@@ -6,12 +6,12 @@
  * half strength, and the keyboard's focus is a ring.
  */
 import type { JSX, ViewStyle } from "nsh";
-import { signal, Text, View } from "nsh";
+import { Text, View } from "nsh";
 import { Input as BaseInput, NumberInput as BaseNumberInput, OtpInput, type OtpInputRef, Switch as BaseSwitch } from "nsh/base";
 import { Icon, type IconName } from "./icons";
 import { follow, Spinner } from "./motion";
 import { alpha, colors, fieldFocus, float, focusRing, hovered, isDark, key, motion, raise, slab, soft, tints, well } from "./theme";
-import { controlFont, controlMetrics, type ControlSize, corner, dense, duration, fill, font, leading, press as give, size, space, touch } from "./tokens";
+import { controlFont, controlMetrics, type ControlSize, corner, dense, duration, font, leading, press as give, size, touch } from "./tokens";
 import { Tooltip } from "./tooltip";
 
 /** `outline` is `secondary`, `danger` too: a deletion is asked about in words, not in colour. `onYou` and `youLine` lie on the red slab. */
@@ -215,15 +215,6 @@ export function Kbd(props: { keys: string; inverted?: boolean }) {
       ...(props.inverted ? { backgroundColor: "rgba(140,140,150,0.28)" } : soft()) }}>
       <Text style={{ fontSize: 11.5, lineHeight: 16, fontWeight: "500", color: props.inverted ? "#ffffff" : colors.muted, fontVariant: ["tabular-nums"] }}>{props.keys}</Text>
     </View>
-  );
-}
-
-/** A hairline. In flow by default (`vertical` between columns); `top` lies on the top edge of a row, `inset` points from its start. */
-export function Separator(props: { vertical?: boolean; top?: boolean; inset?: number }) {
-  return (
-    <View style={props.top
-      ? { position: "absolute", top: 0, left: props.inset ?? 16, right: 0, height: 0.75, backgroundColor: colors.line }
-      : props.vertical ? { width: 1, alignSelf: "stretch", backgroundColor: colors.line } : { height: 0.75, marginLeft: props.inset ?? 0, backgroundColor: colors.line }} />
   );
 }
 

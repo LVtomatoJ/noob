@@ -1,5 +1,5 @@
 // The connection to a hub: the saved address and session, the live feed and status, and the demo switch.
-import { computed, platform, host, setColorScheme, Storage, signal, untracked, effect, lifecycle } from "nsh";
+import { computed, host, setColorScheme, Storage, signal, untracked, effect, lifecycle } from "nsh";
 import { isDemo, DEMO_URL, DEMO_TOKEN, type Socket, hubFetch, openSocket } from "./demo";
 import { asksOf, normalizeUrl, type HubEvent, type Status, merge, wsUrl, type Attachment, type SettingsView } from "./hub";
 import { LANG_KEY, lang, L } from "./i18n";

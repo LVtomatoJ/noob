@@ -4,7 +4,7 @@ import { isDemo } from "../demo";
 import { L } from "../i18n";
 import { Field, MONO } from "../parts";
 import { type Settings } from "./store";
-import { colors, SettingsGroup, Switch, IconButton, Button, Icon, SettingsChoices, T } from "../ui";
+import { colors, SettingsGroup, Switch, IconButton, Button, SettingsChoices, T } from "../ui";
 
 /** A settings section: a title above one card, a note under it. */
 export const Group = SettingsGroup;
@@ -63,16 +63,6 @@ export function CredentialRow(props: { title: string; masked: boolean; value: st
         </If>
       </View>
     </If>
-  );
-}
-
-/** The end of a stored key's row: masked dots and a chevron, the whole row opening its editor. */
-export function SetSecretMark() {
-  return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-      <Text style={{ fontFamily: MONO, fontSize: 13, color: colors.faint }}>••••••</Text>
-      <Icon name="chevron" size={14} tint={colors.faint} />
-    </View>
   );
 }
 

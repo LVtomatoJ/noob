@@ -6,7 +6,7 @@ import { L } from "./i18n";
 import { asks } from "./pages/today";
 import { clock, since } from "./parts";
 import { headline, problems } from "./today";
-import { BarButton, Button, colors, corner, float, focusRing, Group, H, hovered, Icon, isWide, Ring, Row, Screen, size, T, touch, V } from "./ui";
+import { BarButton, Button, colors, corner, float, focusRing, Group, H, Icon, isWide, Ring, Row, Screen, T, V } from "./ui";
 
 /** What is shown is old, and the page should say so. */
 export const isStopped = (d: Desk) => d.hub.asOf() !== null;

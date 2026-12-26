@@ -1,6 +1,6 @@
 // 搜索: everything by its words, from anywhere (⌘K). What the app already has is found at once; the server adds older tasks,
 // reports, what was said and the pages of the knowledge base a moment later.
-import type { InputRef, ViewRef } from "nsh";
+import type { ViewRef } from "nsh";
 import { cleanup, computed, effect, keyboardFrame, keymap, safeArea, Scroll, signal, Storage, untracked, View, windowSize } from "nsh";
 import { Dialog, Input } from "nsh/base";
 import { Blocks } from "../blocks-view";

@@ -109,10 +109,3 @@ export const press = { control: 0.97, row: 0.99 } as const;
 
 /** The writing field: one white, soft-edged object that the page scrolls under. */
 export const composerLook = (): ViewStyle => ({ ...float(true), ...(platform.os === "ios" ? {} : { backgroundColor: colors.field }), borderRadius: corner.composer, borderCurve: "circular" });
-
-// shortcut: the names the pages not yet moved to the new look still use; gone once they are.
-export const edge = { rest: 0.11, hover: 0.18 } as const;
-export const glass = (_tint: string, cornerRadius: number): ViewStyle => ({ ...float(true), borderRadius: cornerRadius, borderCurve: "continuous" });
-export const menuGlass = glass;
-export const composerGlass = (_active = false): ViewStyle => composerLook();
-export const seeThrough = (fill: string): string => fill;

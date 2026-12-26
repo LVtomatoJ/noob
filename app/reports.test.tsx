@@ -47,10 +47,10 @@ describe("report helpers", () => {
   test("collectEventReports collects /media/*.md attachments and links, and ignores external URLs", () => {
     const evs = [
       { id: "1", ts: ts(1), from: "noob", kind: "notice" as const, ref: "T-0114", text: "See reports/2026-weekly.md and [bad](https://evil.example/a.md)" },
-      { id: "2", ts: ts(2), from: "noob", kind: "notice" as const, ref: "T-0116", text: "Done [Report](/media/demo-report.md)", attachments: ["/media/1762650000000-a.md", "https://evil.example/b.md"] },
+      { id: "2", ts: ts(2), from: "noob", kind: "notice" as const, ref: "T-0116", text: "Done [Report](/media/flaky-login-test.md)", attachments: ["/media/1762650000000-a.md", "https://evil.example/b.md"] },
     ];
     const { docs, taskByFile } = collectEventReports(evs, URL, "tok");
-    expect(docs.map((d) => d.name)).toEqual(["a.md", "demo-report.md"]);
+    expect(docs.map((d) => d.name)).toEqual(["a.md", "flaky-login-test.md"]);
     expect(docs.every((d) => d.src.startsWith(`${URL}/media/`))).toBe(true);
     expect(docs[0].task).toBe("T-0116");
     expect(taskByFile.get("reports/2026-weekly.md")).toBe("T-0114");

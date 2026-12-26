@@ -8,7 +8,7 @@ import { hubFetch, DEMO_EMAIL, DEMO_URL, DEMO_TOKEN, DEMO_CODE, DEMO_TOTP } from
 import { normalizeUrl } from "./hub";
 import { L } from "./i18n";
 import { Field, FieldLabel } from "./parts";
-import { BarButton, Button, CodeField, colors, focusRing, ground, H, hovered, Icon, isDark, isWide, key, press, raise, RowLine, size, Spinner, T, tints, touch, V, well } from "./ui";
+import { BarButton, CodeField, colors, focusRing, ground, H, hovered, Icon, isDark, isWide, key, press, raise, RowLine, size, Spinner, T, tints, touch, V, well } from "./ui";
 
 // ---------------------------------------------------------------- connect
 

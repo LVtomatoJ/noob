@@ -97,11 +97,3 @@ export function createChannels(hub: Hub, reads: MessageReads) {
     },
   };
 }
-export type Channels = ReturnType<typeof createChannels>;
-
-/** A page whose head has scrolled out of sight: what its title bar shows in the head's place, and how to bring the head back. */
-export type Folded = { title: string; detail: string; reveal: () => void };
-/** A task's own actions, carried by the page's bar instead of a band of their own: ending it as done or cancelled, or a note while it ends. */
-export type TaskActs = { busy: boolean; finish: () => void; cancel: () => void };
-/** How far a page scrolls before its head's title row is under the bar: past a channel's 44 pt mark and name, past a task's state row and title. */
-export const CHANNEL_HEAD = 52;

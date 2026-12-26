@@ -1,14 +1,11 @@
 // Settings: a titled group of items, and a set of choices as rows.
-import type { JSX, ViewStyle } from "nsh";
+import type { JSX } from "nsh";
 import { View } from "nsh";
 import { Radio, RadioGroup } from "nsh/base";
-import { Icon, type IconName } from "./icons";
+import { Icon } from "./icons";
 import { Group, RowLine, T } from "./list";
 import { colors, focusRing } from "./theme";
 import { dense, duration } from "./tokens";
-
-/** The line between two rows of a card. */
-export const cardEdge = () => colors.line;
 
 /**
  * A titled group of settings items on one card. `hint` is the note under it, `aside` sits at the title's end (a count, a
@@ -16,56 +13,6 @@ export const cardEdge = () => colors.line;
  */
 export function SettingsGroup(props: { title: string; hint?: string; aside?: JSX.Element; testID?: string; children: JSX.Element }) {
   return <Group testID={props.testID} title={props.title} trailing={props.aside} foot={props.hint}>{props.children}</Group>;
-}
-
-/** The colors of the settings sections' icon tiles (the system's Settings palette). */
-export const tileColors = {
-  red: "#ff453a",
-  orange: "#ff9f0a",
-  yellow: "#e5a50a",
-  green: "#30d158",
-  teal: "#30b0c7",
-  blue: "#0a84ff",
-  indigo: "#5e5ce6",
-  purple: "#bf5af2",
-  pink: "#ff375f",
-  brown: "#ac8e68",
-  gray: "#8e8e93",
-  clay: "#d97757",
-} as const;
-export type TileColor = keyof typeof tileColors;
-
-/** A section's icon: a white glyph on a rounded colored square, as in the system's Settings. */
-export function SettingsTile(props: { icon: IconName; color: TileColor; size?: number }) {
-  const s = () => props.size ?? 22;
-  return (
-    <View style={{ width: s(), height: s(), borderRadius: s() * 0.27, borderCurve: "continuous", backgroundColor: tileColors[props.color], alignItems: "center", justifyContent: "center" }}>
-      <Icon name={props.icon} size={Math.round(s() * 0.62)} tint="#ffffff" weight={2.2} />
-    </View>
-  );
-}
-
-/** One item of a `SettingsGroup`. */
-export function SettingsItem(props: { first?: boolean; testID?: string; style?: ViewStyle; onPress?: () => void; children: JSX.Element }) {
-  return (
-    <View
-      testID={props.testID}
-      onPress={props.onPress}
-      role={props.onPress ? "button" : undefined}
-      hoverStyle={props.onPress ? { backgroundColor: colors.codeFill } : undefined}
-      style={{
-        gap: 12,
-        paddingHorizontal: dense() ? 14 : 16,
-        paddingVertical: dense() ? 11 : 13,
-        transitionProperty: "background-color",
-        transitionDuration: duration.quick,
-        ...props.style,
-      }}
-    >
-      <RowLine />
-      {props.children}
-    </View>
-  );
 }
 
 /** One choice of a `SettingsChoices` group. */

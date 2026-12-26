@@ -3,7 +3,7 @@ import { cleanup, computed, signal, untracked, View } from "nsh";
 import { Menu } from "nsh/base";
 import type { Desk, Waiting } from "../desk";
 import {
-  activityLine, dayKey, dayRangeLabel, groupByDay, needsLabel, type Row, type TaskInfo, timeOf,
+  activityLine, dayKey, dayRangeLabel, groupByDay, needsLabel, type TaskInfo, timeOf,
 } from "../hub";
 import { L } from "../i18n";
 import { clock, since, STATE_OF } from "../parts";
@@ -14,8 +14,6 @@ import {
   MenuRow, Nothing, Ring, Row as ListItemRow, Screen, SearchField, T, thumb, touch, V, well,
 } from "../ui";
 import { asks } from "./today";
-
-export type TaskRow = Row | { key: string; head: true } | { key: string; section: true } | { key: string; activity: true };
 
 export type FilterId = "" | "active" | "waiting" | "blocked" | "done" | "failed";
 type SortId = "" | "created";

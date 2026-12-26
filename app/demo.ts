@@ -31,7 +31,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
   const pace = opts.pace ?? 1; // 0 in tests: the team answers at once
   const iso = (agoMin = 0) => new Date(now() - agoMin * MIN).toISOString();
   const listeners = new Set<Listener>();
-  let seq = 0, taskSeq = 120, cardSeq = 40;
+  let seq = 0, taskSeq = 120;
 
   const events: HubEvent[] = [];
   const tasks: Task[] = [];
@@ -121,12 +121,12 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
     channels.push({ slug: "website", name: L("Website", "网站改版"), goal: L("Launch the new website by Friday", "周五前上线新网站"), created: iso(60 * 50), archived: false, due: friday(), repos: ["acme/website"], notes: L("Static site. `npm test` runs the link and image checks.", "静态网站。`npm test` 会检查链接和图片。") });
     cards.push(
       { id: "D-0041", kind: "decision", question: L("Merge PR #42 (flaky login test fix)?", "合并 PR #42（登录测试修复）吗？"), held: true, task: "T-0116", open: true,
-        options: [L("A: Merge it", "A: 合并"), L("B: Wait for another review", "B: 等再审一次"), L("C: Close it", "C: 关闭")] },
+        options: [L("A: Merge it", "A: 合并"), L("B: Wait for another review", "B: 等再审一次"), L("C: Close the PR", "C: 关闭 PR")] },
       { id: "P-0007", kind: "proposals", question: L("Routine suggestions", "例行任务建议"), held: false, open: true,
         options: [L("1 Check broken links on the website every day", "1 每天检查网站死链"), L("2 Post a Friday summary of finished work", "2 每周五总结完成的工作"), "all", "none"] },
     );
 
-    docs.set("/media/demo-report.md", L(
+    docs.set("/media/flaky-login-test.md", L(
       "# Flaky login test\n\n**Cause:** the test clicked *Sign in* before the session cookie was written, so one run in ten saw no session.\n\n**Fix:** wait for the cookie before navigating (PR #42).\n\n| Runs | Before | After |\n|---|---|---|\n| CI | 45 / 50 | 50 / 50 |\n",
       "# 登录测试不稳定\n\n**原因：**测试在 session cookie 写入前就点了「登录」，所以十次里有一次拿不到 session。\n\n**修复：**跳转前先等 cookie（PR #42）。\n\n| 运行 | 修复前 | 修复后 |\n|---|---|---|\n| CI | 45 / 50 | 50 / 50 |\n"));
     files.set("memory/preferences.md", { updated: iso(60 * 30), content: L(
@@ -210,7 +210,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
     ] satisfies Block[] });
     emit({ ...at(75), from: "owner", kind: "owner", text: L("The login test keeps failing on CI, please look into it", "CI 上登录测试老是挂，帮我看看") });
     emit({ ...at(74), from: "hub", kind: "notice", ref: "T-0116", text: L("On it: T-0116 Fix the flaky login test.", "收到，已建任务 T-0116：修复不稳定的登录测试。") });
-    emit({ ...at(40), from: "noob@linux-box", kind: "notice", ref: "T-0116", attachments: ["/media/demo-report.md"], text: L("Fixed: the test raced the session cookie. PR #42 waits for it; 50 CI runs passed.", "修好了：测试和 session cookie 有竞争。PR #42 改为等待 cookie，CI 连跑 50 次全过。") });
+    emit({ ...at(40), from: "noob@linux-box", kind: "notice", ref: "T-0116", attachments: ["/media/flaky-login-test.md"], text: L("Fixed: the test raced the session cookie. PR #42 waits for it; 50 CI runs passed.", "修好了：测试和 session cookie 有竞争。PR #42 改为等待 cookie，CI 连跑 50 次全过。") });
     const d = cards[0];
     emit({ ...at(39), from: "hub", kind: "decision", ref: d.id, text: L(`${d.question}\n\nThe fix is small and CI is green: 50 of 50 runs passed, 45 of 50 before.\n\nRecommended: *A*`, `${d.question}\n\n改动很小，CI 全绿：连跑 50 次都过，之前 50 次里过 45 次。\n\n建议：*A*`), options: d.options,
       similar: [{ id: "D-0038", question: L("Merge the fix of the flaky checkout test?", "合并结账测试的修复吗？"), answer: L("B: Close it and look for the cause", "B: 关掉，先找原因"), at: iso(60 * 24 * 4) }], blocks: [

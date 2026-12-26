@@ -17,7 +17,7 @@ import { L } from "./i18n";
 import type { Hub } from "./look";
 import { Rich } from "./rich";
 import {
-  Button, colors, corner, dense, float, focusRing, Frame, Group, H, hovered, Icon, IconButton, type IconName,
+  Button, colors, corner, float, focusRing, Frame, Group, H, hovered, Icon, IconButton, type IconName,
   isDark, menuBox, menuEnter, MenuPanel, menuPopup, MenuRow, Nothing, raise, Row, Screen, size, T, touch, V, well,
 } from "./ui";
 

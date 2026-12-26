@@ -1,6 +1,7 @@
 // 今天: what waits for the owner, what went wrong, what is under way and what came out of it, in that order. On a phone a
 // page; in a window the list beside what is picked in it.
 import { effect, platform, untracked, View } from "nsh";
+import { BigCap } from "../big-cap";
 import { type Block, readBlocks } from "../blocks";
 import { Composer, composerNow } from "../composer";
 import type { Desk, Route, Waiting } from "../desk";
@@ -8,7 +9,7 @@ import { activityLine, automationTitle, cardText, choicesOf, cliName, dateTimeOf
 import { L, lang } from "../i18n";
 import { askLine, optionText } from "../message";
 import { ago, since } from "../parts";
-import { skillSummary } from "../skills";
+import { pendingCardBody } from "./skills-common";
 import { headline, type Problem, problems, results } from "../today";
 import { BarButton, Button, Card, colors, dense, focusRing, Group, GroupHead, H, Icon, type IconName, ListColumn, ListGroup, ListRow, Live, Ring, Row, Screen, T, V } from "../ui";
 
@@ -36,7 +37,13 @@ const model = (d: Desk) => {
 };
 export const skillLine = (n: number) => L(`${n} skill ${n === 1 ? "change waits" : "changes wait"} for your word`, `${n} 条 Skill 改动等你确认`);
 /** The change to a skill that has waited longest, and what it says. */
-export const change = (d: Desk) => { const s = d.skills.list()?.find((x) => x.pending); return s && { route: { name: "change", id: s.id, version: s.pending } as Route, sub: `${s.name}${L(": ", "：")}${skillSummary(s)}` }; };
+export const change = (d: Desk) => {
+  const s = d.skills.list()?.find((x) => x.pending);
+  if (!s) return s;
+  d.skills.peek(s.id, s.pending!);
+  const brief = d.skills.pendingBriefs()[s.id];
+  return { route: { name: "change", id: s.id, version: s.pending } as Route, sub: brief?.headline && !brief.removal ? `${s.name}${L(": ", "：")}${brief.headline}` : pendingCardBody(s, brief) };
+};
 export const step = (t: TaskInfo) => { const a = activityLine(t.activity); return t.activity?.command ? { text: t.activity.command, mono: true } : a ? { text: a.text, mono: false } : null; };
 const warn = (p: Problem) => <Icon name="warning" size={dense() ? 18 : 23} weight={2} tint={p.tone === "danger" ? colors.danger : colors.warn} />;
 const ring = () => <Ring size={dense() ? 17 : 20} />;
@@ -127,6 +134,7 @@ export function TodayPage(props: { desk: Desk }) {
       </If>}>
         <V gap={10} testID="under-way">
           <GroupHead title={L("Under way", "进行中")} />
+          <If when={!m.wrong().length}><View style={{ position: "absolute", right: 20, top: -34 }}><BigCap size={78} paper /></View></If>
           <Running d={d} tasks={m.running()} />
           <If when={m.queued().length}><Group>
             {queued()}

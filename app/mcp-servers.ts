@@ -62,15 +62,6 @@ export function mcpProblem(s: McpServer, others: McpServer[] = []): null | { cod
   return bad ? { code: "secret", field: bad[0] } : null;
 }
 
-/** Problems of the whole list (first one), for the server before it writes. */
-export function mcpListProblem(list: McpServer[]): null | { name: string; code: string; field?: string } {
-  for (let i = 0; i < list.length; i++) {
-    const p = mcpProblem(list[i]!, list.slice(0, i));
-    if (p) return { name: list[i]!.name, ...p };
-  }
-  return null;
-}
-
 // ---------------------------------------------------------------- editing as text (one "KEY=value" per line)
 
 export const formatPairs = (m: Record<string, string> | undefined, sep = "=") => Object.entries(m ?? {}).map(([k, v]) => `${k}${sep}${v}`).join("\n");

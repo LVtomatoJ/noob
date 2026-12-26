@@ -129,6 +129,7 @@ function Actions(props: { c: Controls }) {
         </If>
       </MenuPanel>
     </Menu>
+    <If when={m.d.wide()}><BarButton icon="compose" label={L("Hand over a job", "交代一件事")} onPress={() => m.d.ask()} /></If>
   </>;
 }
 

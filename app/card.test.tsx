@@ -253,7 +253,7 @@ test("publish waits for both versions, and a conflict retires the buttons", asyn
   await app.press("id:publish");
   await app.waitFor("This version is no longer waiting for approval.");
   expect(app.shows("id:publish")).toBe(false);
-  expect(requests).toEqual([3, 2, { id, version: 3 }]);
+  expect(requests).toEqual([3, 3, 2, { id, version: 3 }]); // the first one for the line on Today, which says what changes
 });
 
 const quiet = (posts: Posts) => ({

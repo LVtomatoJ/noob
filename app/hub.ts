@@ -1,6 +1,5 @@
 // noob: the server's shapes and the pure logic of the timeline (no UI, no I/O), shared by App.tsx and the tests.
 import { L } from "./i18n";
-import { isWaiting } from "./badge";
 
 export type Kind = "notice" | "decision" | "menu" | "proposals" | "login" | "owner" | "system";
 
@@ -232,8 +231,6 @@ export { answerOf } from "./answers";
 export const TAGS = (): Partial<Record<Kind, string>> => ({ decision: L("Decide", "需要决定"), menu: L("Next", "下一步"), proposals: L("Approve", "待批准"), login: L("Login", "登录") });
 
 export const isHub = (from: string) => /^hub/.test(from);
-export const displayName = (from: string) => from.replace(/@.*/, "");
-export const initials = (from: string) => (from || "?").replace(/@.*/, "").slice(0, 2).toUpperCase();
 export const isVideo = (url: string) => /\.(mp4|webm|mov)(\?|$)/i.test(url);
 /** A sound file: played inline in its message by an audio card, never handed to the image decoder or the browser. */
 export const isAudio = (url: string) => /\.(wav|mp3|m4a|aac|ogg|oga|opus|flac)(\?|$)/i.test(url);
@@ -335,15 +332,8 @@ export function sentAt(events: readonly { ts: string }[], now = Date.now()): str
   return new Date(Math.max(now, newest + 1)).toISOString();
 }
 
-/** Decisions waiting for the owner (held decisions and proposals). */
-export const waiting = (s: Status | null) => (s?.decisions ?? []).filter(isWaiting);
-
 export const osOf = (h: HostInfo) => (h.caps.find((c) => c.startsWith("os:")) ?? "").slice(3);
 export const loadOf = (h: HostInfo) => Math.max(0, Math.min(100, Math.round((h.stats?.loadRatio ?? 0) * 100)));
-
-export function greeting(hour = new Date().getHours()): string {
-  return hour < 6 ? L("Up late", "夜深了") : hour < 12 ? L("Good morning", "早上好") : hour < 18 ? L("Good afternoon", "下午好") : L("Good evening", "晚上好");
-}
 
 /** "http://x:8787/" → "http://x:8787"; adds http:// when no scheme is given. */
 export function normalizeUrl(url: string): string {
@@ -476,7 +466,6 @@ export const cliName = (cli: string) => CLI_NAME[cli] ?? cli;
 export const cliLabel = (clis: string[]) => CLI_LABELS()[cliKey(clis)] ?? clis.map((c) => CLI_NAME[c] ?? c).join(" → ");
 const AUTONOMY_LABELS = (): Record<string, string> => ({ onboarding: L("Onboarding", "学习期"), assisted: L("Assisted", "协助"), autonomous: L("Autonomous", "自主") });
 export const autonomyLabel = (a: string) => AUTONOMY_LABELS()[a] ?? a;
-export const INTERVALS = ["15m", "30m", "1h", "2h", "6h", "1d"];
 const DAYS: Record<string, [string, string]> = { MON: ["Mon", "一"], TUE: ["Tue", "二"], WED: ["Wed", "三"], THU: ["Thu", "四"], FRI: ["Fri", "五"], SAT: ["Sat", "六"], SUN: ["Sun", "日"] };
 /** A routine's schedule in words: "30m" → 每 30 分钟, "weekly FRI 17:00" → 每周五 17:00. */
 export function everyLabel(every: string): string {
@@ -492,7 +481,6 @@ export function everyLabel(every: string): string {
   }
   return e;
 }
-export const intervalsWith = (every: string) => (INTERVALS.includes(every) ? INTERVALS : [...INTERVALS, every]);
 
 /** The settings as the page shows them: what was saved (`current`) laid over what the primary last reported
  *  (`effective`). Through the cloud a save only updates `current` until the primary reports back, so every control
@@ -675,13 +663,6 @@ export function notifyPrefsOf(view: SettingsView | null, tz: string): NotifyPref
   return { kinds, quiet_hours: saved.quiet_hours ?? null, tz: saved.tz ?? tz };
 }
 export const notifyPatch = (prefs: NotifyPrefs) => ({ notify_prefs: prefs });
-
-/** The event to draw "以下为新消息" above: the first one from others after what was last seen. */
-export function firstUnread(events: HubEvent[], seenTs: string | null): string | null {
-  if (!seenTs) return null;
-  const e = events.find((x) => x.ts > seenTs && x.kind !== "owner");
-  return e ? e.id : null;
-}
 
 // ---------------------------------------------------------------- the team's rules and memory (read-only views)
 

@@ -26,6 +26,9 @@ const propeller = drawn(`<defs>${down("p", 1, 9, [[0, "#f4603f"], [0.3, "#d8401f
 <linearGradient id='w' x1='0' y1='0' x2='0' y2='1'>${stops([[0, "#000"], [0.55, "#fff"], [1, "#fff"]])}</linearGradient><mask id='k'><rect x='6' y='3.4' width='2' height='6' fill='url(#w)'/></mask><clipPath id='q'><path d='${PROPELLER}'/></clipPath></defs>
 <path d='${PROPELLER}' fill='url(#p)'/><g clip-path='url(#q)'><rect x='6' y='3.4' width='2' height='6' fill='url(#m)' mask='url(#k)'/><path d='${PROPELLER}' fill='none' stroke='url(#r)' stroke-width='.26'/><ellipse cx='2.7' cy='1.75' rx='1.5' ry='.28' transform='rotate(4 2.7 1.75)' fill='#fff' opacity='.6' filter='url(#u)'/></g>`);
 const CAPS = [cap(false), cap(true)];
+/** The same in paper, for a page where the lamp and its red are not on: the colour of the cards it stands on. */
+const paper = (path: string, y1: number, y2: number, d: boolean) => drawn(`<defs>${down("b", y1, y2, d ? [[0, "#4a4a51"], [1, "#2a2a2f"]] : [[0, "#ffffff"], [1, "#d3d3d9"]])}</defs><path d='${path}' fill='url(#b)' stroke='${d ? "#5a5a62" : "#ffffff"}' stroke-width='.12'/>`);
+const PAPER = [false, true].map((d) => ({ cap: paper(CAP, 8, 17, d), propeller: paper(PROPELLER, 1, 9, d) }));
 
 /** The propeller turns a few times and comes to rest, and goes on turning while there is work (`busy`). Never where less motion is asked for. */
 export function createBlade(busy: () => boolean): AnimatedValue {
@@ -44,13 +47,13 @@ export function createBlade(busy: () => boolean): AnimatedValue {
 }
 
 /** `size` is the width of the logo's own drawing; the cap stands `17 / 21` down its height. */
-export function BigCap(props: { size: number; blade: AnimatedValue }) {
+export function BigCap(props: { size: number; blade?: AnimatedValue; paper?: boolean }) {
   const u = () => props.size / 22, box = () => ({ position: "absolute" as const, left: -u(), top: 0, width: BOX.w * u(), height: BOX.h * u() });
   return (
     <View testID="big-cap" accessibilityLabel="Noob" role="image" style={{ width: props.size, height: (props.size * 21) / 22, pointerEvents: "none" }}>
-      <Image src={CAPS[Number(isDark())]} accessibilityLabel="" style={box()} />
-      <View style={{ ...box(), transformOrigin: `${((7 - BOX.x) / BOX.w) * 100}% ${((9 - BOX.y) / BOX.h) * 100}%`, transform: [{ scaleX: props.blade }] }}>
-        <Image src={propeller} accessibilityLabel="" style={{ width: "100%", height: "100%" }} />
+      <Image src={props.paper ? PAPER[Number(isDark())].cap : CAPS[Number(isDark())]} accessibilityLabel="" style={box()} />
+      <View style={{ ...box(), transformOrigin: `${((7 - BOX.x) / BOX.w) * 100}% ${((9 - BOX.y) / BOX.h) * 100}%`, transform: [{ scaleX: props.blade ?? 1 }] }}>
+        <Image src={props.paper ? PAPER[Number(isDark())].propeller : propeller} accessibilityLabel="" style={{ width: "100%", height: "100%" }} />
       </View>
     </View>
   );
