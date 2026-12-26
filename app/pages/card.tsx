@@ -1,6 +1,7 @@
 // The owner answers here. A replacement event starts afresh, including its picks.
-import { cleanup, computed, effect, keymap, openUrl, safeArea, signal, untracked, View, type ViewRef, windowSize } from "nsh";
+import { cleanup, computed, effect, keymap, openUrl, platform, safeArea, signal, untracked, View, type ViewRef, windowSize } from "nsh";
 import { Radio, RadioGroup } from "nsh/base";
+import { Haptics } from "nsh/mobile";
 import { readBlocks, siteOf } from "../blocks";
 import { Blocks } from "../blocks-view";
 import { Composer } from "../composer";
@@ -221,8 +222,8 @@ function Question(props: { d: Desk; e: HubEvent }) {
     const c = untracked(choice);
     if (c && untracked(open) && !untracked(d.hub.offline)) choose(c);
   };
+  const pick = (c: string) => { choice.set(c); if (platform.os === "ios") Haptics.selection(); if (!untracked(seen)) first?.reveal({ vertical: "center" }); };
   if (list) {
-    const pick = (c: string) => { choice.set(c); if (!untracked(seen)) first?.reveal({ vertical: "center" }); };
     onPage.push(pick);
     cleanup(() => onPage.splice(onPage.indexOf(pick), 1));
     effect(() => { if (open() && !writing()) cleanup(keymap.bind("mod+enter", go)); });
@@ -320,7 +321,7 @@ function Question(props: { d: Desk; e: HubEvent }) {
       </If>
       <If when={media.length}><MediaRow hub={d.hub} paths={media} gap={10} /></If>
       <If when={open() && !writing()}>
-        <If when={list}><Choices id={id} options={list!} picked={choice()} onPick={(c) => choice.set(c)} first={(r) => { first = r; look(); }} /></If>
+        <If when={list}><Choices id={id} options={list!} picked={choice()} onPick={(c) => { seen.set(true); pick(c); }} first={(r) => { first = r; look(); }} /></If>
         <If when={!items.length && !list && long()}><V gap={8}><Each of={ordered}>{(c) => button(c())}</Each></V></If>
         <If when={id.startsWith("D-")}><Ignore d={d} id={id} /></If>
       </If>

@@ -1,6 +1,7 @@
 // What the owner sends: a message or an answer reads as sent at once and leaves a few seconds later, so it can still be
 // taken back. One for the whole session, whatever page it was said on.
-import { cleanup, computed, effect, lifecycle, signal, untracked } from "nsh";
+import { cleanup, computed, effect, lifecycle, platform, signal, untracked } from "nsh";
+import { Haptics } from "nsh/mobile";
 import { answeredIds, type Attachment, type HubEvent, sentAt } from "./hub";
 import type { Hub } from "./look";
 import { markSent, type Outgoing } from "./message";
@@ -73,7 +74,7 @@ export function createSender(hub: Hub, putBack: (o: Outgoing) => void) {
     rest: () => { const left = untracked(outbox); for (const t of holds.values()) clearTimeout(t); holds.clear(); outbox.set([]); return left.filter(returns); },
     /** Those on their way, as the events they will be. */
     events: computed(() => outbox().map(asEvent)),
-    answer: (ref: string, choice: string) => { clearNotification(ref); return send({ text: `${ref} ${choice}` }); },
+    answer: (ref: string, choice: string) => { clearNotification(ref); if (platform.os === "ios") Haptics.notification("success"); return send({ text: `${ref} ${choice}` }); },
     answered: computed(() => answeredIds([...hub.events(), ...[...outbox(), ...delivered()].map(asEvent)])),
     /** What a short note may say about it: the last that can still be taken back, which is a matter of seconds, else the last that failed. */
     last: computed(() => outbox().findLast((o) => o.state === "held") ?? outbox().findLast((o) => o.state === "failed")),
