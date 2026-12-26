@@ -282,7 +282,7 @@ function Summary(props: { project: Channel; work: Work }) {
 type Tab = "activity" | "tasks" | "about";
 function Project(props: { desk: Desk; project: Channel }) {
   const d = props.desk, c = () => props.project, slug = c().slug;
-  const tab = signal<Tab>("activity");
+  const tab = signal<Tab>("activity"), scrolled = signal(false);
   const m = computed(() => work(d, c()));
   const tabs = () => (
     <View style={touch ? { width: 218 } : undefined}>
@@ -311,7 +311,7 @@ function Project(props: { desk: Desk; project: Channel }) {
   return (
     <If when={d.wide() && tab() === "about"} else={
       <If when={d.wide() && tab() === "tasks"} else={
-        <Screen testID="channel-page" title={c().name} head="small"
+        <Screen testID="channel-page" title={d.wide() || scrolled() ? c().name : ""} head="small"
           actions={<If when={d.wide()} else={<BarButton testID="project-details" text={L("About", "资料")} label={L("About", "资料")} onPress={() => d.open({ name: "about", slug })} />}>{tabs()}</If>}
           foot={composer()} fill={(under) => <>
             <If when={d.wide()}>
@@ -320,7 +320,7 @@ function Project(props: { desk: Desk; project: Channel }) {
                 <If when={m().running[0]}>{(t) => <Card><Running desk={d} task={t()} /></Card>}</If>
               </>)}
             </If>
-            <Conversation desk={d} slug={slug} under={under} header={d.wide() ? undefined : phone} />
+            <Conversation desk={d} slug={slug} under={under} header={d.wide() ? undefined : phone} scrolled={d.wide() ? undefined : scrolled} />
           </>} />
       }>
         <Screen title={c().name} actions={tabs()}>

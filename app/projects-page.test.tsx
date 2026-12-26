@@ -59,6 +59,27 @@ describe("projects", () => {
     expect(posts[0]).toMatchObject({ text: "Check links", channel: "empty" });
   });
 
+  test("reading tasks on a phone leaves messages below the screen unread", async () => {
+    const events = Array.from({ length: 30 }, (_, i) => ({ id: `shop-${i}`, ts: ts(i), from: "noob@studio", kind: "notice", channel: "shop", text: `Update ${i}` }));
+    const app = await open("./App.tsx", { ...phone, clock: {}, network: {
+      ...network([], events), [`GET ${URL}/api/channels`]: { body: { channels: [shop] } }, [`GET ${URL}/api/status`]: { body: status },
+      [`GET ${URL}/api/channels/feed?*`]: { body: { events } },
+    } });
+    const lastRead = () => app.storage()[`hub.read:${URL}`]?.includes("shop-29") ?? false;
+    await visit(app, "projects");
+    await app.waitFor("id:project-shop");
+    await app.press("id:project-shop");
+    await app.waitFor("id:project-open");
+    await app.clock!.runFor(1000);
+    expect(lastRead()).toBe(false);
+    expect(app.shows("id:to-end")).toBe(false);
+    await app.scroll("id:timeline", 20000);
+    await app.waitFor("text:Update 29");
+    await app.waitUntil(() => app.count("text:Shop") === 2); // the bar now carries the scrolled title
+    await app.clock!.runFor(1000);
+    expect(lastRead()).toBe(true);
+  });
+
   test("the busiest active project opens first, with calendar days and a lower bound when the server caps its items", async () => {
     const app = await open("./App.tsx", { ...desk, clock: { time: new Date(2026, 11, 31, 12) }, network: {
       ...network([]), [`GET ${URL}/api/status`]: { body: status }, [`GET ${URL}/api/channels/feed?*`]: { body: { events: [] } },

@@ -33,6 +33,7 @@ export function Conversation(props: {
   slug?: string;
   /** A project on a phone starts with its tasks, in the same scroll as its messages. */
   header?: () => import("nsh").JSX.Element;
+  scrolled?: Signal<boolean>;
   /** What covers its top and bottom (`Screen`'s `fill`). */
   under: { top: number; bottom: number };
   /** The message to show first instead of the end. */
@@ -59,7 +60,8 @@ export function Conversation(props: {
   };
   cleanup(() => { reads++; });
   // read again when something happened there, when the reader asks for more, and once the connection is back after a failure
-  effect(() => { project()?.last_activity; const count = limit(); untracked(() => void read(count)); });
+  const activity = computed(() => project()?.last_activity);
+  effect(() => { activity(); const count = limit(); untracked(() => void read(count)); });
   effect(() => { if (hub.conn() === "live" && untracked(feed).state === "failed") untracked(() => void read(limit())); });
 
   const shown = computed(() => {
@@ -153,7 +155,7 @@ export function Conversation(props: {
     const oldestBefore = oldest, grew = incoming(oldest) > count; // earlier ones the reader asked for are not new
     oldest = shown()[0]?.ts ?? "";
     count = incoming();
-    if (grew && !untracked(atEnd) && untracked(feed).state === "ready" && oldestBefore) unseen.update((u) => u + 1);
+    if (grew && !untracked(atEnd) && (!props.header || (untracked(feed).state === "ready" && oldestBefore))) unseen.update((u) => u + 1);
   });
   const mine = untracked(() => new Set(d.sender.events().map((e) => e.id)));
   effect(() => { // the owner just said something here: the end is where it stands
@@ -249,6 +251,7 @@ export function Conversation(props: {
         keyboardShouldPersistTaps="handled"
         scrollEventThrottle={100}
         onScroll={(e) => {
+          props.scrolled?.set(e.offset.y > 52);
           const end = e.contentSize.height - e.offset.y - e.size.height <= AT_END;
           if (end !== untracked(atEnd)) atEnd.set(end);
           if (end) unseen.set(0);
@@ -260,7 +263,7 @@ export function Conversation(props: {
         {(item) => <View style={{ width: "100%", maxWidth: size.column + side() * 2, alignSelf: "center", paddingHorizontal: side() }}><Each of={[item()]} key={(r) => r.key}>{(r) => row(r())}</Each></View>}
       </List>
       <If when={feed().state === "failed"}><View style={{ position: "absolute", top: props.under.top + 8, left: side(), right: side() }}><Problem testID="channel-failed" text={L("Couldn’t load the earlier messages", "更早的消息没读出来")} again={() => read(untracked(limit))} /></View></If>
-      <If when={!atEnd() && shown().length > 0}>
+      <If when={!atEnd() && shown().length > 0 && (!props.scrolled || props.scrolled() || unseen())}>
         <View style={{ position: "absolute", left: 0, right: 0, bottom: props.under.bottom + 10, alignItems: "center", pointerEvents: "box-none" }}>
           <View testID="to-end" role="button" accessibilityLabel={unseen() ? L(`${unseen()} new messages`, `${unseen()} 条新消息`) : L("Back to bottom", "回到底部")} onPress={toEnd} activeStyle={{ opacity: 0.8 }} focusStyle={focusRing()}
             style={{ height: touch ? 44 : 32, flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: unseen() ? 16 : touch ? 12 : 8, borderRadius: 22, ...float() }}>
