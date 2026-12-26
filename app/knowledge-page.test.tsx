@@ -1,25 +1,46 @@
 import { describe, expect, open, test } from "nsh/test";
+import { go } from "./testing";
 
 type App = Awaited<ReturnType<typeof open>>;
-type Look = { width?: number; height?: number; colorScheme?: "light" | "dark"; name?: string };
-const demo = (look: Look = {}) => open("./App.tsx", { storage: { "hub.url": "http://demo", "hub.token": "demo", "hub.notifyAsked": "1", "hub.lang": "zh" }, width: look.width ?? 1280, height: look.height ?? 820, colorScheme: look.colorScheme ?? "light" });
+type Look = { width?: number; height?: number; platform?: "ios" | "macos"; colorScheme?: "light" | "dark"; name?: string };
+const isWideLook = (look: Look) => (look.width ?? 1280) >= 860;
+const platformOf = (look: Look) => look.platform ?? (isWideLook(look) ? "macos" : "ios");
+
+const demo = (look: Look = {}) => open("./App.tsx", {
+  storage: { "hub.url": "http://demo", "hub.token": "demo", "hub.notifyAsked": "1", "hub.lang": "zh" },
+  width: look.width ?? 1280,
+  height: look.height ?? 860,
+  platform: platformOf(look),
+  colorScheme: look.colorScheme ?? "light",
+});
+
 const enter = async (app: App) => {
-  await app.waitFor("id:workbench");
-  if (!app.shows("id:nav-knowledge")) await app.press("菜单");
-  await app.press("id:nav-knowledge");
+  await go(app, "knowledge");
   await app.waitFor("id:knowledge-search");
-  await app.waitUntil(() => !app.shows("id:drawer")); // a phone's drawer slides away over the page
 };
 
 // ---------------------------------------------------------------- a server whose files change under the page
 const URL = "http://hub.test:8787";
-type Stored = { content: string; version: number };
-function server(files: Record<string, Stored>, opts: { denied?: string; old?: boolean; noWrite?: boolean; listed?: string[]; events?: object[] } = {}) {
+const b64 = (s: string) => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
+
+type Stored = { content: string; version: number; title?: string; by?: string; used?: string[] };
+type Hist = { seq: number; version: number; ts: string; by: string; task?: string; content: string };
+
+function server(
+  files: Record<string, Stored>,
+  opts: { denied?: string; old?: boolean; noWrite?: boolean; listed?: string[]; events?: object[]; history?: Record<string, Hist[]> } = {},
+) {
   const writes: { path: string; content: string; version: number }[] = [];
+  const reverts: { path: string; seq?: number; version?: number }[] = [];
   const query = (url: string, k: string) => decodeURIComponent(new RegExp(`[?&]${k}=([^&]*)`).exec(url)?.[1] ?? "");
   const updated = new Date(Date.now() - 3600_000).toISOString();
+  const hist: Record<string, Hist[]> = Object.fromEntries(
+    Object.entries(opts.history ?? {}).map(([p, list]) => [p, list.map((h) => ({ ...h }))]),
+  );
+  let nextSeq = 100;
   return {
     writes,
+    reverts,
     network: {
       [`GET ${URL}/api/feed`]: { body: { events: opts.events ?? [] } },
       [`GET ${URL}/api/feed?*`]: { body: { events: [] } },
@@ -27,11 +48,54 @@ function server(files: Record<string, Stored>, opts: { denied?: string; old?: bo
       [`GET ${URL}/api/files/list?*`]: (r: { url: string }) => {
         const prefix = query(r.url, "prefix");
         if (prefix === opts.denied) return { status: 403, body: { error: "prefix not readable" } };
-        return { body: { files: [...Object.keys(files), ...(opts.listed ?? [])].filter((p) => p.startsWith(prefix)).map((path) => ({ path, size: 1, updated, version: files[path]?.version ?? 1 })) } };
+        return {
+          body: {
+            files: [...Object.keys(files), ...(opts.listed ?? [])].filter((p) => p.startsWith(prefix)).map((path) => {
+              const f = files[path];
+              return {
+                path,
+                size: f?.content.length ?? 1,
+                updated,
+                version: f?.version ?? 1,
+                ...(f?.title ? { title: f.title } : {}),
+                ...(f?.by ? { by: f.by } : {}),
+                ...(f?.used ? { used: f.used } : {}),
+              };
+            }),
+          },
+        };
       },
       [`GET ${URL}/api/files/read?*`]: (r: { url: string }) => {
         const path = query(r.url, "path"), f = files[path];
         return f ? { body: { path, content: f.content, version: f.version, updated } } : { status: 404, body: { error: "not found" } };
+      },
+      [`GET ${URL}/api/files/history?*`]: (r: { url: string }) => {
+        if (opts.old) return { status: 404, body: { error: "not found" } };
+        const path = query(r.url, "path"), withContent = query(r.url, "content") === "1";
+        const rows = hist[path] ?? (files[path] ? [{ seq: 1, version: files[path].version, ts: updated, by: files[path].by ?? "owner", content: files[path].content }] : []);
+        return {
+          body: {
+            history: rows.map(({ content, ...h }) => ({
+              ...h,
+              hash: String(h.seq),
+              deleted: false,
+              size: content.length,
+              ...(withContent ? { content: b64(content) } : {}),
+            })),
+          },
+        };
+      },
+      [`POST ${URL}/api/files/revert`]: (r: { body?: string | null }) => {
+        const b = JSON.parse(r.body!) as { path: string; seq?: number; version?: number };
+        reverts.push(b);
+        if (opts.old) return { status: 404, body: { error: "not found" } };
+        const target = (hist[b.path] ?? []).find((h) => (b.seq ? h.seq === b.seq : h.version === b.version));
+        const cur = files[b.path];
+        if (!target || !cur) return { status: 404, body: { error: "not found" } };
+        const ver = cur.version + 1;
+        files[b.path] = { ...cur, content: target.content, version: ver, by: "owner" };
+        hist[b.path] = [{ seq: ++nextSeq, version: ver, ts: new Date().toISOString(), by: "owner", content: target.content }, ...(hist[b.path] ?? [])];
+        return { body: { path: b.path, version: ver } };
       },
       // a server from before the search and editing refuses both this way
       [`GET ${URL}/api/files/search?*`]: opts.old ? { status: 403, body: { error: "forbidden" } } : { body: { files: [] } },
@@ -41,24 +105,43 @@ function server(files: Record<string, Stored>, opts: { denied?: string; old?: bo
         if (opts.old) return { status: 403, body: { error: "forbidden" } };
         if (opts.noWrite) return { status: 500, body: { error: "disk full" } };
         if (b.version !== live) return { status: 409, body: { error: "the file changed meanwhile", version: live } };
-        files[b.path] = { content: b.content, version: live + 1 };
+        const old = files[b.path];
+        if (old && !hist[b.path]) hist[b.path] = [{ seq: ++nextSeq, version: live, ts: updated, by: old.by ?? "owner", content: old.content }];
+        files[b.path] = { ...old, content: b.content, version: live + 1, by: "owner" };
+        hist[b.path] = [{ seq: ++nextSeq, version: live + 1, ts: new Date().toISOString(), by: "owner", content: b.content }, ...(hist[b.path] ?? [])];
         return { body: { path: b.path, version: live + 1, updated: new Date().toISOString() } };
       },
     },
   };
 }
+
 const at = async (s: ReturnType<typeof server>, look: Look = {}) => {
-  const app = await open("./App.tsx", { storage: { "hub.url": URL, "hub.token": "tok", "hub.notifyAsked": "1", "hub.lang": "zh" }, network: s.network, width: look.width ?? 1280, height: look.height ?? 820, colorScheme: look.colorScheme ?? "light" });
+  const app = await open("./App.tsx", {
+    storage: { "hub.url": URL, "hub.token": "tok", "hub.notifyAsked": "1", "hub.lang": "zh" },
+    network: s.network,
+    width: look.width ?? 1280,
+    height: look.height ?? 860,
+    platform: platformOf(look),
+    colorScheme: look.colorScheme ?? "light",
+  });
   await enter(app);
   return app;
 };
 
 describe("the list and the search", () => {
-  for (const look of [{ name: "wide" }, { name: "phone", width: 390, height: 844 }, { name: "narrow", width: 340, height: 700 }, { name: "dark", colorScheme: "dark" }] as Look[])
-    test(`${look.name}: groups, a search on Return, a result opened, and one press back to the groups`, async () => {
+  for (const look of [
+    { name: "wide" },
+    { name: "phone", width: 390, height: 844, platform: "ios" },
+    { name: "narrow", width: 340, height: 700, platform: "ios" },
+    { name: "dark", colorScheme: "dark" },
+  ] as Look[])
+    test(`${look.name}: groups by title, a search on Return, a result opened, and back to the groups`, async () => {
       const app = await demo(look);
       await enter(app);
       await app.waitFor("id:file-knowledge/website.md");
+      // listed by title, not filename
+      expect(app.shows("id:file-knowledge/website.md >> text:网站")).toBe(true);
+      expect(app.shows("id:file-policies/gates.md >> text:门禁")).toBe(true);
       expect(app.shows("text:/只有你能改/")).toBe(true);
       expect(app.shows("id:file-memory/archive/lessons-2025.md")).toBe(false);
       await app.press("id:older-experience");
@@ -70,7 +153,7 @@ describe("the list and the search", () => {
       expect(app.shows("id:group-owner")).toBe(false);
       await app.press("id:found-memory/lessons.md");
       await app.waitFor("id:doc-text");
-      await app.back();
+      if (!isWideLook(look)) await app.back();
       await app.press("id:knowledge-search-clear");
       await app.waitFor("id:group-owner");
       expect(app.value("id:knowledge-search")).toBe("");
@@ -81,6 +164,7 @@ describe("the list and the search", () => {
     await app.waitFor("id:knowledge-error");
     expect(app.shows("id:file-memory/owner.md")).toBe(true);
     expect(app.shows("id:group-knowledge")).toBe(false); // unread is not empty
+    expect(app.shows("id:doc-last-change")).toBe(false); // 404 history stays quiet
     await app.type("id:knowledge-search", "x");
     await app.submit("id:knowledge-search");
     await app.waitFor("id:search-error");
@@ -93,16 +177,31 @@ describe("the list and the search", () => {
     await app.waitFor("text:/没有保存：服务器还没有这个功能/");
     expect(app.value("id:doc-editor")).toBe("xy");
   });
+
+  test("search matches titles even when the server returns no content hit", async () => {
+    const app = await at(server({
+      "knowledge/billing.md": { content: "# 计费系统\n\n走 Stripe。", version: 1, title: "计费系统" },
+    }));
+    await app.waitFor("id:file-knowledge/billing.md");
+    expect(app.shows("id:file-knowledge/billing.md >> text:计费系统")).toBe(true);
+    await app.type("id:knowledge-search", "计费");
+    await app.submit("id:knowledge-search");
+    await app.waitFor("id:found-knowledge/billing.md");
+    expect(app.shows("id:found-knowledge/billing.md >> text:计费系统")).toBe(true);
+  });
 });
 
 describe("a document", () => {
-  test("an edit is saved, shown, and can be followed by another", async () => {
+  test("an edit previews changed lines before saving, saves, and can be followed by another", async () => {
     const app = await demo();
     await enter(app);
     await app.press("id:file-policies/gates.md");
     await app.waitFor("id:doc-text");
     await app.press("id:doc-edit");
     await app.type("id:doc-editor", "\n删除分支也要先问我。\n");
+    await app.waitFor("id:doc-preview-diff");
+    expect(app.shows("id:doc-preview >> text:/加了 1 行/")).toBe(true);
+    expect(app.shows("id:doc-preview-diff >> text:/删除分支也要先问我/")).toBe(true);
     await app.press("id:doc-save");
     await app.waitFor("text:/删除分支也要先问我/");
     expect(app.shows("id:doc-editor")).toBe(false);
@@ -114,7 +213,7 @@ describe("a document", () => {
   });
 
   test("front matter is hidden when read and kept when saved", async () => {
-    const s = server({ "memory/taste.md": { content: "---\nkind: taste\n---\n# 口味\n\n少即是多。\n", version: 4 } });
+    const s = server({ "memory/taste.md": { content: "---\nkind: taste\n---\n# 口味\n\n少即是多。\n", version: 4, title: "口味" } });
     const app = await at(s);
     await app.press("id:file-memory/taste.md");
     await app.waitFor("text:/少即是多/");
@@ -126,34 +225,44 @@ describe("a document", () => {
     expect(s.writes[0]).toEqual({ path: "memory/taste.md", content: "---\nkind: taste\n---\n# 口味\n\n少即是多。\n不要动画。\n", version: 4 });
   });
 
-  for (const look of [{ name: "wide" }, { name: "phone", width: 390, height: 844 }, { name: "narrow", width: 340, height: 700 }] as Look[])
+  for (const look of [
+    { name: "wide" },
+    { name: "phone", width: 390, height: 844, platform: "ios" },
+    { name: "narrow", width: 340, height: 700, platform: "ios" },
+  ] as Look[])
     test(`${look.name}: changed meanwhile, nothing typed is lost and the next save knows what it replaces`, async () => {
       const path = `memory/principles-${look.name}.md`;
-      const files = { [path]: { content: "# 原则\n\n- 先说结论。\n- 小步提交。\n", version: 1 } };
+      const other = "knowledge/other.md";
+      const files: Record<string, Stored> = {
+        [path]: { content: "# 原则\n\n- 先说结论。\n- 小步提交。\n", version: 1, title: "原则" },
+        [other]: { content: "# 其他\n\n- 说明。\n", version: 1, title: "其他" },
+      };
       const s = server(files);
       const app = await at(s, look);
       await app.press(`id:file-${path}`);
       await app.waitFor("id:doc-text");
       await app.press("id:doc-edit");
       await app.type("id:doc-editor", "- 周五不发版。\n");
-      files[path] = { content: "# 原则\n\n- 先说结论。\n- 小步提交，一次一件事。\n- 数字带单位。\n", version: 2 };
+      files[path] = { ...files[path]!, content: "# 原则\n\n- 先说结论。\n- 小步提交，一次一件事。\n- 数字带单位。\n", version: 2 };
       await app.press("id:doc-save");
       await app.waitFor("id:doc-changed");
       const mine = "# 原则\n\n- 先说结论。\n- 小步提交。\n- 周五不发版。\n";
       expect(app.value("id:doc-editor")).toBe(mine);
-      expect(files[path].version).toBe(2);
+      expect(files[path]!.version).toBe(2);
       await app.press("id:doc-reload");
       await app.waitFor("id:doc-diff");
       expect(app.shows("text:/数字带单位/")).toBe(true);
       expect(app.value("id:doc-editor")).toBe(mine);
-      await app.back(); // the notice stays with the text
+      // leave the page and come back: the notice and draft stay together
+      if (isWideLook(look)) await app.press(`id:file-${other}`);
+      else await app.back();
       await app.press(`id:unsaved-${path}`);
       await app.waitFor("id:doc-diff");
       await app.type("id:doc-editor", "- 数字带单位。\n");
       await app.press("id:doc-save");
       await app.waitUntil(() => !app.shows("id:doc-editor"));
       expect(s.writes.map((w) => w.version)).toEqual([1, 2]);
-      expect(files[path].content).toBe(`${mine}- 数字带单位。\n`);
+      expect(files[path]!.content).toBe(`${mine}- 数字带单位。\n`);
     });
 
   test("a save that fails says why and keeps the text", async () => {
@@ -169,7 +278,7 @@ describe("a document", () => {
   });
 
   test("a save whose answer was lost is recognised, not reported as someone else's change", async () => {
-    const files = { "memory/focus.md": { content: "旧\n", version: 1 } };
+    const files: Record<string, Stored> = { "memory/focus.md": { content: "旧\n", version: 1 } };
     const app = await at(server(files));
     await app.press("id:file-memory/focus.md");
     await app.waitFor("id:doc-text");
@@ -183,31 +292,33 @@ describe("a document", () => {
     expect(app.shows("id:doc-text")).toBe(true);
   });
 
-  test("leaving keeps the text, the list says so, and giving it up is asked first", async () => {
-    const app = await demo();
-    await enter(app);
-    await app.press("id:file-memory/preferences.md");
-    await app.waitFor("id:doc-text");
-    await app.press("id:doc-edit");
-    await app.type("id:doc-editor", "- 中文回复。\n");
-    await app.back();
-    await app.waitFor("id:unsaved-memory/preferences.md");
-    await app.press("id:unsaved-memory/preferences.md");
-    await app.waitFor("id:doc-editor");
-    expect(app.value("id:doc-editor")).toContain("- 中文回复。");
-    app.onDialog((d) => (d.title === "放弃你写的内容？" ? "继续编辑" : null));
-    await app.press("id:doc-cancel");
-    await app.waitUntil(() => app.dialogs().length === 1);
-    expect(app.value("id:doc-editor")).toContain("- 中文回复。");
-    app.onDialog((d) => (d.title === "放弃你写的内容？" ? "放弃" : null));
-    await app.press("id:doc-cancel");
-    await app.waitFor("id:doc-text");
-    expect(app.shows("text:/中文回复/")).toBe(false);
-    await app.back();
-    expect(app.shows("id:unsaved")).toBe(false);
-  });
+  for (const look of [{ name: "wide" }, { name: "phone", width: 390, height: 844, platform: "ios" }] as Look[])
+    test(`${look.name}: leaving keeps the text, the list says so, and giving it up is asked first`, async () => {
+      const app = await demo(look);
+      await enter(app);
+      await app.press("id:file-memory/preferences.md");
+      await app.waitFor("id:doc-text");
+      await app.press("id:doc-edit");
+      await app.type("id:doc-editor", "- 中文回复。\n");
+      if (isWideLook(look)) await app.press("id:file-knowledge/website.md");
+      else await app.back();
+      await app.waitFor("id:unsaved-memory/preferences.md");
+      await app.press("id:unsaved-memory/preferences.md");
+      await app.waitFor("id:doc-editor");
+      expect(app.value("id:doc-editor")).toContain("- 中文回复。");
+      app.onDialog((d) => (d.title === "放弃你写的内容？" ? "继续编辑" : null));
+      await app.press("id:doc-cancel");
+      await app.waitUntil(() => app.dialogs().length === 1);
+      expect(app.value("id:doc-editor")).toContain("- 中文回复。");
+      app.onDialog((d) => (d.title === "放弃你写的内容？" ? "放弃" : null));
+      await app.press("id:doc-cancel");
+      await app.waitFor("id:doc-text");
+      expect(app.shows("text:/中文回复/")).toBe(false);
+      if (!isWideLook(look)) await app.back();
+      expect(app.shows("id:unsaved")).toBe(false);
+    });
 
-  for (const look of [{ name: "wide" }, { name: "phone", width: 390, height: 844 }] as Look[])
+  for (const look of [{ name: "wide" }, { name: "phone", width: 390, height: 844, platform: "ios" }] as Look[])
     test(`${look.name}: a project without a file yet opens ready to write, and is created on save`, async () => {
       const path = `knowledge/app-${look.name}.md`;
       const s = server({}, { listed: [path] });
@@ -220,7 +331,7 @@ describe("a document", () => {
       expect(s.writes).toEqual([{ path, content: "- 用 Bun 构建。", version: 0 }]);
     });
 
-  for (const look of [{ name: "wide" }, { name: "phone", width: 390, height: 844 }] as Look[])
+  for (const look of [{ name: "wide" }, { name: "phone", width: 390, height: 844, platform: "ios" }] as Look[])
     test(`${look.name}: a precedent reads as its question and the option chosen`, async () => {
       const app = await at(server({ "decisions/closed/D-0101.md": { version: 2, content: "---\nid: D-0101\ntask: T-0200\nquestion: 网站的统计脚本换成自托管的吗？\nrecommendation: A\noptions: A: 换成自托管，旧数据保留一年 | B: 保持现状\nanswered_by: owner(app)\nanswered: 2026-12-20T08:02:00Z\nanswer: a\n---\n## Context\n现在的脚本让首屏慢 0.4 秒。\n\n## Options\n- A: 换成自托管，旧数据保留一年\n- B: 保持现状\n\n## Answer (owner(app))\na\n" } }), look);
       await app.press("id:file-decisions/closed/D-0101.md");
@@ -265,5 +376,80 @@ describe("a document", () => {
     await app.press("id:file-policies/old.md");
     await app.waitFor("这个文件已经不在了。");
     expect(app.shows("id:doc-editor")).toBe(false);
+  });
+
+  test("last change shows base64 UTF-8 diff, and undoing it confirms before reverting", async () => {
+    const ts1 = new Date(Date.now() - 3600_000 * 24).toISOString();
+    const ts2 = new Date(Date.now() - 1800_000).toISOString();
+    const s = server(
+      { "memory/lessons.md": { content: "# 经验\n\n- 先等 cookie 再点登录。\n", version: 2, title: "经验", by: "linux-box" } },
+      {
+        history: {
+          "memory/lessons.md": [
+            { seq: 20, version: 2, ts: ts2, by: "linux-box", task: "T-0116", content: "# 经验\n\n- 先等 cookie 再点登录。\n" },
+            { seq: 10, version: 1, ts: ts1, by: "studio", content: "# 经验\n\n" },
+          ],
+        },
+      },
+    );
+    const app = await at(s);
+    await app.waitFor("id:doc-last-change");
+    expect(app.shows("id:doc-last-change >> text:/Noob 加了最后一行/")).toBe(true);
+    expect(app.shows("id:doc-last-change >> text:/linux-box/")).toBe(true);
+    expect(app.shows("id:doc-last-diff >> text:/先等 cookie 再点登录/")).toBe(true);
+    // Cancel the question first: nothing is reverted
+    app.onDialog((d) => (d.title === "撤掉这次修改？" ? "取消" : null));
+    await app.press("id:doc-revert");
+    await app.waitUntil(() => app.dialogs().length === 1);
+    expect(s.reverts).toEqual([]);
+    // Confirm revert: sends /api/files/revert with the previous entry's seq and reloads
+    app.onDialog((d) => (d.title === "撤掉这次修改？" ? "撤掉" : null));
+    await app.press("id:doc-revert");
+    await app.waitUntil(() => s.reverts.length === 1);
+    expect(s.reverts[0]).toEqual({ path: "memory/lessons.md", seq: 10 });
+    await app.waitFor("这个文件是空的。");
+  });
+
+  test("version history shows earlier versions, diffs, and restores one after confirmation", async () => {
+    const t = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
+    const s = server(
+      { "knowledge/site.md": { content: "# 网站\n\n- 一\n- 二\n- 三\n", version: 3, title: "网站", by: "owner" } },
+      {
+        history: {
+          "knowledge/site.md": [
+            { seq: 30, version: 3, ts: t(1), by: "owner", content: "# 网站\n\n- 一\n- 二\n- 三\n" },
+            { seq: 20, version: 2, ts: t(5), by: "studio", content: "# 网站\n\n- 一\n- 二\n" },
+            { seq: 10, version: 1, ts: t(20), by: "studio", content: "# 网站\n\n- 一\n" },
+          ],
+        },
+      },
+    );
+    const app = await at(s);
+    await app.waitFor("id:doc-history-toggle");
+    await app.press("id:doc-history-toggle");
+    await app.waitFor("id:history-v1");
+    await app.press("id:history-diff-2");
+    await app.waitFor("id:history-lines-2");
+    expect(app.shows("id:history-lines-2 >> text:/二/")).toBe(true);
+    app.onDialog((d) => (d.title === "回到 v1？" ? "回到这一版" : null));
+    await app.press("id:history-revert-1");
+    await app.waitUntil(() => s.reverts.length === 1);
+    expect(s.reverts[0]).toEqual({ path: "knowledge/site.md", seq: 10 });
+    await app.waitUntil(() => !app.shows("id:doc-text >> text:/三/"));
+  });
+
+  test("used tasks and read-only machine files behave as expected", async () => {
+    const app = await demo();
+    await enter(app);
+    // memory/preferences.md opens first in wide view and lists tasks that had it to read
+    await app.waitFor("id:doc-used");
+    expect(app.shows("id:used-T-0116")).toBe(true);
+    expect(app.shows("id:used-T-0117")).toBe(true);
+    // old notes stay read-only and explain why
+    await app.press("id:older-roles");
+    await app.press("id:file-agents/dev/memory.md");
+    await app.waitFor("id:doc-readonly");
+    expect(app.shows("id:doc-edit")).toBe(false);
+    expect(app.shows("text:/只读：以前的笔记/")).toBe(true);
   });
 });
