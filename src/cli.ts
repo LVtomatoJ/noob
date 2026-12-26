@@ -40,7 +40,7 @@ import { isWrite, runTool } from "../cloud/src/tools";
 import { cloudDeploy, startCloudBridge } from "./cloud";
 import { adoptCloudUrl, clockSkewMs, readHubToml } from "./sync";
 import { judgeAccuracy, level, needsApproval, newerParkedCopy, newestParkedCopies, noteStuckRoutine, proposeBatch, resolveProposals, retireParkedCopy, retireUnrunnableCopy, retireUnrunnableProposed, routineParkedOnDecision, routineQueued, routinesAwaitingApproval, supersedeProposed } from "./autonomy";
-import { AGENT_CLIS, CODE, L, UPDATE_REQUEST, type UpdateState, setUpdateState, updateState, allowedClis, failoverAllowed, cliHintPatch, fleetClis, idTagFor, isAgentCli, isPrimary, isCloudDeployHost, knownHostCaps, unrunnableReason, runningRev, setApprovalGate, setBeforeSync, setIdTag, normalizeRequires, TAG_GLOSSARY } from "./core";
+import { AGENT_CLIS, CODE, L, UPDATE_REQUEST, type UpdateState, setUpdateState, updateState, allowedClis, failoverAllowed, cliHintPatch, fleetClis, idTagFor, isAgentCli, isPrimary, isCloudDeployHost, knownHostCaps, knownWorkers, whyUnservable, unrunnableReason, runningRev, setApprovalGate, setBeforeSync, setIdTag, normalizeRequires, TAG_GLOSSARY } from "./core";
 import { AGY_DEFAULT_MODEL, agyEligibilityEOF } from "./agy-output";
 import { accountEnv, accountsStatus, classify, failoverAccount, networkBlocked, pendingLoginIds, pickAccount, reportFailure, reportNetworkBlock, retryLogins, submitLoginCode, taskAccount } from "./accounts";
 import { channelPrompt, channels, plannedChannels, resolveChannels, taskChannels, updateChannel } from "./channels";
@@ -678,16 +678,25 @@ export function reapStale(cfg: Cfg, host: string, ownOnly = false) {
   }
 }
 
+const UNSERVABLE_MS = 10 * 60_000;
 /** Note queued tasks with no eligible online worker. After the grace period, relax only planner-added host pins
- *  and only if a worker can meet the task's remaining requirements. */
-function noteUnservable(cfg: Cfg, host: string) {
-  const workers = onlineWorkers(cfg);
+ *  and only if a worker can meet the task's remaining requirements. A task no known machine can take, online or not, would
+ *  wait forever: the owner is told, once for the same tags. */
+export function noteUnservable(cfg: Cfg, host: string, tellOwner: (text: string) => unknown = (text) => notify(text, cfg, { kind: "notice" })) {
+  const workers = onlineWorkers(cfg), known = knownWorkers();
+  const impossible: string[] = [];
   const graceMs = (cfg.fleet?.host_pin_wait_minutes ?? 20) * 60_000;
   for (const p of list(P("tasks", "inbox"), /^T-.*\.md$/)) {
     const { meta, body } = readDoc(p);
     const pins = relaxablePins(meta);
+    const fixed = normalizeRequires(meta.requires); // a task edited by hand, or made before the spelling was known
+    if (meta.requires && fixed !== meta.requires) {
+      journal(host, `🏷 ${meta.id} requires ${meta.requires} → ${fixed}`);
+      meta.requires = fixed;
+      writeDoc(p, meta, body);
+    }
     if (workers.some((h) => matches(meta, h.caps))) {
-      if (meta.parked) writeDoc(p, { ...meta, parked: undefined }, body);
+      if (meta.parked || meta.unservable_since) writeDoc(p, { ...meta, parked: undefined, unservable_since: undefined }, body);
       continue;
     }
     if (pins.length) {
@@ -701,10 +710,23 @@ function noteUnservable(cfg: Cfg, host: string) {
     }
     const req = [meta.host !== "any" ? meta.host : "", meta.requires].filter(Boolean).join("+");
     if (req && !meta.parked) {
-      writeDoc(p, { ...meta, parked: now() }, body);
+      meta.parked = now();
+      writeDoc(p, meta, body);
       journal(host, `🅿️ ${meta.id} parked until a worker can satisfy ${req}`);
     }
+    const hard = (meta.requires ?? "").split(",").filter((r) => !pins.includes(r)).join(",");
+    const why = whyUnservable({ ...meta, requires: hard }, known);
+    if (!why || !meta.unservable_since) { // no reason: a machine that is offline now can take it, a normal wait
+      if (why || meta.unservable_since) writeDoc(p, { ...meta, unservable_since: why ? now() : undefined }, body);
+      continue;
+    }
+    if (meta.unservable === req || Date.now() - Date.parse(meta.unservable_since) < UNSERVABLE_MS) continue;
+    writeDoc(p, { ...meta, unservable: req }, body); // stays on the task, so a machine that comes and goes does not repeat it
+    journal(host, `🚫 ${meta.id} ${L("cannot start: ", "无法开始：")}${why}`);
+    impossible.push(`- ${meta.id} ${meta.title}${L(": ", "：")}${why}`);
   }
+  if (impossible.length) void tellOwner(`${L("No machine can do these tasks, so they would wait forever:", "这些任务没有机器能做，会一直排队：")}\n${impossible.join("\n")}\n${
+    L("Give a machine that can do them the missing tag on the Machines page, or close them.", "请在「执行节点」页给能做的机器补上标签，或者关闭这些任务。")}`);
 }
 
 let running = 0;
@@ -1282,7 +1304,8 @@ For each task decide:
 - channels: zero to three slugs from the channel goals below; [] when none fits.
 - requires: host capabilities it truly needs, comma-separated, from the hosts' caps below (e.g. "os:macos" for macOS builds
   or screenshots; "ios" for iOS simulators; "android" for an Android emulator; "os:windows|windows-vm" for Windows; "a|b" = either;
-  "" when any host will do). Only require what the work cannot be done without, and only words some host below has.
+  "" when any host will do). Only require what the work cannot be done without, and only words some host below has;
+  one single host must have all of them, including those the task already requires.
   Tags: ${Object.entries(TAG_GLOSSARY).map(([k, d]) => `${k} = ${d}`).join("; ")}.
 - cli: "claude" or "agy" for engineering, debugging, design, UI or judgement; "codex" for routine triage, monitoring, reports, first-pass reviews.
   A suggestion only — never pick against a task's fixed CLI below. Installed in this fleet: ${clis.join(", ") || "(unknown)"}; never suggest another.
