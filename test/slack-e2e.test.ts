@@ -123,6 +123,21 @@ test("the owner answering after the watch saw the thread is caught right before 
   expect(posted).toHaveLength(1);
 });
 
+test("a card sends the reply the owner approved once, and nothing for an id that is no card", async () => {
+  const [a, b] = ["Can you ship on Friday?", "And on Monday?"].map((text) => push({ channel: "D9", channel_type: "im", user: PEER, text }));
+  await until(() => !!readState().threads[`D9:${b}`]?.task);
+  mkdirSync(P("decisions", "closed"), { recursive: true });
+  const card = P("decisions", "closed", "D-901.md"), before = posted.length;
+  writeFileSync(card, `---\nid: D-901\ntask: ${readState().task}\nanswer: A\nanswered_by: owner(chat)\n---\n`);
+  const reply = (thread: string, decision: string) => replyCmd({ slack: { channels: [] } }, { channel: "D9", thread, decision, text: "Yes, on Friday." }, "test-host");
+  try {
+    await expect(reply(a!, "../closed/D-901")).rejects.toThrow("no owner answer");
+    await reply(a!, "D-901");
+    await expect(reply(b!, "D-901")).rejects.toThrow("already sent its reply");
+    expect(posted).toHaveLength(before + 1);
+  } finally { rmSync(card, { force: true }); }
+});
+
 test("later messages go to the same Slack task instead of a new one each time", async () => {
   const id = readState().task!;
   // still queued: the new message is added to it
