@@ -1,0 +1,140 @@
+// The hub's settings as the pages edit them: loading, saving, and what a save answered.
+import { signal, openUrl } from "nsh";
+import { type SettingsView, settingsShown } from "../hub";
+import { L } from "../i18n";
+import { type Hub } from "../look";
+import { createSettingsToast } from "../settings-toast";
+import { type SettingsTab } from "./index";
+
+/** The team's settings, shared by the settings page and the pages it pushes on phones. */
+export function createSettings(hub: Hub) {
+  const view = signal<SettingsView | null>(null);
+  const error = signal("");
+  const toast = createSettingsToast();
+  const saving = signal(0);
+  let writes = Promise.resolve();
+  let revision = 0;
+  let confirmed: SettingsView | null = null;
+  const pending: { patch: Record<string, unknown> }[] = [];
+  function merge(base: Record<string, unknown>, patch: Record<string, unknown>): Record<string, unknown> {
+    const result = { ...base };
+    for (const [key, value] of Object.entries(patch)) {
+      const previous = result[key];
+      result[key] = value && typeof value === "object" && !Array.isArray(value)
+        ? merge(previous && typeof previous === "object" && !Array.isArray(previous) ? previous as Record<string, unknown> : {}, value as Record<string, unknown>)
+        : value;
+    }
+    return result;
+  }
+  function refresh() {
+    if (!confirmed) return;
+    const current = pending.reduce((state, item) => merge(state, item.patch), confirmed.current);
+    view.set(settingsShown({ ...confirmed, current }));
+  }
+  let loading = false;
+  const load = () => {
+    if (loading) return;
+    loading = true;
+    error.set("");
+    const started = revision;
+    hub.settings()
+      .then((v) => {
+        if (started === revision && !saving()) {
+          const prev = confirmed;
+          confirmed = v;
+          try {
+            refresh();
+          } catch (e) {
+            confirmed = prev;
+            throw e;
+          }
+        }
+      })
+      .catch((e) => {
+        if (started === revision && !saving()) error.set(String((e as { message?: unknown })?.message ?? e));
+      })
+      .finally(() => {
+        loading = false;
+      });
+  };
+  async function save(patch: Record<string, unknown>) {
+    revision++;
+    error.set("");
+    toast.dismiss();
+    saving.update((n) => n + 1);
+    const item = { patch };
+    pending.push(item);
+    refresh();
+    try {
+      const request = writes.then(() => hub.settings(patch));
+      writes = request.then(() => {}, () => {});
+      confirmed = await request;
+    } catch (e) {
+      error.set(e instanceof Error ? e.message : String(e));
+    } finally {
+      pending.splice(pending.indexOf(item), 1);
+      refresh();
+      saving.update((n) => n - 1);
+      if (!saving() && !error()) {
+        toast.show(L("Saved", "已保存"));
+      }
+    }
+  }
+  // the command being added in 常用指令 (kept here: the settings page may be laid out again while typing)
+  /** The command editor: `editing` is undefined when closed, "" for a new command, else the name being edited. */
+  const commandDraft = { name: signal(""), text: signal(""), editing: signal<string | undefined>(undefined), note: signal("") };
+  /** The section the wide settings page shows (its sidebar picks it). */
+  const tab = signal<SettingsTab>("notify");
+  /** The MCP server editor: `editing` as for commands. */
+  const mcpDraft = { editing: signal<string | undefined>(undefined), name: signal(""), type: signal<"stdio" | "http">("stdio"), command: signal(""), env: signal(""), url: signal(""), headers: signal(""), note: signal("") };
+  /** The team's shared keys (names only: values never come back to the app) and the key editor. */
+  const secrets = signal<{ name: string; updated: string }[] | null>(null);
+  const loadSecrets = async () => {
+    const r = await hub.api("GET", "/api/secrets");
+    if (r.ok && Array.isArray(r.data.secrets)) secrets.set(r.data.secrets as { name: string; updated: string }[]);
+  };
+  const putSecret = async (name: string, value: string | null) => {
+    saving.update((n) => n + 1);
+    const r = await hub.api("PUT", "/api/secrets", { name, value });
+    saving.update((n) => n - 1);
+    if (r.ok && Array.isArray(r.data.secrets)) { secrets.set(r.data.secrets as { name: string; updated: string }[]); toast.show(L("Saved", "已保存")); return true; }
+    error.set(String(r.data.error ?? L(`Couldn’t save the key (${r.status})`, `密钥保存失败（${r.status}）`)));
+    return false;
+  };
+  /** The stored values of AI-account credentials (keys, tokens, hosts), for the account editor; other secrets never come back. */
+  const revealSecrets = async (names: string[]): Promise<Record<string, string>> => {
+    if (!names.length) return {};
+    const r = await hub.api("POST", "/api/secrets/reveal", { names }).catch(() => null);
+    return r?.ok && r.data.values && typeof r.data.values === "object" ? (r.data.values as Record<string, string>) : {};
+  };
+  /** Every online machine's AI accounts as it last reported them (state, cooldown, which one is in use). */
+  const hostAccounts = () => (hub.status()?.hosts ?? []).flatMap((h) => (h.accounts ?? []).map((a) => ({ ...a, host: h.host })));
+  const secretDraft = { editing: signal<string | undefined>(undefined), name: signal(""), value: signal(""), note: signal("") };
+  /** Remote MCP servers signed in once for every machine (the Worker keeps and renews the tokens; none come here). */
+  const oauth = signal<{ name: string; signed_in: boolean; expires_at?: number; renewable: boolean }[] | null>(null);
+  const oauthBusy = signal("");
+  const loadOAuth = async () => {
+    const r = await hub.api("GET", "/api/mcp-oauth");
+    if (r.ok && Array.isArray(r.data.servers)) oauth.set(r.data.servers as never);
+  };
+  const signIn = async (name: string) => {
+    oauthBusy.set(name);
+    const r = await hub.api("POST", "/api/mcp-oauth/start", { name });
+    oauthBusy.set("");
+    if (!r.ok || typeof r.data.url !== "string") return error.set(String(r.data.error ?? L(`Couldn’t start signing in (${r.status})`, `无法开始登录（${r.status}）`)));
+    if (!(await openUrl(r.data.url).catch(() => ({ opened: false }))).opened) return error.set(L("Could not open the sign-in page", "无法打开登录页面"));
+    toast.show(L("Finish signing in in the browser, then come back", "在浏览器里完成登录后回到这里"));
+    // the browser finishes it with the Worker: look until it shows up (up to the sign-in link's 10 minutes)
+    for (let i = 0; i < 200; i++) {
+      await new Promise((ok) => setTimeout(ok, 3000));
+      await loadOAuth();
+      if ((oauth() ?? []).some((o) => o.name === name && o.signed_in)) return;
+    }
+  };
+  const signOut = async (name: string) => {
+    const r = await hub.api("DELETE", `/api/mcp-oauth?name=${encodeURIComponent(name)}`);
+    if (r.ok && Array.isArray(r.data.servers)) { oauth.set(r.data.servers as never); toast.show(L("Signed out", "已退出登录")); }
+  };
+  return { view, error, toast, saving, load, save, commandDraft, mcpDraft, tab, secrets, loadSecrets, putSecret, revealSecrets, hostAccounts, secretDraft, oauth, oauthBusy, loadOAuth, signIn, signOut };
+}
+export type Settings = ReturnType<typeof createSettings>;
