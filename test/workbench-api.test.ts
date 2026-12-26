@@ -1,7 +1,7 @@
 // What the app's pages ask for: a project's edits, the owner's file edits and search, one automation's runs, "run now".
 import { afterAll, beforeEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
-import { channelEdit, parseChannel, taskHistory } from "../cloud/src/tools";
+import { channelEdit, historyQuery, parseChannel, taskHistory } from "../cloud/src/tools";
 import { localStore } from "../src/brain";
 import { channels, projectPrompt, updateChannel } from "../src/channels";
 import { DATA, P, writeDoc } from "../src/core";
@@ -37,6 +37,18 @@ test("the history narrows to one automation or project, and says which runs foun
   const runs = taskHistory(st, { routine: "watch" }).tasks;
   expect(runs.map((t) => [t.id, t.quiet, t.skills])).toEqual([["T-2", undefined, undefined], ["T-1", true, "triage-inbound@3"]]);
   expect(taskHistory(st, { channel: "mail-app" }).tasks.map((t) => t.id)).toEqual(["T-3", "T-2"]);
+});
+
+test("automation history includes only its direct follow-ups on request, even if a filter hides the run", () => {
+  for (const [id, source, folder] of [["T-0001", "approved:routine:watch", "done"], ["T-0002", "approved:followup:T-0001", "active"],
+    ["T-0003", "followup:T-0002", "active"], ["T-0004", "followup:T-0001", "inbox"]])
+    writeDoc(P("tasks", folder, `${id}.md`), { id, title: id, source }, "");
+  const st = localStore({ acts: {}, status: () => ({}), feed: () => [], root: DATA });
+  const get = (params: string) => taskHistory(st, historyQuery(new URLSearchParams("routine=watch" + params)));
+  expect(get("").total).toBe(1);
+  expect(get("").tasks[0]).not.toHaveProperty("parent");
+  expect(get("&followups=1").total).toBe(3);
+  expect(get("&followups=1&state=active")).toMatchObject({ total: 1, tasks: [{ id: "T-0002", parent: "T-0001" }] });
 });
 
 test("an area set back to the default (null) uses the default again", () => {

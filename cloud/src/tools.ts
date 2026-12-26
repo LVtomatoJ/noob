@@ -181,18 +181,23 @@ export const HISTORY_FILTERS: Record<string, string[]> = {
 };
 
 /** The history's query, as GET /api/tasks takes it. `routine` and `channel` narrow it to one automation or project. */
-export const historyQuery = (q: URLSearchParams) => ({ query: q.get("q") ?? "", offset: Number(q.get("offset")), limit: Number(q.get("limit")), state: q.get("state") ?? "", sort: q.get("sort") ?? "", routine: q.get("routine") ?? "", channel: q.get("channel") ?? "" });
-export function taskHistory(st: ToolStore, opts: { query?: string; offset?: number; limit?: number; state?: string; sort?: string; routine?: string; channel?: string } = {}) {
+export const historyQuery = (q: URLSearchParams) => ({ query: q.get("q") ?? "", offset: Number(q.get("offset")), limit: Number(q.get("limit")), state: q.get("state") ?? "", sort: q.get("sort") ?? "", routine: q.get("routine") ?? "", followups: q.get("followups") === "1", channel: q.get("channel") ?? "" });
+export function taskHistory(st: ToolStore, opts: { query?: string; offset?: number; limit?: number; state?: string; sort?: string; routine?: string; followups?: boolean; channel?: string } = {}) {
   const key = opts.sort === "created" ? "created" : "updated"; // newest last change, or newest first created
   const q = (opts.query ?? "").trim().toLowerCase();
   const states = HISTORY_FILTERS[opts.state ?? ""];
-  const all = historyLines(st)
+  const lines = historyLines(st);
+  const mine = (t: TaskLine) => t.source === `routine:${opts.routine}` || t.source === `approved:routine:${opts.routine}`;
+  // A follow-up's source survives approval. Match against all runs before search, state filters and paging.
+  const runs = opts.followups && opts.routine ? new Set(lines.filter(mine).map((t) => t.id)) : undefined;
+  const parent = (t: { source?: string }) => opts.followups ? t.source?.match(/^(?:approved:)?followup:(T-[\w-]+)$/)?.[1] : undefined;
+  const all = lines
     .filter((t) => !q || `${t.id} ${t.title} ${t.agent ?? ""}`.toLowerCase().includes(q))
     .filter((t) => !states || states.includes(String(t.state ?? "")))
-    .filter((t) => (!opts.routine || t.source === `routine:${opts.routine}` || t.source === `approved:routine:${opts.routine}`) && (!opts.channel || !!t.channels?.includes(opts.channel)))
+    .filter((t) => (!opts.routine || mine(t) || runs?.has(parent(t) ?? "")) && (!opts.channel || !!t.channels?.includes(opts.channel)))
     .sort((a, b) => String(b[key] ?? b.updated ?? "").localeCompare(String(a[key] ?? a.updated ?? "")) || laterId(a, b));
   const offset = Math.max(0, Number(opts.offset) || 0), limit = Math.max(1, Math.min(Number(opts.limit) || 50, 200));
-  return { tasks: all.slice(offset, offset + limit).map(({ path: _, reports: _r, repo: _o, priority: _p, ...t }) => t), total: all.length };
+  return { tasks: all.slice(offset, offset + limit).map(({ path: _, reports: _r, repo: _o, priority: _p, ...t }) => opts.followups ? { ...t, parent: parent(t) } : t), total: all.length };
 }
 
 /** One task for the app's task page, wherever it is. */
