@@ -156,6 +156,7 @@ const under26 = (scrollView: ScrollRef | null, edge: "top" | "bottom") => (iosGl
 function Phone(props: ScreenProps) {
   const y = createAnimatedValue(0);
   const scroll = signal<ScrollRef | null>(null);
+  const moved = signal(false); // at rest nothing is under the bar: the title below it stays sharp
   const hold = (r: ScrollRef) => { scroll.set(r); if (props.root) rootScroll.set(r); };
   cleanup(() => { if (untracked(rootScroll) === untracked(scroll)) rootScroll.set(null); });
   const frame = Frame(), foot = signal(0);
@@ -174,7 +175,7 @@ function Phone(props: ScreenProps) {
   return (
     <View testID={props.testID} style={{ flex: 1, ...ground() }}>
       {props.fill ? props.fill(under()) : (
-        <Scroll ref={hold} style={{ flex: 1 }} contentStyle={{ overflow: "hidden" }} scrollValue={y} keyboardShouldPersistTaps="handled" scrollEventThrottle={props.onScroll ? 100 : undefined} onScroll={props.onScroll && ((e) => props.onScroll!(e.offset.y, e))}>
+        <Scroll ref={hold} style={{ flex: 1 }} contentStyle={{ overflow: "hidden" }} scrollValue={y} keyboardShouldPersistTaps="handled" scrollEventThrottle={props.onScroll ? 100 : iosGlass ? 16 : undefined} onScroll={props.onScroll || iosGlass ? (e) => { moved.set(e.offset.y > 4); props.onScroll?.(e.offset.y, e); } : undefined}>
           <View style={{ paddingTop: plain ? barEnd() : top() + barH, paddingHorizontal: 16, paddingBottom: under().bottom + lift() + 24 }}>
             <If when={head() !== "small"}>
               <View style={{ paddingTop: 6 }}>
@@ -186,7 +187,7 @@ function Phone(props: ScreenProps) {
           </View>
         </Scroll>
       )}
-      <View ios={under26(scroll(), "top")} style={{ position: "absolute", top: 0, left: 0, right: 0, height: barEnd(), pointerEvents: "box-none" }}>
+      <View ios={under26(moved() ? scroll() : null, "top")} style={{ position: "absolute", top: 0, left: 0, right: 0, height: barEnd(), pointerEvents: "box-none" }}>
         <If when={!iosGlass || props.fill}><View style={{ position: "absolute", top: 0, bottom: iosGlass ? -18 : 0, left: 0, right: 0, opacity: props.fill || plain ? 1 : shown(), pointerEvents: "none", ...(iosGlass ? edge26() : barGround()) }} /></If>
         <If when={hasWindow}><View desktop={{ windowDrag: true }} style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0 }} /></If>
         <View style={{ marginTop: top(), height: barH, marginLeft: chrome("left"), marginRight: plain ? 6 : chrome("right"), flexDirection: "row", alignItems: "center", gap: 8, pointerEvents: "box-none" }}>

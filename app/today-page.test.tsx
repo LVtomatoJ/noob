@@ -23,6 +23,20 @@ describe("today", () => {
     expect(posts[0]).toMatchObject({ text: "D-0001 B" });
   });
 
+  test("two jobs stand in cards of one size, more are rows that keep their titles", async () => {
+    const job = (i: number, activity?: object) => ({ ...status.active[0], id: `T-010${i}`, title: `Job ${i} with a title as long as the ones a real fleet writes for its work`, started: ts(20 + i), activity });
+    const run = (n: number) => ({ ...hub([]), [`GET ${URL}/api/feed`]: { body: { events: [] } }, [`GET ${URL}/api/status`]: { body: { ...status, decisions: [], recent: [], active: Array.from({ length: n }, (_, i) => job(i, i ? undefined : { at: ts(59), step: "Reading the file" })) } } });
+    const two = await open("./App.tsx", { ...phone, network: run(2) });
+    await two.waitFor("id:running-T-0101");
+    const [a, b] = ["T-0100", "T-0101"].map((id) => two.layout(`id:running-${id}`)!);
+    expect([a.width, a.height, a.y]).toEqual([b.width, b.height, b.y]);
+    expect(Math.abs(two.layout("id:running-T-0101 >> id:running-card")!.height - b.height)).toBeLessThan(1);
+    two.dispose();
+    const five = await open("./App.tsx", { ...phone, network: run(5) });
+    await five.waitFor("id:running-T-0104");
+    for (const i of [0, 1, 2, 3, 4]) expect(five.layout(`id:running-T-010${i}`)!.width).toBeGreaterThan(340);
+  });
+
   test("a merge card is called by its question, not by the line the server puts above it, on Today and on its page", async () => {
     const pr = "https://github.com/acme/shop/pull/7", ask = `Merge ${pr} and release it?`;
     const card = { id: "m", ts: ts(1), from: "hub", kind: "decision", ref: "D-0002", text: `${pr} needs you to merge\n\n${ask}\n\nAll 12 checks pass.\n\nRecommended: *A*`, options: ["A: Merge", "B: Wait"] };

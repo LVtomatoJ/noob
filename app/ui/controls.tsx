@@ -99,7 +99,7 @@ export function Button(props: {
         <View style={{ marginTop: (m().line - m().icon) / 2 }}><Icon name={props.icon!} size={m().icon} tint={fg()} weight={2} /></View>
       </If>
       <View style={{ flexShrink: 1, minWidth: 0, gap: 1 }}>
-        <Text style={{ textAlign: "center", fontSize: m().font, lineHeight: m().line, fontWeight: props.size === "sm" && !touch ? "500" : "600", color: fg() }}>{props.label}</Text>
+        <Text class="text-pretty" style={{ textAlign: "center", fontSize: m().font, lineHeight: m().line, fontWeight: props.size === "sm" && !touch ? "500" : "600", color: fg() }}>{props.label}</Text>
         <If when={props.note}><Text style={{ textAlign: "center", fontSize: font.xs, lineHeight: leading.xs, color: alpha(fg(), 0.72) }}>{props.note}</Text></If>
       </View>
       <If when={props.checked}>

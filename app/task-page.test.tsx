@@ -52,6 +52,19 @@ test("a task page labels its conversation and folds the old activity log behind 
   await app.waitFor("Opened the PR");
 });
 
+test("a journal line leaves its room to the words: a short day, a short link, the rest on a press", async () => {
+  const text = `Merged https://github.com/acme/website/pull/42 after the nightly run and ${"looked at one more page, ".repeat(12)}done`;
+  const app = await open("./App.tsx", { ...phone, network: live({ ...task, request: "Start on the gallery", steps: [{ day: "2020-12-12", time: "15:01", text }] }) });
+  await see(app);
+  await app.press("id:task-activity-toggle");
+  await app.waitFor("12-12 15:01");
+  expect(app.shows("2020-12-12")).toBe(false);
+  expect(app.texts().some((t) => t.startsWith("Merged website#42 after"))).toBe(true);
+  const closed = app.layout("id:log-line")!.height;
+  await app.press("id:log-line");
+  await app.waitUntil(() => app.layout("id:log-line")!.height > closed + 40);
+});
+
 test("the log separates runs, opens a plan step and expands a long command", async () => {
   const cmd = "bun test " + "example.test.ts ".repeat(8);
   const log = [{ at: ts(1), run: 0, text: "First pass", item: "Test" }, { at: ts(5), run: 1, text: "Second pass", item: "Test", command: cmd }];

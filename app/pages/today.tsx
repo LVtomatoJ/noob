@@ -145,22 +145,20 @@ export function TodayPage(props: { desk: Desk }) {
           <Each of={m.wrong()} key={(p) => p.id}>{(p) => <Row testID={`problem-${p().id}`} lead={warn(p())} title={p().title} sub={p().detail} go={!!p().route} onPress={p().route && (() => d.pick(p().route!))} />}</Each>
         </Group>
       </If>
-      <If when={!d.waits() && m.running().length} else={<If when={m.running().length || m.queued().length}>
-        <Group title={L("Under way", "进行中")} testID="under-way">
-          <Each of={m.running()} key={(t) => t.id}>
-            {(t) => <Row testID={`running-${t().id}`} lead={ring()} title={t().title} lines={2} sub={doing(t().activity) ? <Live>{doing(t().activity)}</Live> : t().host} trail={since(t().started)} go onPress={() => d.pick({ name: "task", id: t().id })} />}
-          </Each>
-          {queued()}
-        </Group>
-      </If>}>
-        <V gap={10} testID="under-way">
-          <GroupHead title={L("Under way", "进行中")} />
-          <If when={!m.wrong().length}><View style={{ position: "absolute", right: 20, top: -34 }}><BigCap size={78} paper /></View></If>
-          <Running d={d} tasks={m.running()} />
-          <If when={m.queued().length}><Group>
-            {queued()}
-          </Group></If>
-        </V>
+      <If when={m.running().length || m.queued().length}>
+        <View testID="under-way" style={{ gap: 10 }}>
+          <If when={!d.waits() && !m.wrong().length && m.running().length}><View style={{ position: "absolute", right: 20, top: -34 }}><BigCap size={78} paper /></View></If>
+          <If when={!d.waits() && asTiles(m.running())} else={
+            <Group title={L("Under way", "进行中")}>
+              <Each of={m.running()} key={(t) => t.id}>{(t) => runningRow(d, t())}</Each>
+              {queued()}
+            </Group>
+          }>
+            <GroupHead title={L("Under way", "进行中")} />
+            <Running d={d} tasks={m.running()} />
+            <If when={m.queued().length}><Group>{queued()}</Group></If>
+          </If>
+        </View>
       </If>
       <If when={m.s()}>
         <Group title={L("Done", "已完成")} trailing={m.today() ? L(`${m.today()} today`, `今天 ${m.today()}`) : undefined} testID="results">
@@ -226,6 +224,9 @@ export function nextToday(d: Desk, except: string) {
   else d.back();
 }
 
+/** One or two jobs have room for a card each; more would leave cards of different sizes and cut titles, so they are rows. */
+const asTiles = (tasks: TaskInfo[]) => tasks.length > 0 && tasks.length <= 2;
+const runningRow = (d: Desk, t: TaskInfo) => <Row testID={`${d.wide() ? "tile" : "running"}-${t.id}`} lead={ring()} title={t.title} lines={2} sub={doing(t.activity) ? <Live>{doing(t.activity)}</Live> : t.host} trail={since(t.started)} go onPress={() => d.pick({ name: "task", id: t.id })} />;
 function Running(props: { d: Desk; tasks: TaskInfo[] }) {
   const d = props.d;
   return (
@@ -238,7 +239,7 @@ function Running(props: { d: Desk; tasks: TaskInfo[] }) {
           <View testID={`${d.wide() ? "tile" : "running"}-${t().id}`} role="button" accessibilityLabel={[t().title, host(), since(t().started), live()].filter(Boolean).join(" · ")}
             onPress={() => d.pick({ name: "task", id: t().id })} hoverStyle={{ opacity: 0.86 }} activeStyle={{ opacity: 0.7 }} focusStyle={focusRing()}
             style={{ flexGrow: 1, flexBasis: "46%", minWidth: 0 }}>
-            <Card>
+            <Card testID="running-card" style={{ flexGrow: 1 }}>
               <V gap={dense() ? 12 : 8} style={{ padding: 16 }}>
                 <H gap={8}>{ring()}
                   <If when={d.wide()} else={<T t="foot" c={colors.muted} align="right" lines={1} style={{ flex: 1 }}>{t().host}</T>}>
@@ -301,7 +302,9 @@ function Summary(props: { d: Desk }) {
           <Each of={jobs()}>{(line) => <Button testID="suggest-job" label={line()} size={dense() ? "sm" : "md"} onPress={() => fill(line())} />}</Each>
         </H>
       </V>
-      <If when={running()}><V gap={8}><GroupHead title={L("Under way", "正在做")} /><Running d={d} tasks={m.running()} /></V></If>
+      <If when={running()}><If when={asTiles(m.running())} else={<Group title={L("Under way", "正在做")}><Each of={m.running()} key={(t) => t.id}>{(t) => runningRow(d, t())}</Each></Group>}>
+        <V gap={8}><GroupHead title={L("Under way", "正在做")} /><Running d={d} tasks={m.running()} /></V>
+      </If></If>
       <If when={next().length}>
         <Group title={L("Up next", "接下来自己开始")} testID="up-next">
           <Each of={next()} key={(x) => x.name}>{(x) =>

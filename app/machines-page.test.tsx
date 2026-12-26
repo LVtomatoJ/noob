@@ -496,8 +496,7 @@ describe("Noob tab", () => {
     const app = await demo(390, 844);
     await app.waitFor("id:tab-noob");
     await app.press("id:tab-noob");
-    await app.waitFor("5 篇知识，");
-    expect(app.shows("4 个 Skill，")).toBe(true);
+    await app.waitFor("4 个 Skill · 5 篇知识");
     await app.waitFor("id:nav-knowledge >> text:/^学到的 · /");
     expect(app.shows("2 台机器在干活")).toBe(true);
     expect(app.shows("id:nav-knowledge >> text:/session cookie/")).toBe(true);
@@ -547,6 +546,31 @@ describe("Noob tab", () => {
     expect([lists, histories]).toEqual([3, 1]);
   });
 
+  test("nothing on the tab moves when its numbers come, and coming back shows the last ones at once", async () => {
+    let asked = 0;
+    const slow = () => (++asked > 3 ? 60_000 : 400);
+    const app = await open("./App.tsx", { ...phone, clock: {}, network: { ...hub([]),
+      [`GET ${URL}/api/skills`]: { status: 404 },
+      [`GET ${URL}/api/files/list?*`]: (r: { url: string }) => ({ delay: slow(), body: { files: r.url.includes("memory") ? [{ path: "memory/lessons.md", updated: new Date().toISOString() }] : [] } }),
+      [`GET ${URL}/api/files/history?*`]: { body: { history: [{ content: btoa("- Wait for the session cookie") }] } },
+    } });
+    const places = () => ["noob-counts", "nav-machines", "nav-knowledge", "nav-chat"].map((id) => { const at = app.layout(`id:${id}`)!; return [id, at.y, at.height]; });
+    await app.waitFor("id:tab-noob");
+    await app.press("id:tab-noob");
+    await app.waitFor("id:nav-knowledge >> text:Loading…");
+    const before = places();
+    await app.clock!.runFor(1000);
+    await app.waitFor("id:nav-knowledge >> text:Wait for the session cookie");
+    expect(places()).toEqual(before);
+    await app.press("id:tab-projects");
+    await app.waitUntil(() => !app.shows("id:nav-knowledge"));
+    await app.press("id:tab-noob");
+    await app.waitFor("id:nav-knowledge");
+    expect(app.shows("id:nav-knowledge >> text:Wait for the session cookie")).toBe(true);
+    expect(places()).toEqual(before);
+    expect(asked).toBe(6); // asked again behind it
+  });
+
   test("at scale: the pages in force are counted and named, the machine at work stands first, one that only schedules stays away", async () => {
     const updated = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
     const files = [
@@ -562,7 +586,7 @@ describe("Noob tab", () => {
     } });
     await app.waitFor("id:tab-noob");
     await app.press("id:tab-noob");
-    await app.waitFor("2 pages,");
+    await app.waitFor("text:/2 pages of knowledge/");
     expect(app.shows("id:nav-knowledge >> text:Shop, its release and stock")).toBe(true);
     expect(app.shows("id:nav-knowledge >> text:Current focus")).toBe(true);
     expect(app.shows("id:nav-knowledge >> text:/archive/")).toBe(false);

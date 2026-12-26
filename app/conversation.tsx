@@ -145,6 +145,13 @@ export function Conversation(props: {
   }
   const settle = () => setTimeout(() => list?.scrollToEnd({ animated: false }), 40);
   const toEnd = () => { unseen.set(0); go(untracked(timeline).length - 1, true); };
+  /** The way back from the end of a long page that begins with more than its messages. */
+  const long = signal(false), up = () => !!props.header && atEnd() && long();
+  const toTop = () => {
+    const l = list, mine = ++jump, animated = !reduceMotion();
+    if (animated) l?.scrollToOffset({ offset: height, animated: false });
+    requestAnimationFrame(() => { if (mine === jump && list === l) l?.scrollToOffset({ offset: 0, animated }); });
+  };
   // opened, and again when a project's history arrives: at the end, unless the reader has scrolled up meanwhile
   effect(() => { feed(); if (untracked(atEnd)) settle(); });
   /** A message asked for (a search result): shown once it is here, in a longer page where it is old. */
@@ -239,7 +246,7 @@ export function Conversation(props: {
     );
   };
   const away = () => !atEnd() && shown().length > 0 && (!props.scrolled || props.scrolled() || !!unseen()), backHeight = touch ? 44 : 32;
-  standsBelow(() => (frame.top() && away() ? backHeight + 10 : 0));
+  standsBelow(() => (frame.top() && (away() || up()) ? backHeight + 10 : 0));
   const none = () => (
     <If when={hub.loaded() && feed().state === "ready"} else={<If when={feed().state !== "failed"}><View testID="conversation-loading" style={{ alignItems: "center", paddingTop: 80 }}><Spinner size={22} tint={colors.muted} /></View></If>}>
       <View testID="conversation-empty" style={{ gap: 6, paddingVertical: 32 }}>
@@ -274,20 +281,21 @@ export function Conversation(props: {
           props.scrolled?.set(e.offset.y > 52);
           const end = e.contentSize.height - e.offset.y - e.size.height <= AT_END;
           if (end !== untracked(atEnd)) atEnd.set(end);
+          long.set(e.contentSize.height > 2 * e.size.height);
           if (end) unseen.set(0);
         }}
         style={{ flex: 1 }}
-        contentStyle={{ paddingTop: props.under.top + 12, paddingBottom: props.under.bottom + 16 }}
+        contentStyle={{ paddingTop: props.under.top + 12, paddingBottom: props.under.bottom + 16 + (props.header ? backHeight + 10 : 0) }}
         empty={() => <View style={{ width: "100%", maxWidth: size.column + side() * 2, alignSelf: "center", paddingHorizontal: side(), paddingTop: props.under.top + 12, paddingBottom: props.under.bottom + 16 }}>{none()}</View>}
       >
         {(item) => <View style={{ width: "100%", maxWidth: size.column + side() * 2, alignSelf: "center", paddingHorizontal: side() }}><Each of={[item()]} key={(r) => ("more" in r ? `more ${r.more} ${r.asks}` : r.key)}>{(r) => row(r())}</Each></View>}
       </List>
       <If when={feed().state === "failed"}><View style={{ position: "absolute", top: props.under.top + 8, left: side(), right: side() }}><Problem testID="channel-failed" text={L("Couldn’t load the earlier messages", "更早的消息没读出来")} again={() => read(untracked(limit))} /></View></If>
-      <If when={away()}>
+      <If when={away() || up()}>
         <View style={{ position: "absolute", left: 0, right: 0, bottom: props.under.bottom + 10, alignItems: "center", pointerEvents: "box-none" }}>
-          <View testID="to-end" role="button" accessibilityLabel={unseen() ? L(`${unseen()} new ${unseen() === 1 ? "message" : "messages"}`, `${unseen()} 条新消息`) : L("Back to bottom", "回到底部")} onPress={toEnd} activeStyle={{ opacity: 0.8 }} focusStyle={focusRing()}
+          <View testID={up() ? "to-top" : "to-end"} role="button" accessibilityLabel={up() ? L("Back to top", "回到顶部") : unseen() ? L(`${unseen()} new ${unseen() === 1 ? "message" : "messages"}`, `${unseen()} 条新消息`) : L("Back to bottom", "回到底部")} onPress={() => (up() ? toTop() : toEnd())} activeStyle={{ opacity: 0.8 }} focusStyle={focusRing()}
             style={{ height: backHeight, flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: unseen() ? 16 : touch ? 12 : 8, borderRadius: 22, ...float() }}>
-            <Icon name="arrow-down" size={touch ? 20 : 16} weight={2.2} tint={colors.text} />
+            <Icon name={up() ? "arrow-up" : "arrow-down"} size={touch ? 20 : 16} weight={2.2} tint={colors.text} />
             <If when={unseen()}><T t="subh" w={600}>{L(`${unseen()} new`, `${unseen()} 条新消息`)}</T></If>
           </View>
         </View>

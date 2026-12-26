@@ -122,3 +122,17 @@ test("a sheet with a field stands right above the keyboard, not a keyboard highe
   expect(send.y + send.height).toBeGreaterThan(874 - 336 - 40 - 120); // the first of what can be handed over looks out between the two
   expect(app.layout("id:ask-ideas")!.y).toBeLessThan(874 - 336 - 80);
 });
+
+test("the form for a new project stays on the screen, its buttons right above the keyboard", async () => {
+  const app = await open("./App.tsx", { storage: STORAGE, width: 402, height: 874, platform: "ios", safeArea: { top: 62, bottom: 34 }, network: hub([]) });
+  await app.press("id:tab-projects");
+  await app.press("id:new-project");
+  await app.waitFor("id:project-form");
+  await app.setKeyboardHeight(336);
+  await app.wait(400);
+  const form = app.layout("id:project-form")!, save = app.layout("id:project-save")!;
+  expect(form.y).toBeGreaterThan(61);
+  expect(save.y + save.height).toBeLessThan(874 - 336 + 1);
+  expect(save.y + save.height).toBeGreaterThan(874 - 336 - 60);
+  // the field that is typed in is scrolled into view by iOS itself (`avoid_keyboard` in NSH), which nothing does here
+});

@@ -1,7 +1,8 @@
 // A plan and the steps taken to carry it out. Earlier runs keep their own steps, even if two plans read alike.
 import { computed, signal, View } from "nsh";
-import { cliName, type LogLine, type PlanItem, timeOf } from "../hub";
+import { cliName, dayKey, type LogLine, type PlanItem, timeOf } from "../hub";
 import { L } from "../i18n";
+import { shortGitHubRefs } from "../message";
 import { since } from "../parts";
 import { alpha, Button, Code, colors, corner, dense, focusRing, Group, GroupHead, H, Icon, key, Ring, Row, RowLine, T, V, well } from "../ui";
 import type { TaskModel } from "./task-model";
@@ -106,18 +107,18 @@ function told(line: LogLine): { text: string; mono?: boolean } {
   const tool = /^mcp__(.+?)__(.+)$/.exec(text);
   return { text: text === "Skill" ? L("Opened a skill", "打开了一个 Skill") : text === "TaskStop" ? L("Stopped a background job", "停掉了一个后台命令") : tool ? `${tool[1]} · ${tool[2]}` : text };
 }
-/** One step on one line; a press shows its command. */
+/** One step on one line; a press shows its command, or the rest of what it says. */
 function Line(props: { line: LogLine; stamp?: string }) {
-  const open = signal(false), it = () => told(props.line), more = () => props.line.command?.trim();
+  const open = signal(false), it = () => told(props.line), command = () => props.line.command?.trim(), more = () => !!command() || it().text.length > 60;
   return (
     <View>
       <View testID="log-line" role={more() ? "button" : undefined} accessibilityLabel={more() ? it().text : undefined} accessibilityState={more() ? { expanded: open() } : undefined} onPress={more() ? () => open.set(!open()) : undefined}
         hoverStyle={more() ? { backgroundColor: colors.codeFill } : undefined} activeStyle={more() ? { backgroundColor: colors.wash } : undefined} focusStyle={more() ? focusRing(-3) : undefined}
         style={{ minHeight: more() && !dense() ? 44 : 30, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: dense() ? 14 : 16, paddingVertical: 5 }}>
-        <T t={it().mono ? "foot" : "subh"} mono={it().mono} c={it().mono ? colors.muted : colors.text} lines={open() && !it().mono ? 0 : more() ? 1 : 3} style={{ flex: 1 }}>{it().text}</T>
+        <T t={it().mono ? "foot" : "subh"} mono={it().mono} c={it().mono ? colors.muted : colors.text} lines={open() && !it().mono ? 0 : command() ? 1 : 3} style={{ flex: 1 }}>{it().text}</T>
         <T t="foot" num c={colors.muted}>{props.stamp ?? timeOf(props.line.at)}</T>
       </View>
-      <If when={open()}><View style={{ paddingHorizontal: dense() ? 14 : 16, paddingBottom: 8 }}><Code testID="log-command">{bare(props.line.command!)}</Code></View></If>
+      <If when={open() && command()}><View style={{ paddingHorizontal: dense() ? 14 : 16, paddingBottom: 8 }}><Code testID="log-command">{bare(props.line.command!)}</Code></View></If>
     </View>
   );
 }
@@ -182,7 +183,7 @@ export function TaskLog(props: { m: TaskModel }) {
         </Group>
       }</Each>
       <If when={!groups().length && task().steps?.length}><Group><Each of={task().steps ?? []}>
-        {(s) => <Line line={{ at: "", text: s().text }} stamp={[s().day, s().time].filter(Boolean).join(" ")} />}
+        {(s) => <Line line={{ at: "", text: shortGitHubRefs(s().text) }} stamp={[s().day === dayKey(new Date().toISOString()) ? "" : s().day?.replace(/^\d{4}-/, ""), s().time].filter(Boolean).join(" ")} />}
       </Each></Group></If>
       <If when={!m.steps() && !task().log_more}><T c={colors.muted}>{L("No steps recorded yet.", "还没有运行记录。")}</T></If>
       <If when={m.active()}><Button icon="refresh" label={L("Refresh log", "刷新记录")} onPress={() => void m.read()} /></If>

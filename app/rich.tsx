@@ -197,7 +197,7 @@ export function Rich(props: { text: string; muted?: boolean; quiet?: boolean; co
     return messageTags({ ...d, blocks: ghBlocks(d.blocks) }, platform.os);
   };
   return (
-    <TextView
+    <TextView classes={{ root: "text-pretty" }}
       document={doc()}
       selectable
       onLinkPress={({ url }) => {

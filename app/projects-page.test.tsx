@@ -78,6 +78,11 @@ describe("projects", () => {
     await app.waitUntil(() => app.count("text:Shop") === 2); // the bar now carries the scrolled title
     await app.clock!.runFor(1000);
     expect(lastRead()).toBe(true);
+    // the end has the way back up
+    await app.press("id:to-top");
+    await app.clock!.runFor(1000);
+    await app.waitFor("id:project-open");
+    await app.waitUntil(() => app.count("text:Shop") === 1 && !app.shows("id:to-top"));
   });
 
   test("the busiest active project opens first, with calendar days, and counts nothing the server listed only in part", async () => {

@@ -2,10 +2,10 @@
 import { cleanup, computed, effect, signal, untracked, windowSize, type JSX } from "nsh";
 import type { Desk } from "../desk";
 import { cliName, type DataFile, stripFrontMatter } from "../hub";
-import { L, lang } from "../i18n";
+import { L } from "../i18n";
 import { ageLabel, groupKnowledge, type KnowledgeItem } from "../knowledge";
 import { since } from "../parts";
-import type { Skill, SkillVersion } from "../skills";
+import type { Skill } from "../skills";
 import { BarButton, Cap, Card, colors, Group, H, Icon, Live, Meter, Ring, Row, Screen, T, V } from "../ui";
 import { fileNames } from "./knowledge";
 import { busy, fleet, idle, localClock, Press, quota, RUNNERS } from "./machines";
@@ -27,9 +27,12 @@ function learned(history: Revision[]): string | undefined {
   } catch { return; }
 }
 
+/** What the tab read last, for each server: it opens with that and asks again behind it. `pages`: those in force, newest first, without what was put away and what was once decided. */
+const createShelf = () => ({ pages: signal<KnowledgeItem[] | null>(null), lesson: signal<Lesson | undefined>(undefined), failed: signal<"" | "old" | "error">("") });
+const shelves = new WeakMap<Desk["hub"], ReturnType<typeof createShelf>>();
 function library(d: Desk) {
-  /** The pages in force, newest first; null until they are read. What was put away and what was once decided are not counted. */
-  const pages = signal<KnowledgeItem[] | null>(null), lesson = signal<Lesson | undefined>(undefined), failed = signal<"" | "old" | "error">("");
+  const shelf = shelves.get(d.hub) ?? createShelf(), { pages, lesson, failed } = shelf;
+  shelves.set(d.hub, shelf);
   const names = fileNames(d);
   // The tab stays under the pages it opens. Read on entry, never for a status frame or a clock tick.
   const visible = computed(() => d.top().name === "noob");
@@ -43,34 +46,28 @@ function library(d: Desk) {
       if (!here) return;
       if (all.some((r) => !r.ok || !Array.isArray(r.data.files))) return failed.set(all.some((r) => !r.ok && r.status !== 404 && r.status !== 403) ? "error" : "old");
       const lists = Object.fromEntries(prefixes.map((p, i) => [p, all[i]!.data.files as DataFile[]]));
-      pages.set(groupKnowledge(lists, untracked(names)).flatMap((g) => g.items).sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? "")));
-      failed.set("");
-      const file = untracked(pages)!.find((f) => /^memory\/(lessons|experience\/[\p{L}\p{N}._-]+)\.md$/u.test(f.path) && f.by !== "owner");
-      if (!file) { lesson.set(undefined); return; }
-      const r = await d.hub.api("GET", `/api/files/history?path=${encodeURIComponent(file.path)}&limit=2&content=1`);
+      const read = groupKnowledge(lists, untracked(names)).flatMap((g) => g.items).sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? ""));
+      const file = read.find((f) => /^memory\/(lessons|experience\/[\p{L}\p{N}._-]+)\.md$/u.test(f.path) && f.by !== "owner");
+      const r = file && await d.hub.api("GET", `/api/files/history?path=${encodeURIComponent(file.path)}&limit=2&content=1`);
       if (!here) return;
-      const text = r.ok && Array.isArray(r.data.history) ? learned(r.data.history) : undefined;
-      lesson.set(text ? { text, at: file.updated } : undefined);
+      const text = r?.ok && Array.isArray(r.data.history) ? learned(r.data.history) : undefined;
+      // both at once: the tile does not show the pages for a moment before the lesson
+      if (!r || r.ok) lesson.set(text ? { text, at: file!.updated } : undefined);
+      pages.set(read);
+      failed.set("");
     });
   });
-  return { pages, lesson, failed };
+  return shelf;
 }
 
 function Pending(props: { desk: Desk; skill?: Skill }) {
-  const d = props.desk, n = d.skills.pending, headline = signal("");
-  const s = props.skill;
-  let opened = false;
-  effect(() => {
-    if (d.top().name !== "noob" || !s?.pending || opened) return;
-    opened = true;
-    void d.skills.detail(s.id, s.pending).then((r) => {
-      if (r.ok && Array.isArray(r.data.versions)) headline.set((r.data.versions as SkillVersion[]).find((v) => v.version === s.pending)?.headline?.slice(0, 160) ?? "");
-    });
-  });
+  const d = props.desk, n = d.skills.pending, s = () => props.skill;
+  effect(() => { const it = s(); if (it?.pending) d.skills.peek(it.id, it.pending); });
+  const headline = () => { const it = s(), known = it && d.skills.pendingBriefs()[it.id]; return known && known.version === it.pending ? known.headline?.slice(0, 160) : ""; };
   return (
     <Group you><Row you testID="noob-change" icon="skill" title={L(`${n()} skill ${n() === 1 ? "change needs" : "changes need"} your review`, `${n()} 条 Skill 改动等你确认`)}
-      w={600} minHeight={66} lines={2} subLines={2} sub={[s?.name, headline()].filter(Boolean).join(L(": ", "："))}
-      onPress={() => s?.pending ? d.open({ name: "change", id: s.id, version: s.pending }) : d.openPlace("skills")} /></Group>
+      w={600} minHeight={66} lines={2} sub={[s()?.name, headline()].filter(Boolean).join(L(": ", "："))}
+      onPress={() => s()?.pending ? d.open({ name: "change", id: s()!.id, version: s()!.pending! }) : d.openPlace("skills")} /></Group>
   );
 }
 
@@ -129,12 +126,13 @@ export function NoobPage(props: { desk: Desk }) {
   const active = computed(() => d.skills.list()?.filter((s) => s.status === "active").sort((a, b) => b.uses - a.uses));
   const changes = () => d.skills.list()?.find((s) => s.pending);
   const most = () => Math.max(1, active()?.[0]?.uses ?? 0);
-  const heading = () => {
+  /** Its line is there before the numbers are: nothing moves when they come. */
+  const sub = () => {
     const count = active()?.length, n = books.pages()?.length;
     return [
       count == null ? "" : L(`${count} ${count === 1 ? "skill" : "skills"}`, `${count} 个 Skill`),
-      n == null ? "" : L(`${n} ${n === 1 ? "page" : "pages"}`, `${n} 篇知识`),
-    ].filter(Boolean).map((x) => x + L(",", "，"));
+      n == null ? "" : L(`${n} ${n === 1 ? "page" : "pages"} of knowledge`, `${n} 篇知识`),
+    ].filter(Boolean).join(" · ") || "\u00a0";
   };
   const working = () => {
     if (!d.hub.status()) return loading();
@@ -149,12 +147,12 @@ export function NoobPage(props: { desk: Desk }) {
       <V gap={10} style={{ marginTop: -56 }}>
         <Cap size={40} />
         <V>
-          <If when={heading().length}><H style={{ flexWrap: "wrap", columnGap: lang() === "zh" ? 0 : 8 }}><Each of={heading()}>{(x) => <T t={narrow() ? "title" : "large"} header num>{x()}</T>}</Each></H></If>
           <T t={narrow() ? "title" : "large"} header num>{working()}</T>
+          <T testID="noob-counts" t="subh" c={colors.muted} num lines={1}>{sub()}</T>
         </V>
       </V>
       <If when={d.skills.pending()}>
-        <Each of={[changes()]} key={(s) => `${s?.id}-${s?.pending}`}>{(s) => <Pending desk={d} skill={s()} />}</Each>
+        <Pending desk={d} skill={changes()} />
       </If>
       <Machines desk={d} fleet={f} />
       <H gap={12} style={{ alignItems: "stretch" }}>
