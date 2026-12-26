@@ -1964,7 +1964,7 @@ function Message(props: {
   // an agent's message about a task can be replied to: the reply goes to that task
   const replyable = !ask && !isHub(e.from) && !!e.ref && /^T-[A-Z]?\d{4,}$/.test(e.ref);
   // Suggested lines go with the task as it stood: once it said more, or has a question open, one of them could be taken as the answer.
-  const latest = computed(() => !props.hub.status()?.decisions.some((d) => d.task === e.ref) && ![...(props.among?.() ?? []), ...props.hub.events()].some((x) => x.ref === e.ref && x.ts > e.ts));
+  const latest = computed(() => !props.hub.status()?.active.some((t) => t.id === e.ref && t.state === "blocked") && ![...(props.among?.() ?? []), ...props.hub.events()].some((x) => x.ref === e.ref && x.ts > e.ts));
   const over = signal(false);
   const tag = TAGS()[e.kind];
   // what the message is about, for its bare "#746": the card's options, the task's title, the thread it belongs to

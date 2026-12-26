@@ -330,7 +330,7 @@ export const wsUrl = (base: string, token: string) =>
 export const mediaUrl = (base: string, token: string, path: string) =>
   /^(blob|data):/i.test(path)
     ? path // a local preview of an image not sent yet
-    : path.startsWith("/") ? `${base}${path}${path.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}` : "";
+    : path.startsWith("/media/") ? `${base}${path}${path.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}` : "";
 
 // ---------------------------------------------------------------- attachments (images the owner sends with a message)
 
