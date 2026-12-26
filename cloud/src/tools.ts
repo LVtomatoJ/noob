@@ -221,7 +221,7 @@ export function listDecisions(st: ToolStore, which: "open" | "closed" = "open", 
     const { meta, body } = parseDoc(f.text);
     // a proposals card has no options field: its numbered lines are what the owner picks from
     return { id: meta.id, question: meta.question, options: meta.kind === "proposals" ? body.match(/^\d+\. .+$/gm) ?? [] : options(meta.options), recommendation: meta.recommendation, task: meta.task,
-      created: meta.created, answer: meta.answer, context: body.match(/## Context\n([\s\S]*?)(\n## |$)/)?.[1]?.trim().slice(0, 4000) };
+      created: meta.created, answer: meta.answer, context: body.match(/## Context\n([\s\S]*?)(\n## (?:Options|Answer)\b|$)/)?.[1]?.trim().slice(0, 4000) };
   });
 }
 /** Routines from config.toml ([[routine]] blocks) and those made in the app (settings.json): name, schedule, enabled, and the first line of the prompt. */

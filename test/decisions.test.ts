@@ -342,3 +342,11 @@ test("a card answered while its message goes out stays closed", async () => {
   expect(existsSync(core.P("decisions", "open", `${id}.md`))).toBe(false);
   expect(closed(id).answer).toBe("B");
 });
+
+test("the owner reads all of the agent's account, headings included", async () => {
+  judgeReply = { verdict: "hold", reason: "taste" };
+  const id = dec.openDecision({ id: "T-0601", agent: "noob" }, { status: "needs_decision", summary: "Small change.\n\n## Risk\nIt drops a column.", question: "Migrate?", recommendation: "A", options: ["A: yes", "B: no"] }, "h");
+  await dec.routeDecision(id, cfg, "h");
+  expect(sent.at(-1)).toContain("It drops a column.");
+  expect(sent.at(-1)).not.toContain("- A: yes"); // the options are the card's buttons
+});

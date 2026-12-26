@@ -237,6 +237,8 @@ import {
   type UpdateLine,
   isQueued,
   taskConversation,
+  asksOf,
+  cardText,
   sentAt,
   type TaskInfo,
 } from "./hub";
@@ -1806,16 +1808,16 @@ function OwnerBubble(props: { hub: Hub; event: HubEvent; out?: Outgoing; onRetry
   // a reply to an agent's message about a task quotes that message (the last one about it before this)
   const said = () => [...props.hub.events()].reverse().find((x) => x.ref === ref && x.ts <= e.ts && x.kind !== "owner" && !isHub(x.from));
   // the message the preview shows: the card it answers, else the agent's message about the task
-  const original = () => (ref ? props.hub.events().find((x) => x.ref === ref && isAsk(x)) ?? said() : undefined);
+  const card = () => (ref ? asksOf(props.hub.events()).find((x) => x.ref === ref) : undefined);
+  const original = () => (ref ? card() ?? said() : undefined);
   const peek = signal(false);
-  const asked = () => (ref ? askLine(props.hub.events().find((x) => x.ref === ref && isAsk(x))?.text ?? "") || (props.hub.status()?.decisions.find((d) => d.id === ref)?.question ?? "")
+  const asked = () => (ref ? askLine(card()?.text ?? "") || (props.hub.status()?.decisions.find((d) => d.id === ref)?.question ?? "")
     || (/^T-/.test(ref) && said() ? `${displayName(said()!.from)}${L(": ", "：")}${firstLine(said()!.text)}` : "") : "");
   // "选 A" alone says little: the option's own words go under it, without the "A:" it already shows
   const chosen = () => {
-    const card = ref && props.hub.events().find((x) => x.ref === ref && isAsk(x));
-    const a = e.text.match(/^[DLP]-[A-Z]?\d{4,} (\S+)$/)?.[1];
-    if (!card || !a || !(card.options ?? []).length) return "";
-    const t = optionText(card, a);
+    const c = card(), a = e.text.match(/^[DLP]-[A-Z]?\d{4,} (\S+)$/)?.[1];
+    if (!c || !a || !(c.options ?? []).length) return "";
+    const t = optionText(c, a);
     return t === choiceLabel(a) ? "" : t.replace(new RegExp(`^\\s*${a}\\s*[:：.、)]?\\s*`, "i"), "");
   };
   return (
@@ -1947,6 +1949,8 @@ function Message(props: {
   taskRef?: boolean;
   /** The card alone, without who sent it: on the workbench. */
   bare?: boolean;
+  /** The events a newer version of this card would be among, where the page holds more than the feed. */
+  among?: () => HubEvent[];
 }) {
   const e = props.event;
   const selection = props.selection ?? new Map<string, Signal<Set<string>>>();
@@ -1964,14 +1968,17 @@ function Message(props: {
   };
   const body = (
     <View selectable style={{ gap: 10 }}>
-      <Rich text={ask ? e.text.replace(/\n*^(?:建议：|Recommended: ).*$/m, "").trimEnd() : e.text} muted={e.kind === "system" && isHub(e.from)} context={about()} />
+      <Rich text={ask ? cardText(e.text) : e.text} muted={e.kind === "system" && isHub(e.from)} context={about()} />
       <If when={e.attachments?.length}>
         <MediaRow hub={props.hub} paths={e.attachments ?? []} gap={10} />
       </If>
     </View>
   );
   const done = () => !!e.ref && props.answered().has(e.ref);
-  const picked = () => (e.ref && done() ? answerOf(props.hub.events(), e.ref) : null);
+  // a newer version of this card came since: its options may say something else, so an answer goes there, never from here
+  const replaced = computed(() => ask && (props.among ?? props.hub.events)().some((x) => x.ref === e.ref && x.id !== e.id && x.ts > e.ts && isAsk(x)));
+  const closed = () => done() || replaced();
+  const picked = () => (e.ref && done() && !replaced() ? answerOf(props.hub.events(), e.ref) : null);
   const targeted = () => ask && !done() && props.target() === e.ref;
   const rec = recommended(e);
   // a phone has no width to spare: the avatar sits in the name's row, and the message takes the whole column
@@ -2018,11 +2025,12 @@ function Message(props: {
             }}
           >
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingTop: 12 }}>
-              <Badge label={tag ?? L("Needs you", "需要你")} variant={done() ? "neutral" : "warn"} />
+              <Badge label={tag ?? L("Needs you", "需要你")} variant={closed() ? "neutral" : "warn"} />
               <Text style={{ fontFamily: MONO, fontSize: 13, color: colors.muted }}>{e.ref}</Text>
               <View style={{ flex: 1 }} />
               <If when={props.bare && !done()}><Text style={{ fontSize: 12.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{ago(e.ts)}</Text></If>
-              <If when={done()}>
+              <If when={replaced()}><Text testID={`replaced-${e.id}`} style={{ fontSize: 13, color: colors.muted }}>{L("Replaced by a newer card", "已有更新的一张")}</Text></If>
+              <If when={done() && !replaced()}>
                 <View testID={`replied-${e.ref}`} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
                   <Icon name="check" size={14} tint={colors.up} />
                   <Text style={{ fontSize: 13, color: colors.up }}>{L("Replied", "已回复")}</Text>
@@ -2030,7 +2038,7 @@ function Message(props: {
               </If>
             </View>
             {(e.kind === "proposals" || e.kind === "menu") && menuItems(e).length ? (
-              <ProposalList event={e} selection={selection} done={done()} onAnswer={props.onAnswer} onReply={props.onReply} />
+              <ProposalList event={e} selection={selection} done={closed()} onAnswer={props.onAnswer} onReply={props.onReply} />
             ) : (
             <>
             <View style={{ paddingHorizontal: 16, paddingTop: 10, paddingBottom: 14 }}>{body}</View>
@@ -2043,7 +2051,7 @@ function Message(props: {
                     label={optionText(e, c())}
                     variant="secondary"
                     note={rec === c() ? L("Recommended", "推荐") : undefined}
-                    disabled={done()}
+                    disabled={closed()}
                     checked={done() && picked()?.toUpperCase() === c().toUpperCase()}
                     onPress={() => props.onAnswer(e.ref!, c())}
                   />
@@ -2053,10 +2061,10 @@ function Message(props: {
               <If when={done() && picked() && !choicesOf(e).some((c) => c.toUpperCase() === picked()!.toUpperCase())}>
                 <Text testID={`answer-${e.ref}`} style={{ fontSize: size.small, color: colors.muted }}>{L(`Your reply: ${answerText(`${e.ref} ${picked()}`)}`, `你的回复：${answerText(`${e.ref} ${picked()}`)}`)}</Text>
               </If>
-              <If when={!done()}>
+              <If when={!closed()}>
                 <Button testID={`other-${e.ref}`} label={L("Other instructions…", "其他指示…")} variant="outline" onPress={() => props.onReply(e.ref!)} />
               </If>
-              <If when={e.ref!.startsWith("D-") && !done()}>
+              <If when={e.ref!.startsWith("D-") && !closed()}>
                 <Button testID={`ignore-${e.ref}`} label={L("Ignore", "忽略")} variant="outline" onPress={() => props.onAnswer(e.ref!, IGNORE)} />
               </If>
             </View>
@@ -2489,10 +2497,8 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onSkill: (id: 
   /** The questions this task put to the owner, oldest first, each with its answer (or that it still waits), and the last run's
    *  result: the head sums up what was decided and where it ended, so the owner need not read the whole conversation. */
   const decisions = computed(() => {
-    const seen = new Set<string>(), all = talk(), out: { ref: string; ts: string; question: string; answer: string | null; ignored: boolean }[] = [];
-    for (const e of all) {
-      if (!isAsk(e) || seen.has(e.ref!)) continue;
-      seen.add(e.ref!);
+    const all = talk(), out: { ref: string; ts: string; question: string; answer: string | null; ignored: boolean }[] = [];
+    for (const e of asksOf(all)) {
       const a = answerOf(merge(props.hub.events(), all), e.ref!);
       const opt = a && a !== IGNORE ? optionText(e, a.split(/[\s,，]/)[0]) : "";
       out.push({ ref: e.ref!, ts: e.ts, question: askLine(e.text) || e.ref!, answer: a === null ? null : a === IGNORE ? L("Ignored", "忽略") : opt && opt !== choiceLabel(a) ? opt : answerText(`${e.ref} ${a}`), ignored: a === IGNORE });
@@ -2626,7 +2632,7 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onSkill: (id: 
     if ("day" in row) return <Text style={{ alignSelf: "center", fontSize: 13, color: colors.faint, marginTop: 22, marginBottom: 8 }}>{dayLabel(row.day)}</Text>;
     const e = row.event;
     if (e.from === "owner") return <OwnerBubble hub={props.hub} event={e} />;
-    return <Message hub={props.hub} event={e} answered={settled} target={() => null}
+    return <Message hub={props.hub} event={e} answered={settled} target={() => null} among={conversation}
       onAnswer={(ref, choice) => void props.hub.send(`${ref} ${choice}`, ref, [], true).catch((err) => note.set(String((err as Error)?.message ?? err)))}
       onReply={() => hint.set(L("Write your instructions in the box below.", "在下面的输入框继续说。"))} />;
   };
@@ -6235,11 +6241,11 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     built = next;
     return out;
   });
-  const pending = computed(() => hub.events().filter((e) => isAsk(e) && !answered().has(e.ref!)));
+  const pending = computed(() => asksOf(hub.events()).filter((e) => !answered().has(e.ref!)));
   /** The badge and the tray count the hub's open cards, as the sidebar does (see badge.ts). */
   const waitingCount = computed(() => badgeCount(hub.status(), answeredAll(), pending().length));
   /** The pending asks of the conversation on screen: a key or a bare "A" never answers a card of another project. */
-  const asksHere = computed(() => (scope() ? shown().filter((e) => isAsk(e) && !answered().has(e.ref!)) : pending()));
+  const asksHere = computed(() => (scope() ? asksOf(shown()).filter((e) => !answered().has(e.ref!)) : pending()));
   /** The pending ask the keys act on: the one picked (J / K, the sidebar), else the newest. */
   const target = computed(() => {
     const p = asksHere();
@@ -6653,9 +6659,10 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   }
   /** Virtualized cards can be off screen; locate the row by identity instead of measuring a view. */
   function toCard(ref: string, tries: number) {
-    const at = shown().findIndex((e) => e.ref === ref && isAsk(e));
+    const card = asksOf(shown()).find((e) => e.ref === ref);
+    const at = card ? shown().indexOf(card) : -1;
     if (at >= 0 && shown().length - at > untracked(limit)) limit.set(shown().length - at); // older than the page: show it
-    const index = timeline().findIndex((row) => "event" in row && row.event.ref === ref && isAsk(row.event));
+    const index = timeline().findIndex((row) => "event" in row && row.event.id === card?.id);
     if (index >= 0 && scroller) {
       scrollTimeline(index);
       if (jumping === ref) jumping = null;

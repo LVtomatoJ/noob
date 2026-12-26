@@ -341,7 +341,7 @@ export async function routeDecision(id: string, cfg: Cfg, host: string, verdict?
   // hold → ask the human
   const opts = (meta.options ?? "").split(" | ").filter(Boolean);
   const menu = meta.kind === "menu";
-  const context = body.match(/## Context\n([\s\S]*?)(?=\n## |$)/)?.[1]?.trim() ?? "";
+  const context = body.match(/## Context\n([\s\S]*?)(?=\n## Options\n|$)/)?.[1]?.trim() ?? "";
   const text = menu ? [
     L(`*${id}* · ${agentName(meta.agent)}: the team is idle, what should come next?`, `*${id}* · ${agentName(meta.agent)}：团队空闲了，下一步做哪些？`),
     ...opts.map((o) => `${o}`),
