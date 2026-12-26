@@ -8,7 +8,6 @@ import { L } from "../i18n";
 import { Message, OwnerBubble, under } from "../message";
 import { ago, clock, since, STATE_OF } from "../parts";
 import { releaseKeyboard } from "../reader";
-import { firstLine } from "../rich";
 import {
   BarButton, Big, Button, Card, Code, colors, dense, Frame, Group, GroupHead, H, Icon, Live, menuBox, menuEnter, MenuPanel, MenuRow,
   MenuSep, Panel, Ring, Row, Screen, Segmented, showAlert, size, T, tints, V,
@@ -41,6 +40,7 @@ export async function confirmEndTask(id: string, done: boolean, running: boolean
 }
 
 function controls(m: TaskModel) {
+  const frame = Frame();
   const tab = signal<Tab>("progress"), writing = signal(false), choose = signal(false), details = signal(false);
   const log = signal(false), sent = signal("");
   const failed = () => m.state() === "failed";
@@ -48,6 +48,12 @@ function controls(m: TaskModel) {
   const hasLog = () => !!(m.steps() || m.task()?.log_more);
   const phoneRun = () => !m.d.wide() && m.active();
   const alternatives = () => ["claude", "codex", "agy"].filter((c) => c !== runner(m));
+  effect(() => {
+    if (!frame.top()) details.set(false);
+    if (!frame.top() || !failed()) choose.set(false);
+    if (!failed()) writing.set(false);
+    if (!m.active() || tab() === "log" && !hasLog()) tab.set("progress");
+  });
   const write = (line = "") => {
     if (line) m.d.boxes.of(m.box).text.update((s) => under(s, line));
     if (phoneRun()) tab.set("talk");
@@ -234,20 +240,22 @@ function Toggle(props: { c: Controls }) {
 function Summary(props: { c: Controls }) {
   const c = props.c, m = c.m, t = () => m.task()!, wide = m.d.wide;
   const done = () => m.state() === "done", result = () => t().runs?.at(-1)?.summary || t().summary || "";
-  const lead = () => /^([^:：\n]{1,18})[:：]\s*(.+)$/s.exec(result());
+  const lead = () => /^([^:：\n]{1,18})(?:：|:\s+)\s*(.+)$/s.exec(result());
   const title = () => done() ? lead()?.[1] || label("done") : label(m.state());
   const stopped = () => m.plan().findIndex((x) => x.state === "active") + 1;
   const end = () => t().finished ?? t().runs?.at(-1)?.ts ?? t().updated;
   const machine = () => joined(host(m), cliName(runner(m)), m.active() && t().started ? L(`Started ${clock(t().started!)}`, `${clock(t().started!)} 开始`) : duration(t()), automationOf(t()));
   const reason = () => result() || L("No reason was recorded.", "没有留下原因。");
+  const headline = () => c.failed() && result().length <= 120 && !result().includes("\n") ? result() : "";
+  const why = () => wide() && headline() ? "" : reason();
   return (
     <V testID="task-head" gap={22}>
       <If when={wide()}>
         <H gap={16} style={{ alignItems: "flex-start" }}>
           <If when={c.failed()}><View style={{ padding: 10, backgroundColor: tints.warn, borderRadius: 14 }}><Icon name="warning" tint={colors.warn} size={24} /></View></If>
           <V gap={6} style={{ flex: 1 }}>
-            <T t="title" header select testID="task-title">{c.failed() && result() ? firstLine(reason()) : t().title || m.id}</T>
-            <T t="body" c={colors.muted} select>{joined(c.failed() && result() ? t().title : undefined, machine())}</T>
+            <T t="title" header select testID="task-title">{headline() || t().title || m.id}</T>
+            <T t="body" c={colors.muted} select>{joined(headline() ? t().title : undefined, machine())}</T>
           </V>
         </H>
       </If>
@@ -265,8 +273,8 @@ function Summary(props: { c: Controls }) {
       </If>
       <If when={c.failed()}>
         <Card>
-          <If when={!wide() || firstLine(reason()) !== reason() || !result()}>
-            <V gap={4} style={{ padding: 16 }}><T t="foot" w={600} c={colors.warn}>{L("Why", "为什么")}</T><T t="title3" select>{reason().slice(0, 1800)}</T></V>
+          <If when={why()}>
+            <V gap={4} style={{ padding: 16 }}><T t="foot" w={600} c={colors.warn}>{L("Why", "为什么")}</T><T t="title3" select>{why().slice(0, 1800)}</T></V>
           </If>
           <If when={t().changes?.files === 0}>
             <If when={wide()} else={<Row icon="shield" title={L("No files changed", "没有改动文件")} />}>
@@ -333,6 +341,9 @@ function Transcript(props: { c: Controls; bottom: number; alone: boolean }) {
     return out;
   });
   let list: ListRef | undefined;
+  // Short conversations sit on the box. Leave any spare room between the summary and the conversation.
+  const viewport = signal(0), content = signal(0);
+  const space = () => content() ? Math.max(0, Math.floor(viewport() - content())) : 0;
   const atEnd = signal(props.alone);
   const last = computed(() => m.conversation().at(-1)?.id);
   effect(() => {
@@ -343,13 +354,19 @@ function Transcript(props: { c: Controls; bottom: number; alone: boolean }) {
   });
   const row = (item: Item): JSX.Element => {
     if ("head" in item) return <Summary c={c} />;
-    if ("talk" in item) return <GroupHead testID="task-talk-head" title={talkLabel()} />;
+    if ("talk" in item) return <View style={{ paddingTop: space() }}><GroupHead testID="task-talk-head" title={talkLabel()} /></View>;
     if ("day" in item) return <T t="foot" align="center" c={colors.muted}>{dayLabel(item.day)}</T>;
     if ("now" in item) {
       const a = () => m.task()?.activity;
       return <H gap={10}><Ring size={17} /><Live mono={!!a()?.command}>{a()?.command || a()?.step || label("active")}</Live></H>;
     }
     const e = item.event;
+    const auto = e.id === `request:${m.id}` && !e.attachments?.length && automationOf(m.task()!);
+    if (auto) return <Group>
+      <Row testID="task-origin" icon="automation" title={auto} trail={m.task()?.created ? clock(e.ts) : undefined} go
+        sub={L("Started automatically", "自动开始")} onPress={() => d.open({ name: "automation", id: auto })} />
+      <T select style={{ paddingHorizontal: 16, paddingBottom: 14 }}>{e.text}</T>
+    </Group>;
     if (e.from === "owner") {
       const out = () => d.sender.outbox().find((o) => o.id === e.id);
       return <V gap={4}>
@@ -367,6 +384,8 @@ function Transcript(props: { c: Controls; bottom: number; alone: boolean }) {
   const pad = () => d.wide() ? 32 : 16;
   return (
     <List testID="task-conversation" each={items()} keyExtractor={(x) => x.key} estimatedItemSize={115} ref={(r) => { list = r; }}
+      onLayout={({ bounds }) => viewport.set(bounds.size.height)}
+      onContentSizeChange={({ size }) => content.set(size.height - (items()[1]?.key === "talk" ? space() : 0))}
       alignment={props.alone ? "bottom" : "top"} maintainVisibleContentPosition={props.alone ? { autoscrollToBottomThreshold: 24 } : undefined}
       onScroll={(e) => atEnd.set(e.contentSize.height - e.offset.y - e.size.height <= 24)} scrollEventThrottle={100}
       style={{ flex: 1 }} keyboardShouldPersistTaps="handled" contentStyle={{ paddingBottom: props.bottom + 18 }}>

@@ -13,6 +13,7 @@ const retry = `POST ${URL}/api/tasks/retry`, restore = `POST ${URL}/api/tasks/re
 const notice = (i: number, text: string, extra = {}) => ({ id: `note-${i}`, ts: ts(i), from: "noob@linux-box", kind: "notice", ref: done.id, text, ...extra });
 type App = Awaited<ReturnType<typeof open>>;
 const see = async (app: App, id = "running-T-0007") => {
+  await app.waitFor(`id:${id}`);
   await app.press(`id:${id}`);
   await app.waitFor("id:task-page");
 };
@@ -112,6 +113,25 @@ test("a short task conversation sits on the box and the agent acknowledges the m
   await app.waitFor("id:task-heard");
   const last = app.layout("Please check checkout")!;
   expect(app.layout("id:composer")!.y - last.y - last.height).toBeLessThan(120);
+});
+
+test("a short conversation in a window sits on the box with the task title at the top", async () => {
+  const app = await open("./App.tsx", { ...wide, network: live({ ...task, request: "Check the screenshots" }) });
+  await see(app);
+  await app.waitFor("Check the screenshots");
+  const last = app.layout("Check the screenshots")!;
+  expect(app.layout("id:composer")!.y - last.y - last.height).toBeLessThan(120);
+  expect(app.layout("id:task-title")!.y).toBeLessThan(140);
+});
+
+test("Talk names the automation that started a run and links to it", async () => {
+  const app = await open("./App.tsx", { ...phone, storage: demo });
+  await see(app, "running-T-0118");
+  await app.press("id:task-talk");
+  await app.waitFor("id:task-origin >> text:deps");
+  expect(app.shows("检查所有仓库里过期或有漏洞的依赖，安全的升级直接开 PR。")).toBe(true);
+  await app.press("id:task-origin");
+  await app.waitFor("id:page-automation");
 });
 
 test("a running task takes words from Progress, opens Talk and shows when Noob heard them", async () => {
@@ -267,17 +287,32 @@ test("a task's page fills its own box and never sends suggested words by itself"
 });
 
 test("suggested lines go once the task says more or has a question open", async () => {
-  for (const reason of ["later", "blocked", "pending"]) {
+  for (const reason of ["later", "blocked", "pending", "unheld", "file"]) {
     const t = reason === "blocked" ? { ...done, state: "blocked" } : done;
-    const decisions = reason === "pending" ? [{ ...status.decisions[0], task: done.id }] : status.decisions;
+    const decisions = ["pending", "unheld"].includes(reason) ? [{ ...status.decisions[0], held: reason === "pending", task: done.id }] : status.decisions;
     const events = [suggestion, ...reason === "later" ? [notice(31, "More")] : []];
     const app = await open("./App.tsx", { ...wide, network: {
-      ...hub([], events), [`GET ${URL}/api/status`]: { body: { ...status, recent: [t], decisions } }, [get]: { body: { ...t, events } },
+      ...hub([], events), [`GET ${URL}/api/status`]: { body: { ...status, recent: [t], decisions } }, [get]: { body: { ...t, state: reason === "file" ? "blocked" : t.state, events } },
     } });
     await see(app, reason === "blocked" ? "problem-T-0005" : "done-T-0005");
     await app.waitFor("Ready");
     expect(app.shows("id:block-next")).toBe(false);
   }
+});
+
+test("a successful cancellation reads the outcome once when status still says running", async () => {
+  let reads = 0;
+  const app = await open("./App.tsx", { ...wide, clock: {}, network: {
+    ...live(task), [get]: () => ({ body: ++reads === 1 ? task : { ...task, state: "cancelled" } }), [cancel]: record([]),
+  } });
+  await see(app);
+  await app.waitUntil(() => reads === 1);
+  app.onDialog(() => "Cancel task");
+  await app.press("id:cancel-task");
+  await app.clock!.runFor(4500);
+  await app.waitFor("id:restore-task");
+  expect(reads).toBe(2);
+  expect(app.shows("id:cancel-task")).toBe(false);
 });
 
 test("a stuck task can be ended on its page, and cancelling a running task asks first", async () => {

@@ -20,11 +20,11 @@ export function taskModel(d: Desk, id: string) {
     const s = hub.status(), active = s?.active?.find((x) => x.id === id);
     return active ? { ...active, state: "active" } : s?.recent?.find((x) => x.id === id);
   });
-  // A conflict means the last status is behind the machine. Prefer the fresh read until another status arrives.
-  const behind = signal<TaskInfo | undefined>(undefined);
+  // After an action, the task file can show the outcome before the status does.
+  const behind = signal<string | undefined>(undefined);
   const task = computed(() => {
     const live = listed(), file = detail();
-    if (!live || live === behind()) return file;
+    if (!live || live.state && live.state === behind()) return file;
     if (!file) return live;
     return { ...file, ...live, runs: file.runs ?? live.runs, request: file.request ?? live.request };
   });
@@ -40,7 +40,7 @@ export function taskModel(d: Desk, id: string) {
     if (mine !== revision) return;
     if (r.ok && r.data?.id === id) {
       detail.set(r.data as Detail);
-      if (prefer && before?.state !== r.data.state) behind.set(before);
+      if (prefer && before?.state === untracked(listed)?.state && before?.state !== r.data.state) behind.set(before?.state);
       error.set("");
     } else if (r.status !== 404 || !untracked(task)) {
       error.set(r.status === 404 ? L(`Can’t find ${id}.`, `找不到 ${id}。`) : failure(r));
@@ -48,18 +48,20 @@ export function taskModel(d: Desk, id: string) {
   }
   void read();
   // A status can arrive before the file. Read the final log once, also when a cancelled task disappears.
-  const refresh = () => {
+  const refresh = (prefer = false) => {
     clearTimeout(timer);
-    timer = setTimeout(() => void read().finally(() => busy.set(false)), 2000);
+    timer = setTimeout(() => void read(prefer).finally(() => busy.set(false)), 2000);
   };
   let previous = untracked(listed)?.state;
   effect(() => {
     const now = listed()?.state;
+    if (previous !== now) behind.set(undefined);
     if (previous && previous !== now && now !== "active") refresh();
     previous = now;
   });
   async function act(action: Action, options: { done?: true; cli?: string } = {}) {
     if (busy() || gone) return;
+    const before = listed()?.state;
     busy.set(true);
     note.set("");
     const r = await hub.api("POST", `/api/tasks/${action}`, { id, ...options });
@@ -74,7 +76,7 @@ export function taskModel(d: Desk, id: string) {
       note.set(L(`Couldn’t end this task (${r.data.result}).`, `没能结束任务（${r.data.result}）。`));
     } else {
       // The Worker accepted the request. Only a status or a fresh file can say it has taken effect.
-      refresh();
+      refresh(before === listed()?.state);
       return;
     }
     busy.set(false);
@@ -99,7 +101,7 @@ export function taskModel(d: Desk, id: string) {
     const local = new Set(d.sender.events().map((e) => e.id));
     return local.size ? [...history.filter((e) => !local.has(e.id)), ...history.filter((e) => local.has(e.id))] : history;
   });
-  const settled = computed(() => new Set([...d.answered(), ...answeredIds(talk())]));
+  const settled = computed(() => new Set([...d.answered(), ...answeredIds(talk()), ...(state() === "cancelled" ? cards() : [])]));
   const waiting = computed(() => d.waiting().filter((w) => cards().has(w.id) && !settled().has(w.id)));
   const decisions = computed(() => asksOf(talk()).map((e) => {
     const ref = e.ref!, a = answerOf(all(), ref);
@@ -107,7 +109,9 @@ export function taskModel(d: Desk, id: string) {
     return { ref, ts: e.ts, question: askLine(e.text) || ref,
       answer: a === null ? null : a === IGNORE ? L("Ignored", "忽略") : opt && opt !== choiceLabel(a) ? opt : answerText(`${ref} ${a}`) };
   }));
-  const suggestions = () => state() !== "blocked" && !waiting().length && !decisions().some((x) => !settled().has(x.ref));
+  // Words sent to a blocked task can answer its card, even before the question appears in the feed.
+  const suggestions = () => state() !== "blocked" && detail()?.state !== "blocked" && state() !== "cancelled" && !d.boxes.of(box).ref()
+    && !hub.status()?.decisions?.some((x) => cards().has(x.id)) && !decisions().some((x) => !settled().has(x.ref));
   // A report sent again has a new storage timestamp. Only its latest copy counts.
   const outputs = computed(() => {
     const seen = new Set<string>(), out: string[] = [];
