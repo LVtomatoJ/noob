@@ -312,7 +312,7 @@ describe("the connection", () => {
       },
     });
     await app.clock!.runFor(600);
-    await app.waitFor("id:today");
+    await app.waitFor("id:sidebar");
     expect(feeds).toBe(1);
     expect(statuses).toBe(1);
     expect(channels).toBe(1);
