@@ -1,6 +1,6 @@
 // Noob's sizes: controls, corners, spacing and type. Colours and materials are in `theme.ts`; components read only these.
 import type { TextStyle, ViewStyle } from "nsh";
-import { platform, windowSize } from "nsh";
+import { context, platform, windowSize } from "nsh";
 import { colors, float } from "./theme";
 
 /** A touch screen: 44-point targets. */
@@ -14,8 +14,10 @@ export const isWide = () => {
   const { width, height } = windowSize();
   return width >= WIDE || (touch && width >= ROOMY && height >= ROOMY);
 };
+/** A small window of its own (the tray's): the desktop's sizes, however narrow the main window is, whose width `windowSize` tells. */
+export const Small = context(false);
 /** Columns and a pointer: the small sizes of a desktop. Everything else takes the phone's. */
-export const dense = () => !touch && isWide();
+export const dense = () => !touch && (Small() || isWide());
 
 /** Sizes shared by every control: a `md` one is `control` high, a `sm` one `controlSm`, a `lg` one (the answers at the foot of a page) `controlLg`. */
 export const size = {

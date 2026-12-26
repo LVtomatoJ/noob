@@ -4,6 +4,7 @@ import {
   cleanup, computed, effect, host, type JSX, Keyboard, keymap, LayoutAnimation, lifecycle, Notifications, reduceMotion, safeArea, signal, untracked, View, windowSize,
 } from "nsh";
 import { createNavStack, Dialog, NavPage, NavStack, Sheet } from "nsh/base";
+import { focusedWindow, isAvailable as hasWindow, Window } from "nsh/desktop";
 import type { MenuChat } from "./app-menu";
 import { badgeCount, isWaiting } from "./badge";
 import { composerNow, createBoxes } from "./composer";
@@ -15,14 +16,14 @@ import { HelpSheet } from "./help";
 import { asksOf, choicesOf, choiceLabel } from "./hub";
 import { L, lang } from "./i18n";
 import { type Hub, READER_WIDTH, toggleTheme } from "./look";
-import { answerText, optionText, type Outgoing } from "./message";
+import { answerText, type Outgoing } from "./message";
 import { Push as phonePush } from "./native-push";
 import { type NotifyRules, notificationFor } from "./notify";
 import { AskPanel, openAsk } from "./pages/ask";
 import { PLACE, pageOf } from "./pages";
 import { NoobPage } from "./pages/noob";
 import { openSearch, SearchPanel } from "./pages/search";
-import { asks } from "./pages/today";
+import { answerLabel, asks, change } from "./pages/today";
 import { clearNotification, closeNotification, createPush, setBadge, showing, systemNotifications } from "./push";
 import { clearDocCache, DocPane, reading, readerAt, releaseKeyboard } from "./reader";
 import { createChannels, createMessageReads } from "./reads";
@@ -33,12 +34,19 @@ import { SettingsToast } from "./settings-toast";
 import { fleetLine, updateAllMachines } from "./settings/version";
 import { Sidebar } from "./sidebar";
 import { createSkills } from "./skills";
-import type { TrayChat } from "./tray";
-import { colors, corner, dialogLayer, Frame, isWide, layers, Note, sheet, TabBar, tabRoom, touch } from "./ui";
+import { TRAY, type TrayChat } from "./tray";
+import { answersOf, TrayPanel } from "./tray-window";
+import { colors, corner, dialogLayer, Frame, isWide, layers, Note, sheet, size, TabBar, tabRoom, touch } from "./ui";
 import { updates } from "./updates-view";
 
 const ROOT = { name: "root" } as const;
 type Page = typeof ROOT | Route;
+/** Below this the sidebar keeps to its icons, and unfolds over the page. */
+const NARROW = 1024;
+/** The small window at the tray icon has the keyboard: the keys of this one, which fire in every window, are not meant. */
+const elsewhere = () => untracked(focusedWindow)?.id === TRAY;
+/** Brings the window to the front, where closing it only hid it. */
+const front = () => { if (hasWindow) untracked(() => Window.get("main"))?.focus(); };
 
 export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () => void; onSignOut: () => void; onTray?: (chat: TrayChat | null) => void; onMenu?: (chat: MenuChat | null) => void }) {
   const hub = props.hub, wide = isWide;
@@ -48,7 +56,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
   const channels = createChannels(hub, reads);
   const skills = createSkills(hub);
   const boxes = createBoxes();
-  const sender = createSender(hub, (o) => { boxes.putBack(o); setTimeout(() => composerNow()?.focus(), 50); });
+  const sender = createSender(hub, (o) => { boxes.putBack(o); setTimeout(() => { if (!elsewhere()) composerNow()?.focus(); }, 50); });
   cleanup(clearDocCache); // a different hub or a sign-out starts with no reports kept from the last one
 
   // ---- where the owner is: a place, and the pages open in it
@@ -114,14 +122,17 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
 
   const helping = signal(false), replying = signal<string | null>(null);
   effect(() => { const id = replying(), t = top(); if (id && !(t.name === "card" && t.id === id)) replying.set(null); });
+  const show = (r: Route) => (r.name in PLACE ? enter(r.name as Place) : enter("today", r));
   const goto = (ref: string) => {
     clearNotification(ref);
-    enter("today", /^T-/.test(ref) ? { name: "task", id: ref } : { name: "card", id: ref });
+    show(/^T-/.test(ref) ? { name: "task", id: ref } : { name: "card", id: ref });
   };
+  /** A notification was pressed. */
+  const called = (ref: string) => { front(); goto(ref); };
   const desk: Desk = {
     hub, wide, settings, push, skills, reads, sender, boxes,
     projects: { list: channels.list, error: channels.error, load: channels.load, unread: channels.unread, save: channels.save },
-    open, pick, top,
+    open, pick, top, show,
     selected: (r) => wide() && sameRoute(nav.routes()[1] as Route | undefined, r),
     back: () => { nav.pop(); },
     openPlace: (p) => enter(p),
@@ -156,13 +167,13 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
 
   // ---- notifications, the badge, the tray and the menu
   let wanted = props.openRef ?? null; // opened from a notification (`?ref=`), or one pressed before the feed is here
-  effect(() => { if (wanted && hub.loaded()) { const ref = wanted; wanted = null; setTimeout(() => goto(ref), 50); } });
-  if (host.available()) host.on("open", (p) => { const ref = (p as { ref?: string | null } | null)?.ref; if (ref) setTimeout(() => goto(ref), 50); });
+  effect(() => { if (wanted && hub.loaded()) { const ref = wanted; wanted = null; setTimeout(() => called(ref), 50); } });
+  if (host.available()) host.on("open", (p) => { const ref = (p as { ref?: string | null } | null)?.ref; if (ref) setTimeout(() => called(ref), 50); });
   effect(() => { const n = count(); push.info(); if (hub.loaded()) setBadge(n); }); // iOS needs the permission, so it follows that too
   if (systemNotifications()) {
     cleanup(Notifications.on("press", ({ id }) => {
       if (id.startsWith("noob:")) return;
-      if (untracked(hub.loaded)) setTimeout(() => goto(id), 50);
+      if (untracked(hub.loaded)) setTimeout(() => called(id), 50);
       else wanted = id;
     }));
     if (phonePush) {
@@ -172,7 +183,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
       cleanup(phonePush.on("press", ({ payload }) => {
         const ref = (payload as { ref?: unknown } | null)?.ref;
         if (typeof ref !== "string") return;
-        if (untracked(hub.loaded)) setTimeout(() => goto(ref), 50);
+        if (untracked(hub.loaded)) setTimeout(() => called(ref), 50);
         else wanted = ref;
       }));
     }
@@ -227,26 +238,42 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
     clearTimeout(timer);
     timer = setTimeout(() => fresh.set(null), 6000);
   });
-  const review = () => { const w = untracked(waiting)[0]; if (w) goto(w.id); else enter("today"); };
-  effect(() => props.onTray?.({ pending: count(), review, settings: () => desk.openSettings() }));
+  // answered meanwhile, here or elsewhere: there is nothing to look at any more
+  const news = () => { const f = fresh(); return f && waiting().some((w) => w.id === f.id) ? f : null; };
+  const review = () => untracked(() => { const w = waiting()[0], c = change(desk); if (w) goto(w.id); else if (c) show(c.route); else enter("today"); });
+  const panel: TrayChat["panel"] = (frame) => <TrayPanel desk={desk} frame={frame} says={says} />;
+  effect(() => props.onTray?.({
+    waits: desk.waits(), review, settings: () => desk.openSettings(), panel,
+    cards: waiting().map((w) => ({ title: asks(w).title, open: () => goto(w.id), answers: answersOf(w).map((a) => ({ label: a.label, give: () => sender.answer(w.id, a.id) })) })),
+  }));
   cleanup(() => props.onTray?.(null));
 
   // ---- keys
-  const folded = signal<boolean | null>(null); // the owner's word; without one a narrow window folds the sidebar by itself
-  const rail = () => folded() ?? windowSize().width < 1024;
-  const fold = () => { if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(180, "easeInEaseOut")); folded.set(!untracked(rail)); };
+  const folded = signal(false), unfolded = signal(false); // to its icons in a wide window; over the page in a narrow one
+  const narrow = () => windowSize().width < NARROW;
+  const rail = () => folded() || narrow();
+  effect(() => { if (!narrow() || !wide()) unfolded.set(false); });
+  dialogLayer(unfolded, () => unfolded.set(false));
+  const fold = () => {
+    if (!untracked(wide)) return;
+    if (untracked(narrow)) return unfolded.update((o) => !o);
+    if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(180, "easeInEaseOut"));
+    folded.update((f) => !f);
+  };
+  /** A dialog or a sheet is over the page: what the keys would act on is out of sight. */
+  const covered = () => untracked(layers).length > 0;
   /** J / K: the next or the previous thing that waits. */
   const step = (by: number) => {
     const list = untracked(waiting);
-    if (!list.length) return;
+    if (!list.length || covered()) return;
     const t = untracked(top), at = t.name === "card" ? list.findIndex((w) => w.id === t.id) : -1;
     const next = list[at < 0 ? (by > 0 ? 0 : list.length - 1) : Math.max(0, Math.min(list.length - 1, at + by))];
     if (untracked(place) === "today" && untracked(wide)) pick({ name: "card", id: next.id });
     else goto(next.id);
   };
-  const choose = (n: number) => { const id = untracked(target), e = id ? card(id) : undefined, c = e && choicesOf(e)[n]; if (e && c) sender.answer(e.ref!, c); };
-  const compose = () => { const c = composerNow(); if (c) c.focus(); else desk.ask(); };
-  const reply = () => { const id = untracked(target); if (id) { replying.set(id); setTimeout(() => composerNow()?.focus(), 30); } };
+  const choose = (n: number) => { if (covered()) return; const id = untracked(target), e = id ? card(id) : undefined, c = e && choicesOf(e)[n]; if (e && c) sender.answer(e.ref!, c); };
+  const compose = () => { if (covered()) return; const c = composerNow(); if (c) c.focus(); else desk.ask(); };
+  const reply = () => { const id = untracked(target); if (id && !covered()) { replying.set(id); setTimeout(() => composerNow()?.focus(), 30); } };
   effect(() => props.onMenu?.({
     sidebar: !rail(), pending: count(), settings: () => desk.openSettings(), toggleSidebar: fold,
     go: desk.openPlace, tasks: () => open({ name: "tasks" }), next: () => step(1), previous: () => step(-1), reply,
@@ -254,10 +281,11 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
   }));
   cleanup(() => props.onMenu?.(null));
   const digits = (mod: string) => Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`${mod}${i + 1}`, () => choose(i)]));
-  keymap.bind({ "mod+enter": () => composerNow()?.send(), "mod+k": desk.search, "mod+n": () => desk.ask(), "mod+,": () => desk.openSettings(), "mod+b": fold, "mod+shift+l": toggleTheme,
+  const here = (keys: Record<string, () => void>) => Object.fromEntries(Object.entries(keys).map(([k, run]) => [k, () => { if (!elsewhere()) run(); }]));
+  keymap.bind(here({ "mod+enter": () => composerNow()?.send(), "mod+k": desk.search, "mod+n": () => desk.ask(), "mod+,": () => desk.openSettings(), "mod+b": fold, "mod+shift+l": toggleTheme,
     // the same moves with Alt work while typing, so the cursor never has to leave the field
-    "alt+j": () => step(1), "alt+k": () => step(-1), "alt+r": reply, "alt+g": () => conversationNow()?.toEnd(), ...digits("alt+") }, { when: "always" });
-  keymap.bind({ "/": compose, "shift+/": () => helping.set(!untracked(helping)), j: () => step(1), k: () => step(-1), r: reply, g: () => conversationNow()?.toEnd(), "shift+g": () => conversationNow()?.toEnd(), ...digits("") }, { when: "notEditing" });
+    "alt+j": () => step(1), "alt+k": () => step(-1), "alt+r": reply, "alt+g": () => conversationNow()?.toEnd(), ...digits("alt+") }), { when: "always" });
+  keymap.bind(here({ "/": compose, "shift+/": () => helping.set(!untracked(helping)), j: () => step(1), k: () => step(-1), r: reply, g: () => conversationNow()?.toEnd(), "shift+g": () => conversationNow()?.toEnd(), ...digits("") }), { when: "notEditing" });
   // Mod+Z takes a held message back only while nothing is being written; otherwise the key is the field's own undo.
   effect(() => {
     if (boxes.writing() || !sender.outbox().some((o) => o.state === "held")) return;
@@ -283,7 +311,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
   const large = signal(false);
   const enlarge = () => { if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(180, "easeInEaseOut")); large.set(!untracked(large)); };
   dialogLayer(() => !!doc(), () => reading.set(null));
-  keymap.bind("shift+escape", () => { if (!touch && untracked(doc)) enlarge(); }, { when: "always" });
+  keymap.bind(here({ "shift+escape": () => { if (!touch && untracked(doc)) enlarge(); } }), { when: "always" });
   const pane = () => <If when={doc()}>{(d) => <DocPane mode="dialog" doc={d()} wide={!touch} expanded={large()} onExpand={enlarge} onClose={() => reading.set(null)} />}</If>;
 
   // ---- the pages
@@ -308,9 +336,11 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
     if (o.state === "failed") return L(`Not sent: ${o.text}`, `没有发出去：${o.text}`);
     if (!isAnswer(o)) return o.ref ? L("Sent", "已发出") : L("Handed over", "已交代");
     const [, id, a] = o.text.match(/^(\S+) (\S+)$/)!, e = card(id);
-    return L("Answered: ", "已答复：") + (e && e.kind === "decision" ? optionText(e, a).replace(/^\s*[A-Z]\s*[:：.、)]\s*/, "") : /^(all|none)$/.test(a) ? choiceLabel(a) : answerText(o.text));
+    return L("Answered: ", "已答复：") + (e && e.kind === "decision" ? answerLabel(e, a) : /^(all|none)$/.test(a) ? choiceLabel(a) : answerText(o.text));
   };
 
+  /** The project in the last column. */
+  const project = () => { const r = nav.routes()[1] as Route | undefined; return place() === "projects" && r?.name === "project" ? r.slug : null; };
   const dropping = signal<string[] | null>(null); // a file drag over the window: the offered files (empty until the system reports them)
   return (
     <View
@@ -321,7 +351,10 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
       style={{ flex: 1, flexDirection: "row", backgroundColor: colors.window, overflow: "hidden" }}
     >
       <If when={wide()}>
-        <View onTouchStartCapture={releaseKeyboard} style={{ flexDirection: "row", flexShrink: 0 }}><Sidebar desk={desk} place={place} project={() => { const r = nav.routes()[1] as Route | undefined; return place() === "projects" && r?.name === "project" ? r.slug : null; }} rail={rail()} onFold={fold} /></View>
+        <View onTouchStartCapture={releaseKeyboard} style={{ flexDirection: "row", flexShrink: 0 }}><Sidebar desk={desk} place={place} project={project} rail={rail()} onFold={fold} /></View>
+        <Sheet side="left" testID="sidebar-over" open={unfolded()} onOpenChange={({ open }) => { if (!open) unfolded.set(false); }} closeOnSwipe={touch} accessibilityLabel={L("Sidebar", "侧栏")} backdropClass="bg-scrim" popupStyle={{ width: size.sidebar, height: "100%" }}>
+          <Sidebar desk={desk} place={place} project={project} rail={false} over onFold={fold} onPicked={() => unfolded.set(false)} />
+        </Sheet>
       </If>
       <If when={wide() && list()}><View onTouchStartCapture={releaseKeyboard} style={{ flexDirection: "row", flexShrink: 0 }}><Each of={[place()]} key={(p) => p}>{(p) => PLACE[p()].List!(desk)}</Each></View></If>
       <View testID="pane" style={{ flex: 1, minWidth: 0 }}>
@@ -349,7 +382,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
       <SearchPanel desk={desk} />
       <HelpSheet open={helping()} onClose={() => helping.set(false)} />
       <SettingsToast state={settings.toast} />
-      <If when={sent()} else={<If when={fresh()}>{(f) => <Note testID="decision-notification" icon="noob" text={f().text} action={{ label: L("Look", "看看"), onPress: () => { const id = f().id; fresh.set(null); goto(id); } }} />}</If>}>
+      <If when={sent()} else={<If when={news()}>{(f) => <Note testID="decision-notification" icon="noob" text={f().text} action={{ label: L("Look", "看看"), onPress: () => { const id = f().id; fresh.set(null); goto(id); } }} />}</If>}>
         {(o) => <Note testID="sent-note" icon={o().state === "failed" ? "warning" : "check"} text={says(o())} action={o().state === "failed" ? { label: L("Try again", "重试"), onPress: () => sender.resend(o().id) } : { label: L("Undo", "撤回"), onPress: () => sender.undo(o().id) }} />}
       </If>
       <If when={dropping()}>{(files) => <DropTarget files={files()} />}</If>
@@ -357,7 +390,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
   );
 }
 /** A window's last column before anything is picked. */
-const Blank = () => <View testID="nothing-picked" style={{ flex: 1, backgroundColor: colors.window }} />;
+const Blank = () => <View testID="nothing-picked" style={{ flex: 1, backgroundColor: colors.window }}><View desktop={{ windowDrag: true }} style={{ height: size.bar }} /></View>;
 
 /** A phone's root: the page of a tab, and the tabs. */
 function Phone(props: { desk: Desk; place: () => Place; onPick: (tab: Tab) => void }) {

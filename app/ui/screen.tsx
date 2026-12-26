@@ -1,7 +1,7 @@
 // The frame of a page. A page gives its title, its actions, its words and its answers once; here they become a phone's
 // screen (a large title that scrolls away under a floating bar) or the last column of a desktop window.
 import type { JSX, ViewStyle } from "nsh";
-import { context, createAnimatedValue, keyboardFrame, safeArea, Scroll, signal, View, windowSize } from "nsh";
+import { context, createAnimatedValue, effect, keyboardFrame, platform, safeArea, Scroll, signal, View, windowSize } from "nsh";
 import { isAvailable as hasWindow, titleBar } from "nsh/desktop";
 import { IconButton } from "./controls";
 import type { IconName } from "./icons";
@@ -190,21 +190,24 @@ export function Dock(props: { onHeight?: (height: number) => void; children?: JS
   );
 }
 
+/** In a browser the tabs stand on the bottom edge: the browser's own bar already floats under them. */
+const docked = platform.os === "web";
 /** A phone's tab bar: its places in one capsule, and the button to hand over a job beside it. */
 export function TabBar<P extends string>(props: { items: { id: P; label: string; icon: IconName; count?: number; dot?: boolean; countLabel?: string }[]; on: P; onPick: (id: P) => void; action: { icon: IconName; label: string; onPress: () => void } }) {
-  const bottom = () => Math.max(14, safeArea().bottom - 9);
-  tabRoom.set(62 + bottom() + 8);
+  const bottom = () => (docked ? safeArea().bottom : Math.max(14, safeArea().bottom - 9));
+  effect(() => tabRoom.set(62 + bottom() + (docked ? 0 : 8)));
+  const around = docked ? 48 : 62;
   return (
     <View style={{ position: "absolute", left: 0, right: 0, bottom: 0, pointerEvents: "box-none" }}>
-      <Fade height={62 + bottom() + 40} />
-      <View role="tablist" style={{ marginHorizontal: 21, marginBottom: bottom(), flexDirection: "row", gap: 10, pointerEvents: "box-none" }}>
-        <View style={{ flex: 1, height: 62, padding: 4, borderRadius: 31, flexDirection: "row", ...float() }}>
+      <If when={!docked}><Fade height={62 + bottom() + 40} /></If>
+      <View role="tablist" style={{ flexDirection: "row", ...(docked ? { height: 62 + bottom(), paddingBottom: bottom(), paddingHorizontal: 8, alignItems: "center", gap: 4, ...barGround(), borderBottomWidth: 0, borderTopWidth: 0.5, borderTopColor: colors.line } : { marginHorizontal: 21, marginBottom: bottom(), gap: 10, pointerEvents: "box-none" }) }}>
+        <View style={{ flex: 1, height: 62, padding: 4, flexDirection: "row", ...(docked ? {} : { borderRadius: 31, ...float() }) }}>
           <Each of={props.items} key={(i) => i.id}>
             {(i) => {
               const on = () => props.on === i().id;
               return (
                 <View role="tab" testID={`tab-${i().id}`} accessibilityLabel={i().countLabel ?? i().label} accessibilityState={{ selected: on() }} onPress={() => props.onPick(i().id)} activeStyle={{ opacity: 0.7 }} focusStyle={focusRing(-2)}
-                  style={{ flex: 1, height: 54, borderRadius: 27, alignItems: "center", justifyContent: "center", gap: 2, backgroundColor: on() ? (isDark() ? "rgba(255,255,255,0.09)" : "rgba(24,24,36,0.07)") : "transparent", transitionProperty: "background-color", transitionDuration: duration.settle }}>
+                  style={{ flex: 1, height: 54, borderRadius: 27, alignItems: "center", justifyContent: "center", gap: 2, backgroundColor: on() && !docked ? (isDark() ? "rgba(255,255,255,0.09)" : "rgba(24,24,36,0.07)") : "transparent", transitionProperty: "background-color", transitionDuration: duration.settle }}>
                   <Icon name={i().icon} size={24} weight={on() ? 2.2 : 1.8} tint={colors.text} />
                   <T c={colors.text} w={on() ? 700 : 500} style={{ fontSize: 10.5, lineHeight: 13 }}>{i().label}</T>
                   <If when={i().count}>
@@ -219,8 +222,8 @@ export function TabBar<P extends string>(props: { items: { id: P; label: string;
           </Each>
         </View>
         <View role="button" testID="tab-action" accessibilityLabel={props.action.label} onPress={props.action.onPress} activeStyle={{ opacity: 0.8, transform: [{ scale: 0.95 }] }} focusStyle={focusRing()}
-          style={{ width: 62, height: 62, borderRadius: 31, alignItems: "center", justifyContent: "center", ...key() }}>
-          <Icon name={props.action.icon} size={25} weight={2} tint={colors.onAccent} />
+          style={{ width: around, height: around, borderRadius: around / 2, alignItems: "center", justifyContent: "center", ...key() }}>
+          <Icon name={props.action.icon} size={docked ? 22 : 25} weight={2} tint={colors.onAccent} />
         </View>
       </View>
     </View>

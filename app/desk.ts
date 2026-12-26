@@ -61,6 +61,8 @@ export type Desk = {
   /** The page on top: a page below reads again what was changed over it. */
   top: () => Route;
   openPlace: (place: Place) => void;
+  /** From outside the pages (a notification, the tray): a place, or a page of Today. */
+  show: (route: Route) => void;
   /** A project, in its place. */
   openProject: (slug: string) => void;
   /** The conversation, at a message. */
