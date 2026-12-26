@@ -1,7 +1,7 @@
 // Settings: what is set, said in words. On a phone an index whose rows open their pages; in a window a list beside the
 // section picked in it.
 import { type JSX, signal, View } from "nsh";
-import type { Desk, Route } from "../desk";
+import type { Desk, Route, Section as Id } from "../desk";
 import { autonomyLabel, BUILTIN_COMMANDS, dateTimeOf, type DiscordView, mediaDaysOf, savedCommands, timeOf } from "../hub";
 import { L, LANGS, lang } from "../i18n";
 import { themePref, themeTitle } from "../look";
@@ -23,7 +23,6 @@ import { SlackSettings, slackShort } from "./slack";
 import { StorageSettings } from "./storage";
 import { fleetLine, revLine, VersionSettings } from "./version";
 
-type Id = "notify" | "permissions" | "commands" | "mcp" | "claude" | "slack" | "discord" | "general" | "storage" | "version" | "account";
 /** Each section's name and icon, and words that find it in the search besides its name (what is on its page), in both languages. */
 const SECTIONS = (): Record<Id, [title: string, icon: IconName, words: string]> => ({
   notify: [L("Notifications", "通知"), "bell", "push quiet hours alerts 推送 免打扰 提醒"],
@@ -92,9 +91,9 @@ function states(d: Desk) {
 function Tile(props: { id: Id; desk: Desk; say: string; foot?: string; warn?: boolean; children?: JSX.Element }) {
   return (
     <View role="button" testID={`settings-section-${props.id}`} accessibilityLabel={props.say} onPress={() => props.desk.open(to(props.id))} activeStyle={{ opacity: 0.8 }} focusStyle={focusRing()}
-      style={{ flex: 1, minWidth: 0, height: 106, justifyContent: "space-between", paddingVertical: 14, paddingHorizontal: 16, borderRadius: corner.card, borderCurve: "continuous", ...raise() }}>
-      <H style={{ justifyContent: "space-between" }}><T t="subh" c={colors.muted} lines={1}>{titleOf(props.id)}</T><View style={{ marginRight: -4, opacity: 0.7 }}><Icon name="chevron" size={16} weight={2.4} tint={colors.muted} /></View></H>
-      <H gap={5} style={{ height: 40, alignItems: "baseline" }}>{props.children}</H>
+      style={{ flex: 1, minWidth: 0, minHeight: 106, justifyContent: "space-between", paddingVertical: 12, paddingHorizontal: 16, borderRadius: corner.card, borderCurve: "continuous", ...raise() }}>
+      <H style={{ justifyContent: "space-between" }}><T t="subh" c={colors.muted} lines={1} fit style={{ flexShrink: 1 }}>{titleOf(props.id)}</T><View style={{ marginRight: -4, opacity: 0.7 }}><Icon name="chevron" size={16} weight={2.4} tint={colors.muted} /></View></H>
+      <H gap={5} style={{ minHeight: 40, alignItems: "baseline" }}>{props.children}</H>
       <T t="foot" w={props.warn ? 500 : 400} c={props.warn ? colors.warn : colors.muted} lines={1}>{props.foot ?? " "}</T>
     </View>
   );
@@ -114,12 +113,12 @@ export function SettingsPage(props: { desk: Desk }) {
           title={<T t="title2" lines={1}>{email(d) || hostText(d.hub.cfg.url)}</T>}
           sub={<H gap={7}><Indicator status={connStatus(d.hub.conn())} /><T testID="settings-conn" t="subh" c={colors.muted} lines={1}>{connLabel(d.hub.conn())}</T></H>} />
       </Group>
-      <H gap={12}>
+      <H gap={12} style={{ alignItems: "stretch" }}>
         <Tile desk={d} id="permissions" say={[titleOf("permissions"), autonomyLabel(level()), LEVEL_SHORT()[level()]].filter(Boolean).join(L(", ", "，"))} foot={LEVEL_SHORT()[level()]}>
-          <T t="title" lines={1} style={{ lineHeight: 40 }}>{autonomyLabel(level())}</T>
+          <T t="title" lines={1} fit style={{ lineHeight: 40, flexShrink: 1 }}>{autonomyLabel(level())}</T>
         </Tile>
         <Tile desk={d} id="claude" say={[titleOf("claude"), s.of("claude"), s.accounts()?.note].filter(Boolean).join(L(", ", "，"))} foot={s.accounts()?.note} warn>
-          <If when={s.accounts()}>{(a) => <><T w={700} num style={{ fontSize: 38, lineHeight: 40, letterSpacing: -1 }}>{String(a().ok)}</T><T t="subh" c={colors.muted} lines={1}>{L("usable", "个可用")}</T></>}</If>
+          <If when={s.accounts()}>{(a) => <><T w={700} num style={{ fontSize: 38, lineHeight: 40, letterSpacing: -1 }}>{String(a().ok)}</T><T t="subh" c={colors.muted} lines={1} style={{ flexShrink: 1 }}>{L("usable", "个可用")}</T></>}</If>
         </Tile>
       </H>
       <Group title={L("Tools", "工具")}>{row("commands")}{row("mcp")}{row("slack")}{row("discord")}</Group>
@@ -160,8 +159,8 @@ export const firstSetting = (): Route => to("notify");
 
 // ---------------------------------------------------------------- one section
 
-export function SettingPage(props: { desk: Desk; section: string }) {
-  const d = props.desk, id = (props.section in SECTIONS() ? props.section : "notify") as Id;
+export function SettingPage(props: { desk: Desk; section: Id }) {
+  const d = props.desk, id = props.section;
   if (!d.wide()) d.settings.load(); // in a window the list beside it has read them
   const own = { settings: d.settings }, team = { hub: d.hub, ...own, Wrap };
   const body = () => {

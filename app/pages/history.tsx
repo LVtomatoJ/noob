@@ -594,7 +594,6 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
                 {(t) => (
                   <ListItemRow
                     testID="task-row"
-                    label={`${t().id} ${t().title}`}
                     lead={taskLead(t())}
                     title={t().title}
                     w={t().state === "active" ? 600 : undefined}

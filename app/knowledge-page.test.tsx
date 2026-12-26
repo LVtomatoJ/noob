@@ -452,4 +452,12 @@ describe("a document", () => {
     expect(app.shows("id:doc-edit")).toBe(false);
     expect(app.shows("text:/只读：以前的笔记/")).toBe(true);
   });
+
+  test("the rule on what Noob may do leads to the permissions", async () => {
+    const app = await demo({ width: 390, height: 844 });
+    await enter(app);
+    await app.press("id:file-policies/autonomy.md");
+    await app.press("id:doc-context >> text:权限");
+    await app.waitFor("id:phone-settings-permissions");
+  });
 });

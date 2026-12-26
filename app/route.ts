@@ -4,6 +4,9 @@ export type Place = "today" | "projects" | "automations" | "skills" | "knowledge
 export type Tab = "today" | "projects" | "automations" | "noob";
 export const tabOf = (p: Place): Tab => (p === "today" || p === "projects" || p === "automations" ? p : "noob");
 
+/** The sections of Settings. */
+export type Section = "notify" | "permissions" | "commands" | "mcp" | "claude" | "slack" | "discord" | "general" | "storage" | "version" | "account";
+
 /** The pages. A place's own list is a page only on a phone, for the places under the Noob tab. */
 export type Route =
   | { name: Place; /** Chat: the message to show. */ at?: string }
@@ -26,5 +29,5 @@ export type Route =
   | { name: "skill-versions"; id: string; version?: number }
   | { name: "doc"; path: string }
   | { name: "host"; host: string }
-  | { name: "setting"; section: string };
+  | { name: "setting"; section: Section };
 export const sameRoute = (a: Route | undefined, b: Route | undefined) => JSON.stringify(a) === JSON.stringify(b);

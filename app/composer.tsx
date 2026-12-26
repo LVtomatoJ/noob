@@ -466,7 +466,8 @@ function CommandList(props: { items: CommandItem[]; selected: number; /** In a d
   );
   const row = (): ViewStyle => ({ flexDirection: "row", alignItems: "center", gap: 10, minHeight: dense() ? (props.flat ? 38 : 32) : 44, paddingHorizontal: dense() ? 12 : 14, borderRadius: props.flat ? corner.item : dense() ? 12 : 22 });
   return (
-    <View testID="commands" role="menu" accessibilityLabel={L("Commands", "指令")} style={props.flat ? undefined : { width: "100%", maxWidth: dense() ? 420 : undefined, padding: 6, overflow: "hidden", ...composerLook(), borderCurve: "continuous" }}>
+    // accessible={false}: with a name it would be one element to VoiceOver, which then does not go through the commands
+    <View testID="commands" role="menu" accessible={false} accessibilityLabel={L("Commands", "指令")} style={props.flat ? undefined : { width: "100%", maxWidth: dense() ? 420 : undefined, padding: 6, overflow: "hidden", ...composerLook(), borderCurve: "continuous" }}>
       <If when={props.flat}>
         <H style={{ justifyContent: "space-between", paddingHorizontal: 12, paddingBottom: 4 }}>
           <T t="subh" w={600} c={colors.muted}>{L("Commands", "指令")}</T>

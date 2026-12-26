@@ -8,6 +8,10 @@ const ASSET = "noop-web.tar.gz";
 const WEB_DIR = join(import.meta.dir, "..", "app", "dist", "web");
 const LATEST = "https://github.com/LVtomatoJ/noob/releases/latest/download";
 
+/** The headers of a file of the web client: what `nsh package` names by its content (`NoobSans-Bold.0123456789.woff2`)
+ *  never changes, so a browser keeps it. The Worker does the same: `hashedAsset` and `app/web/_headers`. */
+export const webHeaders = (path: string): Record<string, string> => (/\.[0-9a-f]{10}[./]/.test(path) ? { "cache-control": "public, max-age=31536000, immutable" } : {});
+
 const fetched = async (url: string, seconds: number) => {
   const res = await fetch(url, { signal: AbortSignal.timeout(seconds * 1000) });
   if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);

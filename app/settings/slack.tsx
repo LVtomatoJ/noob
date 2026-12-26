@@ -91,9 +91,9 @@ function slackCheckLine(it: SlackCheckItem, names?: Record<string, string>): { t
     : slackError(it.code) };
 }
 
-function SlackCheckRows(props: { hub: Hub; st: Settings; view: () => SlackView; Wrap: Wrap }) {
-  const { st, Wrap: W } = props;
-  const checking = signal(false), old = signal(false), note = signal(""), local = signal<SlackCheck | undefined>(undefined);
+function SlackCheckRows(props: { hub: Hub; st: Settings; view: () => SlackView }) {
+  const st = props.st;
+  const checking = signal(false), note = signal(""), local = signal<SlackCheck | undefined>(undefined);
   const open = signal<boolean | undefined>(undefined);
   const result = () => { const a = local(), b = props.view().check; return a && (!b || a.at >= b.at) ? a : b; };
   const bad = () => (result()?.items ?? []).filter((i) => i.status !== "ok");
@@ -108,8 +108,8 @@ function SlackCheckRows(props: { hub: Hub; st: Settings; view: () => SlackView; 
       const r = await props.hub.api("POST", "/api/slack/check");
       if (left) return;
       if (!r.ok) {
-        if (r.status === 404) old.set(true);
-        else note.set(L(`Could not start the check (${r.status || "offline"})`, `无法开始检查（${r.status || "离线"}）`));
+        note.set(r.status === 404 ? L("The server runs an older Noob. Update the machines in Settings › Version, then check again.", "服务器上的 Noob 版本较旧。先在 设置 › 版本 里更新所有机器，再来检查。")
+          : L(`Could not start the check (${r.status || "offline"})`, `无法开始检查（${r.status || "离线"}）`));
         return;
       }
       if (r.data.check) { local.set(r.data.check as SlackCheck); return; }
@@ -123,13 +123,13 @@ function SlackCheckRows(props: { hub: Hub; st: Settings; view: () => SlackView; 
     } finally { checking.set(false); }
   };
   return (
-    <If when={!old()} else={<UpdatePrimary st={st} id="slack" Wrap={W} />}>
+    <>
       <Row testID="slack-check" title={L("Check permissions", "检查权限")} subLines={0}
         sub={<T testID="slack-check-note" t="subh" c={note() ? colors.warn : colors.muted}>{note() || L("Check both tokens, permissions and channel access.", "检查两个令牌、权限和频道访问。")}</T>}
         end={<Button label={checking() ? L("Checking…", "检查中…") : L("Check", "检查")} size={touch ? "md" : "sm"} disabled={checking() || !!st.saving()} onPress={() => void run()} testID="slack-check-run" />} />
       <If when={result()}>
         {(c) => <>
-          <Row testID="slack-check-summary" onPress={() => open.set(!expanded())} label={L("Permission details", "权限详情")}
+          <Row testID="slack-check-summary" onPress={() => open.set(!expanded())}
             title={<T testID="slack-check-result" t="row" w={600}>{bad().length ? L(`${bad().length} of ${c().items.length} checks need attention`, `${c().items.length} 项检查中 ${bad().length} 项有问题`) : L(`All ${c().items.length} checks passed`, `${c().items.length} 项检查全部通过`)}</T>}
             sub={new Date(c().at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
             end={<Icon name={expanded() ? "chevron-up" : "chevron-down"} size={16} tint={colors.muted} />} />
@@ -145,7 +145,7 @@ function SlackCheckRows(props: { hub: Hub; st: Settings; view: () => SlackView; 
           </If>
         </>}
       </If>
-    </If>
+    </>
   );
 }
 
@@ -190,7 +190,7 @@ function Setup(props: { st: Settings; hub: Hub; view: SlackView; next: number; W
           url: props.view.manifest ? slackCreateUrl(props.view.manifest) : undefined, label: L("Open Slack", "打开 Slack"), actionID: "slack-create" },
         ...SLACK_KEYS.map((k) => ({ id: `slack-key-${k.name}`, title: k.label(), key: k.name, hint: k.hint(), actionID: `slack-key-set-${k.name}` })),
       ]} />
-      <If when={props.view.rules.enabled}><SlackCheckRows hub={props.hub} st={props.st} view={() => props.view} Wrap={W} /></If>
+      <If when={props.view.rules.enabled}><SlackCheckRows hub={props.hub} st={props.st} view={() => props.view} /></If>
     </W>
   );
 }

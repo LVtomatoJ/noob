@@ -97,10 +97,13 @@ export function Note(props: { text: string; icon?: IconName; action?: { label: s
   const h = () => (isWide() ? 42 : 52);
   return (
     <Overlay style={{ left: 0, right: 0, bottom: isWide() ? 24 : Math.max(tabRoom(), safeArea().bottom) + 8, alignItems: "center", paddingHorizontal: 21, pointerEvents: "box-none" }}>
-      <View testID={props.testID ?? "note"} role="status" accessibilityLabel={props.text}
+      <View testID={props.testID ?? "note"}
         style={{ height: h(), maxWidth: 520, ...(isWide() ? {} : { width: "100%" }), borderRadius: h() / 2, flexDirection: "row", alignItems: "center", gap: 12, paddingLeft: 17, paddingRight: props.action ? 5 : 18, ...float(true) }}>
-        <Icon name={props.icon ?? "check"} size={18} weight={2.4} tint={colors.text} />
-        <T t={isWide() ? "body" : "subh"} w={500} lines={1} style={isWide() ? undefined : { flex: 1 }}>{props.text}</T>
+        {/* the words are the status, the button stands beside them: VoiceOver does not enter a status with a name */}
+        <View role="status" accessibilityLabel={props.text} style={{ flexDirection: "row", alignItems: "center", gap: 12, flexShrink: 1, minWidth: 0, ...(isWide() ? {} : { flex: 1 }) }}>
+          <Icon name={props.icon ?? "check"} size={18} weight={2.4} tint={colors.text} />
+          <T t={isWide() ? "body" : "subh"} w={500} lines={1} style={{ flexShrink: 1 }}>{props.text}</T>
+        </View>
         <If when={props.action}>
           {(a) => (
             <View role="button" testID="note-action" accessibilityLabel={a().label} onPress={a().onPress} hoverStyle={hovered()} activeStyle={{ opacity: 0.7 }} focusStyle={focusRing()}

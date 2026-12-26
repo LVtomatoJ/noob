@@ -68,6 +68,7 @@ export function Button(props: {
       hoverStyle={idle() || props.checked ? undefined : variant() === "ghost" ? hovered() : { opacity: 0.86 }}
       activeStyle={idle() || props.checked ? undefined : { ...(variant() === "ghost" ? { backgroundColor: colors.press } : { opacity: 0.78 }), transform: [{ scale: give.control }] }}
       focusStyle={focusRing()}
+      hitSlop={touch && props.size === "sm" ? { top: 4, bottom: 4 } : undefined}
       style={{
         minHeight: m().height,
         maxWidth: "100%",
@@ -261,6 +262,8 @@ export function Input(props: {
   onSubmit?: () => void;
   /** Takes the keyboard focus once shown. */
   autoFocus?: boolean;
+  /** What the browser may fill in: nothing unless said. */
+  autoComplete?: "off" | "email" | "one-time-code" | "url";
   testID?: string;
   accessibilityLabel?: string;
   /** Layout only (`flex`, a width): the look is the field's. */
@@ -274,7 +277,7 @@ export function Input(props: {
       masked={props.masked}
       readonly={props.readonly}
       autoFocus={props.autoFocus}
-      autoComplete="off"
+      autoComplete={props.autoComplete ?? "off"}
       accessibilityLabel={props.accessibilityLabel ?? props.placeholder}
       class="placeholder:text-faint"
       onChange={({ value }) => props.onChange(value)}

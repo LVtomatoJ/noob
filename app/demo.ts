@@ -4,7 +4,7 @@
 // `scripts/demo-server.ts` serves the same hub over HTTP and WebSocket for local development of the real network path.
 import type { Block } from "./blocks";
 import { L } from "./i18n";
-import type { Automation, HubEvent, Status, TaskInfo, SettingsView } from "./hub";
+import { type Automation, type HubEvent, type Status, type TaskInfo, settingsShown, type SettingsView } from "./hub";
 import { type Channel, channelDigest, slugify } from "./channels";
 import { createDemoSkills } from "./demo-skills";
 
@@ -45,7 +45,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
   const titleIn = (text: string) => (text.match(/^question:\s*(.+)$/m) ?? text.match(/^#\s+(.+)$/m))?.[1];
   const skills = createDemoSkills(iso);
   const docs = new Map<string, string>();
-  let demoSecrets: { name: string; updated: string }[] = [{ name: "SLACK_APP_TOKEN", updated: iso(60 * 24 * 3) }, { name: "SLACK_USER_TOKEN", updated: iso(60 * 24 * 3) }];
+  let demoSecrets: { name: string; updated: string }[] = [{ name: "DISCORD_BOT_TOKEN", updated: iso(60 * 24 * 3) }, { name: "SLACK_APP_TOKEN", updated: iso(60 * 24 * 3) }, { name: "SLACK_USER_TOKEN", updated: iso(60 * 24 * 3) }];
   const DEMO_IP = "203.0.113.7";
   let demoAllowList: string[] = [];
   const demoAllow = () => ({ entries: demoAllowList.map((value) => ({ value, mine: value === DEMO_IP || value === "203.0.113.0/24" })), on: demoAllowList.length > 0, ip: DEMO_IP, machines: [], pending: null });
@@ -189,6 +189,11 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
           state: "connected", team: "Acme", user: L("you", "你"), received: 6, replied: 2, waiting: 0,
           rules: { enabled: true, channels: ["C0123ABCD"], daily_limit: 10, signature: "" },
           manifest: { display_information: { name: "Noob" } },
+        },
+        discord: {
+          state: "connected", bot: "noob", app: "2100000000000000001", permissions: "274877975552", received: 4, replied: 1, waiting: 0,
+          guilds: [{ id: "2100000000000000002", name: "Acme", channels: [{ id: "2100000000000000003", name: "help" }, { id: "2100000000000000004", name: "questions", forum: true }] }],
+          rules: { enabled: true, guilds: [{ id: "2100000000000000002", name: "Acme", channels: ["2100000000000000003"] }], daily_limit: 20, signature: "" },
         },
       },
       options: { clis: [["claude"], ["codex", "claude"], ["claude", "codex"], ["codex"], ["agy", "claude"], ["claude", "agy"], ["agy"], ["claude", "codex", "agy"]], autonomy: ["onboarding", "assisted", "autonomous"] },
@@ -488,6 +493,11 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         later(600, () => { const t = newTask(r.desc || String(b.name), r.prompt ?? "", r.project); t.source = source; if (busy) { t.state = "inbox"; delete t.activity; delete t.started; } pushStatus(); });
         return ok({ ok: true, queued: busy });
       }
+      case "POST /api/slack/check": return ok({ ok: true, check: { at: iso(), items: [
+        { id: "app_token", status: "ok" }, { id: "user_token", status: "ok", detail: `@${L("you", "你")} · Acme` },
+        ...["channels:history", "groups:history", "im:history", "mpim:history", "chat:write", "channels:read", "groups:read", "users:read"].map((s) => ({ id: `scope:${s}`, status: "ok" })),
+        ...settingsShown(settingsView).effective.slack!.rules.channels.map((c) => ({ id: `channel:${c}`, status: "ok" })),
+      ] } });
       case "POST /api/fleet/auth":
         modes.set(`${b.host}/${b.cli}`, String(b.mode));
         later(400, pushStatus);

@@ -117,11 +117,11 @@ function RunRow(props: { desk: Desk; task: TaskInfo; clock: FleetClock; now: num
   };
   return (
     <>
-      <Row testID={t().quiet ? `quiet-${t().id}` : "task-row"} label={`${t().id} ${t().title}`} title={title()} lines={2} c={t().quiet ? colors.muted : colors.text}
+      <Row testID={t().quiet ? `quiet-${t().id}` : "task-row"} title={title()} lines={2} c={t().quiet ? colors.muted : colors.text}
         lead={active() ? <Ring size={dense() ? 17 : 20} /> : <TaskMark state={t().state} />}
         sub={active() && step(t()) && dense() ? <Live mono={!!t().activity?.command}>{step(t())}</Live> : detail()} subLines={dense() ? 1 : 2}
         trail={cancel() ? undefined : active() ? (dense() ? [where(), since(t().started)].filter(Boolean).join(" · ") : L("Running", "还没做完")) : ago(t().updated)}
-        end={<If when={cancel() && !unavailable()}><Button variant="ghost" testID={`cancel-${t().id}`} label={L("Cancel", "取消")} disabled={busy()} onPress={() => void stop()} /></If>}
+        beside={<If when={cancel() && !unavailable()}><Button variant="ghost" testID={`cancel-${t().id}`} label={L("Cancel", "取消")} disabled={busy()} onPress={() => void stop()} /></If>}
         onPress={() => d.open({ name: "task", id: t().id })} go />
       <If when={error()}><Para><T c={colors.warn}>{error()}</T></Para></If>
     </>

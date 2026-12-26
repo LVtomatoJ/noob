@@ -60,8 +60,8 @@ describe("tasks page", () => {
     await app.scroll("id:task-history", 5000);
     await app.waitFor("旧任务 69");
     await app.scroll("id:task-history", -5000);
-    await app.waitFor("label:T-1001 旧任务 1");
-    await app.press("label:T-1001 旧任务 1");
+    await app.waitFor("旧任务 1");
+    await app.press("旧任务 1");
     await app.waitFor("很久以前的请求");
     await app.waitFor("早就做完了");
   });

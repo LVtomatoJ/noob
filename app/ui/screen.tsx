@@ -220,10 +220,10 @@ export function TabBar<P extends string>(props: { items: { id: P; label: string;
                 <View role="tab" testID={`tab-${i().id}`} accessibilityLabel={i().countLabel ?? i().label} accessibilityState={{ selected: on() }} onPress={() => props.onPick(i().id)} activeStyle={{ opacity: 0.7 }} focusStyle={focusRing(-2)}
                   style={{ flex: 1, height: 54, borderRadius: 27, alignItems: "center", justifyContent: "center", gap: 2, backgroundColor: on() && !docked ? (isDark() ? "rgba(255,255,255,0.09)" : "rgba(24,24,36,0.07)") : "transparent", transitionProperty: "background-color", transitionDuration: duration.settle }}>
                   <Icon name={i().icon} size={24} weight={on() ? 2.2 : 1.8} tint={colors.text} />
-                  <T c={colors.text} w={on() ? 700 : 500} style={{ fontSize: 10.5, lineHeight: 13 }}>{i().label}</T>
+                  <T grow={1} c={colors.text} w={on() ? 700 : 500} style={{ fontSize: 10.5, lineHeight: 13 }}>{i().label}</T>
                   <If when={i().count}>
                     <View style={{ position: "absolute", top: 2, left: "54%", minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, alignItems: "center", justifyContent: "center", backgroundColor: colors.you, backgroundImage: "linear-gradient(180deg, #d9452a, #bf3015)", boxShadow: `inset 0 1px 0 rgba(255,255,255,0.35), 0 0 0 1.5px ${isDark() ? "#2a2a2d" : "#ffffff"}`, pointerEvents: "none" }}>
-                      <T c={colors.onYou} w={700} num style={{ fontSize: 11.5, lineHeight: 16 }}>{String(i().count)}</T>
+                      <T grow={1} c={colors.onYou} w={700} num style={{ fontSize: 11.5, lineHeight: 16 }}>{String(i().count)}</T>
                     </View>
                   </If>
                   <If when={i().dot && !i().count}><View style={{ position: "absolute", top: 7, left: "62%", width: 7, height: 7, borderRadius: 4, backgroundColor: colors.text, pointerEvents: "none" }} /></If>
