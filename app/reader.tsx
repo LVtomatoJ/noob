@@ -162,8 +162,6 @@ function aboutOf(text: string): string {
   const lines = cardText(text).split("\n").map((l) => l.trim()).filter(Boolean);
   return bare(shortLinks(lines.find((l) => !/^https?:/.test(l)) ?? lines[0] ?? "").replace(/^#+\s+/, "").replace(/[*`]/g, "").trim());
 }
-/** Kept under `reports/`, but no report: what a task notes down for its own next run, and its copies of files it is about to change. */
-const isNote = (path: string) => /(?:^|\/)(?:(?:resume|next|readme)\.(?:md|markdown)$|before\/)/i.test(path);
 const TABLE_DELIM = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
 const FIGURE = /^[+-]?[$€£¥]?\d[\d,._]*\s*(?:\/\s*\d[\d,._]*|%|‰|x|×|ms|s|m|h|d|min|sec|B|KB|MB|GB|TB|k|M|G|次|张|个|件|条|秒|分|分钟|小时|天|页)?(?:\s*(?:→|->|–|-|~)\s*[+-]?[$€£¥]?\d[\d,._]*\s*(?:\/\s*\d[\d,._]*|%|‰|x|×|ms|s|m|h|d|min|sec|B|KB|MB|GB|TB|k|M|G|次|张|个|件|条|秒|分|分钟|小时|天|页)?)?$/i;
 
@@ -972,7 +970,7 @@ export function ReportsPage(props: { desk: Desk; src?: string }) {
 
   const docs = computed((): ReportEntry[] => {
     const { docs: sent, taskByFile } = collectEventReports(d.hub.events(), d.hub.cfg.url, d.hub.cfg.token);
-    const files = saved().filter((f) => !isNote(f.path) || taskByFile.has(f.path)).map((f): ReportEntry => {
+    const files = saved().map((f): ReportEntry => {
       const name = attachmentName(f.path), named = taskByFile.get(f.path), by = named ?? f.used?.[0];
       // The run that saved it also sent it: one report, in the file's text, which a later run brings up to date.
       const at = sent.findIndex((e) => e.name === name && ((!!by && e.task === by) || (!!f.updated && dayKey(e.ts) === dayKey(f.updated))));

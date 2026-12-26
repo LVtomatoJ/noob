@@ -148,7 +148,8 @@ describe("tasks page", () => {
       { id: "T-2002", title: "Review #5767 input method prefix", agent: "noob", state: "blocked", updated: ts(8), summary: "Asked the author to keep start internal; the fix stays, the public API does not change." },
       { id: "T-2003", title: "Fix ScrollView blank space after a taller window", agent: "noob", state: "done", updated: ts(30), summary: "Opened PR #5771: the offset is clamped again whenever the viewport grows." },
       { id: "T-2004", title: "Windows Input shows boxes for Chinese typed via WM_CHAR", agent: "noob", state: "failed", updated: ts(90), summary: "agent returned no result block (exit 1): {\"type\":\"result\"}" },
-      { id: "T-2005", title: "Triage new issues", agent: "noob", state: "inbox", updated: ts(120) },
+      { id: "T-2005", title: "Triage new issues", agent: "noob", state: "inbox", updated: ts(120), summary: "Stopped halfway: 12 of 40 are sorted." },
+      { id: "T-2007", title: "Sign the Windows installer", agent: "noob", state: "nohost", needs: "os:windows", updated: ts(130) },
       { id: "T-2006", title: "Retry the gui-bench run", agent: "noob", state: "cancelled", updated: ts(200) },
     ];
     for (const scheme of ["light", "dark"] as const) {
@@ -164,6 +165,8 @@ describe("tasks page", () => {
       expect(app.shows("id:task-history >> text:Broke off without a result")).toBe(true);
       expect(app.shows("text:/no result block/")).toBe(false);
       expect(app.shows("id:task-history >> text:Cancelled")).toBe(true);
+      expect(app.shows("id:task-history >> text:Stopped halfway: 12 of 40 are sorted.")).toBe(true); // the clock says that it is queued
+      expect(app.shows("id:task-history >> text:/^Waiting for .*Windows/")).toBe(true);
     }
   });
 
@@ -322,7 +325,7 @@ describe("tasks page", () => {
     await app.waitFor("id:restore-task");
     await app.press("id:back");
     await app.waitFor("id:task-history >> text:Cancelled");
-    expect(app.shows("id:task-history >> text:Queued")).toBe(true); // the filter's name alone
+    expect(app.count("id:task-history >> text:Queued")).toBe(1); // the filter's name alone
     expect(app.shows("text:Job 69")).toBe(true);
     expect(asked).toEqual([":0+50", ":50+50", ":0+70"]);
   });
@@ -453,5 +456,21 @@ describe("tasks page", () => {
     expect(app.shows("Merge shop#1042")).toBe(true);
     const one = app.layout("text:Merge shop#1042")!.height;
     expect(app.layout(`text:${long}`)!.height).toBe(one * 2);
+  });
+
+  test("all tasks: settings that cannot be read are asked for once, not again with every status or page", async () => {
+    let reads = 0;
+    const app = await open("./App.tsx", {
+      ...phone, clock: { time: NOON },
+      network: { ...big(Array.from({ length: 70 }, (_, i) => ({ ...ended(i, i + 1), title: `inbox-watch · run ${i}`, source: "routine:inbox-watch" })), COUNTS), [`GET ${URL}/api/settings`]: () => { reads++; return { status: 503, body: {} }; } },
+    });
+    await toAllTasks(app);
+    await app.waitFor("inbox-watch · run 0"); // its id is all there is to say
+    await app.press("id:task-more");
+    await app.waitFor("inbox-watch · run 69");
+    await app.press("id:task-filter-done");
+    await app.waitFor("inbox-watch · run 0");
+    await app.clock!.runFor(120_000);
+    expect(reads).toBe(1);
   });
 });

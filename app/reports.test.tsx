@@ -337,7 +337,7 @@ describe("reports", () => {
     await app.waitFor("id:reports-item");
   });
 
-  test("Reports says what each one is about without opening any, and leaves out what tasks note down for themselves", async () => {
+  test("Reports says what each one is about without opening any", async () => {
     const card = (n: number, text: string, files: string[], ref = `D-00${40 + n}`) => ({ id: `c${n}`, ts: ts(30 - n), from: "noob", kind: "decision", ref, text, options: ["A: Yes", "B: No"], attachments: files.map((f) => `/media/17626500000${10 + n}-${f}.md`) });
     const cards = [
       card(1, "https://github.com/acme/shop/pull/1042\nMerge the fix that keeps the cart's prices after a reload, now that all checks are green?", ["pr"]),
@@ -351,7 +351,7 @@ describe("reports", () => {
       network: {
         ...hub([], cards), [`GET ${URL}/media/*`]: (r: { url: string }) => { reads.push(r.url); return { body: "# T-0044 Two layouts of the order page\n\nSide by side." }; },
         [`GET ${URL}/api/files/list?*`]: { body: { files: [
-          file("reports/T-0101/RESUME.md", "T-0101 where to go on"), file("reports/T-0101/before/config.md", "Config"), file("reports/prices.md", "T-0102 — Prices of 3 delivery services"), file("reports/plain-notes.md"),
+          file("reports/prices.md", "T-0102 — Prices of 3 delivery services"), file("reports/plain-notes.md"),
         ] } },
       },
     });
@@ -364,7 +364,7 @@ describe("reports", () => {
     expect(app.shows("id:reports-item >> text:incident")).toBe(true); // what tells the two of one card apart
     expect(app.shows("id:reports-item >> text:修复登录页")).toBe(true); // its task
     expect(app.shows("id:reports-item >> text:plain-notes")).toBe(true); // nothing else is known of it
-    expect(app.shows("text:/where to go on|RESUME|Config|^pr$|github/")).toBe(false);
+    expect(app.shows("text:/T-0102|^pr$|github/")).toBe(false);
     expect(reads).toEqual([]);
     // read once, it is called by its own heading, over what it came with
     await app.press("id:reports-item >> text:incident");

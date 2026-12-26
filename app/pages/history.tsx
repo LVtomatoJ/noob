@@ -509,9 +509,10 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
   };
   const kindLabel = (id: FilterId) => FILTERS().find((f) => f.id === id)?.label ?? "";
 
-  // The runs of an earlier version are called by their automation's id. Its name is in the settings.
+  // The runs of an earlier version are called by their automation's id. Its name is in the settings, asked for once: a server that cannot answer is not asked again with every status.
+  let asked = false;
   const idOf = (t: TaskInfo) => { const id = automationOf(t); return id && (t.title === id || t.title.startsWith(`${id} ·`)) ? id : ""; };
-  effect(() => { if (shownTasks().some(idOf)) untracked(() => { if (!d.settings.view()) void d.settings.load(); }); });
+  effect(() => { if (!asked && shownTasks().some(idOf)) untracked(() => { asked = true; if (!d.settings.view()) void d.settings.load(); }); });
   const titleOf = (t: TaskInfo) => {
     const id = idOf(t), a = id ? d.settings.view()?.effective?.routines?.find((r) => r.name === id) : undefined;
     return a ? automationTitle(a) + t.title.slice(id.length) : shortGitHubRefs(t.title);
@@ -520,13 +521,13 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
   const mark = (t: TaskInfo) => (t.state === "active" ? <Ring size={dense() ? 17 : 20} /> : <TaskMark state={t.state} label={stateWord(t)} />);
   const when = (t: TaskInfo) => (t.state === "active" && t.started ? since(t.started) : dateOf(t) ? timeOf(dateOf(t)) : "");
 
-  /** Under the title: what it waits for or does, or what came of it. The mark says that it is done, or failed. */
+  /** Under the title: what it waits for or does, or what came of it. The mark says that it is queued, done or failed. */
   const taskSub = (t: TaskInfo) => {
     const open = openByTask().get(t.id), said = resultLine(t.summary);
     if (open) return <T t="subh" w={600} c={colors.youText} lines={1}>{`${L("Needs your decision", "等你决定")} · ${asks(open).title}`}</T>;
     if (t.state === "active") { const step = doing(t.activity); return step ? <Live>{step}</Live> : [stateWord(t), t.host].filter(Boolean).join(" · "); }
     if (t.state === "done" || (t.state === "failed" && said)) return said;
-    const line = [stateWord(t), said || projectName(t.channels?.[0])].filter(Boolean).join(" · ");
+    const line = [t.state === "inbox" ? "" : stateWord(t), said || projectName(t.channels?.[0])].filter(Boolean).join(" · ");
     return t.state === "blocked" ? <T t="subh" w={600} c={colors.youText} lines={1}>{line}</T> : line;
   };
   const row = (t: () => TaskInfo) => (
