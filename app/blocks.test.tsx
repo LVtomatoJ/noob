@@ -1,7 +1,7 @@
 // What an agent has drawn under its words, on a phone and a desktop: the numbers are the app's to work out, a link says where
 // it goes, a suggestion never sends itself, and what cannot be read takes nothing else down.
 import { describe, expect, open, test } from "nsh/test";
-import { STORAGE, ts, URL, hub, status } from "./testing";
+import { STORAGE, ts, URL, go, hub, status } from "./testing";
 
 const compare = { type: "compare", from: "之前", to: "之后", rows: [{ label: "图片大小", from: 14.2, to: 3.1, unit: "MB" }, { label: "CI", from: "45 / 50", to: "50 / 50" }] };
 const bars = { type: "bars", title: "最大的图片", unit: "KB", items: [{ label: "team.jpg", value: 1412 }, { label: "map.png", value: 154 }] };
@@ -12,6 +12,7 @@ const said = (id: string, blocks: unknown, extra: object = {}) => ({ id, ts: ts(
 for (const [width, height, platform] of [[1200, 900, "macos"], [390, 844, "ios"]] as const) describe(platform, () => {
   test("the blocks stand under the words", async () => {
     const app = await open("./App.tsx", { storage: STORAGE, network: hub([], [said("b1", [compare, bars, sources])]), width, height, platform });
+    await go(app, "chat");
     await app.waitFor("id:blocks-b1");
     expect(app.shows("id:block-compare >> text:−78%")).toBe(true);
     expect(app.shows("id:block-compare >> text:14.2 MB")).toBe(true);
@@ -31,6 +32,7 @@ for (const [width, height, platform] of [[1200, 900, "macos"], [390, 844, "ios"]
 test("a suggestion goes into the box, under what stands there, and is not sent", async () => {
   const posts: { text: string }[] = [];
   const app = await open("./App.tsx", { storage: STORAGE, network: hub(posts, [said("b1", [next])]), width: 1200, height: 900, platform: "macos" });
+  await go(app, "chat");
   await app.waitFor("id:block-next");
   expect(app.shows("id:blocks-claim")).toBe(false);
   await app.press("text:关于页也压一下");
@@ -45,8 +47,7 @@ test("a task's page fills its own box", async () => {
   const posts: { text: string }[] = [];
   const net = { ...hub(posts, []), [`GET ${URL}/api/tasks/get?*`]: { body: { id: "T-0005", title: "修复登录页", agent: "dev", state: "done", decisions: [], events: [said("b1", [next])] } } };
   const app = await open("./App.tsx", { storage: STORAGE, network: net, width: 1200, height: 900, platform: "macos" });
-  await app.waitFor("text:T-0005 >> nth=0");
-  await app.press("text:T-0005 >> nth=0");
+  await app.press("id:done-T-0005");
   await app.waitFor("id:task-page >> id:block-next");
   await app.press("id:task-page >> text:每周查一次");
   expect(app.value("id:task-composer")).toBe("每周查一次");
@@ -58,6 +59,7 @@ test("what cannot be read is left out and said so; a card gets no suggestions be
   const card = { id: "b2", ts: ts(30), from: "hub", kind: "decision", ref: "D-0802", text: "合并吗？\n\n建议：*A*", options: ["A: 合并", "B: 等"], blocks: [sources, next] };
   const odd = said("b3", "not a list", { ts: ts(40), text: "最后一条" });
   const app = await open("./App.tsx", { storage: STORAGE, network: hub([], [said("b1", junk), card, odd]), width: 1200, height: 1200, platform: "macos" });
+  await go(app, "chat");
   await app.waitFor("id:blocks-b1 >> id:block-compare");
   expect(app.shows("id:blocks-b1 >> id:blocks-dropped")).toBe(true);
   expect(app.shows("id:blocks-b2 >> id:block-sources")).toBe(true);
@@ -69,6 +71,7 @@ test("what cannot be read is left out and said so; a card gets no suggestions be
 test("suggested lines go once the task says more or has a question open", async () => {
   const more = said("b9", undefined, { ts: ts(50), text: "又查了一遍" });
   const app = await open("./App.tsx", { storage: STORAGE, network: hub([], [said("b1", [next]), more]), width: 1200, height: 900, platform: "macos" });
+  await go(app, "chat");
   await app.waitFor("text:又查了一遍");
   expect(app.shows("id:block-next")).toBe(false);
 });
@@ -80,9 +83,11 @@ for (const [name, change] of [["the card names the task", { decisions: [{ id: "D
     const net = { ...hub([], [said("b1", [next])]), [`GET ${URL}/api/status`]: { body: { ...status, ...change } },
       [`GET ${URL}/api/tasks/get?*`]: { body: { id: "T-0005", title: "修复登录页", agent: "dev", state: "blocked", decisions: [], events: [said("b1", [next])] } } };
     const app = await open("./App.tsx", { storage: STORAGE, network: net, width: 1200, height: 900, platform: "macos" });
+    await go(app, "chat");
     await app.waitFor("text:图片压好了");
     expect(app.shows("id:block-next")).toBe(false);
-    await app.press("text:T-0005 >> nth=0");
+    await go(app, "today");
+    await app.press("recent" in change ? "id:problem-T-0005" : "id:done-T-0005");
     await app.waitFor("id:task-page");
     expect(app.shows("id:task-page >> id:block-next")).toBe(false);
   });
