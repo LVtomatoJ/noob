@@ -80,8 +80,8 @@ describe("today", () => {
     expect(await named.sent("first-B")).toBe("D-0003 B");
 
     // a question with a link in it is read without the address
-    const linked = await open("./App.tsx", { ...phone, network: { ...hub([]), [`GET ${URL}/api/status`]: { body: { ...status, decisions: [{ id: "D-0009", kind: "decision", held: true, question: "Ship [site#12](https://github.com/acme/site/pull/12) tonight?" }] } } } });
-    await linked.waitFor("text:Ship site#12 tonight?");
+    const linked = await open("./App.tsx", { ...phone, network: { ...hub([]), [`GET ${URL}/api/status`]: { body: { ...status, decisions: [{ id: "D-0009", kind: "decision", held: true, question: "Ship [site#12](https://github.com/acme/site/pull/12) with **new_cart** tonight?" }] } } } });
+    await linked.waitFor("text:Ship site#12 with new_cart tonight?");
 
     // two that go by the same name are told apart by all their words, or not here
     const twins = await show(["A: Merge — today", "B: merge — on Friday"]);

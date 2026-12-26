@@ -69,7 +69,7 @@ describe("the small window at the tray icon", () => {
     const ask = { ...branch, text: "Move the files?\n\nRecommended: *A*", options: [`A: ${more}`, `B: Not now — ${more}`] };
     const app = await start(posts, { network: { ...hub(posts, [ask]), [`GET ${URL}/api/status`]: { body: { ...now, decisions: [now.decisions.at(-1)] } } } });
     await app.keyboard.press("f12");
-    await app.waitFor(`text:Recommended: ${more}`);
+    await app.waitFor(`text:Recommended: ${more} (1 more option on the card)`);
     expect(app.shows("id:tray-answer-B")).toBe(false);
     await app.clock!.runFor(600);
     await app.keyboard.press("1");
