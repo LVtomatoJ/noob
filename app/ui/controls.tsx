@@ -290,7 +290,8 @@ export function Input(props: {
 
 /**
  * A search box: a magnifier, the query, and at the end a spinner while results load, else a clear button once there is
- * text. Return searches; `hint` names that key while the typed query has not been searched yet.
+ * text. Return searches; `hint` names that key while the typed query has not been searched yet. On a phone it floats like
+ * the buttons beside it, and the caret alone says where the words go.
  */
 export function SearchField(props: {
   value: string;
@@ -310,8 +311,8 @@ export function SearchField(props: {
 }): JSX.Element {
   const h = touch ? 44 : 30;
   return (
-    <View focusWithinStyle={fieldFocus()} style={{ height: h, flexDirection: "row", alignItems: "center", gap: touch ? 8 : 6, paddingLeft: touch ? 12 : 10, paddingRight: touch ? 2 : 3, borderRadius: h / 2, borderCurve: "continuous", ...well(), ...props.style }}>
-      <Icon name="search" size={touch ? 18 : 15} weight={2} tint={colors.muted} />
+    <View focusWithinStyle={touch ? undefined : fieldFocus()} style={{ height: h, flexDirection: "row", alignItems: "center", gap: touch ? 9 : 6, paddingLeft: touch ? 15 : 10, paddingRight: touch ? 2 : 3, borderRadius: h / 2, borderCurve: "continuous", ...(touch ? float() : well()), ...props.style }}>
+      <Icon name="search" size={touch ? 18 : 15} weight={touch ? 2.2 : 2} tint={touch ? colors.text : colors.muted} />
       <BaseInput
         testID={props.testID}
         value={props.value}
@@ -334,7 +335,8 @@ export function SearchField(props: {
           {props.value ? (
             <View role="button" accessibilityLabel={props.clearLabel ?? "Clear"} testID={props.testID ? `${props.testID}-clear` : undefined} onPress={() => props.onClear()} hoverStyle={hovered()} focusStyle={focusRing()}
               style={{ width: touch ? 40 : 24, height: touch ? 40 : 24, alignItems: "center", justifyContent: "center", borderRadius: touch ? 20 : 12 }}>
-              <Icon name="close" size={touch ? 16 : 13} weight={2.2} tint={colors.muted} />
+              {touch ? <View style={{ width: 19, height: 19, borderRadius: 10, alignItems: "center", justifyContent: "center", backgroundColor: colors.faint }}><Icon name="close" size={11} weight={3} tint={colors.popover} /></View>
+                : <Icon name="close" size={13} weight={2.2} tint={colors.muted} />}
             </View>
           ) : null}
         </>

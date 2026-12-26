@@ -235,6 +235,34 @@ describe("search", () => {
     expect(JSON.parse(app.storage()[`hub.search:${URL}`]!)).toMatchObject({ words: ["relaunch"], opened: [{ id: "project:website", title: "Website relaunch" }] });
   });
 
+  test("what is kept can be taken off the lists, one by one and all at once", async () => {
+    const kept = () => JSON.parse(app.storage()[`hub.search:${URL}`]!);
+    const project = { id: "project:website", kind: "project", icon: "project", title: "Website relaunch", to: { name: "project", slug: "website" } };
+    const app = await open("./App.tsx", { ...phone, network: server([]), storage: { ...STORAGE, [`hub.search:${URL}`]: JSON.stringify({ words: ["relaunch", "cookie", "gate"], opened: [project] }) }, clock: {} });
+    await app.waitFor("id:needs-you");
+    await app.press("id:search");
+    await app.press("id:forget-word:cookie");
+    await app.waitUntil(() => !app.shows("id:hit-word:cookie"));
+    expect(kept()).toMatchObject({ words: ["relaunch", "gate"], opened: [{ id: "project:website" }] });
+    expect(app.value("id:search-field")).toBe(""); // the row itself was not pressed
+    await app.press("id:clear-words");
+    await app.waitUntil(() => !app.shows("id:searched"));
+    expect(kept()).toMatchObject({ words: [], opened: [{ id: "project:website" }] });
+    await app.press("id:forget-project:website");
+    await app.waitUntil(() => !app.shows("id:opened"));
+    expect(kept()).toEqual({ words: [], opened: [] });
+  });
+
+  test("in a window it is taken off beside the list", async () => {
+    const app = await open("./App.tsx", { ...wide, network: server([]), storage: { ...STORAGE, [`hub.search:${URL}`]: JSON.stringify({ words: ["cookie"], opened: [] }) }, clock: {} });
+    await app.waitFor("id:page-card");
+    await app.keyboard.press("mod+k");
+    await app.waitFor("id:hit-word:cookie");
+    await app.press("id:search-forget");
+    await app.waitUntil(() => !app.shows("id:hit-word:cookie"));
+    expect(JSON.parse(app.storage()[`hub.search:${URL}`]!).words).toEqual([]);
+  });
+
   test("without a connection it searches what is on the device and says so", async () => {
     const app = await open("./App.tsx", { ...wide, clock: {}, network: {}, storage: { ...STORAGE, [`hub.last:${URL}`]: JSON.stringify({ at: ts(10), status, events: [] }) } });
     await app.waitFor("id:offline-bar");
