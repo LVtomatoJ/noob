@@ -258,6 +258,20 @@ describe("a card in the chat", () => {
     expect(app.value("id:composer")).toBe("");
   });
 
+  test("a bare choice and the number keys answer the newest card that waits and offers it, never a settled one or a sign-in", async () => {
+    const over = { ...prDecision, ts: ts(1) }, login = { id: "l1", ts: ts(58), from: "hub@studio", kind: "login", ref: "L-0003", text: "Sign in to Codex on studio\n1. Open: https://example.com/login" };
+    for (const [how, sent] of [["key", { text: "D-0001 A" }], ["b", { text: "b", reply_to: "D-0001" }], ["bb", { text: "bb" }]] as const) {
+      const posts: Posts = [];
+      const app = await chat({ ...WINDOW, network: hub(posts, [over, login]), clock: {} });
+      await app.waitFor("id:replied-D-H0003 >> text:settled");
+      if (how === "key") await app.keyboard.press("1");
+      else { await app.type("id:composer", how); await app.submit("id:composer"); }
+      await app.clock!.runFor(8000);
+      await app.waitUntil(() => posts.length === 1);
+      expect({ text: posts[0].text, reply_to: posts[0].reply_to }).toEqual({ reply_to: undefined, ...sent });
+    }
+  });
+
   test("a list keeps what was picked while its row is recycled", async () => {
     const proposal = { id: "proposal-long", ts: ts(8), from: "hub", kind: "proposals", ref: "P-0900", text: "请选择\n1. 保存选择" };
     const app = await chat({ ...PHONE, network: waits([], [proposal, ...many(90, "Recycled")], "P-0900") });

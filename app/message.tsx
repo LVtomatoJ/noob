@@ -301,7 +301,7 @@ function WaitingCard(props: { event: HubEvent; context: string; whole?: boolean;
   const at = text.search(/\n/), ask = at < 0 ? text : text.slice(0, at), more = at < 0 ? "" : text.slice(at).trim();
   const title = () => !items.length ? ask : e.kind === "menu" ? L("Next steps: which ones to do?", "下一步做哪些？")
     : items.length === 1 ? L("Noob would like to do this", "Noob 想做这件事") : L(`Noob would like to do these ${items.length} things`, `Noob 想做这 ${items.length} 件事`);
-  const body = () => (items.length ? "" : props.whole ? more : lead(more));
+  const body = () => (items.length ? "" : props.whole || e.kind === "login" ? more : lead(more)); // a link cut short leads nowhere
   const choices = choicesOf(e).slice(0, 12), rec = recommended(e);
   const quiet = (label: string, testID: string, onPress: () => void, icon?: IconName) => (
     <View role="button" testID={testID} accessibilityLabel={label} onPress={onPress} hoverStyle={{ backgroundColor: colors.youFill }} activeStyle={{ backgroundColor: colors.youFill }} focusStyle={focusRing(-2)}
@@ -438,7 +438,7 @@ export function Message(props: {
         <If when={!done() && !replaced()} else={
           <V gap={10}>
             <SettledCard event={e} testID={replaced() ? `replaced-${e.id}` : `replied-${e.ref}`} icon={replaced() ? "replace" : "check"} onOpen={open}
-              note={replaced() ? L("asked again below", "后面又问了一次") : picked() ? answered(e, picked()!) : L("settled", "已处理")} />
+              note={replaced() ? L("asked again below", "后面又问了一次") : picked() ? answered(e, picked()!) : e.kind === "login" ? L("ended", "已结束") : L("settled", "已处理")} />
             <If when={props.bare}><Rich text={cardText(e.text)} context={about()} />{extras()}</If>
           </V>
         }>

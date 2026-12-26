@@ -186,6 +186,13 @@ export function asksOf(events: HubEvent[]): HubEvent[] {
   return events.filter((e) => isAsk(e) && last.get(e.ref!) === e);
 }
 
+/** A sign-in waits while its link is good, 30 minutes (src/accounts.ts); the hub's list of open cards never has it. It is
+ *  over sooner once its machine reports that no account there needs one. The minute is for clocks that differ. */
+export function loginOpen(e: HubEvent, s: Status | null, now = Date.now()): boolean {
+  const sent = Date.parse(e.ts), h = s?.hosts.find((x) => x.host === e.from.split("@")[1]);
+  return now - sent < 30 * 60_000 && !(h?.accounts && Date.parse(h.seen ?? "") > sent + 60_000 && !h.accounts.some((a) => a.state === "login"));
+}
+
 /** The one-tap answers of an ask: numbers (and all / none) for menus and proposals, letters for decisions. */
 export function choicesOf(e: HubEvent): string[] {
   const o = e.options ?? [];
@@ -195,6 +202,14 @@ export function choicesOf(e: HubEvent): string[] {
     return [...new Set(nums.map((x) => (/^\d+$/.test(x) ? x : x.toLowerCase())))].sort((a, b) => rank(a) - rank(b));
   }
   return [...new Set(o.map((x) => (x.match(/^\s*([A-Z])\s*[:：.]/) ?? [])[1]).filter((x): x is string => !!x))];
+}
+
+/** These words alone are an answer the card offers: an option's letter or number, and for a list several numbers, all or none. */
+export function offers(e: HubEvent, text: string): boolean {
+  const said = text.trim().toLowerCase(), list = e.kind === "menu" || e.kind === "proposals";
+  if (list && /^(all|none|全部|都不要)$/.test(said)) return true;
+  const picks = said.split(/\s*[,，]\s*/), has = (e.options ?? []).map((o) => o.match(/^\s*([a-z]|\d+)(?![\w-])/i)?.[1].toLowerCase());
+  return (list || picks.length === 1) && picks.every((p) => has.includes(p));
 }
 
 /** The line the server adds under a card's text, "Recommended: *B*" or "建议：*B*". The last one: the agent's own words above it may have such a line too. */

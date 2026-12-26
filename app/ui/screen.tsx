@@ -1,7 +1,7 @@
 // The frame of a page. A page gives its title, its actions, its words and its answers once; here they become a phone's
 // screen (a large title that scrolls away under a floating bar) or the last column of a desktop window.
 import type { JSX, ScrollEvent, ViewStyle } from "nsh";
-import { context, createAnimatedValue, effect, keyboardFrame, platform, safeArea, Scroll, signal, View, windowSize } from "nsh";
+import { cleanup, context, createAnimatedValue, effect, keyboardFrame, platform, safeArea, Scroll, signal, View, windowSize } from "nsh";
 import { isAvailable as hasWindow, titleBar } from "nsh/desktop";
 import { IconButton } from "./controls";
 import type { IconName } from "./icons";
@@ -82,6 +82,14 @@ export const Frame = context<{ back: () => (() => void) | undefined; top: () => 
 /** How much of a phone's root page its tab bar covers; set by the shell, 0 where there is none. */
 export const tabRoom = signal(0);
 
+const below = signal<(() => number)[]>([]);
+/** Tells how high something at the bottom of the page on top is (0 while it is not there): a note stands over all of it. */
+export function standsBelow(height: () => number) {
+  below.update((l) => [...l, height]);
+  cleanup(() => below.update((l) => l.filter((h) => h !== height)));
+}
+export const footRoom = () => below().reduce((sum, height) => sum + height(), 0);
+
 export type ScreenProps = {
   testID?: string;
   /** What the bar says. */
@@ -117,6 +125,8 @@ export function Screen(props: ScreenProps) {
 
 function Column(props: ScreenProps) {
   const w = () => props.width ?? size.column;
+  const frame = Frame(), foot = signal(0);
+  standsBelow(() => (props.foot && frame.top() ? foot() : 0));
   return (
     <View testID={props.testID} style={{ flex: 1, minWidth: 0, backgroundColor: colors.window }}>
       <ColumnBar title={props.title} sub={props.sub} back={props.back ?? undefined}>{props.actions}</ColumnBar>
@@ -126,7 +136,7 @@ function Column(props: ScreenProps) {
         </Scroll>
       )}
       <If when={props.foot}>
-        <View style={{ flexShrink: 0, borderTopWidth: 1, borderTopColor: colors.line, paddingVertical: 12, paddingHorizontal: 32, marginBottom: keyboardFrame().height }}>
+        <View onLayout={({ bounds }) => foot.set(bounds.size.height)} style={{ flexShrink: 0, borderTopWidth: 1, borderTopColor: colors.line, paddingVertical: 12, paddingHorizontal: 32, marginBottom: keyboardFrame().height }}>
           <View style={{ width: "100%", maxWidth: w(), alignSelf: "center" }}>{props.foot}</View>
         </View>
       </If>
@@ -139,7 +149,8 @@ const TURN = { small: [0, 14], large: [34, 58], huge: [40, 66] } as const;
 
 function Phone(props: ScreenProps) {
   const y = createAnimatedValue(0);
-  const foot = signal(0);
+  const frame = Frame(), foot = signal(0);
+  standsBelow(() => (props.foot && frame.top() ? foot() : 0));
   const head = () => props.head ?? "large";
   const plain = docked && !!props.root;
   const edge = plain ? 4 : 6, barH = 44;

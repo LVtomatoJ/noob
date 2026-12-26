@@ -3,9 +3,9 @@ import { cleanup, computed, effect, type JSX, signal, untracked, View } from "ns
 import { readBlocks } from "../blocks";
 import type { Channel } from "../channels";
 import { Composer } from "../composer";
-import { Conversation, conversationNow } from "../conversation";
+import { cardFor, Conversation } from "../conversation";
 import type { Desk, Route } from "../desk";
-import { activityLine, choicesOf, dayKey, isQueued, needsLabel, type TaskInfo } from "../hub";
+import { activityLine, dayKey, isQueued, needsLabel, type TaskInfo } from "../hub";
 import { L } from "../i18n";
 import { ago, Empty, failure, Problem, since, STATE_OF } from "../parts";
 import { BarButton, Big, Button, Card, colors, corner, dense, Dot, Group, H, Icon, ListColumn, ListRow, Live, Nothing, Ring, Row, Screen, SearchField, Segmented, size, soft, T, touch, V, well } from "../ui";
@@ -315,11 +315,7 @@ function Project(props: { desk: Desk; project: Channel }) {
   );
   const box = `project:${slug}`;
   const composer = () => <Composer desk={d} box={box} channel={slug} commands placeholder={L(`Message “${c().name}”…`, `在「${c().name}」里说…`)}
-    send={(text, files) => {
-      const card = conversationNow()?.pending();
-      const choice = card && !files.length && choicesOf(card).some((x) => x.toLowerCase() === text.toLowerCase());
-      d.sender.send({ box, channel: slug, text, files, ref: d.boxes.of(box).ref() ?? (choice ? card?.ref : undefined) });
-    }} />;
+    send={(text, files) => d.sender.send({ box, channel: slug, text, files, ref: d.boxes.of(box).ref() ?? cardFor(text, files) })} />;
   const column = (children: JSX.Element) => <V gap={16} style={{ width: "100%", maxWidth: size.column + 64, alignSelf: "center", paddingHorizontal: 32, paddingTop: 18 }}>{children}</V>;
   const last = () => m().done[0];
   const figures = computed(() => last() && comparison(d, slug, last().id));

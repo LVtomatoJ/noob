@@ -200,6 +200,34 @@ describe("what belongs to no page", () => {
     expect(app.shows("id:decision-notification")).toBe(false);
   });
 
+  test("a sign-in that arrives is named there too, though the server lists it nowhere", async () => {
+    const later: unknown[] = [];
+    const app = await open("./App.tsx", { ...desk, network: { ...server(), [`GET ${URL}/api/feed?*`]: () => ({ body: { events: later.splice(0) } }) }, clock: {} });
+    await go(app, "machines");
+    later.push({ id: "l1", ts: ts(59), from: "hub@studio", kind: "login", ref: "L-0003", text: "🔑 *L-0003* · Codex on studio needs to log in again\n1. Open: https://example.com/login" });
+    for (let s = 0; s < 150 && !app.shows("id:decision-notification"); s++) await app.clock!.runFor(1000);
+    await app.press("id:decision-notification >> text:Look");
+    await app.waitFor("id:page-card >> id:login-link");
+  });
+
+  for (const size of [desk, phone]) test(`that note stands over the message box and can be put away, by its button and by Escape (${size.platform})`, async () => {
+    const later: unknown[] = [];
+    let decisions = status.decisions;
+    const app = await open("./App.tsx", { ...size, network: { ...server(), [`GET ${URL}/api/feed?*`]: () => ({ body: { events: later.splice(0) } }), [`GET ${URL}/api/status`]: () => ({ body: { ...status, decisions } }) }, clock: {} });
+    await go(app, "chat");
+    await app.type("id:composer", "half a thought");
+    for (const [ref, how] of [["D-0201", "button"], ["D-0202", "escape"]]) {
+      later.push({ id: ref, ts: ts(59), from: "hub", kind: "decision", ref, text: "Ship it?", options: ["A: yes", "B: no"] });
+      decisions = [...decisions, { id: ref, kind: "decision", question: "Ship it?", held: true }];
+      for (let s = 0; s < 150 && !app.shows("id:decision-notification"); s++) await app.clock!.runFor(1000);
+      const note = app.layout("id:decision-notification")!;
+      expect(note.y + note.height).toBeLessThanOrEqual(app.layout("id:composer-area")!.y);
+      if (how === "button") await app.press("id:decision-notification >> id:note-close"); else await app.keyboard.press("escape");
+      expect(app.shows("id:decision-notification")).toBe(false);
+      expect(app.value("id:composer")).toBe("half a thought");
+    }
+  });
+
   test("a file dropped anywhere goes with what is being written, or starts a job where nothing is", async () => {
     const png = `file://${here("icon.png")}`;
     for (const place of ["chat", "machines"] as const) {

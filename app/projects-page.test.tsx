@@ -530,6 +530,40 @@ describe("a project's conversation", () => {
     expect(posts[1]).toEqual({ text: "B", reply_to: undefined, channel: "shop" });
   });
 
+  test("a list there takes several numbers, all or none", async () => {
+    for (const text of ["1, 2", "全部", "都不要", "1,3"]) {
+      const list = { ...card("D-0009", "What next?", 20), kind: "menu", options: ["1. Fix the docs", "2. Write tests"] };
+      const { app, posts, go, sent } = await talk({ [`GET ${URL}/api/feed`]: { body: { events: [list] } } });
+      await go("shop");
+      await app.waitFor("id:card-D-0009");
+      await app.type("id:composer", text);
+      await app.press("id:send");
+      await sent();
+      expect(posts).toEqual([{ text, reply_to: text === "1,3" ? undefined : "D-0009", channel: "shop" }]);
+    }
+  });
+
+  test("R replies to the card shown there, and Escape takes that back", async () => {
+    const { app, posts, go, sent } = await talk();
+    await go("shop");
+    await app.waitFor("text:/Refund now/");
+    await app.keyboard.press("r");
+    await app.waitFor("id:reply-chip");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:reply-chip", { state: "gone" });
+    await app.keyboard.press("alt+r");
+    await app.waitFor("id:reply-chip");
+    await app.press("About"); // Escape there is not about the reply
+    await app.waitFor("id:notes");
+    await app.keyboard.press("escape");
+    await app.press("Activity");
+    await app.waitFor("id:reply-chip");
+    await app.type("id:composer", "先等一周");
+    await app.press("id:send");
+    await sent();
+    expect(posts).toEqual([{ text: "先等一周", reply_to: "D-0009", channel: "shop" }]);
+  });
+
   test("a number key answers the card shown there", async () => {
     const { app, posts, go, sent } = await talk();
     await go("shop");

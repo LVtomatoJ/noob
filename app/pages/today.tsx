@@ -7,12 +7,14 @@ import { Composer, composerNow } from "../composer";
 import type { Desk, Route, Waiting } from "../desk";
 import { activityLine, automationTitle, cardText, choicesOf, cliName, dateTimeOf, dayKey, everyLabel, type HubEvent, isQueued, recommended, type TaskInfo, timeOf } from "../hub";
 import { L, lang } from "../i18n";
-import { askLine, optionText } from "../message";
+import { askLine, optionText, shortGitHubRefs } from "../message";
 import { ago, since } from "../parts";
 import { pendingCardBody } from "./skills-common";
 import { headline, type Problem, problems, results } from "../today";
 import { BarButton, Button, Card, colors, dense, focusRing, Group, GroupHead, H, Icon, type IconName, ListColumn, ListGroup, ListRow, Live, Ring, Row, Screen, T, V } from "../ui";
 
+/** The first line of a card without its key and its id, which stand elsewhere. */
+export const firstWords = (text: string) => askLine(text).replace(/^\u{1f511}\s*/u, "").replace(/^[DLP]-[A-Z]?\d{4,}\s*·\s*/, "");
 const KIND: Record<string, IconName> = { decision: "today", menu: "noob", proposals: "noob", login: "lock" };
 /** What a waiting card asks, in one line, and a second line where it says more. */
 export function asks(w: Waiting): { title: string; sub: string; icon: IconName } {
@@ -20,8 +22,9 @@ export function asks(w: Waiting): { title: string; sub: string; icon: IconName }
   const icon = /\bPR\b|pull request/i.test(w.question ?? "") ? "merge" : KIND[e?.kind ?? w.kind ?? "decision"] ?? "today";
   if (items.length) return { icon: "noob", title: L(`Noob would like to do ${items.length === 1 ? "this" : `these ${items.length} things`}`, `Noob 想做这 ${items.length} 件事`), sub: items.map((i) => i.title).join(L(", ", "，")) };
   const text = cardText(e?.text ?? ""), lines = text.split("\n").map(askLine).filter(Boolean);
+  if (e?.kind === "login") return { icon, title: firstWords(text) || w.id, sub: (lines.slice(1).at(-1) ?? "").replace(/^\d+\.\s*/, "") }; // its last step: the link itself is long
   const title = w.question || lines[0] || w.id;
-  return { icon, title, sub: lines.find((l) => l !== title && !title.startsWith(l) && !/^\*?[DLP]-/.test(l)) ?? "" };
+  return { icon, title: shortGitHubRefs(title), sub: lines.find((l) => l !== title && !title.startsWith(l) && !/^\*?[DLP]-/.test(l)) ?? "" };
 }
 const model = (d: Desk) => {
   const s = d.hub.status;
