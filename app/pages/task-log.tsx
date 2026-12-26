@@ -126,7 +126,7 @@ export function TaskLog(props: { m: TaskModel }) {
   return (
     <V testID="task-log" gap={16}>
       <H gap={10} style={{ alignItems: "baseline" }}>
-        <T t={dense() ? "title2" : "huge"} header num style={{ flex: 1 }}>{stepCount(m.steps())}</T>
+        <T t={dense() ? "title2" : "huge"} header num style={{ flex: 1 }}>{m.steps() ? stepCount(m.steps()) : L("Activity log", "运行记录")}</T>
         <If when={time()}><T t="subh" num c={colors.muted}>{m.active() ? L(`Running for ${time()}`, `已运行 ${time()}`) : time()}</T></If>
       </H>
       <If when={task().log_more}><T t="subh" c={colors.muted}>{L("Earlier steps are unavailable.", "更早的记录已不可用。")}</T></If>
@@ -136,7 +136,9 @@ export function TaskLog(props: { m: TaskModel }) {
           <Each of={r().groups} key={(s) => s.id}>{(s) =>
             <>
               <Row testID={`log-group-${s().id}`} title={s().title} w={600} lines={0} sub={stepCount(s().lines.length)}
-                lead={<Mark state={plan(r(), s())?.state} failed={m.state() === "failed"} active={m.active()} />}
+                lead={<If when={plan(r(), s())} else={<Icon name="terminal" tint={colors.muted} size={17} />}>{(p) =>
+                  <Mark state={p().state} failed={m.state() === "failed"} active={m.active()} />
+                }</If>}
                 end={<Icon name={open(r(), s()) ? "chevron-down" : "chevron"} size={16} tint={colors.muted} />}
                 label={`${s().title} · ${stepCount(s().lines.length)} · ${open(r(), s()) ? L("Collapse", "收起") : L("Expand", "展开")}`}
                 onPress={() => expanded.update((prev) => ({ ...prev, [s().id]: !open(r(), s()) }))} />

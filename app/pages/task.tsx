@@ -146,7 +146,7 @@ function Foot(props: { c: Controls }) {
           <If when={m.state() === "cancelled" && !m.noRestore()}>
             <Button testID="restore-task" icon="refresh" label={L("Restore task", "恢复任务")} disabled={m.busy()} onPress={c.restore} />
           </If>
-          <Composer desk={m.d} box={m.box} about={m.id} commands placeholder={hint()} onSent={c.onSent} />
+          <Composer desk={m.d} box={m.box} about={m.id} commands autoFocus={c.writing() && c.failed() && !m.d.wide()} placeholder={hint()} onSent={c.onSent} />
         </If>
       }>
         <Button size="lg" variant="primary" testID="retry-task" label={retryLabel()} onPress={() => void c.retry()} disabled={m.busy()} />
@@ -234,7 +234,7 @@ function Running(props: { c: Controls }) {
 
 function Toggle(props: { c: Controls }) {
   const c = props.c;
-  return <Row testID="task-activity-toggle" icon="terminal" title={logLabel()} trail={String(c.m.steps())} end={<Icon name={c.log() ? "chevron-up" : "chevron-down"} size={15} tint={colors.muted} />} onPress={() => c.log.set(!c.log())} />;
+  return <Row testID="task-activity-toggle" icon="terminal" title={logLabel()} trail={c.m.steps() ? String(c.m.steps()) : undefined} end={<Icon name={c.log() ? "chevron-up" : "chevron-down"} size={15} tint={colors.muted} />} onPress={() => c.log.set(!c.log())} />;
 }
 
 function Summary(props: { c: Controls }) {
@@ -379,7 +379,9 @@ function Transcript(props: { c: Controls; bottom: number; alone: boolean }) {
     return <Message hub={d.hub} event={e} answered={m.settled} target={() => null} among={m.conversation}
       onAnswer={(ref, choice) => { if (!m.settled().has(ref)) c.onSent(d.sender.send({ text: `${ref} ${choice}`, ref, box: m.box })); }}
       onReply={(ref, note) => {
-        if (ref !== m.id) { const box = d.boxes.of(m.box); box.ref.set(ref); box.note.set(note ?? ref); }
+        const box = d.boxes.of(m.box);
+        box.ref.set(ref === m.id ? null : ref);
+        box.note.set(ref === m.id ? null : note ?? ref);
         c.write();
       }} />;
   };

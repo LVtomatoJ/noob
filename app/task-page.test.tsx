@@ -66,6 +66,14 @@ test("the log separates runs, opens a plan step and expands a long command", asy
   await app.waitUntil(() => app.layout("id:log-command")!.height > before);
 });
 
+test("an expired log does not claim that the machine took zero steps", async () => {
+  const app = await open("./App.tsx", { ...phone, network: live({ ...task, log_more: true }) });
+  await see(app);
+  await app.press("id:task-activity-toggle");
+  await app.waitFor("Earlier steps are unavailable.");
+  expect(app.shows("0 steps")).toBe(false);
+});
+
 test("a task page's box puts what was said last, though the device's clock is behind the hub's", async () => {
   const ahead = notice(1, "Ahead of this clock", { ref: task.id, thread: true, ts: new Date(Date.now() + 90_000).toISOString() });
   const app = await open("./App.tsx", { ...wide, network: { ...live(task), [get]: { body: { ...task, events: [ahead] } } }, clock: {} });
@@ -267,6 +275,24 @@ test("a task's conversation stays on its page, old messages load, and its cards 
   await app.clock!.runFor(8000);
   await app.waitUntil(() => posts.length === 1);
   expect(posts[0]).toMatchObject({ text: "D-0701 A", reply_to: "D-0701", thread: true });
+});
+
+test("undoing a written reply in a task keeps the question it was answering", async () => {
+  const posts: { text: string }[] = [];
+  const question = notice(2, "Merge it?", { ref: "D-0701", kind: "decision", options: ["A: Merge", "B: Wait"] });
+  const app = await open("./App.tsx", { ...wide, clock: {}, network: {
+    ...hub(posts), [get]: { body: { ...done, decisions: ["D-0701"], events: [question] } },
+  } });
+  await see(app, "done-T-0005");
+  await app.press("id:other-D-0701");
+  await app.type("id:composer", "Wait for a review");
+  await app.press("id:send");
+  await app.press("id:sent-note >> text:Undo");
+  expect(app.value("id:composer")).toBe("Wait for a review");
+  await app.press("id:send");
+  await app.clock!.runFor(8000);
+  expect(posts.length).toBe(1);
+  expect(posts[0]).toMatchObject({ text: "Wait for a review", reply_to: "D-0701", thread: true });
 });
 
 test("a finished task pairs the comparison and open question with its changed files, report and PR", async () => {

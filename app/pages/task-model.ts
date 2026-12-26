@@ -1,5 +1,5 @@
 // The status knows what is happening now. Only the task itself has the earlier conversation, runs and log.
-import { cleanup, computed, effect, signal, untracked } from "nsh";
+import { cleanup, computed, effect, lifecycle, signal, untracked } from "nsh";
 import { readBlocks } from "../blocks";
 import type { Desk } from "../desk";
 import { attachmentName, isImage } from "../files";
@@ -9,12 +9,13 @@ import {
 import { L } from "../i18n";
 import { answerText, askLine, IGNORE, optionText } from "../message";
 import { failure } from "../parts";
+import { Frame } from "../ui";
 
 type Detail = TaskInfo & { events?: HubEvent[]; decisions?: string[] };
 type Action = "cancel" | "retry" | "restore";
 
 export function taskModel(d: Desk, id: string) {
-  const hub = d.hub, box = `task:${id}`;
+  const frame = Frame(), hub = d.hub, box = `task:${id}`;
   const detail = signal<Detail | null>(null), error = signal(""), busy = signal(false), note = signal("");
   const noRetry = signal(false), noRestore = signal(false);
   const listed = computed(() => {
@@ -55,6 +56,7 @@ export function taskModel(d: Desk, id: string) {
   };
   let previous = untracked(listed)?.state;
   effect(() => {
+    if (!frame.top() || lifecycle() !== "active") return;
     const now = listed()?.state;
     if (previous !== now) behind.set(undefined);
     if (previous && previous !== now && now !== "active") refresh();
