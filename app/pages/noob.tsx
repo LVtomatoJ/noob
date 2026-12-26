@@ -1,37 +1,39 @@
 // The Noob tab: what is waiting, which machines are working and the latest lesson from a task.
 import { cleanup, computed, effect, signal, untracked, windowSize, type JSX } from "nsh";
 import type { Desk } from "../desk";
-import { cliName, type DataFile, groupRules, stripFrontMatter } from "../hub";
+import { cliName, type DataFile, stripFrontMatter } from "../hub";
 import { L } from "../i18n";
+import { ageLabel, groupKnowledge, type KnowledgeItem } from "../knowledge";
 import { since } from "../parts";
-import type { Skill, SkillVersion } from "../skills";
+import type { Skill } from "../skills";
 import { BarButton, Cap, Card, colors, Group, H, Icon, Live, Meter, Ring, Row, Screen, T, V } from "../ui";
+import { fileNames } from "./knowledge";
 import { busy, fleet, idle, localClock, Press, quota, RUNNERS } from "./machines";
 
-type Lesson = { text: string; task?: string };
-type Revision = { content?: string; task?: string; by?: string; deleted?: boolean };
+type Lesson = { text: string; at?: string };
+type Revision = { content?: string; by?: string; deleted?: boolean };
 const loading = () => L("Loading…", "读取中…");
 const narrow = () => windowSize().width < 360;
 
-/** The last line added to an experience log. The tasks that read a file (used) are not the task that wrote it. */
-function learned(history: Revision[]): Lesson | undefined {
+/** The last line added to an experience log, without the task and day that remember() in src/recall.ts puts behind it. */
+function learned(history: Revision[]): string | undefined {
   const [last, before] = history;
   if (!last?.content || last.deleted || last.by === "owner") return;
   const lines = (encoded: string) => stripFrontMatter(new TextDecoder().decode(Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0)))).split(/\r?\n/).map((s) => s.trim());
   try {
     const previous = new Set(before?.content ? lines(before.content) : []);
-    const line = lines(last.content).reverse().find((s) => s && !s.startsWith("#") && !previous.has(s));
-    if (!line) return;
-    // remember() in src/recall.ts appends the originating task and date even on a server without history.task.
-    const source = line.match(/\s+_\((T-[A-Z]?\d+), \d{4}-\d{2}-\d{2}\)_$/);
-    const task = last.task?.match(/^T-[A-Z]?\d+$/)?.[0] ?? source?.[1];
-    const text = (source ? line.slice(0, source.index) : line).replace(/^[-*+]\s+/, "").replace(/[*`]/g, "").slice(0, 180);
-    return { text: task ? text.replace(new RegExp(`\\s*[（(]${task}[)）]([。.])?$`), "$1") : text, task };
+    return lines(last.content).reverse().find((s) => s && !s.startsWith("#") && !previous.has(s))
+      ?.replace(/\s+_\(T-[A-Z]?\d+, \d{4}-\d{2}-\d{2}\)_$/, "").replace(/\s*[（(]T-[A-Z]?\d+[)）]([。.])?$/, "$1").replace(/^[-*+]\s+/, "").replace(/[*`]/g, "").slice(0, 180);
   } catch { return; }
 }
 
+/** What the tab read last, for each server: it opens with that and asks again behind it. `pages`: those in force, newest first, without what was put away and what was once decided. */
+const createShelf = () => ({ pages: signal<KnowledgeItem[] | null>(null), lesson: signal<Lesson | undefined>(undefined), failed: signal<"" | "old" | "error">("") });
+const shelves = new WeakMap<Desk["hub"], ReturnType<typeof createShelf>>();
 function library(d: Desk) {
-  const pages = signal<number | null>(null), lesson = signal<Lesson | undefined>(undefined), error = signal(false);
+  const shelf = shelves.get(d.hub) ?? createShelf(), { pages, lesson, failed } = shelf;
+  shelves.set(d.hub, shelf);
+  const names = fileNames(d);
   // The tab stays under the pages it opens. Read on entry, never for a status frame or a clock tick.
   const visible = computed(() => d.top().name === "noob");
   effect(() => {
@@ -39,42 +41,33 @@ function library(d: Desk) {
     let here = true;
     cleanup(() => { here = false; });
     untracked(() => { d.skills.open(); if (!d.settings.view()) d.settings.load(); });
-    const prefixes = ["memory/", "knowledge/", "policies/", "decisions/closed/"];
+    const prefixes = ["memory/", "knowledge/", "policies/"];
     void Promise.all(prefixes.map((pre) => d.hub.api("GET", `/api/files/list?prefix=${encodeURIComponent(pre)}`))).then(async (all) => {
       if (!here) return;
-      if (all.some((r) => !r.ok || !Array.isArray(r.data.files))) {
-        error.set(all.some((r) => !r.ok && r.status !== 404 && r.status !== 403));
-        return;
-      }
+      if (all.some((r) => !r.ok || !Array.isArray(r.data.files))) return failed.set(all.some((r) => !r.ok && r.status !== 404 && r.status !== 403) ? "error" : "old");
       const lists = Object.fromEntries(prefixes.map((p, i) => [p, all[i]!.data.files as DataFile[]]));
-      const groups = groupRules(lists);
-      pages.set(groups.reduce((n, g) => n + g.items.length, 0));
-      error.set(false);
-      const file = lists["memory/"]?.filter((f) => /^memory\/(lessons|experience\/[\p{L}\p{N}._-]+)\.md$/u.test(f.path) && f.by !== "owner")
-        .sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? ""))[0];
-      if (!file) { lesson.set(undefined); return; }
-      const r = await d.hub.api("GET", `/api/files/history?path=${encodeURIComponent(file.path)}&limit=2&content=1`);
-      if (here) lesson.set(r.ok && Array.isArray(r.data.history) ? learned(r.data.history) : undefined);
+      const read = groupKnowledge(lists, untracked(names)).flatMap((g) => g.items).sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? ""));
+      const file = read.find((f) => /^memory\/(lessons|experience\/[\p{L}\p{N}._-]+)\.md$/u.test(f.path) && f.by !== "owner");
+      const r = file && await d.hub.api("GET", `/api/files/history?path=${encodeURIComponent(file.path)}&limit=2&content=1`);
+      if (!here) return;
+      const text = r?.ok && Array.isArray(r.data.history) ? learned(r.data.history) : undefined;
+      // both at once: the tile does not show the pages for a moment before the lesson
+      if (!r || r.ok) lesson.set(text ? { text, at: file!.updated } : undefined);
+      pages.set(read);
+      failed.set("");
     });
   });
-  return { pages, lesson, error };
+  return shelf;
 }
 
 function Pending(props: { desk: Desk; skill?: Skill }) {
-  const d = props.desk, n = d.skills.pending, headline = signal("");
-  const s = props.skill;
-  let opened = false;
-  effect(() => {
-    if (d.top().name !== "noob" || !s?.pending || opened) return;
-    opened = true;
-    void d.skills.detail(s.id, s.pending).then((r) => {
-      if (r.ok && Array.isArray(r.data.versions)) headline.set((r.data.versions as SkillVersion[]).find((v) => v.version === s.pending)?.headline?.slice(0, 160) ?? "");
-    });
-  });
+  const d = props.desk, n = d.skills.pending, s = () => props.skill;
+  effect(() => { const it = s(); if (it?.pending) d.skills.peek(it.id, it.pending); });
+  const headline = () => { const it = s(), known = it && d.skills.pendingBriefs()[it.id]; return known && known.version === it.pending ? known.headline?.slice(0, 160) : ""; };
   return (
     <Group you><Row you testID="noob-change" icon="skill" title={L(`${n()} skill ${n() === 1 ? "change needs" : "changes need"} your review`, `${n()} 条 Skill 改动等你确认`)}
-      w={600} minHeight={66} lines={2} subLines={2} sub={[s?.name, headline()].filter(Boolean).join(L(": ", "："))}
-      onPress={() => s?.pending ? d.open({ name: "change", id: s.id, version: s.pending }) : d.openPlace("skills")} /></Group>
+      w={600} minHeight={66} lines={2} sub={[s()?.name, headline()].filter(Boolean).join(L(": ", "："))}
+      onPress={() => s()?.pending ? d.open({ name: "change", id: s()!.id, version: s()!.pending! }) : d.openPlace("skills")} /></Group>
   );
 }
 
@@ -97,9 +90,11 @@ function Machines(props: { desk: Desk; fleet: ReturnType<typeof fleet> }) {
       sub: !warn ? "" : warn.cooling && warn.next ? L(warn.cooling === 1 ? `One ${name} account is out of quota, back at ${warn.next}` : `${warn.cooling} ${name} accounts are out of quota, the first back at ${warn.next}`, `${name} 有账号额度用完，${warn.next} 恢复`) : `${name} · ${warn.warning}`,
     };
   });
+  /** Those at work first. One that only schedules has nothing to tell while there are others. */
+  const shown = () => { const does = f.online().filter((h) => !h.worker_disabled); return [...(does.length ? does : f.online())].sort((a, b) => busy(b) - busy(a)).slice(0, 3); };
   return (
     <Group title={L("Machines", "执行节点")} trailing={off()}>
-      <Each of={f.online().slice(0, 3)} key={(h) => h.host}>{(h) => {
+      <Each of={shown()} key={(h) => h.host}>{(h) => {
         const task = () => h().running?.[0];
         return <Row testID={`noob-machine-${h().host}`} lead={task() ? <Ring /> : <Icon name="machine" size={20} tint={colors.muted} />}
           title={h().host} sub={task() ? <Live>{task()!.title}</Live> : idle(h())} minHeight={62}
@@ -131,12 +126,13 @@ export function NoobPage(props: { desk: Desk }) {
   const active = computed(() => d.skills.list()?.filter((s) => s.status === "active").sort((a, b) => b.uses - a.uses));
   const changes = () => d.skills.list()?.find((s) => s.pending);
   const most = () => Math.max(1, active()?.[0]?.uses ?? 0);
-  const heading = () => {
-    const count = active()?.length, n = books.pages();
+  /** Its line is there before the numbers are: nothing moves when they come. */
+  const sub = () => {
+    const count = active()?.length, n = books.pages()?.length;
     return [
       count == null ? "" : L(`${count} ${count === 1 ? "skill" : "skills"}`, `${count} 个 Skill`),
-      n == null ? "" : L(`${n} ${n === 1 ? "page" : "pages"}`, `${n} 篇知识`),
-    ].filter(Boolean).join(L(", ", "，"));
+      n == null ? "" : L(`${n} ${n === 1 ? "page" : "pages"} of knowledge`, `${n} 篇知识`),
+    ].filter(Boolean).join(" · ") || "\u00a0";
   };
   const working = () => {
     if (!d.hub.status()) return loading();
@@ -151,12 +147,12 @@ export function NoobPage(props: { desk: Desk }) {
       <V gap={10} style={{ marginTop: -56 }}>
         <Cap size={40} />
         <V>
-          <If when={heading()}><T t={narrow() ? "title" : "large"} header num>{heading() + L(",", "，")}</T></If>
           <T t={narrow() ? "title" : "large"} header num>{working()}</T>
+          <T testID="noob-counts" t="subh" c={colors.muted} num lines={1}>{sub()}</T>
         </V>
       </V>
       <If when={d.skills.pending()}>
-        <Each of={[changes()]} key={(s) => `${s?.id}-${s?.pending}`}>{(s) => <Pending desk={d} skill={s()} />}</Each>
+        <Pending desk={d} skill={changes()} />
       </If>
       <Machines desk={d} fleet={f} />
       <H gap={12} style={{ alignItems: "stretch" }}>
@@ -171,16 +167,21 @@ export function NoobPage(props: { desk: Desk }) {
           </If>
         </Tile>
         <Tile title={L("Knowledge", "知识库")} testID="nav-knowledge" onPress={() => d.openPlace("knowledge")}>
-          <If when={books.lesson()} else={<T t="subh" c={colors.muted}>{books.error() ? L("Couldn’t load pages", "读取失败") : books.pages() === 0 ? L("No pages yet", "还没有内容") : L("Open library", "查看知识库")}</T>}>
+          <If when={books.lesson()} else={
+            <If when={books.pages()?.length} else={<T t="subh" c={colors.muted}>{books.pages() ? L("No pages yet", "还没有内容") : books.failed() === "error" ? L("Couldn’t load pages", "读取失败") : books.failed() ? L("Open library", "查看知识库") : loading()}</T>}>
+              <T t="foot" c={colors.muted}>{L("Updated last", "最近更新")}</T>
+              <Each of={books.pages()!.slice(0, 4)} key={(p) => p.path}>{(p) => <T t="subh" w={600} lines={1}>{p().title}</T>}</Each>
+            </If>
+          }>
             {(x) => <>
               <T t="head" lines={5}>{x().text}</T>
-              <T t="foot" c={colors.muted} style={{ marginTop: "auto" }}>{x().task ? L(`From ${x().task}`, `来自 ${x().task}`) : L("Latest lesson", "最近学到")}</T>
+              <T t="foot" c={colors.muted} style={{ marginTop: "auto" }}>{[L("Learned", "学到的"), ageLabel(x().at)].filter(Boolean).join(" · ")}</T>
             </>}
           </If>
         </Tile>
       </H>
       <Group>
-        <Row testID="nav-chat" icon="chat" title={L("Chat", "对话")} trail={unread() ? L(`${unread()} unread`, `${unread()} 条未读`) : L("All read", "已读")} go onPress={() => d.openChat()} />
+        <Row testID="nav-chat" icon="chat" title={L("Chat", "对话")} trail={unread() ? L(`${unread() > 99 ? "99+" : unread()} unread`, `${unread() > 99 ? "99+" : unread()} 条未读`) : L("All read", "已读")} go onPress={() => d.openChat()} />
       </Group>
     </Screen>
   );

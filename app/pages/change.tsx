@@ -91,8 +91,8 @@ function SourceRow(props: { d: Desk; text: string }) {
     const a = source()?.answer?.replace(/^[A-Z]\s*[:：.、)]\s*/, "");
     return a ? L(`Answer: ${a}`, `当时答的是：${a}`) : text !== id && source() ? text : undefined;
   };
-  return <Row icon={task ? "today" : "knowledge"} testID={`evidence-${id}`} title={d.wide() && name() !== text ? `${id}  ${name()}` : name()} sub={sub()} lines={0} subLines={0}
-    trail={d.wide() ? ago(source()?.at) : name() === text ? "" : id} go
+  return <Row icon={task ? "today" : "knowledge"} testID={`evidence-${id}`} title={name()} sub={sub()} lines={0} subLines={0}
+    trail={ago(source()?.at)} go
     onPress={() => d.open(task ? { name: "task", id } : waiting() ? { name: "card", id } : { name: "doc", path })} />;
 }
 
@@ -126,18 +126,21 @@ type Loaded = { s: SkillDetail; v: SkillVersion; files: FileChange[] };
 export function ChangePage(props: { desk: Desk; id: string; version?: number }) {
   const d = props.desk, id = props.id;
   const data = signal<Loaded | null>(null), error = signal("");
+  const listed = () => d.skills.list()?.find((s) => s.id === id);
   const load = async (version: number) => {
     error.set(""); data.set(null);
-    const r = await d.skills.detail(id, version);
+    // both at once: each takes seconds on a slow way to the server
+    const asked = d.skills.detail(id, version), used = untracked(listed)?.version, guess = used ? d.skills.detail(id, used) : null;
+    const r = await asked;
     if (!r.ok) return error.set(r.status === 404 ? moved() : failure(r));
     const s = r.data as SkillDetail, v = s.versions?.find((x) => x.version === version);
     if (!v || v.state !== "proposed" || s.id !== id || s.shown !== version || !Array.isArray(s.files)) return error.set(moved());
-    const base = s.version ? await d.skills.detail(id, s.version) : null;
+    const base = s.version ? await (s.version === used ? guess! : d.skills.detail(id, s.version)) : null;
     if (base && !base.ok) return error.set(base.status === 404 ? moved() : failure(base));
     if (base && (base.data.id !== id || base.data.shown !== s.version || base.data.version !== s.version || !Array.isArray(base.data.files))) return error.set(moved());
     data.set({ s, v, files: fileChanges(base?.data.files ?? [], s.files) });
   };
-  const version = () => props.version ?? d.skills.list()?.find((s) => s.id === id)?.pending;
+  const version = () => props.version ?? listed()?.pending;
   let started = false;
   effect(() => {
     const n = version();
@@ -146,9 +149,12 @@ export function ChangePage(props: { desk: Desk; id: string; version?: number }) 
     else if (!d.skills.list() && !d.skills.error()) d.skills.open();
     else error.set(moved());
   });
-  return <If when={data()} else={<Screen testID="loading-change" title={title()} sub={id} head="small">
+  const headline = () => { const b = d.skills.pendingBriefs()[id]; return b && b.version === version() ? b.headline : ""; };
+  return <If when={data()} else={<Screen testID="loading-change" title={title()} sub={listed()?.name ?? id} head="small">
+    <If when={headline() && !error()}><T t={d.wide() ? "large" : "huge"} header>{headline()}</T></If>
     <T c={error() && error() !== moved() ? colors.warn : colors.muted}>{error() || L("Reading the change…", "正在读取改动…")}</T>
     <If when={error() && error() !== moved() && version()}><Button label={L("Try again", "重试")} onPress={() => void load(version()!)} /></If>
+    <If when={error() === moved() ? listed() : undefined}>{(s) => <Group><Row testID="moved-skill" icon="skill" title={s().name} sub={L("The skill as it is now", "看现在的做法")} go onPress={() => d.open({ name: "skill", id })} /></Group>}</If>
   </Screen>}>{(x) => <Review d={d} data={x()} />}</If>;
 }
 
@@ -226,7 +232,7 @@ function Review(props: { d: Desk; data: Loaded }) {
   const why = () => <Why d={d} v={v} previous={previous} />;
   const answered = () => !!result() && result() !== "moved";
   return <>
-    <Screen testID={`change-${id}`} title={title()} head="small" sub={[s.name, d.wide() && v.by, ago(v.ts)].filter(Boolean).join(" · ")}
+    <Screen testID={`change-${id}`} title={title()} head="small" sub={[s.name, ago(v.ts)].filter(Boolean).join(" · ")}
       actions={<If when={d.wide()}><BarButton icon="compose" label={L("Hand over a job", "交代一件事")} onPress={() => d.ask()} /></If>} foot={foot()}>
       <If when={answered()}>
         <V gap={6}>
@@ -238,7 +244,7 @@ function Review(props: { d: Desk; data: Loaded }) {
       </If>
       <If when={!answered()}><V gap={6}>
         <T t={d.wide() ? "large" : "huge"} header>{heading()}</T>
-        <T c={colors.muted}>{[s.id, versionLine(s), d.wide() || !s.version ? skillSummary(s) : ""].filter(Boolean).join(" · ")}</T>
+        <T c={colors.muted}>{[s.name, versionLine(s), d.wide() || !s.version ? skillSummary(s) : ""].filter(Boolean).join(" · ")}</T>
         <If when={removal}><T c={colors.warn}>{L("Its files and history stay in the archive. You can restore it.", "内容和历史会留在归档里，以后可以恢复。")}</T></If>
         <If when={!removal && s.status === "archived" && s.version}><T c={colors.warn}>{L("Publishing puts this archived skill back in use.", "发布后会重新启用这个已归档的 Skill。")}</T></If>
       </V></If>

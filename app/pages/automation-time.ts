@@ -1,5 +1,5 @@
 // The clock on the primary and the schedule the owner is editing.
-import { dateTimeOf, timeOf } from "../hub";
+import { type Automation, dateTimeOf, timeOf } from "../hub";
 import { L } from "../i18n";
 import { nextRun, validEvery } from "../schedule";
 
@@ -19,6 +19,8 @@ export function planOf(every: string): Plan {
   if (!at || (day && !DAYS().some((d) => d[0] === day))) return plan;
   return { ...plan, kind: day ? "weekly" : (at[1] as Plan["kind"]), day: day ?? plan.day, time: clockOf(at[3]) };
 }
+/** Whether days tell its slots apart. One that runs every day, or many times a day, has the same to say about each. */
+export const skipsDays = (p: Plan) => p.kind === "weekdays" || p.kind === "weekly" || (p.kind === "every" && p.unit === "d" && p.n > 1);
 /** "9", "930", "9：30" → "09:30"; "" when it is no time of day. */
 export function clockOf(text: string): string {
   const m = text.trim().replace("：", ":").match(/^(\d{1,2}?):?(\d\d)?$/);
@@ -33,6 +35,8 @@ export function everyOf(p: Plan): string {
 }
 
 const DAY = 86_400_000;
+/** A start this fresh has not been reported yet: it is due, not missed. */
+const SOON = 2 * 60_000;
 const dateNumber = (d: Date) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY;
 const short = (d: Date) => DAYS()[(d.getDay() + 6) % 7][1].slice(0, 3);
 
@@ -61,13 +65,29 @@ export function fleetClock(tz?: string) {
     const slot = nextRun(every, base.toISOString(), base);
     return slot ? (gap ? Date.parse(slot) : instant(new Date(slot))) : undefined;
   };
+  /** When one next starts; undefined where nobody can say. The primary answers "now" for one it takes to be due, which one that other machines start stays
+   *  for ever, and it reports a run with nothing to do only minutes later. So a time gone by is worked out again, unless the primary is about to start it.
+   *  `seen`: a start the primary has not reported. */
+  const starts = (a: Pick<Automation, "every" | "last" | "next" | "each" | "custom" | "builtin">, now: number, online = true, seen = "") => {
+    const said = Date.parse(a.next ?? ""), plan = planOf(a.every);
+    if (!online) return;
+    if (said > now) return said;
+    // Its own are those it has started before and those made in the app or shipped. It starts them as soon as they are due, also for a time it slept through.
+    const own = !a.each && (a.last || a.custom || a.builtin);
+    if (own && said > now - SOON) return said;
+    if (own && a.last && !a.next && following(a.every, Date.parse(a.last))! <= now) return now; // just switched on: it has not answered yet
+    if (plan.kind !== "every") return said > now - SOON && following(a.every, said - 1) === said ? said : following(a.every, now);
+    const gap = plan.n * { m: 60_000, h: 3_600_000, d: DAY }[plan.unit], due = Date.parse(a.last ?? seen) + gap;
+    if (a.each || !due) return;
+    return due > now - SOON ? due : due + Math.ceil((now - due) / gap) * gap;
+  };
   const at = (ms: number, now: number) => {
     const d = wall(ms), today = wall(now), days = dateNumber(d) - dateNumber(today), far = days > 7 || days < -1;
     const day = days === 0 ? L("Today", "今天") : days === 1 ? L("Tomorrow", "明天") : days === -1 ? L("Yesterday", "昨天")
       : far ? `${d.getMonth() + 1}/${d.getDate()}`
       : (today.getDay() + 6) % 7 + days >= 7 ? L(`Next ${short(d)}`, `下${short(d)}`) : short(d);
     const time = timeOf(d.toISOString());
-    return { day, time, label: far ? dateTimeOf(d.toISOString(), today) : `${day} ${time}` };
+    return { today: !days, day, time, label: far ? dateTimeOf(d.toISOString(), today) : `${day} ${time}` };
   };
   const ahead = (every: string, next: number | undefined, now: number) => {
     const today = wall(now);
@@ -76,18 +96,12 @@ export function fleetClock(tz?: string) {
       const d = new Date(today);
       d.setDate(d.getDate() + i);
       const first = slot !== undefined && dateNumber(wall(slot)) === dateNumber(d) ? slot : undefined;
-      if (first !== undefined) {
-        const after = following(every, first);
-        // Skip the rest of this day's intervals in one step, even for a one-minute schedule.
-        if (after && after > first && dateNumber(wall(after)) === dateNumber(d)) {
-          const tomorrow = new Date(d), gap = after - first;
-          tomorrow.setHours(24, 0, 0, 0);
-          slot = first + Math.ceil((instant(tomorrow) - first) / gap) * gap;
-        } else slot = after;
-      }
+      if (first !== undefined) slot = following(every, first);
       return { day: i ? short(d) : L("Today", "今天"), time: first === undefined ? "" : at(first, now).time, next: first !== undefined && first === next };
     });
   };
-  return { zone: format || !known ? tz : undefined, known, following, at, ahead };
+  // Two zones can keep the same time: only a clock that differs, now or on a day shown here, is worth a word.
+  const differs = [Date.now(), Date.now() + 8 * DAY].some((ms) => +wall(ms) !== ms);
+  return { zone: differs || !known ? tz : undefined, /** Hours its clock is behind this device's. */ behind: (Date.now() - +wall(Date.now())) / 3_600_000, known, following, starts, at, ahead };
 }
 export type FleetClock = ReturnType<typeof fleetClock>;

@@ -58,7 +58,8 @@ const TYPE = {
   title2: [[22, 28, 700], [20, 26, 700]],
   title3: [[20, 25, 600], [17, 24, 600]],
   head: [[17, 22, 600], [15, 21, 600]],
-  body: [[17, 24, 400], [14, 21, 400]],
+  /** What is read at length: Chinese fills its square, so its lines stand half a line apart. */
+  body: [[17, 26, 400], [14, 21, 400]],
   /** The title of a row. */
   row: [[17, 22, 400], [13.5, 19, 500]],
   subh: [[15, 20, 400], [12.5, 18, 400]],

@@ -125,6 +125,11 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         options: [L("A: Merge it", "A: 合并"), L("B: Wait for another review", "B: 等再审一次"), L("C: Close the PR", "C: 关闭 PR")] },
       { id: "P-0007", kind: "proposals", question: L("Automation suggestions", "自动化提议"), held: false, open: true,
         options: [L("1 Check broken links on the website every day", "1 每天检查网站死链"), L("2 Post a Friday summary of finished work", "2 每周五总结完成的工作"), "all", "none"] },
+      // options that say all they do, too long for a button
+      { id: "D-0042", kind: "decision", question: L("Move the website's pictures to an image service?", "网站图片要搬到图片服务吗？"), held: true, task: "T-0115", open: true, options: [
+        L("A: Move half first — the 214 pictures outside the About page move tonight. Their old addresses forward to the new ones for 30 days, and one command moves them back", "A: 先搬一半 — 今晚先搬「关于」页以外的 214 张，旧地址保留 30 天并自动跳转，出了问题一条命令就能切回"),
+        L("B: Move everything — all 412 pictures move tonight. Every page gets faster at once, but a mistake shows on every page and moving back takes about 20 minutes", "B: 一次全搬 — 今晚把 412 张全部搬走，每一页都马上变快，但一旦出错整站都会受影响，切回大约要 20 分钟"),
+        L("C: Not now — the pictures stay in the repository and each release takes 2 minutes longer. I ask again next month", "C: 先不搬 — 图片继续放在仓库里，每次发布多花 2 分钟，下个月再问你")] },
     );
 
     docs.set("/media/flaky-login-test.md", L(
@@ -226,6 +231,9 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         { title: L("The task that found the cause", "查出原因的任务"), ref: "T-0116" },
       ] },
     ] satisfies Block[] });
+    const move = cards[2];
+    emit({ ...at(30), from: "hub", kind: "decision", ref: move.id, options: move.options, text: L(`${move.question}\n\nThe repository holds 412 pictures, 96 MB in all, and every release copies them again. The service costs about $4 a month at today's traffic. I tried it with 10 pictures on a test page: they load in 0.3 s instead of 0.9 s.\n\nRecommended: *A*`,
+      `${move.question}\n\n仓库里有 412 张图，共 96 MB，每次发布都要重新拷一遍。按现在的访问量，图片服务每月约 4 美元。我在测试页上试了 10 张：打开时间从 0.9 秒降到 0.3 秒。\n\n建议：*A*`) });
     emit({ ...at(20), from: "hub", kind: "proposals", ref: "P-0007", text: L("Automations I could set up. Pick the ones to approve:\n1. Check broken links on the website every day\n2. Post a Friday summary of finished work", "这些事我可以自动做，选你要批准的：\n1. 每天检查网站死链\n2. 每周五总结完成的工作"), options: cards[1].options, items: [
       { n: 1, title: L("Check broken links on the website every day", "每天检查网站死链"), why: L("Two links broke this month and stayed broken for days", "这个月断过两个链接，都过了好几天才发现"), project: "website", every: "daily 08:00", automation: "links" },
       { n: 2, title: L("Post a Friday summary of finished work", "每周五总结完成的工作"), why: L("You asked for one by hand on the last two Fridays", "最近两个周五你都手动要过一次"), every: "weekly FRI 17:00" },
@@ -304,7 +312,13 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       return later(900, () => say({ from: "hub", kind: "notice", ref, text: n ? L(n === 1 ? "Approved 1 automation. It starts on its next schedule." : `Approved ${n} automations. They start on their next schedule.`, `已批准 ${n} 个自动化，到点就会开始。`) : L("Noted, none of them.", "好的，都不要。") }));
     }
     later(900, () => say({ from: "hub", kind: "notice", ref: card.task ?? ref, text: L(`Got ${id}: ${choice}.`, `收到 ${id}：${choice}。`) }));
-    if (/^A/i.test(choice)) later(2500, () => say({ from: "noob@linux-box", kind: "notice", ref: card.task, text: L("Merged PR #42 (squash). CI on main is green.", "已合并 PR #42（squash），main 上 CI 全绿。") }));
+    const done: Record<string, string> = {
+      "D-0041 A": L("Merged PR #42 (squash). CI on main is green.", "已合并 PR #42（squash），main 上 CI 全绿。"),
+      "D-0042 A": L("Moved 214 pictures to the image service. Their old addresses forward for 30 days; the About page is as it was.", "已把 214 张图片搬到图片服务，旧地址会自动跳转 30 天，「关于」页没有动。"),
+      "D-0042 B": L("Moved all 412 pictures to the image service. Every page opens and shows its pictures.", "已把 412 张图片全部搬到图片服务，每一页都能打开，图片都在。"),
+    };
+    const text = done[`${id} ${choice.slice(0, 1).toUpperCase()}`];
+    if (text) later(2500, () => say({ from: "noob@linux-box", kind: "notice", ref: card.task, text }));
   }
 
   /** What the demo team reports back: a plausible result for the usual kinds of request. */
@@ -570,7 +584,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
 let shared: ReturnType<typeof createDemoHub> | null = null;
 const demoHub = () => (shared ??= createDemoHub());
 
-type Init = { method?: string; body?: unknown; headers?: unknown };
+type Init = { method?: string; body?: unknown; headers?: unknown; signal?: unknown };
 /** What the app reads of a fetch response. */
 type Res = { ok: boolean; status: number; json(): Promise<any>; text(): Promise<string>; arrayBuffer(): Promise<ArrayBuffer> };
 

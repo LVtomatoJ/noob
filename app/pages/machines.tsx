@@ -2,7 +2,7 @@
 import { cleanup, computed, signal, View, windowSize, type JSX, type Signal } from "nsh";
 import { Input } from "nsh/base";
 import { type Desk, keepsWriting } from "../desk";
-import { activityLine, cliName, type HostInfo, loadOf, patches, type SettingsView, updateLine } from "../hub";
+import { activityLine, cliName, doing, type HostInfo, loadOf, patches, type SettingsView, updateLine } from "../hub";
 import { L } from "../i18n";
 import { ago, clock, fieldLook, PrimaryBadge, RunnerPick, since } from "../parts";
 import { accountTitle } from "../settings/accounts";
@@ -15,6 +15,7 @@ export type Machine = HostInfo & { worker_disabled?: boolean };
 export type Account = NonNullable<HostInfo["accounts"]>[number];
 const OS: Record<string, string> = { macos: "macOS", linux: "Linux", windows: "Windows" };
 export const abilities = (h: { caps?: string[] }) => (h.caps ?? []).filter((c) => !/^(host|arch|cli|os):/.test(c));
+export const tools = (h: Machine) => [...abilities(h), ...(h.clis ?? []).filter((c) => !RUNNERS.includes(c))];
 export function system(h: HostRow | Machine, full = true) {
   const cap = (name: string) => h.caps?.find((c) => c.startsWith(name + ":"))?.slice(name.length + 1);
   const os = ("os" in h && h.os) || cap("os") || "";
@@ -23,7 +24,7 @@ export function system(h: HostRow | Machine, full = true) {
 const cores = (n?: number) => n ? L(`${n} cores`, `${n} 核`) : "";
 const join = (xs: string[]) => xs.filter(Boolean).join(L(", ", "，"));
 const loading = () => L("Loading…", "读取中…");
-export const runners = (h: Machine) => [...new Set([...(h.clis ?? []), ...(h.accounts ?? []).map((a) => a.cli)])];
+export const runners = (h: Machine) => RUNNERS.filter((cli) => h.clis?.includes(cli) || h.accounts?.some((a) => a.cli === cli));
 export const busy = (h: Machine) => h.running?.length || h.busy || 0;
 export const idle = (h: Machine) => h.worker_disabled ? L("Schedules and judges only, takes no tasks", "只负责调度和判断，不接任务") : busy(h) ? L(`${busy(h)} running`, `${busy(h)} 个运行中`) : L("Idle", "空闲");
 
@@ -39,7 +40,7 @@ export function fleet(d: Desk) {
   const known = () => d.settings.view()?.effective.hosts ?? [];
   const row = (host: string) => known().find((h) => h.host === host);
   // The list is pushed by the primary. If it goes away its last push still calls it online.
-  const online = computed((): Machine[] => (s()?.hosts ?? []).filter((h) => !(lost() && h.primary)));
+  const online = computed((): Machine[] => (s()?.hosts ?? []).filter((h) => !(lost() && h.primary)).sort((a: Machine, b: Machine) => Number(!!a.worker_disabled) - Number(!!b.worker_disabled)));
   const offline = computed(() => {
     if (!s()) return [];
     const all = new Map<string, HostRow>(known().map((h) => [h.host, h]));
@@ -53,13 +54,15 @@ export function fleet(d: Desk) {
   const free = () => !lost() && workers().length && workers().every((h) => h.free != null) ? workers().reduce((n, h) => n + h.free!, 0) : undefined;
   // Pins and task requirements can override priority. Never break a tie or guess a missing capacity.
   const first = () => {
-    if (!free()) return;
+    if (!free() || workers().length < 2) return;
     const available = workers().filter((h) => h.free! > 0).map((h) => row(h.host));
     if (!available.every((h) => h != null)) return;
     const [a, b] = available.sort((a, b) => b.priority - a.priority);
     return a && a.priority !== b?.priority ? a.host : undefined;
   };
-  return { lost, online, offline, known, row, free, first, running: () => online().reduce((n, h) => n + busy(h), 0) };
+  /** Whose priority and tags mean something: not a machine that takes no tasks. */
+  const assignable = () => known().filter((r) => !online().find((h) => h.host === r.host)?.worker_disabled);
+  return { lost, online, offline, known, row, free, first, assignable, running: () => online().reduce((n, h) => n + busy(h), 0) };
 }
 
 export const stateOf = (a: Account, now: number) => a.state === "cooldown" && a.until && Date.parse(a.until) <= now ? "ok" : a.state;
@@ -187,20 +190,20 @@ function Saves(props: { edit: Edits }) {
   </>;
 }
 
-/** Detail and the phone's distribution sheet share the same unsaved changes. Only save the hosts on this page. */
-export function Assignment(props: { desk: Desk; rows: HostRow[] }) {
+/** Detail and the phone's distribution sheet share the same unsaved changes. Only save the hosts on this page. `one`: the page is about that machine, so the rows need not name it. */
+export function Assignment(props: { desk: Desk; rows: HostRow[]; one?: boolean }) {
   const edit = edits(props.desk, () => props.rows);
   return (
     <If when={props.rows.length}>
-      <Group title={L("Machine priority", "机器优先级")} foot={priorityHint()}>
-        <Each of={props.rows} key={(r) => r.host}>{(r) => <Row title={r().host} end={<Priority row={r()} edit={edit} />} />}</Each>
+      <Group title={props.one ? spreadTitle() : L("Machine priority", "机器优先级")} foot={priorityHint()}>
+        <Each of={props.rows} key={(r) => r.host}>{(r) => <Row title={props.one ? L("Priority", "优先级") : r().host} lines={2} end={<Priority row={r()} edit={edit} />} />}</Each>
         <DraftBar id="priority" draft={edit.priority} />
       </Group>
-      <Group title={L("Machine tags", "机器标签")} foot={tagsHint()}>
+      <Group title={props.one ? undefined : L("Machine tags", "机器标签")} foot={tagsHint()}>
         <Each of={props.rows} key={(r) => r.host}>{(r) => (
           <V style={{ paddingHorizontal: 16 }}>
-            <Tags row={r()} edit={edit} name />
-            <If when={abilities(r()).length}><T t="foot" c={colors.muted} style={{ paddingBottom: 8 }}>{abilities(r()).join(" · ")}</T></If>
+            <Tags row={r()} edit={edit} name={!props.one} />
+            <If when={abilities(r()).length}><T t="foot" c={colors.muted} style={{ paddingBottom: 8 }}>{L("Found: ", "已认出：") + abilities(r()).join(L(", ", "、"))}</T></If>
           </V>
         )}</Each>
         <DraftBar id="tags" draft={edit.tags} problem={edit.problem()} />
@@ -250,17 +253,17 @@ function Segments(props: { n: number; pct: number; small?: boolean }) {
   );
 }
 
-export function ResourceBar(props: { pct?: number; label: string }) {
-  return <If when={props.pct != null} else={<View style={{ height: 6 }} />}><Meter pct={props.pct!} label={props.label} tone={props.pct! >= 90 ? "warn" : undefined} /></If>;
+export function ResourceBar(props: { pct?: number; label: string; warn?: boolean }) {
+  return <If when={props.pct != null} else={<View style={{ height: 6 }} />}><Meter pct={props.pct!} label={props.label} tone={props.warn || props.pct! >= 90 ? "warn" : undefined} /></If>;
 }
 export const used = (free?: number) => free == null ? undefined : 100 - free;
 const percent = (n?: number) => n == null ? "—" : `${n}%`;
-function Gauge(props: { title: string; pct?: number; value: string }) {
+function Gauge(props: { title: string; pct?: number; value: string; warn?: boolean }) {
   return (
     <H gap={12} style={{ minHeight: 22 }}>
       <T t="subh" c={colors.muted} style={{ width: dense() ? 56 : 70 }}>{props.title}</T>
-      <V style={{ flex: 1 }}><ResourceBar pct={props.pct} label={`${props.title} ${percent(props.pct)}`} /></V>
-      <T t="subh" num w={500} align="right" style={{ minWidth: 84 }}>{props.value}</T>
+      <V style={{ flex: 1 }}><ResourceBar pct={props.pct} warn={props.warn} label={`${props.title} ${percent(props.pct)}`} /></V>
+      <T t="subh" num w={500} c={props.warn ? colors.warn : undefined} align="right" style={{ minWidth: 84 }}>{props.value}</T>
     </H>
   );
 }
@@ -268,11 +271,15 @@ function Gauge(props: { title: string; pct?: number; value: string }) {
 export const load = (h: Machine) => h.stats?.loadRatio == null ? undefined : loadOf(h);
 const freeDisk = (n?: number) => n == null ? "—" : L(`${n} GB free`, `剩 ${n} GB`);
 const loadText = (h: Machine) => L(`Load ${percent(load(h))}`, `负载 ${percent(load(h))}`);
+export const lowMemory = (h: Machine) => (h.stats?.memFreePct ?? 100) < 10;
+export const lowDisk = (h: Machine) => (h.stats?.diskFreeGB ?? 100) < 10;
+const diskLeft = (h: Machine) => lowDisk(h) ? L(`Only ${h.stats!.diskFreeGB} GB free`, `磁盘只剩 ${h.stats!.diskFreeGB} GB`) : L(`${h.stats?.diskFreeGB} GB free`, `磁盘剩 ${h.stats?.diskFreeGB} GB`);
+/** What runs short and has no figure on the card: a phone's shows load and disk, or neither on a machine that takes no tasks. */
 const tight = (h: Machine) => [
-  (load(h) ?? 0) >= 90 ? loadText(h) : "",
-  (h.stats?.memFreePct ?? 100) < 10 ? L(`${h.stats!.memFreePct}% memory free`, `内存只剩 ${h.stats!.memFreePct}%`) : "",
-  (h.stats?.diskFreeGB ?? 100) < 10 ? L(`${h.stats!.diskFreeGB} GB disk free`, `磁盘只剩 ${h.stats!.diskFreeGB} GB`) : "",
-].filter(Boolean).join(" · ");
+  h.worker_disabled && (load(h) ?? 0) >= 90 ? loadText(h) : "",
+  lowMemory(h) ? L(`Only ${h.stats!.memFreePct}% memory free`, `内存只剩 ${h.stats!.memFreePct}%`) : "",
+  h.worker_disabled && lowDisk(h) ? diskLeft(h) : "",
+].filter(Boolean).join(L(", ", "，"));
 
 export function Press(props: { testID: string; label: string; onPress: () => void; children: JSX.Element }) {
   return <View role="button" testID={props.testID} accessibilityLabel={props.label} onPress={props.onPress} hoverStyle={hovered()} activeStyle={{ backgroundColor: colors.wash }}
@@ -281,13 +288,18 @@ export function Press(props: { testID: string; label: string; onPress: () => voi
 function Overview(props: { desk: Desk; h: Machine; first: boolean }) {
   const h = () => props.h, wide = props.desk.wide, mem = () => used(h().stats?.memFreePct), disk = () => h().stats?.diskFreeGB;
   const hardware = () => [system(h()), cores(h().stats?.cores)].filter(Boolean).join(" · ");
+  const open = () => props.desk.open({ name: "host", host: h().host });
   return (
-    <Press testID={`machine-open-${h().host}`} label={`${h().host}, ${hardware()}, ${loadText(h())}`} onPress={() => props.desk.open({ name: "host", host: h().host })}>
+    <If when={wide() || !h().worker_disabled} else={
+      <Row testID={`machine-open-${h().host}`} minHeight={72} go onPress={open} label={[h().host, h().primary && L("Primary", "主控机"), idle(h())].filter(Boolean).join(L(", ", "，"))}
+        title={<H gap={8}><T t="title3" w={700} style={{ flexShrink: 1 }} lines={1}>{h().host}</T><If when={h().primary}><PrimaryBadge host={h().host} /></If></H>} sub={idle(h())} />
+    }>
+    <Press testID={`machine-open-${h().host}`} label={`${h().host}, ${hardware()}, ${loadText(h())}`} onPress={open}>
       <V gap={wide() ? 0 : 10} style={{ paddingHorizontal: wide() ? 18 : 16, paddingTop: wide() ? 16 : 14, paddingBottom: wide() ? 10 : 16 }}>
         <H gap={8}>
           <T t={dense() ? "title2" : "title3"} w={700} style={{ flexShrink: 1 }} lines={1}>{h().host}</T>
           <If when={h().primary}><PrimaryBadge host={h().host} /></If>
-          <If when={wide()} else={<T t="foot" c={colors.muted} align="right" lines={2} style={{ flex: 1 }}>{runners(h()).map(cliName).join(L(", ", "、"))}</T>}>
+          <If when={wide()} else={<><View style={{ flex: 1 }} /><View style={{ marginRight: -4, opacity: 0.7 }}><Icon name="chevron" size={16} weight={2.4} tint={colors.muted} /></View></>}>
             <If when={props.first}><T t="subh" c={colors.muted} align="right" style={{ flex: 1 }}>{L("First in line", "先接任务")}</T></If>
           </If>
         </H>
@@ -295,34 +307,34 @@ function Overview(props: { desk: Desk; h: Machine; first: boolean }) {
         <H gap={6} style={{ alignItems: "baseline", marginTop: wide() ? 8 : 0, flexWrap: "wrap" }}>
           <T num w={700} style={{ fontSize: wide() ? 34 : 38, lineHeight: 42, letterSpacing: -1 }}>{load(h()) ?? "—"}<T t="title3" w={600}>{load(h()) != null ? "%" : ""}</T></T>
           <T t="subh" c={colors.muted}>{join([L("load", "负载"), wide() ? "" : cores(h().stats?.cores)])}</T>
-          <If when={!wide() && disk() != null}><T t="subh" num c={colors.muted} align="right" style={{ flexGrow: 1 }}>{L(`${disk()} GB free`, `磁盘剩 ${disk()} GB`)}</T></If>
+          <If when={!wide() && disk() != null}><T t="subh" num c={lowDisk(h()) ? colors.warn : colors.muted} align="right" style={{ flexGrow: 1 }}>{diskLeft(h())}</T></If>
         </H>
         <If when={wide()} else={<If when={load(h()) != null}><H style={{ height: 12 }}><Segments n={h().stats?.cores ?? 1} pct={load(h())!} /></H></If>}>
           <V style={{ paddingTop: 6, paddingBottom: 10 }}><ResourceBar pct={load(h())} label={loadText(h())} /></V>
-          <Gauge title={L("Memory", "内存")} pct={mem()} value={mem() == null ? "—" : L(`${mem()}% used`, `已用 ${mem()}%`)} />
-          <Gauge title={L("Disk", "磁盘")} pct={used(h().stats?.diskFreePct)} value={freeDisk(disk())} />
+          <Gauge title={L("Memory", "内存")} pct={mem()} warn={lowMemory(h())} value={mem() == null ? "—" : L(`${mem()}% used`, `已用 ${mem()}%`)} />
+          <Gauge title={L("Disk", "磁盘")} pct={used(h().stats?.diskFreePct)} warn={lowDisk(h())} value={freeDisk(disk())} />
         </If>
       </V>
     </Press>
+    </If>
   );
 }
 
-export function Running(props: { desk: Desk; h: Machine; detail?: boolean; rows?: number; now: number }) {
+export function Running(props: { desk: Desk; h: Machine; detail?: boolean; now: number }) {
   const wide = props.desk.wide, mine = () => props.h.running ?? [];
   const large = () => props.detail && !dense();
   return (
-    <V style={wide() && !props.detail ? { ...well(), borderRadius: corner.item, marginHorizontal: 10, marginBottom: 8, overflow: "hidden", minHeight: 48 * (props.rows ?? 1), justifyContent: "center" } : undefined}>
+    <V style={wide() && !props.detail ? { ...well(), borderRadius: corner.item, marginHorizontal: 10, marginBottom: 8, overflow: "hidden" } : undefined}>
       <If when={!mine().length}><Row title={idle(props.h)} lines={0} minHeight={48} /></If>
       <Each of={mine()} key={(t) => t.id}>{(t) => {
-        const a = () => t().activity, line = () => activityLine(a(), props.now);
-        const step = () => (line()?.quiet ? line()?.text : a()?.command || a()?.step || line()?.text || a()?.model)?.slice(0, 320);
-        const time = () => since(t().started, new Date(props.now).toISOString());
+        const a = () => t().activity, line = () => activityLine(a(), props.now), quiet = () => line()?.quiet;
+        const step = () => quiet() && props.detail ? line()!.text : doing(a(), props.now);
         return (
-          <Row testID={`machine-task-${t().id}`} minHeight={large() ? 80 : wide() ? 48 : 62} onPress={() => props.desk.open({ name: "task", id: t().id })}
+          <Row testID={`machine-task-${t().id}`} minHeight={large() ? 76 : wide() ? 48 : 62} onPress={() => props.desk.open({ name: "task", id: t().id })}
             lead={<Ring size={large() ? 26 : dense() ? 16 : 20} />}
-            title={<T t={large() ? "title3" : "row"} w={props.detail || wide() ? 600 : 500} lines={props.detail ? 2 : 1}>{t().title}</T>}
-            sub={(!wide() || props.detail) && step() ? <Live testID={`machine-step-${t().id}`} mono={!!a()?.command && !line()?.quiet} lines={props.detail ? 2 : 1} c={line()?.quiet ? colors.warn : colors.muted}>{step()!}</Live> : undefined}
-            trail={large() && /^\d/.test(time()) ? undefined : time()} end={large() && /^\d/.test(time()) ? <H gap={3} style={{ alignItems: "baseline" }}><T t="large" num>{time().split(" ")[0]}</T><T t="subh" c={colors.muted}>{time().split(" ").slice(1).join(" ")}</T></H> : undefined} />
+            title={<T t={large() ? "title3" : "row"} w={props.detail || wide() ? 600 : 500} lines={props.detail ? undefined : 2}>{t().title}</T>}
+            sub={(!wide() || props.detail) && step() ? <Live testID={`machine-step-${t().id}`} lines={props.detail ? 0 : 1} c={quiet() ? colors.warn : colors.muted}>{step()}</Live> : undefined}
+            trail={since(t().started, new Date(props.now).toISOString())} />
         );
       }}</Each>
     </V>
@@ -355,32 +367,32 @@ function Runner(props: { h: Machine; cli: string; now: number }) {
   const q = computed(() => quota([props.h], props.cli, props.now));
   return (
     <Fact title={cliName(props.cli)} testID={`machine-${props.cli}-${props.h.host}`}>
-      <If when={q().warning}><T t="subh" num c={colors.warn} style={{ flexShrink: 1 }} lines={1}>{q().warning}</T></If>
+      <If when={q().warning && !q().ok}><T t="subh" num c={colors.warn} style={{ flexShrink: 1 }} lines={1}>{q().warning}</T></If>
       <If when={q().ok}><Icon name="check" size={14} weight={2.5} tint={colors.text} /></If>
       <If when={q().ok || !q().warning}><T t="row" c={q().ok ? colors.text : colors.muted}>{q().short}</T></If>
     </Fact>
   );
 }
-function Entry(props: { desk: Desk; h: Machine; now: number; edit: Edits; fleet: ReturnType<typeof fleet>; rows: number; usual?: string }) {
+function Entry(props: { desk: Desk; h: Machine; now: number; edit: Edits; fleet: ReturnType<typeof fleet>; usual?: string }) {
   const h = () => props.h, d = props.desk, f = props.fleet;
-  const update = () => updateLine(h(), d.hub.status()?.update?.at, props.now);
+  const update = () => updateLine(h(), d.hub.status()?.update?.at, props.now), short = () => d.wide() ? "" : tight(h());
   return (
     <Card testID={`machine-${h().host}`} style={d.wide() ? column : undefined}>
       <Overview desk={d} h={h()} first={f.first() === h().host} />
-      <Running desk={d} h={h()} rows={props.rows} now={props.now} />
+      <If when={d.wide() || !h().worker_disabled}><Running desk={d} h={h()} now={props.now} /></If>
       <If when={d.wide()}>
         <V style={{ paddingHorizontal: 18, paddingBottom: 6 }}>
-          <Slots h={h()} align={f.online().some(hasCapacity)} />
+          <If when={!h().worker_disabled}><Slots h={h()} align={f.online().some(hasCapacity)} /></If>
           <Each of={RUNNERS} key={(c) => c}>{(c) => <Runner cli={c()} h={h()} now={props.now} />}</Each>
-          <If when={f.row(h().host)}>{(r) => <>
+          <If when={h().worker_disabled ? undefined : f.row(h().host)}>{(r) => <>
             <Tags row={r()} edit={props.edit} />
             <Fact title={L("Priority", "优先级")}><Priority row={r()} edit={props.edit} /></Fact>
           </>}</If>
         </V>
       </If>
-      <If when={tight(h()) || update() || (props.usual && h().rev && h().rev !== props.usual)}>
+      <If when={short() || update() || (props.usual && h().rev && h().rev !== props.usual)}>
         <V gap={6} style={{ paddingHorizontal: 16, paddingBottom: 12 }}>
-          <If when={tight(h())}><T t="subh" c={colors.warn} testID={`machine-tight-${h().host}`}>{tight(h())}</T></If>
+          <If when={short()}><T t="subh" c={colors.warn} testID={`machine-tight-${h().host}`}>{short()}</T></If>
           <If when={update()} else={<If when={props.usual && h().rev && h().rev !== props.usual}>
             <T t="subh" c={colors.warn} testID={`machine-version-${h().host}`}>{L("Runs different code. Update all machines to match.", "版本和其他机器不一致，更新所有机器即可统一。")}</T>
           </If>}>
@@ -417,10 +429,10 @@ function Away(props: { r: HostRow; desk: Desk; edit: Edits; editable: boolean })
 }
 
 const quotaTitle = () => L("Accounts and quota", "账号与额度");
-export function Quota(props: { hosts: Machine[]; now: number; title?: string; trailing?: string; onPress: () => void; testID: string }) {
+function Quota(props: { hosts: Machine[]; now: number; onPress: () => void; testID: string }) {
   const list = () => RUNNERS.map((cli) => ({ cli, ...quota(props.hosts, cli, props.now) }));
   return (
-    <Group title={props.title ?? quotaTitle()} trailing={props.trailing} testID="quota">
+    <Group title={quotaTitle()} testID="quota">
       <Press label={list().map((x) => `${cliName(x.cli)} ${x.note}`).join(", ")} testID={props.testID} onPress={props.onPress}>
         <H style={{ paddingVertical: 13, alignItems: "stretch" }}>
           <Each of={list()} key={(x) => x.cli}>{(x, i) => (
@@ -430,6 +442,7 @@ export function Quota(props: { hosts: Machine[]; now: number; title?: string; tr
               <If when={x().warning}><T t="foot" num c={colors.warn}>{x().warning}</T></If>
             </V>
           )}</Each>
+          <View style={{ justifyContent: "center", paddingRight: 10, opacity: 0.7 }}><Icon name="chevron" size={16} weight={2.4} tint={colors.muted} /></View>
         </H>
       </Press>
     </Group>
@@ -468,7 +481,7 @@ function Accounts(props: { desk: Desk; hosts: Machine[]; now: number }) {
             <T t="row" num c={x().warn ? colors.warn : colors.text} align="right" style={{ flex: 1 }}>{x().state}</T>
           </H>;
         }}</Each>
-        <Each of={RUNNERS} key={(cli) => cli}>{(cli) => (
+        <Each of={RUNNERS.filter((cli) => !rows().some(([, x]) => x.cli === cli))} key={(cli) => cli}>{(cli) => (
           <Row title={cliName(cli())} testID={`quota-${cli()}`} sub={quota(props.hosts, cli(), props.now).note} subLines={0} />
         )}</Each>
       </Group>
@@ -499,12 +512,11 @@ export function MachinesPage(props: { desk: Desk }) {
   const heading = () => s() ? join([L(`${f.online().length} online`, `${f.online().length} 台在线`), d.wide() ? off() : ""]) : loading();
   const next = () => f.first() ? L(`${f.first()} takes new tasks first`, `新任务先给 ${f.first()}`) : "";
   const room = () => f.free() == null ? "" : L(`room for ${f.free()} more`, `还能再接 ${f.free()} 件`);
-  const running = () => f.running() ? L(`${f.running()} ${f.running() === 1 ? "task" : "tasks"} running`, d.wide() ? `${f.running()} 件在做` : `${f.running()} 个任务进行中`) : "";
-  const rows = () => Math.max(1, ...f.online().map((h) => h.running?.length ?? 0));
+  const running = () => f.running() ? L(`${f.running()} ${f.running() === 1 ? "task" : "tasks"} running`, `${f.running()} 件在做`) : "";
   const usual = computed(() => usualRev(f.online()));
   const last = () => s()?.hub?.seen ? ago(new Date(s()!.hub!.seen!).toISOString()) : "";
   return (
-    <Screen testID="machines" title={L("Machines", "执行节点")} head="huge" heading={heading()} sub={!d.wide() ? join([off(), running()]) : undefined} width={1160} gap={d.wide() ? 18 : 14}
+    <Screen testID="machines" title={L("Machines", "执行节点")} head="huge" heading={heading()} sub={!d.wide() ? join([off(), running(), room()]) : undefined} width={1160} gap={d.wide() ? 18 : 14}
       actions={<>
         <If when={!d.wide() && (d.settings.view() || !d.settings.error().includes("404"))}><BarButton icon="sliders" label={spreadTitle()} testID="assign" onPress={() => panel.set(true)} /></If>
         <BarButton icon="refresh" text={d.wide() ? updateTitle() : undefined} label={updateTitle()} testID="machines-update" disabled={!s() || update()?.busy} onPress={d.fleetUpdate.run} />
@@ -527,7 +539,7 @@ export function MachinesPage(props: { desk: Desk }) {
         <T c={colors.muted}>{L("No machine has reported yet. One shows here once its service is running.", "还没有机器上报。机器装好并启动服务后会出现在这里。")}</T>
       </If>
       <V testID="machine-list" gap={14} style={d.wide() ? { flexDirection: "row", alignItems: "flex-start", flexWrap: "wrap" } : undefined}>
-        <Each of={f.online()} key={(h) => h.host}>{(h) => <Entry desk={d} h={h()} fleet={f} rows={rows()} now={now()} edit={edit} usual={usual()} />}</Each>
+        <Each of={f.online()} key={(h) => h.host}>{(h) => <Entry desk={d} h={h()} fleet={f} now={now()} edit={edit} usual={usual()} />}</Each>
         <If when={d.wide() || f.offline().length}><V gap={18} style={d.wide() ? column : undefined}>
           <Each of={f.offline()} key={(r) => r.host}>{(r) => <Away r={r()} desk={d} edit={edit} editable={!!f.row(r().host)} />}</Each>
           <If when={d.wide()}><Defaults desk={d} /></If>
@@ -536,9 +548,8 @@ export function MachinesPage(props: { desk: Desk }) {
       <If when={d.wide()}><Saves edit={edit} /></If>
       <If when={f.online().length}><Accounts desk={d} hosts={f.online()} now={now()} /></If>
       <If when={!d.wide()}>
-        <If when={room()}><T t="subh" num c={colors.muted}>{join([room(), next()])}</T></If>
         <Panel testID="assign-panel" fields open={panel()} title={spreadTitle()} onClose={() => panel.set(false)}>
-          <SettingsError desk={d} /><Defaults desk={d} /><Assignment desk={d} rows={f.known()} />
+          <SettingsError desk={d} /><Defaults desk={d} /><Assignment desk={d} rows={f.assignable()} />
         </Panel>
       </If>
       <Join />

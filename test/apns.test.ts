@@ -66,12 +66,22 @@ test("a card reaches the phone once, with its options, a badge and buttons", asy
 });
 
 test("the longest card stays under Apple's 4096 bytes", async () => {
-  const h = await hubWithPhone(), long = (c: string) => `${c}: ${"长".repeat(200)}`;
+  const h = await hubWithPhone(), long = (c: string) => `${c}: ${"长".repeat(157)}`;
   await card(h, { text: "长".repeat(5000), options: [long("A"), long("B"), long("C")] }); await settle();
   expect(sent[0].body.aps.category).toBe("noob.ABC");
   expect(Buffer.byteLength(JSON.stringify(sent[0].body))).toBeLessThan(4096);
   await card(h, { ref: "D-0002", text: "Which one?", options: [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"].map(long) }); await settle();
   expect(sent[1].body.aps).toEqual({ alert: { title: "Needs your call", body: "Which one?" }, badge: 0, "thread-id": "D-0002" }); // too many for buttons: the app shows them
+});
+
+test("a notification offers each option whole, else by its short name, else not at all", async () => {
+  const h = await hubWithPhone(), short = ["A: Merge it", "B: Wait"], exact = ["A: Merge now — merge at abc1234", "B: Wait"], long = [`A: Merge now — ${"and then the next thing ".repeat(8)}`, "B: Wait"], nameless = [`A: ${"and then the next thing ".repeat(8)}`, "B: Wait"];
+  const web = (options: string[]) => (h.hub.notification({ kind: "decision", ref: "D-0003", text: "Merge?", options } as any)!.payload as any).options;
+  expect([short, exact, long, nameless].map(web)).toEqual([short, ["A: Merge now", "B: Wait"], ["A: Merge now", "B: Wait"], []]);
+  expect(web([`A: Merge — ${"and then the next thing ".repeat(8)}`, `B: merge — ${"and wait for the night ".repeat(8)}`])).toEqual([]); // alike: a press would be a guess
+  await card(h, { options: exact }); await settle(); await card(h, { ref: "D-0002", options: long }); await settle(); await card(h, { ref: "D-0003", options: nameless }); await settle();
+  expect(sent.map((s) => s.body.aps.category)).toEqual(["noob.AB", "noob.AB", undefined]);
+  expect(sent.map((s) => s.body.aps.alert.body.split("\n")[1])).toEqual([exact[0], "A: Merge now", undefined]);
 });
 
 test("only two or three lettered options get buttons", () => {

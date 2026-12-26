@@ -15,8 +15,13 @@ export type Skill = {
   /** The version that waits for the owner, if any. */
   pending?: number;
 };
+/** A Chinese description to read: "当要…时用" and the English in brackets are there for the agent that chooses by it. */
+function inChinese(said: string): string {
+  if (!/^当.+?时(?:候)?用/.test(said)) return said;
+  return said.replace(/^当(?:需要|要)?\s*/, "").replace(/\s*（[^（）]*）\s*/g, " ").replace(/(?<=[^\x00-\x7f]) (?=[^\x00-\x7f])| (?=[，。：；、])/g, "").replace(/\s*时(?:候)?用(?=[。：:，,；;]|$)/, "");
+}
 /** What a skill is for, to read. Its own description is what an agent chooses by; the ones Noob ships have it in English. */
-export const skillSummary = (s: Skill): string => L("", SHIPPED_SKILLS_ZH[s.description] ?? "") || s.description;
+export const skillSummary = (s: { description: string }): string => L("", SHIPPED_SKILLS_ZH[s.description] ?? "") || inChinese(s.description);
 export type SkillFile = { path: string; text?: string; size: number; exec?: boolean };
 export type SkillVersion = {
   version: number; state: "active" | "proposed" | "rejected" | "superseded" | (string & {}); origin: Skill["origin"]; description: string; hash: string;
@@ -41,6 +46,8 @@ export function createSkills(hub: { api: Api; status: () => Status | null }) {
   /** Short facts of each waiting change, read once per (skill, version) so the list can name what waits. */
   const pendingBriefs = signal<Record<string, PendingBrief>>({});
   const versionCache = new Map<string, Promise<DetailReply>>();
+  /** Each skill as it was read last: its page opens with that while it asks again. */
+  const seen = new Map<string, SkillDetail>();
   let rev = -1, generation = 0;
   const recordPending = (d: SkillDetail) => {
     const p = d.versions.find((v) => v.state === "proposed");
@@ -52,6 +59,7 @@ export function createSkills(hub: { api: Api; status: () => Status | null }) {
   };
   const remember = (d: SkillDetail) => {
     versionCache.set(`${d.id}@${d.shown}`, Promise.resolve({ ok: true, data: d }));
+    seen.set(d.id, d);
     recordPending(d);
   };
   const readVersion = (id: string, version: number): Promise<DetailReply> => {
@@ -83,7 +91,7 @@ export function createSkills(hub: { api: Api; status: () => Status | null }) {
   effect(() => { const now = hub.status()?.skills?.rev; if (now !== undefined && now !== rev && untracked(list)) void load(); });
   cleanup(() => { generation++; });
   return {
-    list, mode, error, load, pendingBriefs, remember, readVersion, peek,
+    list, mode, error, load, pendingBriefs, remember, readVersion, peek, seen: (id: string) => seen.get(id),
     open: () => { if (!untracked(list)) void load(); },
     /** Changes waiting for the owner, from the status every client is pushed (0 on an older server). */
     pending: () => hub.status()?.skills?.pending ?? 0,

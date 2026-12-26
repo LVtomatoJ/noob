@@ -67,12 +67,14 @@ function Middle(props: PanelProps) {
 }
 
 function Below(props: PanelProps) {
-  const most = () => windowSize().height - Math.max(safeArea().top, hasWindow ? titleBar().height : 0) - 8 - keyboardFrame().height;
-  const bottom = () => (keyboardFrame().height ? 10 : Math.max(16, safeArea().bottom));
+  // The toolkit's sheet goes up with the keyboard by itself, its bottom safe area staying behind it.
+  const lift = () => Math.max(0, keyboardFrame().height - safeArea().bottom);
+  const most = () => windowSize().height - Math.max(safeArea().top, hasWindow ? titleBar().height : 0) - 8 - lift();
+  const bottom = () => (lift() ? safeArea().bottom + 10 : Math.max(16, safeArea().bottom));
   return (
     <Sheet
       side="bottom" open={props.open} closeOnSwipe onOpenChange={({ open }) => { if (!open) props.onClose(); }} accessibilityLabel={props.title} backdropClass="bg-scrim"
-      popupStyle={{ ...sheet(), marginBottom: keyboardFrame().height, borderTopLeftRadius: corner.sheet, borderTopRightRadius: corner.sheet, borderCurve: "continuous", overflow: "hidden", maxHeight: most(), ...(props.tall ? { height: most() } : {}) }}
+      popupStyle={{ ...sheet(), borderTopLeftRadius: corner.sheet, borderTopRightRadius: corner.sheet, borderCurve: "continuous", overflow: "hidden", maxHeight: most(), ...(props.tall ? { height: most() } : {}) }}
     >
       <View testID={props.testID} style={{ flexShrink: 1, minHeight: 0, ...(props.tall ? { flex: 1 } : {}) }}>
         <View style={{ width: 36, height: 5, borderRadius: 3, backgroundColor: colors.press, marginTop: 6, alignSelf: "center" }} />

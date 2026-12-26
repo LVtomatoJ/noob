@@ -1,14 +1,16 @@
 // 今天: what waits for the owner, what went wrong, what is under way and what came out of it, in that order. On a phone a
 // page; in a window the list beside what is picked in it.
-import { effect, platform, untracked, View } from "nsh";
+import { computed, effect, platform, untracked, View } from "nsh";
 import { BigCap } from "../big-cap";
 import { amount, type Block, readBlocks } from "../blocks";
 import { Composer, composerNow } from "../composer";
 import type { Desk, Route, Waiting } from "../desk";
-import { activityLine, automationTitle, cardText, choicesOf, cliName, dateTimeOf, dayKey, everyLabel, type HubEvent, isQueued, recommended, type TaskInfo, timeOf } from "../hub";
-import { L, lang } from "../i18n";
-import { askLine, optionWords, shortGitHubRefs } from "../message";
+import { automationTitle, cardText, cliName, dateTimeOf, dayKey, doing, everyLabel, isQueued, type TaskInfo, timeOf, weekday } from "../hub";
+import { L } from "../i18n";
+import { answersHere, askLine, isHeadline, shortGitHubRefs } from "../message";
 import { ago, since } from "../parts";
+import { fleetClock } from "./automation-time";
+import { nextBy } from "./automations";
 import { pendingCardBody } from "./skills-common";
 import { headline, type Problem, problems, results } from "../today";
 import { BarButton, Button, Card, colors, dense, focusRing, Group, GroupHead, H, Icon, type IconName, ListColumn, ListGroup, ListRow, Live, Ring, Row, Screen, T, V } from "../ui";
@@ -23,8 +25,8 @@ export function asks(w: Waiting): { title: string; sub: string; icon: IconName }
   if (items.length) return { icon: "noob", title: L(`Noob would like to do ${items.length === 1 ? "this" : `these ${items.length} things`}`, `Noob 想做这 ${items.length} 件事`), sub: items.map((i) => i.title).join(L(", ", "，")) };
   const text = cardText(e?.text ?? ""), lines = text.split("\n").map(askLine).filter(Boolean);
   if (e?.kind === "login") return { icon, title: firstWords(text) || w.id, sub: L("The link to sign in works for 30 minutes", "登录链接 30 分钟内有效") };
-  const title = w.question || lines[0] || w.id;
-  return { icon, title: shortGitHubRefs(title), sub: lines.find((l) => l !== title && !title.startsWith(l) && !/^\*?[DLP]-/.test(l)) ?? "" };
+  const asked = (w.question ?? "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|`/g, "").trim(), title = (asked && !isHeadline(asked) ? asked : lines.find((l) => !isHeadline(l))) || asked || lines[0] || w.id;
+  return { icon, title: shortGitHubRefs(title), sub: shortGitHubRefs(lines.find((l) => l !== title && !title.startsWith(l) && !isHeadline(l) && !/^\*?[DLP]-/.test(l)) ?? "") };
 }
 const model = (d: Desk) => {
   const s = d.hub.status;
@@ -34,8 +36,7 @@ const model = (d: Desk) => {
   const done = () => results(s());
   const today = () => (s()?.recent ?? []).filter((t) => t.state === "done" && new Date(t.finished ?? t.updated ?? 0).toDateString() === new Date().toDateString()).length;
   const top = () => headline(d.waits(), wrong().length);
-  const day = () => new Date().toLocaleDateString(lang() === "zh" ? "zh-CN" : "en-US", { weekday: "long" });
-  const sub = () => [day(), running().length ? L(`${running().length} running`, `${running().length} 件在做`) : "", queued().length ? L(`${queued().length} in line`, `${queued().length} 件排队`) : ""].filter(Boolean).join(L(" · ", " · "));
+  const sub = () => [weekday(new Date()), running().length ? L(`${running().length} running`, `${running().length} 件在做`) : "", queued().length ? L(`${queued().length} in line`, `${queued().length} 件排队`) : ""].filter(Boolean).join(L(" · ", " · "));
   return { s, wrong, queued, running, done, today, title: () => (s() ? top() : L("Loading…", "读取中…")), sub };
 };
 export const skillLine = (n: number) => L(`${n} skill ${n === 1 ? "change waits" : "changes wait"} for your word`, `${n} 条 Skill 改动等你确认`);
@@ -47,10 +48,14 @@ export const change = (d: Desk) => {
   const brief = d.skills.pendingBriefs()[s.id];
   return { route: { name: "change", id: s.id, version: s.pending } as Route, sub: brief?.headline && !brief.removal ? `${s.name}${L(": ", "：")}${brief.headline}` : pendingCardBody(s, brief) };
 };
-export const step = (t: TaskInfo) => { const a = activityLine(t.activity); return t.activity?.command ? { text: t.activity.command, mono: true } : a ? { text: a.text, mono: false } : null; };
 const warn = (p: Problem) => <Icon name="warning" size={dense() ? 18 : 23} weight={2} tint={p.tone === "danger" ? colors.danger : colors.warn} />;
 const ring = () => <Ring size={dense() ? 17 : 20} />;
 const mark = (name: IconName) => <Icon name={name} size={dense() ? 17 : 20} weight={2} tint={colors.muted} />;
+
+/** So many jobs in line are rows of their own. A longer line is one row that says how long it is. */
+const LINE = 3;
+const line = (n: number) => ({ testID: "queue", lead: mark("clock"), title: L(`${n} in line`, `${n} 件排队`) });
+const WAITING: Route = { name: "tasks", state: "waiting" };
 
 // ---------------------------------------------------------------- a phone
 
@@ -59,23 +64,28 @@ export type Compare = Extract<Block, { type: "compare" }>;
 function First(props: { desk: Desk; w: Waiting; settled: () => boolean }) {
   const d = props.desk, a = () => asks(props.w);
   const e = () => props.w.event;
-  const best = () => { const x = e(); if (!x || x.kind !== "decision") return null; const c = choicesOf(x); return c.find((k) => k === recommended(x)) ?? null; };
+  const answers = computed(() => (e() ? answersHere(e()!) : []));
+  const best = () => answers().find((a) => a.best);
+  const button = (a: () => ReturnType<typeof answersHere>[number], testID: string) => <Button testID={testID} size={a().id === answers()[0]?.id ? "lg" : "md"} variant={a().best ? "onYou" : "youLine"} grow label={a().label} accessibilityLabel={[a().whole, a().best ? L("Recommended", "推荐") : ""].filter(Boolean).join(L(", ", "，"))}
+    onPress={() => { if (props.settled() && d.card(props.w.id)?.id === e()?.id && !d.answered().has(props.w.id)) d.answer(props.w.id, a().id); }} />;
   const figures = () => readBlocks(e()?.blocks).blocks.find((b): b is Compare => b.type === "compare");
   const route = (): Route => ({ name: "card", id: props.w.id });
   return (
     <View testID={`first-${props.w.id}`} style={{ gap: 14, paddingTop: 18, paddingHorizontal: 16, paddingBottom: 16 }}>
-      <View role="button" onPress={() => d.pick(route())} activeStyle={{ opacity: 0.8 }} focusStyle={focusRing()} style={{ gap: 12 }}>
-        <T t="title2" c={colors.onYou} lines={4}>{a().title}</T>
+      <View role="button" testID="first-open" onPress={() => d.pick(route())} activeStyle={{ opacity: 0.8 }} focusStyle={focusRing()} style={{ gap: 12 }}>
+        <H gap={10} style={{ alignItems: "flex-start" }}>
+          <T t="title2" c={colors.onYou} lines={4} style={{ flex: 1 }}>{a().title}</T>
+          <View style={{ height: 28, justifyContent: "center" }}><Icon name="chevron" size={17} weight={2.4} tint={colors.onYou} /></View>
+        </H>
         <If when={figures()} else={<If when={a().sub}><T t="subh" c={colors.onYou} lines={3}>{a().sub}</T></If>}>{(f) => <Figures of={f()} />}</If>
+        <If when={best()?.says}>{(says) => <T testID="first-more" t="subh" c={colors.onYou}>{says()}</T>}</If>
       </View>
-      <H gap={10}>
-        <If when={best()} else={<Button testID="first-open" size="lg" variant="onYou" grow label={L("Take a look", "看看")} onPress={() => d.pick(route())} />}>
-          {(c) => <>
-            <Button testID="first-yes" size="lg" variant="onYou" grow label={optionWords(e()!, c())} onPress={() => { if (props.settled() && d.card(props.w.id)?.id === e()?.id && !d.answered().has(props.w.id)) d.answer(props.w.id, c()); }} />
-            <Button testID="first-open" size="lg" variant="youLine" label={L("See why", "看依据")} onPress={() => d.pick(route())} />
-          </>}
-        </If>
-      </H>
+      <If when={answers()[0]} else={<H><Button testID="first-look" size="lg" variant="onYou" grow label={L("Take a look", "看看")} onPress={() => d.pick(route())} /></H>}>{(a) => (
+        <V gap={10}>
+          <H>{button(a, "first-yes")}</H>
+          <If when={answers().length > 1}><H gap={10} style={{ flexWrap: "wrap" }}><Each of={answers().slice(1)} key={(a) => a.id}>{(a) => button(a, `first-${a().id}`)}</Each></H></If>
+        </V>
+      )}</If>
     </View>
   );
 }
@@ -126,7 +136,7 @@ export function WaitingGroup(props: { desk: Desk; more?: boolean }) {
 export function TodayPage(props: { desk: Desk }) {
   const d = props.desk, m = model(d);
   effect(() => { if (d.skills.pending()) d.skills.open(); });
-  const queued = () => <Each of={m.queued()} key={(t) => t.id}>{(t) => <Row testID={`queued-${t().id}`} lead={mark("clock")} title={t().title} trail={L("in line", "排队")} go onPress={() => d.pick({ name: "task", id: t().id })} />}</Each>;
+  const queued = () => <If when={m.queued().length > LINE} else={<Each of={m.queued()} key={(t) => t.id}>{(t) => <Row testID={`queued-${t().id}`} lead={mark("clock")} title={t().title} lines={2} trail={L("in line", "排队")} go onPress={() => d.pick({ name: "task", id: t().id })} />}</Each>}><Row {...line(m.queued().length)} go onPress={() => d.open(WAITING)} /></If>;
   return (
     <Screen testID="today" root head="huge" title={L("Today", "今天")} heading={m.title()} sub={m.sub()} actions={<><BarButton testID="search" icon="search" label={L("Search", "搜索")} onPress={d.search} /><If when={platform.os === "web"}><BarButton testID="settings" icon="settings" label={L("Settings", "设置")} onPress={() => d.openSettings()} /></If></>}>
       <WaitingGroup desk={d} />
@@ -135,26 +145,24 @@ export function TodayPage(props: { desk: Desk }) {
           <Each of={m.wrong()} key={(p) => p.id}>{(p) => <Row testID={`problem-${p().id}`} lead={warn(p())} title={p().title} sub={p().detail} go={!!p().route} onPress={p().route && (() => d.pick(p().route!))} />}</Each>
         </Group>
       </If>
-      <If when={!d.waits() && m.running().length} else={<If when={m.running().length || m.queued().length}>
-        <Group title={L("Under way", "进行中")} testID="under-way">
-          <Each of={m.running()} key={(t) => t.id}>
-            {(t) => <Row testID={`running-${t().id}`} lead={ring()} title={t().title} sub={step(t()) ? <Live mono={step(t())!.mono}>{step(t())!.text}</Live> : t().host} trail={since(t().started)} go onPress={() => d.pick({ name: "task", id: t().id })} />}
-          </Each>
-          {queued()}
-        </Group>
-      </If>}>
-        <V gap={10} testID="under-way">
-          <GroupHead title={L("Under way", "进行中")} />
-          <If when={!m.wrong().length}><View style={{ position: "absolute", right: 20, top: -34 }}><BigCap size={78} paper /></View></If>
-          <Running d={d} tasks={m.running()} />
-          <If when={m.queued().length}><Group>
-            {queued()}
-          </Group></If>
-        </V>
+      <If when={m.running().length || m.queued().length}>
+        <View testID="under-way" style={{ gap: 10 }}>
+          <If when={!d.waits() && !m.wrong().length && m.running().length}><View style={{ position: "absolute", right: 20, top: -34 }}><BigCap size={78} paper /></View></If>
+          <If when={!d.waits() && asTiles(m.running())} else={
+            <Group title={L("Under way", "进行中")}>
+              <Each of={m.running()} key={(t) => t.id}>{(t) => runningRow(d, t())}</Each>
+              {queued()}
+            </Group>
+          }>
+            <GroupHead title={L("Under way", "进行中")} />
+            <Running d={d} tasks={m.running()} />
+            <If when={m.queued().length}><Group>{queued()}</Group></If>
+          </If>
+        </View>
       </If>
       <If when={m.s()}>
         <Group title={L("Done", "已完成")} trailing={m.today() ? L(`${m.today()} today`, `今天 ${m.today()}`) : undefined} testID="results">
-          <Each of={m.done().slice(0, 3)} key={(t) => t.id}>{(t) => <Row testID={`done-${t().id}`} lead={mark("check")} title={t().title} sub={!d.waits() ? t().summary || t().runs?.at(-1)?.summary : undefined} trail={ago(t().updated)} go onPress={() => d.pick({ name: "task", id: t().id })} />}</Each>
+          <Each of={m.done().slice(0, 3)} key={(t) => t.id}>{(t) => <Row testID={`done-${t().id}`} lead={mark("check")} title={t().title} lines={2} sub={!d.waits() ? t().summary || t().runs?.at(-1)?.summary : undefined} trail={ago(t().updated)} go onPress={() => d.pick({ name: "task", id: t().id })} />}</Each>
           <Row testID="open-tasks" icon="layers" title={L("All tasks", "全部任务")} go onPress={() => d.open({ name: "tasks" })} />
           <Row testID="open-reports" icon="document" title={L("Reports", "报告")} go onPress={() => d.open({ name: "reports" })} />
         </Group>
@@ -184,8 +192,8 @@ export function TodayList(props: { desk: Desk }) {
       </If>
       <If when={m.running().length || m.queued().length}>
         <ListGroup title={L("Under way", "进行中")} testID="under-way">
-          <Each of={m.running()} key={(t) => t.id}>{(t) => <ListRow testID={`running-${t().id}`} lead={ring()} title={t().title} sub={step(t()) ? <Live mono={step(t())!.mono}>{step(t())!.text}</Live> : t().host} trail={since(t().started)} {...row({ name: "task", id: t().id })} />}</Each>
-          <Each of={m.queued()} key={(t) => t.id}>{(t) => <ListRow testID={`queued-${t().id}`} lead={mark("clock")} title={t().title} trail={L("in line", "排队")} {...row({ name: "task", id: t().id })} />}</Each>
+          <Each of={m.running()} key={(t) => t.id}>{(t) => <ListRow testID={`running-${t().id}`} lead={ring()} title={t().title} sub={doing(t().activity) ? <Live>{doing(t().activity)}</Live> : t().host} trail={since(t().started)} {...row({ name: "task", id: t().id })} />}</Each>
+          <If when={m.queued().length > LINE} else={<Each of={m.queued()} key={(t) => t.id}>{(t) => <ListRow testID={`queued-${t().id}`} lead={mark("clock")} title={t().title} trail={L("in line", "排队")} {...row({ name: "task", id: t().id })} />}</Each>}><ListRow {...line(m.queued().length)} {...row(WAITING)} /></If>
         </ListGroup>
       </If>
       <If when={m.s()}>
@@ -216,23 +224,26 @@ export function nextToday(d: Desk, except: string) {
   else d.back();
 }
 
+/** One or two jobs have room for a card each; more would leave cards of different sizes and cut titles, so they are rows. */
+const asTiles = (tasks: TaskInfo[]) => tasks.length > 0 && tasks.length <= 2;
+const runningRow = (d: Desk, t: TaskInfo) => <Row testID={`${d.wide() ? "tile" : "running"}-${t.id}`} lead={ring()} title={t.title} lines={2} sub={doing(t.activity) ? <Live>{doing(t.activity)}</Live> : t.host} trail={since(t.started)} go onPress={() => d.pick({ name: "task", id: t.id })} />;
 function Running(props: { d: Desk; tasks: TaskInfo[] }) {
   const d = props.d;
   return (
     <H gap={10} style={{ flexWrap: "wrap", alignItems: "stretch" }}>
       <Each of={props.tasks} key={(x) => x.id}>{(t) => {
-        const live = () => step(t());
+        const live = () => doing(t().activity);
         const time = () => since(t().started).split(" ");
         const host = () => [t().host, t().cli && cliName(t().cli!)].filter(Boolean).join(" · ");
         return (
-          <View testID={`${d.wide() ? "tile" : "running"}-${t().id}`} role="button" accessibilityLabel={[t().title, host(), since(t().started), live()?.text].filter(Boolean).join(" · ")}
+          <View testID={`${d.wide() ? "tile" : "running"}-${t().id}`} role="button" accessibilityLabel={[t().title, host(), since(t().started), live()].filter(Boolean).join(" · ")}
             onPress={() => d.pick({ name: "task", id: t().id })} hoverStyle={{ opacity: 0.86 }} activeStyle={{ opacity: 0.7 }} focusStyle={focusRing()}
             style={{ flexGrow: 1, flexBasis: "46%", minWidth: 0 }}>
-            <Card>
+            <Card testID="running-card" style={{ flexGrow: 1 }}>
               <V gap={dense() ? 12 : 8} style={{ padding: 16 }}>
                 <H gap={8}>{ring()}
                   <If when={d.wide()} else={<T t="foot" c={colors.muted} align="right" lines={1} style={{ flex: 1 }}>{t().host}</T>}>
-                    <T t="row" w={600} lines={1} style={{ flex: 1 }}>{t().title}</T>
+                    <T t="row" w={600} lines={2} style={{ flex: 1 }}>{t().title}</T>
                     <T t="subh" c={colors.muted} num>{since(t().started)}</T>
                   </If>
                 </H>
@@ -241,9 +252,9 @@ function Running(props: { d: Desk; tasks: TaskInfo[] }) {
                     <T t={/^\d+$/.test(time()[0]) ? "huge" : "title2"} num>{time()[0]}</T>
                     <T t="subh" c={colors.muted}>{time().slice(1).join(" ")}</T>
                   </H></If>
-                  <T t="head" lines={1}>{t().title}</T>
+                  <T t="head" lines={2}>{t().title}</T>
                 </If>
-                <If when={live()}>{(a) => <Live mono={a().mono} t={dense() ? "title3" : "subh"}>{a().text}</Live>}</If>
+                <If when={live()}><Live t={dense() ? "title3" : "subh"}>{live()}</Live></If>
                 <If when={d.wide()}><T t="subh" c={colors.muted} lines={1}>{host()}</T></If>
               </V>
             </Card>
@@ -264,8 +275,11 @@ function Summary(props: { d: Desk }) {
   effect(() => { if (!untracked(d.settings.view)) d.settings.load(); });
   const running = () => m.running().length;
   const online = () => (m.s()?.hosts ?? []).filter((h) => !h.primary || m.s()?.hub?.online !== false).length;
-  const next = () => m.s()?.hub?.online === false ? [] : (d.settings.view()?.effective.routines ?? []).filter((x) => x.enabled && x.task !== false && x.next && Date.parse(x.next) > Date.now())
-    .sort((a, b) => Date.parse(a.next!) - Date.parse(b.next!)).slice(0, 3);
+  const next = () => {
+    const now = Date.now(), starts = nextBy(d, fleetClock(d.settings.view()?.effective.tz), now);
+    return (d.settings.view()?.effective.routines ?? []).filter((x) => x.task !== false).map((x) => ({ ...x, at: starts(x) ?? 0 })).filter((x) => x.at > now)
+      .sort((x, y) => x.at - y.at).slice(0, 3).map((x) => ({ ...x, next: new Date(x.at).toISOString() }));
+  };
   const when = (iso: string) => {
     const minutes = Math.ceil((Date.parse(iso) - Date.now()) / 60_000);
     if (minutes < 60) return L(`In ${minutes} min`, `${minutes} 分钟后`);
@@ -288,7 +302,9 @@ function Summary(props: { d: Desk }) {
           <Each of={jobs()}>{(line) => <Button testID="suggest-job" label={line()} size={dense() ? "sm" : "md"} onPress={() => fill(line())} />}</Each>
         </H>
       </V>
-      <If when={running()}><V gap={8}><GroupHead title={L("Under way", "正在做")} /><Running d={d} tasks={m.running()} /></V></If>
+      <If when={running()}><If when={asTiles(m.running())} else={<Group title={L("Under way", "正在做")}><Each of={m.running()} key={(t) => t.id}>{(t) => runningRow(d, t())}</Each></Group>}>
+        <V gap={8}><GroupHead title={L("Under way", "正在做")} /><Running d={d} tasks={m.running()} /></V>
+      </If></If>
       <If when={next().length}>
         <Group title={L("Up next", "接下来自己开始")} testID="up-next">
           <Each of={next()} key={(x) => x.name}>{(x) =>

@@ -3,7 +3,7 @@
 import { Clipboard, cleanup, computed, type JSX, Scroll, signal, type Signal, View, type ViewStyle } from "nsh";
 import { Menu, Popover } from "nsh/base";
 import { Blocks } from "./blocks-view";
-import { type Attachment, type HubEvent, choiceLabel, isHub, asksOf, timeOf, isAsk, cardText, answerOf, merge, recommended, choicesOf } from "./hub";
+import { type Attachment, type HubEvent, choiceLabel, isHub, asksOf, timeOf, isAsk, cardText, answerOf, merge, offered, recommended, choicesOf } from "./hub";
 import { L } from "./i18n";
 import type { Hub } from "./look";
 import { MediaRow } from "./media";
@@ -40,7 +40,7 @@ export function optionText(e: HubEvent, c: string): string {
 
 /** Plain text that can't hold a link (buttons, notifications): a GitHub PR / issue URL reads as "nsh#747". */
 export function shortGitHubRefs(text: string): string {
-  return text.replace(/https:\/\/github\.com\/[\w.-]+\/([\w.-]+)\/(?:pull|issues)\/(\d+)\/?/g, "$1#$2");
+  return text.replace(/https:\/\/github\.com\/[\w.-]+\/([\w.-]+)\/(?:pull|issues)\/(\d+)(?:\/[\w/-]*)?(?:#[\w-]+)?/g, "$1#$2");
 }
 
 type Proposal = { n: string; title: string; note: string };
@@ -89,15 +89,60 @@ export function askLine(text: string): string {
   return (text.split("\n").find((l) => l.trim()) ?? "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*`_]/g, "").replace(/\\$/, "").trim();
 }
 
+/** The line the server puts above a merge card's question (`mergeHeadline` in src/waits.ts): that is no question. */
+export const isHeadline = (line: string) => /(?:needs you to merge|需要你点合并)\s*$/.test(line);
+/** What a card asked, in one plain line. */
+export function questionOf(text: string): string {
+  const lines = cardText(text).split("\n").filter((l) => l.trim());
+  return shortGitHubRefs(askLine(lines.find((l) => !isHeadline(l)) ?? lines[0] ?? ""));
+}
+
 /** An answer as the option's own words ("合并"), with its letter only where the card's text speaks of its options by letter. */
 export function optionWords(e: HubEvent, c: string): string {
   const full = optionText(e, c), byLetter = choicesOf(e).some((x) => /^[A-Z]$/.test(x) && new RegExp(`(?:^|[^A-Za-z])${x}(?:[^A-Za-z]|$)`).test(cardText(e.text)));
   return byLetter ? full : full.replace(/^\s*[A-Z]\s*[:：.、)]\s*/, "") || full;
 }
+/** One option as the owner reads it: its short name where it has one, what it says after that, and every word of it. */
+export type Option = { id: string; name: string; more: string; whole: string; best: boolean };
+/** The room words take: a Chinese character that of two letters. */
+export const roomOf = (text: string) => [...text].reduce((n, c) => n + (c > "\u2e7f" ? 2 : 1), 0);
+const DASH = /\s*(?:—+|\s–\s|\s-{1,2}\s)\s*/;
+const unmarked = (text: string) => text.replace(/\s*[（(]\s*(?:推荐|recommended)\s*[)）]/i, "").trim();
+/** What stands before the dash, without its letter, to tell whether two options go by the same name. */
+const alike = (e: HubEvent, c: string) => unmarked(optionText(e, c).replace(/^\s*[A-Z]\s*[:：.、)]\s*/, "")).split(DASH)[0].toLowerCase();
+/** An agent may write a whole instruction as an option ("合并 — 今晚停机时合并并部署，然后……"). Its name is what stands before the dash, if that is short enough to be one and no other option of the card goes by it. */
+export function optionOf(e: HubEvent, c: string): Option {
+  const whole = unmarked(optionWords(e, c)), first = whole.split(DASH)[0], rest = whole.slice(first.length).replace(DASH, "");
+  const named = roomOf(first) <= 40 && !choicesOf(e).some((x) => x !== c && alike(e, x) === alike(e, c));
+  return { id: c, name: named ? first : "", more: named ? rest : whole, whole, best: c === recommended(e) };
+}
+/** What stands for an option that was picked: its name, else its words. */
+export const optionName = (e: HubEvent, c: string) => { const o = optionOf(e, c); return o.name || o.whole; };
+/** What an option's button says: all of it where that fits, else the short name its writer gave it. Empty where there is neither. */
+export const buttonWords = (e: HubEvent, c: string) => { const o = optionOf(e, c); return roomOf(o.whole) <= 56 ? o.whole : o.name && roomOf(o.name) <= 28 ? o.name : ""; };
+/** Every option has words for a button, so one press answers. Where not, the card's own page shows them in full and one is picked there. */
+export const pressable = (e: HubEvent) => choicesOf(e).every((c) => buttonWords(e, c));
+/** The answers one press gives where a question is only summed up (Today, the menu bar): every option by its short name, the
+ *  recommended one first; else the recommended one alone, if its words fit above the button. `whole` is all of the option;
+ *  `says` is what has to stand above the button, because the button does not say it or other options are not shown. */
+export function answersHere(e: HubEvent): { id: string; label: string; best: boolean; whole: string; says: string }[] {
+  if (e.kind !== "decision") return [];
+  const all = offered(e).slice(0, 9).map((id) => {
+    const o = optionOf(e, id), label = o.more && o.name && roomOf(o.name) <= 28 ? o.name : buttonWords(e, id);
+    return { id, label, best: o.best, whole: o.whole, says: "" };
+  });
+  if (all.every((a) => a.label)) return all;
+  const others = all.length - 1;
+  return all.filter((a) => a.best && roomOf(a.whole) <= 320).map((a) => ({ ...a, label: a.label || L("Do as advised", "按建议办"),
+    says: L(`Recommended: ${a.whole}`, `建议：${a.whole}`) + (others ? L(` (${others} more ${others > 1 ? "options" : "option"} on the card)`, `（卡片里还有 ${others} 个选项）`) : "") }));
+}
+/** An answer by what a card offers, not words of the owner's own. */
+const isPick = (choice: string) => /^(?:[A-Z]|all|none|全部|都不要|忽略|\d+(?:\s*[,，]\s*\d+)*)$/i.test(choice);
 /** What was answered to a card, in words. */
 const answered = (e: HubEvent | undefined, choice: string) => {
+  if (!isPick(choice)) return shortGitHubRefs(choice);
   const c = e?.kind === "decision" ? choicesOf(e).find((x) => x.toUpperCase() === choice.toUpperCase()) : undefined;
-  return c ? optionWords(e!, c) : e?.ref ? answerText(`${e.ref} ${choice}`) : choice;
+  return c ? optionName(e!, c) : e?.ref ? answerText(`${e.ref} ${choice}`) : choice;
 };
 
 // ---------------------------------------------------------------- what stands under a message
@@ -174,19 +219,21 @@ export function OwnerBubble(props: { hub: Hub; event: HubEvent; out?: Outgoing; 
   const said = () => [...props.hub.events()].reverse().find((x) => x.ref === ref && x.ts <= e.ts && x.kind !== "owner" && !isHub(x.from));
   const card = () => (ref ? asksOf(props.hub.events()).find((x) => x.ref === ref) : undefined);
   const original = () => (ref ? card() ?? said() : undefined);
-  const asked = () => (ref ? askLine(card()?.text ?? "") || (props.hub.status()?.decisions.find((d) => d.id === ref)?.question ?? "")
-    || (/^T-/.test(ref) && said() ? firstLine(said()!.text) : "") : "");
-  const words = () => (answer ? answered(card(), answer[2].trim()) : e.text);
+  const asked = () => (ref ? questionOf(card()?.text ?? props.hub.status()?.decisions.find((d) => d.id === ref)?.question ?? "")
+    || (/^T-/.test(ref) && said() ? shortGitHubRefs(firstLine(said()!.text)) : "") : "");
+  const picked = !!answer && isPick(answer[2].trim());
+  const words = () => (picked ? answered(card(), answer[2].trim()) : answer?.[2] ?? e.text);
   return (
     <View style={{ alignItems: "flex-end", paddingVertical: dense() ? 6 : 10 }} onMouseEnter={() => over.set(true)} onMouseLeave={() => over.set(false)}>
-      <View style={{ maxWidth: "82%", minWidth: 0, alignItems: "flex-end", gap: 5 }}>
+      {/* a width, not a limit: under a limit alone a long text is measured as wide as the row, and what follows is laid over its last lines */}
+      <View style={{ width: "82%", minWidth: 0, alignItems: "flex-end", gap: 5 }}>
         {/* what this answers, over the words; a press shows the original in place, "Go to message" opens it */}
         <If when={quotes}>
           <Popover open={peek()} onOpenChange={(o) => peek.set(o.open)} placement="bottom" align="end" offset={6} margin={8} trigger={
             <View role="button" testID={`reply-to-${ref}`} accessibilityLabel={L(`About ${ref}: ${asked()}`, `关于 ${ref}：${asked()}`)} hitSlop={10} hoverStyle={{ opacity: 0.75 }} activeStyle={{ opacity: 0.6 }} focusStyle={focusRing()}
               style={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%", minWidth: 0, paddingHorizontal: 6, borderRadius: 6 }}>
               <Icon name="reply" size={13} tint={colors.muted} />
-              <T t="foot" c={colors.muted} lines={1} style={{ flexShrink: 1 }}>{asked() || ref!}</T>
+              <T t="foot" c={colors.muted} lines={1} style={{ flexShrink: 1 }}>{asked() || (/^T-/.test(ref!) ? ref! : L("An earlier question", "之前的问题"))}</T>
             </View>
           }>
             {/* No padding on the card: the body scrolls edge to edge, so its scroll bar sits on the card's edge. */}
@@ -212,7 +259,8 @@ export function OwnerBubble(props: { hub: Hub; event: HubEvent; out?: Outgoing; 
           {/* long code lines wrap or scroll inside the card, never widen it past the column */}
           <View style={{ maxWidth: "100%", minWidth: 0, borderRadius: dense() ? 16 : 22, borderCurve: "continuous", ...raise() }}>
             <View style={{ paddingHorizontal: dense() ? 14 : 16, paddingVertical: dense() ? 9 : 10, borderRadius: dense() ? 16 : 22, borderCurve: "continuous", overflow: "hidden" }}>
-              {answer ? <T testID={`answer-option-${ref}`} w={600} select>{words()}</T> : <Fold id={e.id} text={e.text}><Rich text={e.text} /></Fold>}
+              {/* an option can be a whole instruction: the card has it in full */}
+              {picked ? <T testID={`answer-option-${ref}`} w={600} lines={2} select>{words()}</T> : <Fold id={e.id} text={words()}><Rich text={words()} /></Fold>}
             </View>
           </View>
         </If>
@@ -302,7 +350,8 @@ function WaitingCard(props: { event: HubEvent; context: string; whole?: boolean;
   const title = () => !items.length ? ask : e.kind === "menu" ? L("Next steps: which ones to do?", "下一步做哪些？")
     : items.length === 1 ? L("Noob would like to do this", "Noob 想做这件事") : L(`Noob would like to do these ${items.length} things`, `Noob 想做这 ${items.length} 件事`);
   const body = () => (items.length ? "" : props.whole || e.kind === "login" ? more : lead(more)); // a link cut short leads nowhere
-  const choices = choicesOf(e).slice(0, 12), rec = recommended(e);
+  const choices = choicesOf(e).slice(0, 12), rec = recommended(e), read = e.kind === "decision" && !pressable(e) && props.onOpen;
+  const words = (c: string) => buttonWords(e, c) || optionWords(e, c);
   const quiet = (label: string, testID: string, onPress: () => void, icon?: IconName) => (
     <View role="button" testID={testID} accessibilityLabel={label} onPress={onPress} hoverStyle={{ backgroundColor: colors.youFill }} activeStyle={{ backgroundColor: colors.youFill }} focusStyle={focusRing(-2)}
       style={{ height: dense() ? 32 : 44, flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, borderRadius: 22 }}>
@@ -318,14 +367,14 @@ function WaitingCard(props: { event: HubEvent; context: string; whole?: boolean;
           <If when={body()}><Rich text={body()} context={props.context} you t="subh" /></If>
         </V>
         <If when={items.length} else={
-          <If when={choices.length}>
+          <If when={!read} else={<Button testID={`read-${e.ref}`} variant="onYou" label={L(`Read the ${choices.length} options`, `看 ${choices.length} 个选项`)} onPress={read as () => void} />}><If when={choices.length}>
             {/* one answer to a line: they are sentences, side by side they read as a jumble; a few words each share one */}
-            <View style={{ ...(short(choices.map((c) => optionWords(e, c))) ? { flexDirection: "row", flexWrap: "wrap" } : { alignItems: dense() ? "flex-start" : "stretch" }), gap: 8 }}>
+            <View style={{ ...(short(choices.map(words)) ? { flexDirection: "row", flexWrap: "wrap" } : { alignItems: dense() ? "flex-start" : "stretch" }), gap: 8 }}>
               <Each of={choices}>
-                {(c) => <Button testID={`opt-${e.ref}-${c()}`} variant={rec === c() ? "onYou" : "youLine"} label={rec === c() ? L(`${optionWords(e, c())} · Recommended`, `${optionWords(e, c())} · 推荐`) : optionWords(e, c())} onPress={() => props.onAnswer(c())} />}
+                {(c) => <Button testID={`opt-${e.ref}-${c()}`} variant={rec === c() ? "onYou" : "youLine"} label={rec === c() ? L(`${words(c())} · Recommended`, `${words(c())} · 推荐`) : words(c())} onPress={() => props.onAnswer(c())} />}
               </Each>
             </View>
-          </If>
+          </If></If>
         }>
           <Picks event={e} items={items} selection={props.selection} onAnswer={props.onAnswer} />
         </If>
@@ -341,16 +390,18 @@ function WaitingCard(props: { event: HubEvent; context: string; whole?: boolean;
   );
 }
 
-/** A card that is over, in one line: what it asked and what was answered. */
-function SettledCard(props: { event: HubEvent; note: string; icon: IconName; testID: string; onOpen?: () => void }) {
+/** A card that is over: what it asked and, where that is known, what was answered, on one line if both fit. `quiet`: the note is no answer. */
+function SettledCard(props: { event: HubEvent; note: string; quiet?: boolean; icon: IconName; testID: string; onOpen?: () => void }) {
   const e = props.event, items = e.kind === "proposals" ? menuItems(e) : [];
-  const asked = items.length ? items.map((i) => i.title).join(L(", ", "，")) : askLine(cardText(e.text));
+  const asked = items.length ? items.map((i) => i.title).join(L(", ", "，")) : questionOf(e.text);
   return (
-    <View testID={props.testID} role={props.onOpen ? "button" : undefined} accessibilityLabel={`${asked}${L(": ", "：")}${props.note}`} onPress={props.onOpen} hoverStyle={props.onOpen ? hovered() : undefined} activeStyle={props.onOpen ? { backgroundColor: colors.press } : undefined} focusStyle={focusRing()}
-      style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: dense() ? 30 : 44, marginHorizontal: -8, paddingHorizontal: 8, borderRadius: dense() ? 9 : 14, borderCurve: "continuous" }}>
+    <View testID={props.testID} role={props.onOpen ? "button" : undefined} accessibilityLabel={`${asked}${L(": ", "：")}${props.note || L("settled", "已处理")}`} onPress={props.onOpen} hoverStyle={props.onOpen ? hovered() : undefined} activeStyle={props.onOpen ? { backgroundColor: colors.press } : undefined} focusStyle={focusRing()}
+      style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: dense() ? 30 : 44, paddingVertical: dense() ? 4 : 6, marginHorizontal: -8, paddingHorizontal: 8, borderRadius: dense() ? 9 : 14, borderCurve: "continuous" }}>
       <Icon name={props.icon} size={dense() ? 15 : 18} weight={2.2} tint={colors.muted} />
-      <T t="subh" c={colors.muted} lines={1} style={{ flexShrink: 1 }}>{asked}</T>
-      <T t="subh" w={600} lines={1} style={{ flexShrink: 0, maxWidth: "50%" }}>{props.note}</T>
+      <View style={{ flex: 1, minWidth: 0, flexDirection: "row", flexWrap: "wrap", columnGap: 10 }}>
+        <T t="subh" c={colors.muted} lines={1} style={{ maxWidth: "100%" }}>{asked}</T>
+        <If when={props.note}><T t="subh" w={props.quiet ? 400 : 600} c={props.quiet ? colors.muted : colors.text} lines={1} style={{ maxWidth: "100%" }}>{props.note}</T></If>
+      </View>
       <If when={props.onOpen}><Icon name="chevron" size={13} weight={2.2} tint={colors.muted} /></If>
     </View>
   );
@@ -424,7 +475,7 @@ export function Message(props: {
     </If>
   );
   return (
-    <View testID={`msg-${e.id}`} style={{ gap: 5, paddingVertical: props.bare ? 0 : dense() ? 6 : 10 }} onMouseEnter={() => over.set(true)} onMouseLeave={() => over.set(false)}>
+    <View testID={`msg-${e.id}`} style={{ gap: 5, paddingVertical: props.bare || (ask && (done() || replaced())) ? 0 : dense() ? 6 : 10 }} onMouseEnter={() => over.set(true)} onMouseLeave={() => over.set(false)}>
       <If when={ask} else={
         <>
           <V gap={10}>
@@ -437,8 +488,8 @@ export function Message(props: {
       }>
         <If when={!done() && !replaced()} else={
           <V gap={10}>
-            <SettledCard event={e} testID={replaced() ? `replaced-${e.id}` : `replied-${e.ref}`} icon={replaced() ? "replace" : "check"} onOpen={open}
-              note={replaced() ? L("asked again below", "后面又问了一次") : picked() ? answered(e, picked()!) : e.kind === "login" ? L("ended", "已结束") : L("settled", "已处理")} />
+            <SettledCard event={e} testID={replaced() ? `replaced-${e.id}` : `replied-${e.ref}`} icon={replaced() ? "replace" : "check"} quiet={replaced() || !picked()} onOpen={open}
+              note={replaced() ? L("asked again below", "后面又问了一次") : picked() ? answered(e, picked()!) : e.kind === "login" ? L("ended", "已结束") : ""} />
             <If when={props.bare}><Rich text={cardText(e.text)} context={about()} />{extras()}</If>
           </V>
         }>

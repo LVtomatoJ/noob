@@ -3,7 +3,7 @@ import { cleanup, host, Notifications, Storage, platform, signal, untracked, Vie
 import { Menu } from "nsh/base";
 import { hostCall, KEYS } from "./connect";
 import type { Desk } from "./desk";
-import { type SettingsView, NOTIFY_KINDS, type NotifyKind, QUIET_PRESETS, type QuietHours, quietKey, notifyPrefsOf, type NotifyPrefs, timeOf } from "./hub";
+import { type SettingsView, NOTIFY_KINDS, type NotifyKind, QUIET_PRESETS, type QuietHours, quietKey, notifyPrefsOf, type NotifyPrefs, timeOf, weekday } from "./hub";
 import { L, lang } from "./i18n";
 import { type Hub } from "./look";
 import { Push as phonePush, registerPhone } from "./native-push";
@@ -241,10 +241,11 @@ export function NotifySettings(props: { desk: Desk }) {
   const how = () => (web ? (answers() ? L("A press opens the card it is about. You can also answer right on the notification.", "点开直接到这一条，也可以在通知上直接选。") : L("A press opens the card it is about.", "点开直接到这一条。"))
     : push.remote() === "on" ? L("They arrive with the app closed, too. Press and hold one with two or three options to answer it there.", "App 关着也会推送。有两三个选项的，长按通知就能直接答复。")
     : L("While Noob is running, what needs your call appears as a system notification. A press opens it.", "Noob 运行时，需要你拍板的事会发系统通知，点开直接到这一条。"));
-  const night = () => L("Sign-ins and urgent decisions are sent all the same.", "登录提醒和紧急决定照样推送。");
+  const night = () => L("Sign-ins and urgent decisions are sent all the same.", "登录提醒和紧急决定照样推送。")
+    + (prefs().tz === new Intl.DateTimeFormat().resolvedOptions().timeZone ? "" : L(` Time zone: ${prefs().tz}.`, `按 ${prefs().tz} 的时间。`)); // only where it is not this device's
   const enable = (ink?: boolean) => <Button testID="push-enable" label={L("Turn on notifications", "开启通知")} icon="bell" variant={ink && push.canAsk() && !blocked() ? "primary" : undefined} size={ink ? "lg" : "md"} loading={push.busy()} disabled={!push.canAsk()} onPress={push.enable} />;
   const kinds = () => NOTIFY_KINDS().map(([k, title]) => (
-    <Row title={title} sub={d.wide() ? KIND_DETAIL()[k] : undefined} end={<Switch testID={`notify-${k}`} label={title} checked={prefs().kinds[k]} onChange={(v) => setKind(k, v)} />} />
+    <Row title={title} sub={KIND_DETAIL()[k]} end={<Switch testID={`notify-${k}`} label={title} checked={prefs().kinds[k]} onChange={(v) => setKind(k, v)} />} />
   ));
   /** What stands in the way, and what to do about it. */
   const Help = () => (
@@ -266,7 +267,7 @@ export function NotifySettings(props: { desk: Desk }) {
         <View testID="phone-notify" style={{ minHeight: 247, justifyContent: "space-between", gap: 8, paddingTop: 11, paddingHorizontal: 10, paddingBottom: 10, borderRadius: 34, borderCurve: "continuous", ...well() }}>
           <V style={{ alignItems: "center" }}>
             <T w={700} num style={{ fontSize: 58, lineHeight: 58, letterSpacing: -2 }}>{timeOf(new Date(now()).toISOString())}</T>
-            <T t="subh" c={colors.muted} align="center">{on() && prefs().quiet_hours ? L(`${quietLabel()} noted, not sent`, `${quietLabel()} 只记下，不推送`) : new Date(now()).toLocaleDateString(lang() === "zh" ? "zh-CN" : "en-US", { weekday: "long" })}</T>
+            <T t="subh" c={colors.muted} align="center">{on() && prefs().quiet_hours ? L(`${quietLabel()} noted, not sent`, `${quietLabel()} 只记下，不推送`) : weekday(new Date(now()))}</T>
           </V>
           <If when={on() && prefs().kinds.decision} else={
             <T testID="push-state" t="subh" c={colors.muted} align="center" style={{ paddingHorizontal: 20, paddingBottom: 46 }}>{on() ? L("Decisions are not sent. They wait for you in Today.", "决定不推送，只在「今天」里等你。") : off()}</T>
@@ -276,7 +277,7 @@ export function NotifySettings(props: { desk: Desk }) {
         <If when={!on()}>{enable(true)}</If>
         <If when={view()} else={<NotRead settings={d.settings} />}>
           <Group title={L("What is sent", "推送哪些")} foot={on() ? how() : undefined}>{kinds()}</Group>
-          <Group foot={prefs().quiet_hours ? night() + L(` Time zone: ${prefs().tz}.`, `按 ${prefs().tz} 的时间。`) : undefined}>
+          <Group foot={prefs().quiet_hours ? night() : undefined}>
             <Menu align="end" offset={6} margin={8} popupStyle={menuBox()} popupStartingStyle={menuEnter()} trigger={
               <View role="button" testID="quiet-menu" accessibilityLabel={[L("Quiet hours", "免打扰时段"), quietLabel()].join(L(", ", "，"))}>
                 <Row title={L("Quiet hours", "免打扰时段")} trail={quietLabel()} end={<Icon name="updown" size={16} weight={2.2} tint={colors.muted} />} />
@@ -309,7 +310,7 @@ export function NotifySettings(props: { desk: Desk }) {
           <Button testID="push-disable" size="sm" variant="ghost" label={L("Turn off on this device", "关闭本设备通知")} disabled={push.busy()} onPress={push.disable} />
           <Button testID="push-test" size="sm" label={L("Send test notification", "发送测试通知")} loading={push.busy()} onPress={push.test} />
         </H> : undefined}>{kinds()}</Group>
-        <Group title={L("Quiet hours", "免打扰时段")} foot={L("Noted but not sent during these hours. ", "这段时间只记下，不推送；") + night() + L(` Time zone: ${prefs().tz}.`, `按 ${prefs().tz} 的时间。`)}>
+        <Group title={L("Quiet hours", "免打扰时段")} foot={L("Noted but not sent during these hours. ", "这段时间只记下，不推送；") + night()}>
           <V gap={14} style={{ padding: 14 }}>
             <Segmented fill label={L("Quiet hours", "免打扰时段")} options={QUIET_PRESETS().map((q) => ({ value: quietKey(q.value), label: q.label, testID: `quiet-${quietKey(q.value)}` }))} value={quiet()} onChange={pickQuiet} />
             <DayStrip quiet={prefs().quiet_hours} tz={prefs().tz} now={now()} />

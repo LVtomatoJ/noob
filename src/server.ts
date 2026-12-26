@@ -197,8 +197,8 @@ export async function forwardEvent(e: Omit<Event, "id" | "ts">, cfg: Cfg) {
   }
 }
 
-/** The last journal lines of each task, for its timeline: every line under each T- id it names. */
-function journalLines(): Map<string, string[]> {
+/** The last journal lines of each task, for its timeline: a line belongs to the first task it names, the others are only mentioned in it. */
+export function journalLines(): Map<string, string[]> {
   const by = new Map<string, string[]>();
   const dir = P("journal");
   if (!existsSync(dir)) return by;
@@ -206,7 +206,8 @@ function journalLines(): Map<string, string[]> {
   for (const f of files) for (const raw of readFileSync(`${dir}/${f}`, "utf8").split("\n")) {
     if (!raw.startsWith("- ")) continue;
     const l = `${f.slice(0, 10)} ${raw.slice(2)}`;
-    for (const id of new Set(l.split(" "))) if (id.startsWith("T-")) by.set(id, [...(by.get(id) ?? []), l]);
+    const id = /\bT-[A-Z]?\d+\b/.exec(l)?.[0];
+    if (id) by.set(id, [...(by.get(id) ?? []), l]);
   }
   return by;
 }
@@ -241,7 +242,7 @@ export function taskView(path: string, state: string, log = new Map<string, stri
       const raw = x[4].trim();
       const lead = raw.match(/^[^\p{L}\p{N}\[(`]+/u)?.[0]?.trim() ?? "";
       const kind = STEP_KINDS.find(([marks]) => marks.some((m) => lead.startsWith(m)))?.[1] ?? "note";
-      const text = raw.slice(lead.length).replace(new RegExp(`^${m.id}\\b[:：]?\\s*`), "").trim();
+      const text = raw.slice(lead.length).trimStart().replace(new RegExp(`^${m.id}\\b[:：]?\\s*`), "").trim();
       return { day: x[1], time: x[2], host: x[3], kind, text };
     });
   if (state === "waiting" && m.after_run) state = "inbox";

@@ -5,12 +5,19 @@ import type { Channel } from "../channels";
 import { Composer } from "../composer";
 import { cardFor, Conversation } from "../conversation";
 import type { Desk, Route } from "../desk";
-import { activityLine, dayKey, isQueued, needsLabel, type TaskInfo } from "../hub";
+import { dayKey, doing, isQueued, needsLabel, type TaskInfo } from "../hub";
 import { L } from "../i18n";
+import { askLine, shortGitHubRefs } from "../message";
 import { ago, Empty, failure, Problem, since, stateText } from "../parts";
-import { BarButton, Big, Button, Card, colors, corner, dense, Dot, Group, H, Icon, ListColumn, ListRow, Live, Nothing, Ring, Row, Screen, SearchField, Segmented, size, soft, T, touch, V, well } from "../ui";
+import { isRead } from "../read";
+import { BarButton, Big, Button, Card, colors, corner, dense, Dot, focusRing, Group, H, Icon, ListColumn, ListRow, Live, Nothing, Ring, Row, Screen, SearchField, Segmented, size, soft, T, touch, V, well } from "../ui";
 import { Details, type Form, newProject, ProjectForm, validDate } from "./project-about";
+import { asks } from "./today";
 
+/** With more projects than this in work, a phone lists them as rows, so that all are seen at once. */
+const FEW = 3;
+/** The open tasks a phone shows before the rest is asked for. */
+const OPEN = 5;
 const ORDER = ["blocked", "proposed", "active", "waiting", "parked", "nohost", "inbox"];
 const byState = (t: TaskInfo) => ORDER.indexOf(t.state ?? "");
 const byTime = (a: TaskInfo, b: TaskInfo) => (b.updated ?? "").localeCompare(a.updated ?? "");
@@ -57,15 +64,23 @@ function work(d: Desk, c: Channel) {
   const all = [...tasks.values()].sort(byTime);
   const running = all.filter((t) => t.state === "active"), queued = all.filter((t) => isQueued(t.state));
   const done = all.filter((t) => t.state === "done");
-  // The server caps items, and refs also include decisions. A count here can be a lower bound.
-  const count = String(done.length) + (c.count > c.items.length ? "+" : "");
-  const waiting = d.waiting().filter((w) => refs.has(w.id) || refs.has(w.task ?? "") || w.event?.channel === c.slug).length;
-  const unread = d.projects.unread(c);
-  const attention = [waiting ? L(`${waiting} waiting for you`, `${waiting} 件等你决定`) : "", unread ? L(`${unread} unread`, `${unread} 条未读`) : ""].filter(Boolean).join(" · ");
-  const counts = [L(`${running.length} running`, `${running.length} 件在做`), L(`${queued.length} in line`, `${queued.length} 件排队`), L(`${count} done`, `${count} 件做完了`)];
-  return { all, running, done, numbers: [String(running.length), String(queued.length), count], counts, attention, end: deadline(c.due) };
+  const waits = d.waiting().filter((w) => refs.has(w.id) || refs.has(w.task ?? "") || w.event?.channel === c.slug);
+  // a card that waits is said to wait, not to be unread as well
+  const unread = Math.max(0, d.projects.unread(c) - waits.filter((w) => w.event && !isRead(w.event, d.reads.state()) && (refs.has(w.id) || w.event.channel === c.slug)).length);
+  // the server lists only the latest of a long history: the finished ones among those are no number of the project's
+  const n = [running.length, queued.length, ...(c.count > c.items.length ? [] : [done.length])];
+  const words = {
+    waiting: waits.length ? L(`${waits.length} waiting for you`, `${waits.length} 件等你决定`) : "",
+    running: n[0] ? L(`${n[0]} running`, `${n[0]} 件在做`) : "", queued: n[1] ? L(`${n[1]} in line`, `${n[1]} 件排队`) : "", done: n[2] ? L(`${n[2]} done`, `${n[2]} 件做完了`) : "",
+    unread: unread ? L(`${unread} unread`, `${unread} 条未读`) : "",
+  };
+  return { all, running, done, waits, numbers: n, words, end: deadline(c.due) };
 }
 type Work = ReturnType<typeof work>;
+
+const stated = (w: Work) => [w.words.running, w.words.queued, w.words.done].filter(Boolean);
+/** A title without the project's own name in front, where every row beside it would begin the same. */
+const bare = (title: string, name: string) => (title.toLowerCase().startsWith(name.toLowerCase()) && title.slice(name.length).match(/^\s*[:：]\s*(\S.*)$/s)?.[1]) || title;
 
 /** Only a result's own comparison, with bars only for two nonnegative numbers in the same unit. */
 function comparison(d: Desk, slug: string, id: string) {
@@ -95,14 +110,14 @@ function Figures(props: { data: NonNullable<ReturnType<typeof comparison>> }) {
   );
 }
 
-function Result(props: { desk: Desk; task: TaskInfo; figures: ReturnType<typeof comparison> }) {
+function Result(props: { desk: Desk; project: Channel; task: TaskInfo; figures: ReturnType<typeof comparison> }) {
   const t = () => props.task, f = () => props.figures;
   return (
     <Row testID="project-result" label={[t().title, f()?.label, ...(f()?.rows.map((r) => `${r.name} ${r.text}`) ?? [])].filter(Boolean).join(" · ")}
       onPress={() => props.desk.open({ name: "task", id: t().id })} title={<V style={{ paddingVertical: 5 }}>
         <H gap={10}>
           <If when={props.desk.wide()}><Icon name="check" size={16} tint={colors.muted} /></If>
-          <T t="row" lines={2} style={{ flex: 1 }}>{t().title}</T>
+          <T t="row" lines={2} style={{ flex: 1 }}>{bare(t().title, props.project.name)}</T>
           <T t="subh" num c={colors.muted}>{[ago(t().updated), props.desk.wide() ? t().host : ""].filter(Boolean).join(" · ")}</T>
           <If when={props.desk.wide()}><Icon name="chevron" size={15} tint={colors.faint} /></If>
         </H>
@@ -111,23 +126,19 @@ function Result(props: { desk: Desk; task: TaskInfo; figures: ReturnType<typeof 
   );
 }
 
-const step = (t: TaskInfo) => {
-  const a = t.activity, line = activityLine(a);
-  return line?.quiet ? line.text : a?.command || a?.step || line?.text;
-};
-function Running(props: { desk: Desk; task: TaskInfo; big?: boolean }) {
-  const d = props.desk, t = () => props.task;
+function Running(props: { desk: Desk; project: Channel; task: TaskInfo; big?: boolean }) {
+  const d = props.desk, t = () => props.task, title = () => bare(t().title, props.project.name);
   const duration = () => since(t().started), number = () => duration().match(/^\d+/)?.[0];
   const where = () => [duration().slice(number()?.length ?? 0).trim(), t().host ? L(`on ${t().host}`, `在 ${t().host} 上`) : ""].filter(Boolean).join(L(" ", "，"));
   const ring = () => <Ring size={dense() ? 17 : 20} />;
   return (
     <Row testID="task-row" lead={props.big ? undefined : ring()} go={!props.big} onPress={() => d.open({ name: "task", id: t().id })}
-      label={[t().title, duration(), t().host, step(t())?.slice(0, 240)].filter(Boolean).join(" · ")}
+      label={[t().title, duration(), t().host, doing(t().activity)].filter(Boolean).join(" · ")}
       title={props.big ? <H gap={12}>
         <V style={{ width: 28, alignItems: "center" }}>{ring()}</V>
-        <T t="title2" lines={2} style={{ flex: 1 }}>{t().title}</T>
+        <T t="title2" lines={2} style={{ flex: 1 }}>{title()}</T>
         <Icon name="chevron" size={18} tint={colors.faint} />
-      </H> : <T t="row" lines={2}>{t().title}</T>} minHeight={props.big ? 136 : dense() ? 54 : 66}
+      </H> : <T t="row" lines={2}>{title()}</T>} minHeight={props.big ? 136 : dense() ? 54 : 66}
       trail={props.big ? undefined : [dense() ? t().host : "", duration()].filter(Boolean).join(" · ")}
       below={<V gap={3} style={{ marginLeft: props.big ? 40 : 0 }}>
         <If when={props.big && (number() || where())}>
@@ -136,23 +147,41 @@ function Running(props: { desk: Desk; task: TaskInfo; big?: boolean }) {
             <T t="subh" c={colors.muted} lines={2} style={{ flex: 1 }}>{where()}</T>
           </H>
         </If>
-        <If when={step(t())}>{(s) => <Live mono={s() === t().activity?.command} lines={props.big ? 3 : 1}>{s().slice(0, 240)}</Live>}</If>
+        <If when={doing(t().activity)}>{(s) => <Live lines={props.big ? 3 : 1}>{s()}</Live>}</If>
       </V>} />
   );
 }
 
-function ProjectCard(props: { desk: Desk; project: Channel }) {
+const waitingLine = (m: Work) => <If when={m.words.waiting}><T t="subh" w={600} c={colors.youText}>{m.words.waiting}</T></If>;
+
+/** `brief`: one of many on a phone, as a row. */
+function ProjectCard(props: { desk: Desk; project: Channel; brief?: boolean }) {
   const d = props.desk, c = () => props.project, m = computed(() => work(d, c()));
   const route = (): Route => ({ name: c().status === "archived" ? "about" : "project", slug: c().slug });
   const pick = () => d.pick(route());
-  const label = () => [c().name, m().attention, c().goal, m().end?.text, ...m().counts].filter(Boolean).join(" · ");
+  const label = () => [c().name, m().words.waiting, c().goal, m().end?.text, ...stated(m()), m().words.unread].filter(Boolean).join(" · ");
   if (c().status === "archived") return (
-    <Row testID={`project-${c().slug}`} title={c().name} label={label()} sub={[m().attention, m().running.length ? m().counts[0] : "", c().goal].filter(Boolean).join(" · ")}
-      subLines={2} trail={ago(c().last_activity)} go onPress={pick} />
+    <Row testID={`project-${c().slug}`} title={c().name} label={label()} sub={<>{waitingLine(m())}<If when={m().words.running || c().goal}>{(s) => <T t="subh" c={colors.muted} lines={1}>{s()}</T>}</If></>}
+      trail={ago(c().last_activity)} go onPress={pick} />
   );
   const first = () => m().running[0], last = () => m().done[0];
-  const note = () => <If when={m().attention}><T t="subh" w={600}>{m().attention}</T></If>;
   const figures = computed(() => last() && comparison(d, c().slug, last().id));
+  const rest = () => [m().words.queued, m().words.unread, m().end?.text].filter(Boolean).join(" · ");
+  if (props.brief) return (
+    <Row testID={`project-${c().slug}`} label={label()} onPress={pick} minHeight={64}
+      title={<V gap={1} style={{ paddingVertical: 3 }}>
+        <H gap={8}>
+          <T t="row" w={600} lines={1} style={{ flex: 1 }}>{c().name}</T>
+          <T t="subh" c={colors.muted} num>{ago(c().last_activity)}</T>
+          <Icon name="chevron" size={16} weight={2.4} tint={colors.faint} />
+        </H>
+        {waitingLine(m())}
+        <If when={first()} else={<If when={last() ? L(`Last done: ${bare(last().title, c().name)}`, `刚做完：${bare(last().title, c().name)}`) : c().goal}>{(s) => <T t="subh" c={colors.muted} lines={1}>{s()}</T>}</If>}>
+          <H gap={7}><Ring size={14} /><T t="subh" lines={1} style={{ flex: 1 }}>{m().running.map((t) => bare(t.title, c().name)).join(L(", ", "、"))}</T></H>
+        </If>
+        <If when={rest()}><T t="subh" c={colors.muted} lines={1} num>{rest()}</T></If>
+      </V>} />
+  );
   if (d.wide()) return (
     <Card>
       <ListRow testID={`project-${c().slug}`} selected={d.selected(route())} label={label()} onPress={pick}
@@ -161,14 +190,16 @@ function ProjectCard(props: { desk: Desk; project: Channel }) {
             <T t="head" lines={2} style={{ flex: 1 }}>{c().name}</T>
             <T t="subh" c={colors.muted} num>{ago(c().last_activity)}</T>
           </H>
-          {note()}
+          {waitingLine(m())}
           <If when={c().goal}><T t="subh" c={colors.muted} lines={2}>{c().goal}</T></If>
-          <H gap={6} style={{ flexWrap: "wrap", marginTop: 6 }}>
-            <If when={first()}><Ring size={14} /></If>
-            <T t="cap">{m().counts[0]}</T>
-            <View style={{ width: 6 }} /><Icon name="clock" size={14} tint={colors.muted} /><T t="cap">{m().counts[1]}</T>
-            <If when={m().end}>{(e) => <T t="cap" w={600} num align="right" style={{ flex: 1 }}>{e().text}</T>}</If>
-          </H>
+          <If when={first() || rest()}>
+            <H gap={6} style={{ flexWrap: "wrap", marginTop: 6 }}>
+              <If when={first()}><Ring size={14} /><T t="cap" style={{ marginRight: 6 }}>{m().words.running}</T></If>
+              <If when={m().words.queued}><Icon name="clock" size={14} tint={colors.muted} /><T t="cap" style={{ marginRight: 6 }}>{m().words.queued}</T></If>
+              <If when={m().words.unread}><T t="cap" c={colors.muted}>{m().words.unread}</T></If>
+              <If when={m().end}>{(e) => <T t="cap" w={600} num align="right" style={{ flex: 1 }}>{e().text}</T>}</If>
+            </H>
+          </If>
         </V>} />
     </Card>
   );
@@ -178,26 +209,27 @@ function ProjectCard(props: { desk: Desk; project: Channel }) {
         <Row testID={`project-${c().slug}`} label={label()} onPress={pick}
           title={<V gap={3} style={{ paddingVertical: 7 }}>
             <H gap={8}><T t="title" lines={2} style={{ flex: 1 }}>{c().name}</T><Icon name="chevron" size={18} tint={colors.faint} weight={2.4} /></H>
-            {note()}
+            {waitingLine(m())}
             <H gap={10}>
               <T t="subh" c={colors.muted} lines={2} style={{ flex: 1 }}>{c().goal}</T>
               <If when={m().end}>{(e) => <T t="subh" num w={600}>{e().text}</T>}</If>
             </H>
+            <If when={m().words.unread}><T t="subh" c={colors.muted} num>{m().words.unread}</T></If>
             <If when={m().end?.week}><View style={{ paddingTop: 12 }}><Days end={m().end!} /></View></If>
           </V>} />
-        <Each of={m().running} key={(t) => t.id}>{(t) => <Running desk={d} task={t()} />}</Each>
-        <Row label={m().counts.join(" · ")} onPress={pick} minHeight={54} title={<H testID={`counts-${c().slug}`}>
-          <Each of={[0, 1, 2]}>{(i) => (
+        <Each of={m().running} key={(t) => t.id}>{(t) => <Running desk={d} project={c()} task={t()} />}</Each>
+        <If when={stated(m()).length}><Row label={stated(m()).join(" · ")} onPress={pick} minHeight={54} title={<H testID={`counts-${c().slug}`}>
+          <Each of={m().numbers}>{(n, i) => (
             <H gap={6} style={{ flex: 1, justifyContent: "center", alignItems: "baseline", borderLeftWidth: i() ? 0.75 : 0, borderLeftColor: colors.line }}>
-              <T t="title2" num>{m().numbers[i()]}</T>
+              <T t="title2" num>{String(n())}</T>
               <T t="subh" c={colors.muted} style={{ flexShrink: 1 }}>{[L("running", "在做"), L("in line", "排队"), L("done", "做完")][i()]}</T>
             </H>
           )}</Each>
-        </H>} />
+        </H>} /></If>
       </Card>
       <If when={last()}>{(t) => (
         <Group testID={`last-${c().slug}`} title={L("Last done", "刚做完")}>
-          <Result desk={d} task={t()} figures={figures()} />
+          <Result desk={d} project={c()} task={t()} figures={figures()} />
         </Group>
       )}</If>
     </V>
@@ -215,6 +247,7 @@ export function ProjectsPage(props: { desk: Desk }) {
   const found = (status: Channel["status"]) => d.projects.list().filter((c) => c.status === status && `${c.name}\n${c.goal}`.toLowerCase().includes(asked()));
   const active = computed(() => found("active")), archived = computed(() => found("archived"));
   const show = () => expanded() || !!asked();
+  const many = () => !d.wide() && active().length > 0 && d.projects.list().filter((c) => c.status === "active").length > FEW; // a search does not change the look
   const title = () => L("Projects", "项目"), create = () => L("New project", "新建项目");
   const make = () => { d.settings.load(); form.set(newProject()); };
   const bar = () => <BarButton testID="new-project" icon="plus" label={create()} onPress={make} />;
@@ -233,7 +266,9 @@ export function ProjectsPage(props: { desk: Desk }) {
     <If when={!d.projects.list().length && d.projects.error() !== ""} else={
       <>
         <V testID="projects-active" gap={d.wide() ? 12 : 22}>
-          <Each of={active()} key={(c) => c.slug}>{(c) => <ProjectCard desk={d} project={c()} />}</Each>
+          <If when={many()} else={<Each of={active()} key={(c) => c.slug}>{(c) => <ProjectCard desk={d} project={c()} />}</Each>}>
+            <Card><Each of={active()} key={(c) => c.slug}>{(c) => <ProjectCard desk={d} project={c()} brief />}</Each></Card>
+          </If>
           <If when={!active().length && !(asked() && archived().length)}>
             <Nothing title={asked() ? L("No project matches", "没有匹配的项目") : archived().length ? L("No active projects", "没有在做的项目") : L("No projects yet", "还没有项目")}
               text={asked() ? undefined : L("Keep the goal, notes and tasks of a longer job together.", "长期的事分开管，各有目标、说明和任务。")} />
@@ -271,18 +306,24 @@ export function NoProject(props: { desk: Desk }) {
 
 // ---------------------------------------------------------------- one project
 
-function Summary(props: { project: Channel; work: Work }) {
-  const c = () => props.project, m = () => props.work;
+/** The state of a project in a window: what waits, else how long it has, else what is under way. */
+function Summary(props: { desk: Desk; project: Channel; work: Work }) {
+  const c = () => props.project, m = () => props.work, ask = () => m().waits[0];
+  const state = () => stated(m()).join(L(", ", "，")), days = () => (ask() ? undefined : m().end);
   return (
     <H gap={16} style={{ flexWrap: "wrap", alignItems: "flex-end" }}>
       <V gap={4} style={{ flexGrow: 999, flexShrink: 1, flexBasis: 240 }}>
-        <If when={m().end && m().end!.text.length <= 12} else={
+        <If when={days()} else={
           <>
-            <If when={m().end && c().goal}><T t="subh" c={colors.muted} lines={2}>{c().goal}</T></If>
-            <T t="huge" num header lines={3}>{m().end?.text || c().goal || c().name}</T>
+            <If when={ask()} else={<T t="huge" num header>{state() || L("Nothing under way", "没有在做的事")}</T>}>
+              {(w) => <View role="button" testID="project-waits" onPress={() => props.desk.open({ name: "card", id: w().id })} activeStyle={{ opacity: 0.7 }} focusStyle={focusRing()} style={{ alignSelf: "flex-start", borderRadius: corner.item }}>
+                <T t="huge" num c={colors.youText}>{m().words.waiting}</T>
+              </View>}
+            </If>
+            <If when={c().goal}><T t="body" c={colors.muted} lines={2}>{c().goal}</T></If>
           </>
-        }><Big label={c().goal || c().name} n={m().end!.text} /></If>
-        <T t="body" c={colors.muted} num>{m().counts.join(L(", ", "，"))}</T>
+        }>{(e) => <Big label={c().goal || c().name} n={e().text} />}</If>
+        <If when={(ask() || days()) && state()}><T t="body" c={colors.muted} num>{[ask() && m().end?.text, state()].filter(Boolean).join(L(", ", "，"))}</T></If>
         <If when={c().stale}><T t="subh" testID="channel-stale" c={colors.muted}>{L("Quiet for over a week", "一周多没有动静了")}</T></If>
       </V>
       <If when={m().end?.week}>
@@ -307,9 +348,14 @@ function Project(props: { desk: Desk; project: Channel }) {
     <V gap={18} style={{ paddingHorizontal: 16, paddingBottom: 12 }}>
       <V gap={2}>
         <T t="huge" header>{c().name}</T>
-        <If when={c().goal}><T t="subh" c={colors.muted}>{c().goal}</T></If>
+        <If when={c().goal}><T t="subh" c={colors.muted} lines={3}>{c().goal}</T></If>
         <If when={c().stale}><T t="subh" testID="channel-stale" c={colors.muted}>{L("Quiet for over a week", "一周多没有动静了")}</T></If>
       </V>
+      <If when={m().waits.length}>
+        <Group you testID="project-waits">
+          <Each of={m().waits} key={(w) => w.id}>{(w) => <Row you testID={`waits-${w().id}`} icon={asks(w()).icon} title={asks(w()).title} w={600} lines={2} minHeight={64} go onPress={() => d.open({ name: "card", id: w().id })} />}</Each>
+        </Group>
+      </If>
       <Tasks desk={d} project={c()} work={m()} />
     </V>
   );
@@ -320,8 +366,8 @@ function Project(props: { desk: Desk; project: Channel }) {
   const last = () => m().done[0];
   const figures = computed(() => last() && comparison(d, slug, last().id));
   const current = () => column(<>
-    <If when={figures()}>{(f) => <Card><Result desk={d} task={last()} figures={f()} /></Card>}</If>
-    <If when={m().running[0]}>{(t) => <Card><Running desk={d} task={t()} /></Card>}</If>
+    <If when={figures()}>{(f) => <Card><Result desk={d} project={c()} task={last()} figures={f()} /></Card>}</If>
+    <If when={m().running[0]}>{(t) => <Card><Running desk={d} project={c()} task={t()} /></Card>}</If>
   </>);
   return (
     <If when={d.wide() && tab() === "about"} else={
@@ -329,12 +375,12 @@ function Project(props: { desk: Desk; project: Channel }) {
         <Screen testID="channel-page" title={d.wide() || scrolled() ? c().name : ""} head="small"
           actions={<If when={d.wide()} else={<BarButton testID="project-details" text={L("About", "资料")} label={L("About", "资料")} onPress={() => d.open({ name: "about", slug })} />}>{tabs()}</If>}
           foot={composer()} fill={(under) => <>
-            <If when={d.wide()}><View style={{ paddingBottom: 14, borderBottomWidth: 1, borderBottomColor: colors.line }}>{column(<Summary project={c()} work={m()} />)}</View></If>
+            <If when={d.wide()}><View style={{ paddingBottom: 14, borderBottomWidth: 1, borderBottomColor: colors.line }}>{column(<Summary desk={d} project={c()} work={m()} />)}</View></If>
             <Conversation desk={d} slug={slug} under={under} header={d.wide() ? undefined : phone} scrolled={d.wide() ? undefined : scrolled} footer={d.wide() ? current : undefined} />
           </>} />
       }>
         <Screen title={c().name} actions={tabs()}>
-          <Summary project={c()} work={m()} />
+          <Summary desk={d} project={c()} work={m()} />
           <Tasks desk={d} project={c()} work={m()} />
         </Screen>
       </If>
@@ -344,24 +390,25 @@ function Project(props: { desk: Desk; project: Channel }) {
   );
 }
 
-function TaskRow(props: { desk: Desk; slug: string; task: TaskInfo }) {
-  const d = props.desk, t = () => props.task, state = () => t().state ?? "";
+function TaskRow(props: { desk: Desk; project: Channel; task: TaskInfo; /** The only one that runs: a phone shows it large. */ alone?: boolean }) {
+  const d = props.desk, t = () => props.task, state = () => t().state ?? "", wide = d.wide();
   const done = () => state() === "done", failed = () => state() === "failed";
-  const result = () => t().summary || t().runs?.at(-1)?.summary?.split("\n")[0];
-  const figures = computed(() => done() && d.wide() ? comparison(d, props.slug, t().id) : null);
+  const result = () => t().summary || t().runs?.at(-1)?.summary || "";
+  const figures = computed(() => done() && wide ? comparison(d, props.project.slug, t().id) : null);
+  const inLine = () => state() === "inbox";
+  // a phone's title takes the whole row, so the time goes under it
   const sub = () => {
-    if (state() === "nohost") return needsLabel(t().needs);
-    if (state() === "inbox") return "";
-    const summary = result()?.slice(0, 240);
-    return [done() ? "" : stateText(state()), summary].filter(Boolean).join(" · ");
+    const what = state() === "nohost" ? needsLabel(t().needs) : done() || (inLine() && wide) ? "" : stateText(state());
+    const summary = inLine() || state() === "nohost" ? "" : bare(shortGitHubRefs(askLine(result())), props.project.name).slice(0, 240);
+    return [what, wide || inLine() ? "" : ago(t().updated), summary].filter(Boolean).join(" · ");
   };
   return (
     <If when={state() === "active"} else={
-      <Row testID="task-row" title={t().title} lines={2} sub={sub()} subLines={2}
+      <Row testID="task-row" title={bare(t().title, props.project.name)} lines={2} sub={sub()} subLines={2}
         icon={done() ? "check" : failed() ? "warning" : state() === "cancelled" ? "close" : "clock"} iconTint={failed() ? colors.warn : colors.text}
-        trail={state() === "inbox" ? L("In line", "排队") : ago(t().updated)} go onPress={() => d.open({ name: "task", id: t().id })}
+        trail={!wide ? undefined : inLine() ? L("In line", "排队") : ago(t().updated)} go onPress={() => d.open({ name: "task", id: t().id })}
         below={<If when={figures()}>{(f) => <Figures data={f()} />}</If>} />
-    }><Running desk={d} task={t()} big={!d.wide()} /></If>
+    }><Running desk={d} project={props.project} task={t()} big={props.alone && !wide} /></If>
   );
 }
 
@@ -420,17 +467,23 @@ function Tasks(props: { desk: Desk; project: Channel; work: Work }) {
     else if (!paged()) { limit.set(Infinity); paged.set(true); }
     else void load(true);
   };
-  const group = (items: () => TaskInfo[]) => <Each of={items()} key={(t) => t.id}>{(t) => <TaskRow desk={d} slug={slug} task={t()} />}</Each>;
+  const group = (items: () => TaskInfo[]) => <Each of={items()} key={(t) => t.id}>{(t) => <TaskRow desk={d} project={props.project} task={t()} alone={props.work.running.length === 1} />}</Each>;
+  const all = signal(d.wide()), few = () => (all() || open().length <= OPEN + 1 ? open() : open().slice(0, OPEN));
+  // of a long history only the latest are here: how many there are is known once they were asked for
+  const ended = () => (total() !== null && !unavailable() ? String(Math.max(past().length, total()! - open().length)) : more() ? undefined : String(past().length));
   return (
     <V testID="project-tasks" gap={18}>
       <If when={open().length}>
-        <Group testID="project-open" title={L("Open", "未完成")} trailing={String(open().length)}>{group(open)}</Group>
+        <Group testID="project-open" title={L("Open", "未完成")} trailing={String(open().length)}>
+          {group(few)}
+          <If when={few().length < open().length}><Row testID="project-open-all" title={L(`Show all ${open().length}`, `看全部 ${open().length} 件`)} c={colors.muted} end={<Icon name="chevron-down" size={16} tint={colors.muted} />} onPress={() => all.set(true)} /></If>
+        </Group>
       </If>
       <If when={error()}>
         <Problem testID="project-tasks-error" text={L(`Couldn’t load the tasks. ${error()}`, `任务没读出来。${error()}`)} again={() => load(false)} busy={loading()} />
       </If>
       <If when={past().length}>
-        <Group testID="project-past" title={L("History", "历史")} trailing={String(past().length)}>{group(() => past().slice(0, limit()))}</Group>
+        <Group testID="project-past" title={L("History", "历史")} trailing={ended()}>{group(() => past().slice(0, limit()))}</Group>
       </If>
       <If when={unavailable()}><T testID="project-history-unavailable" t="subh" c={colors.muted}>{L("Full project history isn’t available here.", "这里暂时没有完整的项目历史。")}</T></If>
       <If when={!open().length && !past().length && !error() && !unavailable()}>

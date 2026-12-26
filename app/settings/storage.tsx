@@ -33,10 +33,11 @@ export function StorageSettings(props: { desk: Desk }) {
           <Each of={disks()} key={(h) => h.host}>
             {(h) => {
               const free = () => h().stats!.diskFreePct, gb = () => L(`${Math.round(h().stats!.diskFreeGB!)} GB free`, `剩 ${Math.round(h().stats!.diskFreeGB!)} GB`);
-              const meter = () => <If when={free() !== undefined}><Meter pct={100 - free()!} tone={free()! < 10 ? "warn" : undefined} label={L(`Disk of ${h().host}, ${Math.round(100 - free()!)}% used`, `${h().host} 的磁盘，已用 ${Math.round(100 - free()!)}%`)} /></If>;
+              const low = () => h().stats!.diskFreeGB! < 10 || (free() ?? 100) < 10, ink = () => low() ? colors.warn : colors.muted;
+              const meter = () => <If when={free() !== undefined}><Meter pct={100 - free()!} tone={low() ? "warn" : undefined} label={L(`Disk of ${h().host}, ${Math.round(100 - free()!)}% used`, `${h().host} 的磁盘，已用 ${Math.round(100 - free()!)}%`)} /></If>;
               return <Row testID={`disk-${h().host}`} label={[h().host, gb()].join(L(", ", "，"))} go onPress={() => d.open({ name: "host", host: h().host })}
-                title={<If when={dense()} else={<V gap={7}><H gap={10}><T t="row" lines={1} style={{ flex: 1 }}>{h().host}</T><T t="subh" c={colors.muted} num>{gb()}</T></H>{meter()}</V>}>
-                  <H gap={14}><T t="row" lines={1} style={{ width: 110 }}>{h().host}</T><V style={{ flex: 1 }}>{meter()}</V><T t="subh" c={colors.muted} num align="right" style={{ minWidth: 92 }}>{gb()}</T></H>
+                title={<If when={dense()} else={<V gap={7}><H gap={10}><T t="row" lines={1} style={{ flex: 1 }}>{h().host}</T><T t="subh" c={ink()} num>{gb()}</T></H>{meter()}</V>}>
+                  <H gap={14}><T t="row" lines={1} style={{ width: 180 }}>{h().host}</T><V style={{ flex: 1 }}>{meter()}</V><T t="subh" c={ink()} num align="right" style={{ minWidth: 92 }}>{gb()}</T></H>
                 </If>} />;
             }}
           </Each>

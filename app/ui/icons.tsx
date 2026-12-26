@@ -86,6 +86,8 @@ const ICONS = {
 } satisfies Record<string, string>;
 
 export type IconName = keyof typeof ICONS;
+/** An icon as SVG text, for what the system draws itself (iOS's tab bar). `bold`: its heavier form. */
+export const iconMarkup = (name: IconName, bold?: boolean) => decodeURIComponent(ICONS[name].slice(ICONS[name].indexOf(",") + 1)).replace("stroke-width='1.8'", `stroke-width='${bold ? 2.3 : 1.8}'`);
 
 /** An icon in `tint`; `weight` is its stroke in a box of 24 (1.8 by default). */
 export function Icon(props: { name: IconName; size?: number; tint: string; weight?: number }) {

@@ -3,21 +3,23 @@
 import {
   cleanup, computed, createMotion, effect, lifecycle, List, type ListRef, reduceMotion, type Signal, signal, untracked, View,
 } from "nsh";
+import { saidTo, settles } from "./answers";
 import { channelDigest } from "./channels";
 import type { Desk } from "./desk";
-import { answeredIds, asksOf, dayLabel, type HubEvent, isAsk, loginOpen, merge, offers, type Row, rows } from "./hub";
+import { answeredIds, asksOf, dayLabel, type HubEvent, isAsk, merge, offers, type Row, rows } from "./hub";
 import { L } from "./i18n";
-import { Message, OwnerBubble, under as addLine } from "./message";
+import { IGNORE, Message, OwnerBubble, under as addLine } from "./message";
 import { Problem } from "./parts";
 import { isRead } from "./read";
 import { releaseKeyboard } from "./reader";
+import { receipts, settledIds } from "./reads";
 import { createTimelineWindow } from "./timeline";
 import { Button, colors, dense, float, focusRing, Frame, Icon, size, Spinner, standsBelow, T, touch } from "./ui";
 
-/** Newest messages shown; older ones wait behind a button, so the list stays short. */
-const PAGE = 200;
-/** How long a card may be missing from the hub's list of open ones before it counts as settled. */
-const SETTLED_MS = 120_000;
+/** Newest messages shown; older ones wait behind a button, so the list stays short. Under a project's tasks on a phone they are fewer: its end is where the news is. */
+const PAGE = 200, PAGE_BELOW = 30;
+/** The line above what is new waits this long for the status, which says which cards are settled. */
+const STATUS_MS = 1500;
 /** This close to the end the list follows it. */
 const AT_END = 24;
 type TimelineRow = Row | { key: string; unread: true } | { key: string; more: number; asks?: boolean };
@@ -44,11 +46,11 @@ export function Conversation(props: {
   /** The message to show first instead of the end. */
   at?: string;
 }) {
-  const d = props.desk, hub = d.hub, slug = props.slug ?? null, frame = Frame();
+  const d = props.desk, hub = d.hub, slug = props.slug ?? null, frame = Frame(), page = props.header ? PAGE_BELOW : PAGE;
   const project = () => (slug ? d.projects.list().find((c) => c.slug === slug) : undefined);
 
   // ---- what is in it
-  const limit = signal(PAGE);
+  const limit = signal(page);
   /** A project's history beyond what this device holds; what is said there arrives live like the main chat's. */
   const feed = signal<{ events: HubEvent[]; /** The server has earlier ones. */ more?: boolean; state: "loading" | "ready" | "failed" }>({ events: [], state: slug ? "loading" : "ready" });
   let reads = 0;
@@ -76,25 +78,36 @@ export function Conversation(props: {
     return merge(channelDigest(merge(feed().events, hub.events()), refs, slug, Infinity), mine);
   });
   // one answer state for every view: the owner may answer a card in the main chat that a project also shows
-  const answered = computed(() => {
-    const here = shown(), done = new Set([...d.answered(), ...(slug ? answeredIds(here) : [])]), s = hub.status(), open = s?.decisions;
-    // the hub lists every open card but the sign-ins: one it no longer has was settled elsewhere. A new one may be here before that list is.
-    for (const e of here) if (isAsk(e) && (e.kind === "login" ? !loginOpen(e, s, hub.events()) : open && Date.now() - Date.parse(e.ts) > SETTLED_MS && !open.some((x) => x.id === e.ref))) done.add(e.ref!);
-    return done;
+  const answered = computed(() => { const here = shown(); return settledIds(hub, here, [...d.answered(), ...(slug ? answeredIds(here) : [])]); });
+  /** What gets a row. An answer by one of its options stands on its card, so once it is sent neither it nor the server's receipt is said again. */
+  const said = computed(() => {
+    const all = shown(), events = merge(hub.events(), all), cards = new Map(asksOf(all).map((e) => [e.ref!, e])), leaving = new Set(d.sender.outbox().map((o) => o.id)), told = new Set<string>(), folded = receipts(events);
+    for (const e of [...events].reverse()) {
+      const a = e.kind === "owner" ? saidTo(e) : null, card = a && cards.get(a.ref);
+      if (!a || !card || e.ts <= card.ts || told.has(a.ref) || !settles(a.ref, !!card.items?.length, a.said)) continue;
+      told.add(a.ref); // the card shows the latest answer since it was asked (`answerOf`), wherever it was given
+      if (!leaving.has(e.id) && !e.attachments?.length && (a.said === IGNORE || offers(card, a.said))) folded.add(e.id);
+    }
+    return all.filter((e) => !folded.has(e.id));
   });
 
   // ---- the rows. List tells them apart by identity: rebuilt ones would lose their measurements and the reader's place
-  const divider = signal<string | null | undefined>(undefined);
+  const divider = signal<string | null | undefined>(undefined), late = signal(false);
+  let wait: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => clearTimeout(wait));
   effect(() => {
     // above the first unread message on entering; fixed for the visit, so reading on doesn't move it
     if (untracked(divider) !== undefined || !hub.loaded() || !d.reads.loaded() || (slug && !project())) return;
-    divider.set(untracked(shown).find((e) => e.kind !== "owner" && !isRead(e, untracked(d.reads.state)))?.id ?? null);
+    if (!hub.status() && !late()) { wait ??= setTimeout(() => late.set(true), STATUS_MS); return; }
+    const all = untracked(said), over = untracked(answered), at = all.findIndex((e) => e.kind !== "owner" && !(isAsk(e) && over.has(e.ref!)) && !isRead(e, untracked(d.reads.state)));
+    divider.set(all[at]?.id ?? null);
+    if (at >= 0 && all.length - at > untracked(limit)) limit.set(Math.min(all.length - at, PAGE)); // what is new does not stay behind the button: reading on would mark it read unseen
   });
   const atEnd = signal(!props.at && !props.header), unseen = signal(0);
   let built = new Map<string, TimelineRow>();
-  const span = createTimelineWindow(PAGE);
+  const span = createTimelineWindow(page);
   const timeline = computed((): TimelineRow[] => {
-    const first = divider(), all = shown(), next = new Map<string, TimelineRow>(), out: TimelineRow[] = [];
+    const first = divider(), all = said(), next = new Map<string, TimelineRow>(), out: TimelineRow[] = [];
     const hidden = span.update(all, hub.loaded(), limit(), untracked(atEnd) && untracked(frame.top));
     const asks = !!slug && !!feed().more; // the server has earlier ones than those
     if (hidden || asks) {
@@ -139,19 +152,28 @@ export function Conversation(props: {
   }
   const settle = () => setTimeout(() => list?.scrollToEnd({ animated: false }), 40);
   const toEnd = () => { unseen.set(0); go(untracked(timeline).length - 1, true); };
+  /** The way back from the end of a long page that begins with more than its messages. */
+  const long = signal(false), up = () => !!props.header && atEnd() && long();
+  const toTop = () => {
+    const l = list, mine = ++jump, animated = !reduceMotion();
+    if (animated) l?.scrollToOffset({ offset: height, animated: false });
+    requestAnimationFrame(() => { if (mine === jump && list === l) l?.scrollToOffset({ offset: 0, animated }); });
+  };
   // opened, and again when a project's history arrives: at the end, unless the reader has scrolled up meanwhile
   effect(() => { feed(); if (untracked(atEnd)) settle(); });
   /** A message asked for (a search result): shown once it is here, in a longer page where it is old. */
   let wanted = props.at;
   effect(() => {
-    const all = shown(), at = wanted ? all.findIndex((e) => e.id === wanted) : -1;
     if (!wanted || !hub.loaded()) return;
+    // an answer or a receipt has no row: its card stands for it
+    const all = said(), it = shown().find((e) => e.id === wanted), ref = it?.ref ?? it?.text.match(/[DLP]-[A-Z]?\d{4,}/)?.[0];
+    const own = all.findIndex((e) => e.id === wanted), at = own < 0 && ref ? all.findLastIndex((e) => isAsk(e) && e.ref === ref) : own;
     if (at < 0) {
       wanted = undefined;
       atEnd.set(true);
       return;
     }
-    const id = wanted;
+    const id = all[at].id;
     wanted = undefined;
     if (all.length - at > untracked(limit)) limit.set(all.length - at);
     setTimeout(() => go(untracked(timeline).findIndex((r) => "event" in r && r.event.id === id)), 80);
@@ -159,10 +181,10 @@ export function Conversation(props: {
   // The list follows its end by itself; further up it stays put and this counts what came below. Only others' messages:
   // the owner's own send has its note, and its local copy and the hub's echo would count twice.
   let count = 0, oldest = "";
-  const incoming = (since = "") => shown().reduce((n, e) => n + (e.kind === "owner" || e.ts < since ? 0 : 1), 0);
+  const incoming = (since = "") => said().reduce((n, e) => n + (e.kind === "owner" || e.ts < since ? 0 : 1), 0);
   effect(() => {
     const before = oldest, more = incoming(before) - count; // earlier ones the reader asked for are not new, nor is what it opens with
-    oldest = shown()[0]?.ts ?? "";
+    oldest = said()[0]?.ts ?? "";
     count = incoming();
     if (more > 0 && before && !untracked(atEnd) && (!props.header || untracked(feed).state === "ready")) unseen.update((u) => u + more);
   });
@@ -180,7 +202,8 @@ export function Conversation(props: {
   effect(() => {
     clearTimeout(timer);
     if (!d.reads.loaded() || lifecycle() !== "active" || !frame.top()) return;
-    // At the end the newest row is on screen: all of it is read once it stayed there a moment (after the divider is placed)
+    if (hub.loaded() && divider() === undefined) return; // the line comes first: it finds only what is unread
+    // At the end the newest row is on screen: all of it is read once it stayed there a moment
     if (atEnd()) {
       shown();
       timer = setTimeout(() => { if (untracked(atEnd) && untracked(frame.top) && untracked(lifecycle) === "active") d.reads.read(untracked(shown)); }, 300);
@@ -231,7 +254,7 @@ export function Conversation(props: {
     );
   };
   const away = () => !atEnd() && shown().length > 0 && (!props.scrolled || props.scrolled() || !!unseen()), backHeight = touch ? 44 : 32;
-  standsBelow(() => (frame.top() && away() ? backHeight + 10 : 0));
+  standsBelow(() => (frame.top() && (away() || up()) ? backHeight + 10 : 0));
   const none = () => (
     <If when={hub.loaded() && feed().state === "ready"} else={<If when={feed().state !== "failed"}><View testID="conversation-loading" style={{ alignItems: "center", paddingTop: 80 }}><Spinner size={22} tint={colors.muted} /></View></If>}>
       <View testID="conversation-empty" style={{ gap: 6, paddingVertical: 32 }}>
@@ -266,20 +289,21 @@ export function Conversation(props: {
           props.scrolled?.set(e.offset.y > 52);
           const end = e.contentSize.height - e.offset.y - e.size.height <= AT_END;
           if (end !== untracked(atEnd)) atEnd.set(end);
+          long.set(e.contentSize.height > 2 * e.size.height);
           if (end) unseen.set(0);
         }}
         style={{ flex: 1 }}
-        contentStyle={{ paddingTop: props.under.top + 12, paddingBottom: props.under.bottom + 16 }}
+        contentStyle={{ paddingTop: props.under.top + 12, paddingBottom: props.under.bottom + 16 + (props.header ? backHeight + 10 : 0) }}
         empty={() => <View style={{ width: "100%", maxWidth: size.column + side() * 2, alignSelf: "center", paddingHorizontal: side(), paddingTop: props.under.top + 12, paddingBottom: props.under.bottom + 16 }}>{none()}</View>}
       >
-        {(item) => <View style={{ width: "100%", maxWidth: size.column + side() * 2, alignSelf: "center", paddingHorizontal: side() }}><Each of={[item()]} key={(r) => r.key}>{(r) => row(r())}</Each></View>}
+        {(item) => <View style={{ width: "100%", maxWidth: size.column + side() * 2, alignSelf: "center", paddingHorizontal: side() }}><Each of={[item()]} key={(r) => ("more" in r ? `more ${r.more} ${r.asks}` : r.key)}>{(r) => row(r())}</Each></View>}
       </List>
       <If when={feed().state === "failed"}><View style={{ position: "absolute", top: props.under.top + 8, left: side(), right: side() }}><Problem testID="channel-failed" text={L("Couldn’t load the earlier messages", "更早的消息没读出来")} again={() => read(untracked(limit))} /></View></If>
-      <If when={away()}>
+      <If when={away() || up()}>
         <View style={{ position: "absolute", left: 0, right: 0, bottom: props.under.bottom + 10, alignItems: "center", pointerEvents: "box-none" }}>
-          <View testID="to-end" role="button" accessibilityLabel={unseen() ? L(`${unseen()} new ${unseen() === 1 ? "message" : "messages"}`, `${unseen()} 条新消息`) : L("Back to bottom", "回到底部")} onPress={toEnd} activeStyle={{ opacity: 0.8 }} focusStyle={focusRing()}
+          <View testID={up() ? "to-top" : "to-end"} role="button" accessibilityLabel={up() ? L("Back to top", "回到顶部") : unseen() ? L(`${unseen()} new ${unseen() === 1 ? "message" : "messages"}`, `${unseen()} 条新消息`) : L("Back to bottom", "回到底部")} onPress={() => (up() ? toTop() : toEnd())} activeStyle={{ opacity: 0.8 }} focusStyle={focusRing()}
             style={{ height: backHeight, flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: unseen() ? 16 : touch ? 12 : 8, borderRadius: 22, ...float() }}>
-            <Icon name="arrow-down" size={touch ? 20 : 16} weight={2.2} tint={colors.text} />
+            <Icon name={up() ? "arrow-up" : "arrow-down"} size={touch ? 20 : 16} weight={2.2} tint={colors.text} />
             <If when={unseen()}><T t="subh" w={600}>{L(`${unseen()} new`, `${unseen()} 条新消息`)}</T></If>
           </View>
         </View>

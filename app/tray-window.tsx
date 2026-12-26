@@ -3,11 +3,11 @@
 import { effect, keymap, platform, Scroll, signal, untracked, View } from "nsh";
 import { readBlocks } from "./blocks";
 import type { Desk, Route, Waiting } from "./desk";
-import { choicesOf, isQueued, recommended } from "./hub";
+import { doing, isQueued } from "./hub";
 import { L } from "./i18n";
-import { optionWords, type Outgoing } from "./message";
+import { answersHere, type Outgoing } from "./message";
 import { isStopped, until } from "./offline";
-import { asks, change, claim, type Compare, figure, skillLine, step } from "./pages/today";
+import { asks, change, claim, type Compare, figure, skillLine } from "./pages/today";
 import { since } from "./parts";
 import { headline, problems } from "./today";
 import type { TrayFrame } from "./tray";
@@ -20,8 +20,8 @@ const ROWS = 4;
 /** The field's row. */
 const FOOT = 54;
 
-/** The answers one press may give to a waiting card, as the card itself offers them: a decision's options. What needs a choice of several, a sign-in, or a card whose words have not arrived is opened instead. */
-export const answersOf = (w: Waiting) => { const e = w.event; return e?.kind === "decision" ? choicesOf(e).slice(0, 9).map((id) => ({ id, label: optionWords(e, id), best: id === recommended(e) })) : []; };
+/** The answers one press may give to a waiting card. What needs a choice of several, a sign-in, or a card whose words have not arrived is opened instead. */
+export const answersOf = (w: Waiting) => (w.event ? answersHere(w.event) : []);
 
 export function TrayPanel(props: { desk: Desk; frame: TrayFrame; says: (o: Outgoing) => string }) {
   const d = props.desk, f = props.frame, s = d.hub.status;
@@ -92,7 +92,7 @@ export function TrayPanel(props: { desk: Desk; frame: TrayFrame; says: (o: Outgo
                       <View style={{ width: 19, alignItems: "center", flexShrink: 0 }}>{x().runs ? <Ring size={17} /> : <Icon name="clock" size={17} weight={2} tint={colors.muted} />}</View>
                       <V style={{ flex: 1 }}>
                         <T t="row" w={600} lines={1}>{x().t.title}</T>
-                        <If when={x().runs ? step(x().t) : null}>{(now) => <Live mono={now().mono}>{now().text}</Live>}</If>
+                        <If when={x().runs ? doing(x().t.activity) : null}>{(now) => <Live>{now()}</Live>}</If>
                       </V>
                       <T t="subh" c={colors.muted} num style={{ flexShrink: 0 }}>{x().runs ? since(x().t.started) : L("in line", "排队")}</T>
                     </View>
@@ -139,10 +139,11 @@ function Lead(props: { w: Waiting; /** No connection: an answer would not leave.
           )}
         </If>
       </View>
+      <If when={answersOf(props.w).find((a) => a.best)?.says}>{(says) => <T testID="tray-says" t="subh" c={colors.onYou} lines={8}>{says()}</T>}</If>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 7 }}>
         <Each of={answersOf(props.w)} key={(x) => x.id}>
           {(x, i) => (
-            <View role="button" testID={`tray-answer-${x().id}`} accessibilityLabel={x().label} accessibilityState={props.off ? { disabled: true } : undefined} onPress={() => { if (!props.off) props.onAnswer(i()); }} hoverStyle={props.off ? undefined : { opacity: 0.9 }} activeStyle={props.off ? undefined : { opacity: 0.78 }} focusStyle={focusRing(2)}
+            <View role="button" testID={`tray-answer-${x().id}`} accessibilityLabel={x().whole} accessibilityState={props.off ? { disabled: true } : undefined} onPress={() => { if (!props.off) props.onAnswer(i()); }} hoverStyle={props.off ? undefined : { opacity: 0.9 }} activeStyle={props.off ? undefined : { opacity: 0.78 }} focusStyle={focusRing(2)}
               style={{ opacity: props.off ? 0.5 : 1, flexGrow: 1, flexShrink: 1, maxWidth: "100%", minHeight: 36, borderRadius: 18, borderCurve: "continuous", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: 12, paddingVertical: 7, cursor: "default",
                 ...(x().best ? { backgroundColor: "rgba(255,255,255,0.95)", boxShadow: "inset 0 1px 0 #ffffff, 0 1px 2px rgba(80,10,0,0.35)" } : { backgroundColor: colors.youFill, boxShadow: "inset 0 0 0 0.75px rgba(255,255,255,0.26)" }) }}>
               <T c={x().best ? "#a92a10" : colors.onYou} style={{ fontSize: 14, lineHeight: 21, fontWeight: 600, flexShrink: 1 }}>{x().label}</T>

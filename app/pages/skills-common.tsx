@@ -4,8 +4,8 @@ import { Menu } from "nsh/base";
 import type { Desk } from "../desk";
 import { type FileChange, fileChanges, type Part } from "../diff";
 import { L } from "../i18n";
+import { tasksOf } from "../knowledge";
 import { ago, clock, failure, MONO, Problem, showAlert } from "../parts";
-import { SHIPPED_SKILLS_ZH } from "../shipped-skills";
 import { type PendingBrief, type Skill, type SkillDetail, type SkillFile, type SkillLog, skillSummary, type SkillVersion } from "../skills";
 import { Badge, Button, Card, colors, corner, dense, focusRing, Group, H, hovered, Icon, type IndicatorStatus, menuBox, menuEnter, MenuPanel, MenuRow, Row, soft, T, tints, touch, V } from "../ui";
 
@@ -88,9 +88,14 @@ export const projectName = (d: Desk, scope: string) => (scope ? d.projects.list(
 export const kb = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`);
 export const SHIPPED = /^shipped with \S+$/;
 export const noteWords = (note = "") => note
+  .replace(/^Brought over from the fleet's former roles, policies and notes\.$/, L("Put together from the earlier roles, rules and notes.", "由以前的分工、规则和笔记整理而来。")).replace(/^noob migrate$/, L("The move from the earlier version", "从旧版搬过来"))
   .replace(SHIPPED, L("Ships with Noob", "Noob 自带"))
   .replace(/^A Noob release ships this version\.$/, L("A Noob release ships this version.", "新版 Noob 自带的就是这一版。")).replace(/^Noob release$/, L("Noob release", "Noob 新版本"))
   .replace(/^v(\d+): (\d+) of (\d+) runs failed or were reopened, v(\d+): (\d+) of (\d+)$/, (all, v, n, of, pv, pn, pof) => L(all, `v${v} 的 ${of} 次里有 ${n} 次失败或被退回，v${pv} 是 ${pof} 次里 ${pn} 次`));
+
+const logDid = (l: SkillLog) => `${ACTION()[l.action] ?? l.action}${l.version ? ` v${l.version}` : ""}`;
+/** A line of the log: what happened, to which version, and what was said about it. Only what the owner did names who. */
+export const logWords = (l: SkillLog) => [logDid(l), l.by === "owner" && l.action !== "approved" ? who(l.by) : "", noteWords(l.note)].filter(Boolean).join(" · ");
 
 /** Why the store wants the owner to look (`assess` there), in the owner's words. */
 export function riskWords(reason: string): string {
@@ -124,10 +129,9 @@ export const canRollback = (s: SkillDetail, v: SkillVersion) =>
   v.version !== s.version && !isRemoval(v) && (v.state === "superseded" || v.state === "rolled_back") && s.status === "active";
 
 export const versionTitle = (v: SkillVersion) =>
-  v.headline || (v.note && !SHIPPED.test(v.note) ? noteWords(v.note) : (v.description ? (L("", SHIPPED_SKILLS_ZH[v.description] ?? "") || v.description) : ORIGIN()[v.origin] || `v${v.version}`));
+  v.headline || (v.note && !SHIPPED.test(v.note) ? noteWords(v.note) : skillSummary(v) || ORIGIN()[v.origin] || `v${v.version}`);
 export const versionByLine = (v: SkillVersion) => {
-  if (v.state === "proposed") return [L(`Proposed by ${who(v.by)}`, `Noob 从 ${who(v.by)} 提出`), ago(v.ts)].filter(Boolean).join(" · ");
-  return [ORIGIN()[v.origin], v.origin === "learned" ? who(v.by) : "", ago(v.ts)].filter(Boolean).join(" · ");
+  return [v.state === "proposed" ? L("Proposed by Noob", "Noob 提出") : ORIGIN()[v.origin], ago(v.ts)].filter(Boolean).join(" · ");
 };
 export const pendingTitle = (s: Skill, brief?: PendingBrief) => {
   if (brief?.removal) return L(`Remove ${s.name}`, `移除 ${s.name}`);
@@ -312,7 +316,7 @@ function DiffRows(props: { part: Part }) {
   const label = () => (p().op === " " ? L(`${count()} unchanged lines`, `${count()} 行没有变化`) : p().op === "+" ? L(`${count()} more added lines`, `还有 ${count()} 行新增`) : L(`${count()} more removed lines`, `还有 ${count()} 行删除`));
   return (
     <If when={!p().fold || open()} else={
-      <View role="button" accessibilityLabel={label()} onPress={() => open.set(true)} hoverStyle={hovered()} style={{ minHeight: touch ? 40 : 28, justifyContent: "center", paddingHorizontal: 14, backgroundColor: colors.codeFill }}>
+      <View role="button" accessibilityLabel={label()} onPress={() => open.set(true)} hoverStyle={hovered()} style={{ minHeight: touch ? 44 : 28, justifyContent: "center", paddingHorizontal: 14, backgroundColor: colors.codeFill }}>
         <T t="foot" c={colors.muted}>{label()}</T>
       </View>}>
       <View style={{ paddingVertical: p().op === " " ? 0 : 2, backgroundColor: signBg(p().op) }}>
@@ -393,7 +397,8 @@ export function Compare(props: { read: VersionReader; from: number; to: number; 
 
 /** What a change rests on: tasks open their page, answered decisions their record, anything else is only said. */
 export function Evidence(props: { desk: Desk; items: string[] }) {
-  const d = props.desk;
+  const d = props.desk, tasks = tasksOf(d.hub);
+  effect(() => tasks.want(props.items.flatMap((e) => e.match(/^T-[\w-]+$/) ?? [])));
   const target = (e: string) => {
     const [task] = e.match(/\bT-[\w-]+/) ?? [], [card] = e.match(/\bD-[\w-]+/) ?? [];
     if (task) return () => d.open({ name: "task", id: task });
@@ -401,7 +406,7 @@ export function Evidence(props: { desk: Desk; items: string[] }) {
     const waits = d.hub.status()?.decisions.find((x) => x.id === card);
     return waits ? (waits.task ? () => d.open({ name: "task", id: waits.task! }) : undefined) : () => d.open({ name: "doc", path: `decisions/closed/${card}.md` });
   };
-  const label = (e: string) => { const s = d.hub.status(), t = [...(s?.active ?? []), ...(s?.recent ?? [])].find((x) => x.id === e); return t ? `${e} ${t.title}` : e; };
+  const label = (e: string) => tasks.find(e)?.title ?? e;
   return (
     <If when={props.items.length}>
       <H gap={6} style={{ flexWrap: "wrap" }}>
@@ -423,8 +428,8 @@ export function SkillLogList(props: { log: SkillLog[] }) {
           <View style={{ flexDirection: "row", gap: 12 }}>
             <T t="foot" c={colors.faint} num style={{ width: 104, flexShrink: 0 }}>{clock(l().ts)}</T>
             <Text style={{ flex: 1, minWidth: 0, fontSize: dense() ? 13 : 14, lineHeight: 20, color: colors.muted, userSelect: "text" }}>
-              <Text style={{ color: colors.text }}>{`${ACTION()[l().action] ?? l().action}${l().version ? ` v${l().version}` : ""}`}</Text>
-              {` · ${who(l().by)}${l().note ? ` · ${noteWords(l().note)}` : ""}`}
+              <Text style={{ color: colors.text }}>{logDid(l())}</Text>
+              {logWords(l()).slice(logDid(l()).length)}
             </Text>
           </View>
         )}

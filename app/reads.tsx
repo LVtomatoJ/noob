@@ -1,14 +1,40 @@
 // What the owner has read, and the projects' own conversations.
 import { signal, Storage, untracked, computed, effect, cleanup } from "nsh";
+import { saidTo, settles } from "./answers";
 import { type Channel, sortChannels, channelDigest } from "./channels";
 import { KEYS } from "./connect";
 import { type ProjectPatch } from "./desk";
-import { type HubEvent } from "./hub";
+import { answeredIds, type HubEvent, isAsk, isHub, loginOpen } from "./hub";
 import { type Hub } from "./look";
 import { failure } from "./parts";
 import { type MessageReadState as ReadState, markRead, unreadEvents, toggleMessageRead } from "./read";
 
 export const HISTORY_PAGE = 50;
+
+/** The server's receipt for an answer (`notify` in src/cli.ts). */
+const isReceipt = (e: HubEvent) => e.kind === "notice" && isHub(e.from)
+  && /^(?:Got [DLP]-\S+: .+ — task requeued|收到 [DLP]-[^\s：]+：.+ — 任务已重新排队|Saved your choices for \S+\.|已保存你对 \S+ 的选择。|Skipped [DLP]-\S+|已跳过 [DLP]-\S+。|Ignored [DLP]-\S+: .+|已忽略 [DLP]-[^\s：]+：.+)$/s.test(e.text.trim());
+
+/** The receipts for what the owner answered in the app: the card says it already. One for an answer given in Slack, or by the assistant, is all that tells it. */
+export function receipts(events: HubEvent[]): Set<string> {
+  const lists = new Set(events.filter((e) => e.items?.length).map((e) => e.ref)), given = new Set<string>(), over = new Set<string>();
+  for (const e of events) {
+    const a = e.kind === "owner" ? saidTo(e) : null;
+    if (a && settles(a.ref, lists.has(a.ref), a.said)) given.add(a.ref);
+    else if (isAsk(e)) given.delete(e.ref!); // a card asked again shows no earlier answer
+    else if (isReceipt(e) && given.has(e.text.match(/[DLP]-[A-Z]?\d{4,}/)?.[0] ?? "")) over.add(e.id);
+  }
+  return over;
+}
+
+/** How long a card may be missing from the hub's list of open ones before it counts as settled: a new one may be here before that list is. */
+const SETTLED_MS = 120_000;
+/** The cards among these that wait no longer: answered (`done`), or no longer on the hub's list. Sign-ins are never on it. */
+export function settledIds(hub: Hub, events: HubEvent[], done: Iterable<string>): Set<string> {
+  const over = new Set(done), s = hub.status(), open = s && new Set(s.decisions.map((x) => x.id));
+  for (const e of events) if (isAsk(e) && (e.kind === "login" ? !loginOpen(e, s, hub.events()) : open && Date.now() - Date.parse(e.ts) > SETTLED_MS && !open.has(e.ref!))) over.add(e.ref!);
+  return over;
+}
 
 /** One event read record, shared by all views on this device. The old chat watermark migrates once. */
 export function createMessageReads(hub: Hub) {
@@ -31,7 +57,12 @@ export function createMessageReads(hub: Hub) {
     const next = markRead(base, events);
     if (next !== old) persist(next);
   };
-  const unread = computed(() => loaded() ? unreadEvents(hub.events(), state()) : []);
+  // what is dealt with is not news: a settled card, a receipt
+  const unread = computed(() => {
+    if (!loaded()) return [];
+    const all = hub.events(), over = settledIds(hub, all, answeredIds(all)), noted = receipts(all), marked = state().marked ?? [];
+    return unreadEvents(all, state()).filter((e) => marked.includes(e.id) || !(noted.has(e.id) || (isAsk(e) && over.has(e.ref!))));
+  });
   // the main chat's own: what was said inside a channel is counted on that channel only
   const main = computed(() => unread().filter((e) => !e.channel));
   return { loaded, state, read, unread, main,

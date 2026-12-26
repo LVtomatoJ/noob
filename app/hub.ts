@@ -71,15 +71,58 @@ export type PlanItem = { text: string; state: "done" | "active" | "todo"; /** Wh
 export type LogLine = { at: string; text: string; command?: string; item?: string; /** Which run, counted from 0. */ run?: number };
 export type Pull = { url: string; title: string; state: "draft" | "open" | "merged" | "closed" };
 
-/** "最近：Bash · gh pr checks 814 · 2 分钟前"; quiet for 10+ minutes reads as such (the fleet stops it at 20 and runs it again). */
-export function activityLine(a: Activity | undefined, now = Date.now()): { text: string; quiet: boolean } | null {
-  if (!a?.at) return null;
-  const min = Math.max(0, Math.floor((now - Date.parse(a.at)) / 60_000));
-  const when = min < 1 ? L("just now", "刚刚") : L(`${min} min ago`, `${min} 分钟前`);
-  if (min >= 10) return { text: L(`Quiet for ${min} min${a.step ? `, last step: ${a.step}` : ""}; after 20 min it is stopped and run again`, `已经 ${min} 分钟没有动静${a.step ? `，最后一步：${a.step}` : ""}；20 分钟没动静会自动中止并接着跑`), quiet: true };
-  return { text: a.step ? L(`Latest: ${a.step} · ${when}`, `最近：${a.step} · ${when}`) : L(`Output · ${when}`, `最近有输出 · ${when}`), quiet: false };
+/** Takes the time off the titles of an automation's runs ("Check links · 2026-01-05 08:00"), in place, wherever these tasks stand in an answer: a row says the time itself, and in a list it took the room of the words. A file, a report or a block keeps its title: the day may be all that tells two of them apart. */
+export function tidyTitles<T>(data: T): T {
+  if (Array.isArray(data)) data.forEach(tidyTitles);
+  else if (data && typeof data === "object") {
+    const o = data as Record<string, unknown>;
+    if (typeof o.title === "string" && /^T-/.test(String(o.id))) o.title = o.title.replace(/(\S)\s+·\s+\d{4}-\d{2}-\d{2} \d{1,2}:\d{2}$/, "$1");
+    Object.values(o).forEach(tidyTitles);
+  }
+  return data;
+}
+/** The step in words: what the agent says it is for. A bare tool name or the command itself says nothing to the owner; the task's page and its log have the command. */
+function stepWords(a: Activity): string {
+  const step = a.step?.trim() ?? "", raw = a.command?.trim().replace(/\s+/g, " ") ?? "";
+  if (/^(exec|bash|shell|local_shell|command)$/i.test(step) || (raw && raw.startsWith(step.replace(/\s+/g, " ").replace(/…$/, "")))) return L("Running a command", "在执行命令");
+  return step;
+}
+/** What a running agent is doing, in one line; that it has gone quiet where it has. "" when nothing is known. */
+export function doing(a: Activity | undefined, now = Date.now()): string {
+  const line = activityLine(a, now);
+  return line?.quiet ? line.short! : a ? stepWords(a) || line?.text || "" : "";
 }
 
+/** "最近：Bash · gh pr checks 814 · 2 分钟前"; quiet for 10+ minutes reads as such (the fleet stops it at 20 and runs it again). */
+export function activityLine(a: Activity | undefined, now = Date.now()): { text: string; quiet: boolean; /** For a row. */ short?: string } | null {
+  if (!a?.at) return null;
+  const min = Math.max(0, Math.floor((now - Date.parse(a.at)) / 60_000));
+  const step = stepWords(a), when = min < 1 ? L("just now", "刚刚") : L(`${min} min ago`, `${min} 分钟前`);
+  if (min >= 10) return { text: L(`Quiet for ${min} min${step ? `, last step: ${step}` : ""}; after 20 min it is stopped and run again`, `已经 ${min} 分钟没有动静${step ? `，最后一步：${step}` : ""}；20 分钟没动静会自动中止并接着跑`), quiet: true, short: min < 60 ? L(`Quiet for ${min} min`, `${min} 分钟没有动静`) : L(`Quiet for ${Math.floor(min / 60)} h`, `${Math.floor(min / 60)} 小时没有动静`) };
+  return { text: step ? L(`Latest: ${step} · ${when}`, `最近：${step} · ${when}`) : L(`Output · ${when}`, `最近有输出 · ${when}`), quiet: false };
+}
+
+/** An error a program printed, to its end: behind a mark src/runner.ts or Claude Code puts right after the agent's words, or in a sentence only Claude Code writes. */
+const MARKED = /(?:^\[exit \d+\] |(?:^|[^\s"'“‘`(「])(?:ERROR|API Error): |Claude Code can['’]t use your |usually because a payment is past due).*/ms;
+/** The same, where nothing stands before it: in the middle of a sentence it is the agent that speaks of it. The third is a long sign-in link whose start was cut off. */
+const OPENS = /^(?:\w*[Ee]rror: |(?:read|write|connect|getaddrinfo) E(?:CONN|NOTFOUND|TIMEDOUT|AI_AGAIN|PIPE|HOST|NET)|(?!https?:)[!-~]*\/signin\/[!-~]+$|(?:Get|Post) "https?:[^"]*": |(?:Not logged in|Invalid API key|OAuth (?:token|session) (?:has )?expired)(?: ·|\.|$)|Failed to authenticate[:.]|Please run \/login|You['’]ve hit your (?:[\w-]+ )?limit|\d+-hour limit reached|Your credit balance is too low|\[?Request interrupted by user)/;
+/** Nothing, a piece of JSON, a line of a program's log. */
+const NO_WORDS = /^$|^\{|"\w+"\s*:.*"\w+"\s*:|^\d{4}-\d\d-\d\dT/s;
+/** What to say of a run by its summary. One that ended without a result carries the end of its output (src/runner.ts): what the agent said last, which stays as it is, or what
+ *  a program printed, which is `raw`. Only an error names a cause, never a word of the agent's. "" for a run that waits, asks or hands on without a word. */
+export function whyFailed(text: string): { text: string; raw?: string } {
+  const status = /^\((\w+), no summary\)$/.exec(text)?.[1], raw = status ?? /^agent returned no result block\b(?: \(exit \d+\))?[.:]?(?: tail:)?(.*)$/s.exec(text)?.[1].trim();
+  if (raw === undefined) return { text };
+  if (status && /^(?:done|quiet|waiting|needs_decision|delegated)$/.test(status)) return { text: "" };
+  const error = status || OPENS.test(raw) ? raw : MARKED.exec(raw)?.[0] ?? "";
+  if (!error && !NO_WORDS.test(raw)) return { text: raw };
+  const has = (r: RegExp) => !/\br?mcp/i.test(error) && r.test(error); // a tool's server refusing says nothing of the account
+  return { raw, text: has(/payment is past due|use your \w+ subscription/i) ? L("The AI account’s subscription has stopped, usually an unpaid bill", "AI 账号的订阅停了，多半是没付款")
+    : has(/RESOURCE_EXHAUSTED|(?<!disk )quota|(?:usage|rate) limit|limit reached|hit your .*limit|out of credits|insufficient credits|credit balance|too many requests|\b(?:402|429)\b/i) ? L("The AI account has used up its quota", "AI 账号的额度用完了")
+    : has(/\b401\b|unauthorized|not logged in|\/login\b|\/signin\/|invalid api key|failed to authenticate|authentication[_ ](?:error|required)|oauth (?:token|session)|verify your account/i) ? L("The AI account has to sign in again", "AI 账号要重新登录")
+    : has(/\bEOF\b|ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|(?:request|connection|connect) timed out|connection (?:refused|reset|dropped)|stream disconnected|API Error: (?:5\d\d\b|Request blocked)/i) ? L("The AI service could not be reached", "连不上 AI 服务")
+    : has(/interrupted/i) ? L("The run was interrupted", "运行被打断了") : L("It stopped without a result", "没有交出结果就停下了") };
+}
 export type TaskInfo = {
   id: string; title: string; agent: string; host?: string; state?: string;
   /** state "nohost": what the task needs that no online machine has ("os:windows"). */
@@ -143,7 +186,7 @@ export function taskConversation(task: TaskInfo, events: HubEvent[]): HubEvent[]
     });
   }
   for (const [i, run] of (task.runs ?? []).entries()) {
-    if (!run.summary || shown(run.summary)) continue;
+    if (!whyFailed(run.summary ?? "").text || shown(run.summary)) continue;
     all.push({ id: `run:${task.id}:${i}:${run.ts}`, ts: run.ts, from: `${task.agent}@${run.host}`,
       kind: "notice", ref: task.id, text: run.summary });
   }
@@ -279,6 +322,8 @@ export function dateTimeOf(iso: string, now = new Date()): string {
 }
 /** The same, or only its time when it is today; "" for no date. */
 export const clock = (iso: string, now = new Date()) => (Number.isNaN(Date.parse(iso)) ? "" : dayKey(iso) === dayKey(now.toISOString()) ? timeOf(iso) : dateTimeOf(iso, now));
+/** The app's own runtime writes dates in English whatever the language asked for, so their words are ours. */
+export const weekday = (d: Date) => L(["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][d.getDay()], `星期${"日一二三四五六"[d.getDay()]}`);
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 export function dayLabel(key: string, now = new Date()): string {
   if (key === dayKey(now.toISOString())) return L("Today", "今天");
@@ -457,6 +502,13 @@ export type Automation = {
 };
 
 export const automationTitle = (a: Automation): string => (a.titles ? L(a.titles.en, a.titles.zh) : a.desc) || a.name;
+/** The automation's id, for a run of an earlier version that is called by it. */
+export const calledById = (t: { title?: string; source?: string }): string => { const id = automationOf(t); return id && (t.title === id || t.title?.startsWith(`${id} ·`)) ? id : ""; };
+/** A task's title, with the automation's name in the place of its id. */
+export const taskTitle = (t: { title?: string; source?: string }, all?: Automation[]): string => {
+  const id = calledById(t), a = id ? all?.find((r) => r.name === id) : undefined;
+  return a ? automationTitle(a) + t.title!.slice(id.length) : t.title ?? "";
+};
 
 export type SettingsView = {
   current: Record<string, unknown>;
@@ -744,7 +796,9 @@ export function needsLabel(needs = ""): string {
   const parts = needs.split(",").map((x) => x.trim()).filter(Boolean);
   const o = parts.find((x) => x.startsWith("os:"));
   if (o && parts.length === 1) return L(`${os[o.slice(3)] ?? o.slice(3)} machine`, `${os[o.slice(3)] ?? o.slice(3)} 机器`);
-  return L(`A machine with ${parts.join(" + ")}`, `有 ${parts.join(" + ")} 的机器`);
+  if (parts.length === 1 && parts[0].startsWith("host:")) return parts[0].slice(5);
+  const has = parts.map((x) => x.replace(/^cli:/, "")).join(" + ");
+  return L(`A machine with ${has}`, `有 ${has} 的机器`);
 }
 
 /** The same inside a sentence: "Waiting for a machine with docker". */

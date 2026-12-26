@@ -1,4 +1,6 @@
 import { describe, expect, open, test } from "nsh/test";
+import type { HostInfo } from "./hub";
+import { quota } from "./pages/machines";
 import { go, hub, status, STORAGE, ts, URL } from "./testing";
 
 const phone = { width: 390, height: 844, platform: "ios" as const, storage: STORAGE };
@@ -49,7 +51,7 @@ describe("machines", () => {
     expect(app.shows("备用")).toBe(true);
     expect(app.shows("text:/还能再接 4 件，新任务先给 linux-box/")).toBe(true);
     expect(app.layout("id:slots-studio")!.y).toBe(app.layout("id:slots-linux-box")!.y);
-    expect(app.shows("text:/1 个账号可用 · 1 个额度用完/")).toBe(true);
+    expect(app.shows("id:machine-claude-studio >> text:可用")).toBe(true);
     await app.press("id:machine-task-T-0117");
     await app.waitFor("id:page-task");
     await app.press("id:nav-machines");
@@ -63,14 +65,13 @@ describe("machines", () => {
     expect(app.shows("Work")).toBe(true);
     expect(app.shows("me@example.com")).toBe(false);
     expect(app.shows("id:machine-claude-box >> text:Usable")).toBe(true);
-    expect(app.shows("4 GB disk free")).toBe(true);
-    expect(app.shows("Schedules and judges only, takes no tasks")).toBe(true);
+    expect(app.shows("id:machine-box >> text:4 GB free")).toBe(true);
     expect(app.shows("id:machine-version-tower")).toBe(true);
     expect(app.shows("id:machine-version-box")).toBe(false);
-    // Claude's shared login is one account on two machines; paused ones are left out
-    expect(app.shows("2 accounts usable")).toBe(true);
-    expect(app.shows("text:/^1 out of quota, back at .* · 1 needs signing in$/")).toBe(true);
-    expect(app.shows("Not on any machine that is online")).toBe(true);
+    // an account per row; the runner no machine has is said once
+    expect(app.shows("id:quota >> text:box, mini")).toBe(true);
+    expect(app.shows("id:quota-agy >> text:Not on any machine that is online")).toBe(true);
+    expect(app.shows("id:quota-claude")).toBe(false);
     await app.waitFor("id:machine-offline-attic");
     await app.press("id:manage-accounts");
     await app.waitFor("id:page-setting");
@@ -78,18 +79,83 @@ describe("machines", () => {
     const shown = await page({}, {}, undefined, { "hub.showPrivate": "1" });
     await shown.waitFor("id:quota >> text:Work");
     expect(shown.shows("id:quota >> text:Usable")).toBe(true);
+  });
+
+  test("a phone counts each account once: a login two machines share, but not a paused one", () => {
     const spent = (name: string, min: number) => ({ cli: "claude", name, state: "cooldown", until: ago(-min) });
-    const out = await page({}, { hosts: [machine("box", { accounts: [spent("default", 90), spent("work", 45)] })] });
-    expect(out.shows("text:/^2 out of quota, the first back at /")).toBe(true);
+    const note = (list: unknown[], cli: string) => quota(list as HostInfo[], cli, Date.now()).note;
+    expect(note(hosts, "claude")).toBe("2 accounts usable");
+    expect(note(hosts, "codex")).toMatch(/^1 out of quota, back at .* · 1 needs signing in$/);
+    expect(note([machine("box", { accounts: [spent("default", 90), spent("work", 45)] })], "claude")).toMatch(/^2 out of quota, the first back at /);
+  });
+
+  test("a machine that takes no tasks comes last and says so in one row: no room, tags or priority to set", async () => {
+    const low = { loadRatio: 0.4, memFreePct: 60, diskFreeGB: 7 };
+    const small = await page({}, { hosts: [machine("mini", { primary: true, worker_disabled: true, slots: 2, free: 2, stats: low }), machine("box", { slots: 4, free: 4, stats: { loadRatio: 0.5, memFreePct: 6, diskFreeGB: 5, cores: 8 } })] }, phone);
+    expect(small.layout("id:machine-mini")!.y).toBeGreaterThan(small.layout("id:machine-box")!.y);
+    expect(small.layout("id:machine-mini")!.height).toBeLessThan(small.layout("id:machine-box")!.height);
+    expect(small.shows("id:machine-mini >> text:Schedules and judges only, takes no tasks")).toBe(true);
+    expect(small.shows("id:machine-mini >> text:Only 7 GB free")).toBe(true); // its card has no figure for it
+    // the other card shows load and disk, so only memory is said again
+    expect(small.shows("id:machine-box >> text:Only 5 GB free")).toBe(true);
+    expect(small.shows("id:machine-box >> text:Only 6% memory free")).toBe(true);
+    await small.press("id:assign");
+    await small.waitFor("id:priority-box");
+    expect([small.shows("id:priority-mini"), small.shows("id:tags-mini")]).toEqual([false, false]);
+    await small.press("id:assign-panel-close");
+    await small.press("id:machine-open-mini");
+    await small.waitFor("id:page-host");
+    expect([small.shows("id:slots-mini"), small.shows("id:priority-mini"), small.shows("text:Recent")]).toEqual([false, false, false]);
+
+    const large = await page();
+    expect([large.shows("id:slots-mini"), large.shows("id:tags-mini"), large.shows("id:tags-box")]).toEqual([false, false, true]);
+  });
+
+  test("a task says how long it has been quiet, or its step in words; never the model", async () => {
+    const title = "Compare the nightly import with last week's export and list every row that is missing from https://example.com/reports/2026/12/import-4821";
+    const activity = (min: number, step?: string) => ({ at: ago(min), step, model: "claude-opus-5-6" });
+    const running = [
+      { id: "T-1482", title, agent: "noob", started: ago(47), activity: activity(13, "Bash · bun test") },
+      { id: "T-1483", title: "Read the release notes", agent: "noob", started: ago(5), activity: activity(0) },
+    ];
+    const app = await page({}, { hosts: [machine("box", { running })] }, phone);
+    expect(app.shows("id:machine-task-T-1482 >> text:Quiet for 13 min")).toBe(true);
+    expect(app.shows("id:machine-task-T-1483")).toBe(true);
+    expect(app.shows("text:/opus/")).toBe(false);
+    await app.press("id:machine-open-box");
+    await app.waitFor("id:page-host");
+    expect(app.shows("id:machine-step-T-1482 >> text:/bun test/")).toBe(true); // its own page says the whole of it
+    expect(app.shows("text:/opus|T-1482/")).toBe(false);
+  });
+
+  test("several accounts of one program are told apart, and what a machine has besides is one row", async () => {
+    const accounts = [
+      { cli: "claude", name: "default", label: "Main", auth: "oauth", mode: "auto", state: "cooldown", until: ago(-600), identity: "Subscription token" },
+      { cli: "claude", name: "team", label: "Claude of the company", auth: "oauth", mode: "auto", state: "ok", active: true, identity: "Subscription token" },
+      { cli: "codex", name: "default", label: "Main", auth: "oauth", mode: "auto", state: "login", identity: "me@example.com" },
+    ];
+    const app = await page({}, { hosts: [machine("box", { clis: ["claude", "codex", "gh", "bun"], accounts, slots: 4, free: 3 })] }, phone);
+    await app.press("id:machine-open-box");
+    await app.waitFor("id:auth-row-claude-default");
+    expect(app.shows("id:auth-row-claude-default >> text:Claude · Main")).toBe(true);
+    expect(app.shows("id:auth-row-claude-team >> text:Claude of the company")).toBe(true);
+    expect(app.shows("id:auth-row-codex-default >> text:Codex · Main")).toBe(true);
+    expect(app.shows("id:auth-codex >> text:Sign-in needed")).toBe(true);
+    expect([app.shows("id:auth-auto-claude"), app.shows("text:me@example.com")]).toEqual([false, false]);
+    expect(app.shows("docker, gh, bun")).toBe(true);
+    expect(app.count("text:Online")).toBe(0); // in the line under the name, not a card of its own
   });
 
   test("an account beside the pinned one is not usable there, unless the pinned one is switched off", async () => {
     const pinned = (state: string) => ({ hosts: [machine("box", { accounts: [{ cli: "claude", name: "default", auth: "oauth", mode: "default", state }, { cli: "claude", name: "spare", auth: "oauth", mode: "default", state: "ok" }] })] });
     const app = await page({}, pinned("login"));
     expect([app.shows("id:machine-claude-box >> text:Sign-in needed"), app.shows("id:machine-claude-box >> text:Usable")]).toEqual([true, false]);
-    expect(app.shows("id:quota-claude >> text:1 needs signing in")).toBe(true);
+    expect(app.count("id:quota >> text:Sign-in needed")).toBe(1);
     const off = await page({}, pinned("off"));
     expect(off.shows("id:machine-claude-box >> text:Usable")).toBe(true);
+    // one that is usable is all a card says; the table has the other
+    const spent = await page({}, { hosts: [machine("box", { accounts: [{ cli: "claude", name: "default", state: "cooldown", until: ago(-90) }, { cli: "claude", name: "spare", state: "ok" }] })] });
+    expect([spent.shows("id:machine-claude-box >> text:Usable"), spent.shows("id:machine-claude-box >> text:/Back at/"), spent.shows("id:quota >> text:/Out of quota, back at/")]).toEqual([true, false, true]);
   });
 
   test("updates every machine after a confirm and follows each one", async () => {
@@ -123,14 +189,14 @@ describe("machines", () => {
     await app.waitUntil(() => puts.length === 2);
     await app.press("id:priority-box-inc");
     await app.press("id:priority-box-inc");
-    await app.type("id:tags-mini", "Android, windows-vm");
+    await app.type("id:tags-tower", "Android, windows-vm");
     expect(puts.length).toBe(2); // drafts until Save
     await app.press("id:priority-save");
     await app.press("id:tags-save");
     await app.waitUntil(() => puts.length === 4);
     expect(puts).toEqual([
       { clis: { areas: { general: ["agy", "claude"] } } }, { host: { max_parallel: 3 } },
-      { fleet: { host_priority: { box: 2 } } }, { fleet: { host_tags: { mini: ["android", "windows-vm"] } } },
+      { fleet: { host_priority: { box: 2 } } }, { fleet: { host_tags: { tower: ["android", "windows-vm"] } } },
     ]);
     await app.waitUntil(() => !app.shows("id:tags-save") && !app.shows("id:priority-save"));
   });
@@ -138,25 +204,25 @@ describe("machines", () => {
   test("a tag the primary would drop is named and not sent; what was typed outlasts leaving the page", async () => {
     const puts: unknown[] = [];
     const app = await page({ [`PUT ${URL}/api/settings`]: (r: { body?: string | null }) => { puts.push(JSON.parse(r.body!)); return { body: view }; } });
-    await app.waitFor("id:tags-mini");
+    await app.waitFor("id:tags-tower");
     for (const [typed, said] of [["bench, 安卓", "安卓"], ["os:linux", "os:linux"], ["-cli:gh", "-cli:gh"], ["a".repeat(33), "aaa"]]) {
-      await app.clear("id:tags-mini");
-      await app.type("id:tags-mini", typed!);
-      await app.waitFor(`text:/^mini: “${said}.*” cannot be a tag/`);
+      await app.clear("id:tags-tower");
+      await app.type("id:tags-tower", typed!);
+      await app.waitFor(`text:/^tower: “${said}.*” cannot be a tag/`);
       expect(app.enabled("id:tags-save")).toBe(false);
     }
-    await app.clear("id:tags-mini");
-    await app.type("id:tags-mini", Array.from({ length: 21 }, (_, i) => `t${i}`).join(" "));
+    await app.clear("id:tags-tower");
+    await app.type("id:tags-tower", Array.from({ length: 21 }, (_, i) => `t${i}`).join(" "));
     await app.waitFor("text:/at most 20 tags, there are 21/");
-    await app.clear("id:tags-mini");
-    await app.type("id:tags-mini", "bench, -docker");
+    await app.clear("id:tags-tower");
+    await app.type("id:tags-tower", "bench, -docker");
     await app.press("id:nav-skills");
     await app.press("id:nav-machines");
     await app.waitFor("id:tags-save");
-    expect(app.value("id:tags-mini")).toBe("bench, -docker");
+    expect(app.value("id:tags-tower")).toBe("bench, -docker");
     await app.press("id:tags-save");
     await app.waitUntil(() => puts.length === 1);
-    expect(puts).toEqual([{ fleet: { host_tags: { mini: ["bench", "-docker"] } } }]);
+    expect(puts).toEqual([{ fleet: { host_tags: { tower: ["bench", "-docker"] } } }]);
   });
 
   test("a server no primary has reported to yet opens on every page, and takes settings", async () => {
@@ -180,11 +246,11 @@ describe("machines", () => {
 
   test("a failed save says so and keeps what was typed", async () => {
     const app = await page({ [`PUT ${URL}/api/settings`]: { status: 503, body: { error: "the primary is away" } } });
-    await app.waitFor("id:tags-mini");
-    await app.type("id:tags-mini", "bench");
+    await app.waitFor("id:tags-tower");
+    await app.type("id:tags-tower", "bench");
     await app.press("id:tags-save");
     await app.waitFor("id:spread-error");
-    expect(app.value("id:tags-mini")).toBe("bench");
+    expect(app.value("id:tags-tower")).toBe("bench");
     expect(app.shows("Not saved, try again")).toBe(true);
     expect(app.shows("id:tags-save")).toBe(true);
   });
@@ -328,7 +394,7 @@ describe("machines", () => {
       const app = await open("./App.tsx", { ...wide, storage: { ...STORAGE, "hub.showPrivate": show }, network: { ...hub([]), [`GET ${URL}/api/status`]: { body: st } } });
       await toMachine(app);
       await app.waitFor("id:auth-row-claude-gw");
-      expect(app.shows("text:Gateway")).toBe(true);
+      expect(app.shows("text:Claude · Gateway")).toBe(true);
       expect(app.shows("text:API Key · gw.example.com")).toBe(show === "1");
       expect(app.shows("text:Available")).toBe(false);
     }
@@ -344,6 +410,9 @@ describe("machines", () => {
     const tie = await page({}, { hosts: workers(1) });
     await tie.waitFor("room for 2 more");
     expect(tie.shows("text:/takes new tasks first/")).toBe(false);
+    const alone = await page({}, { hosts: workers(0).slice(0, 2) });
+    await alone.waitFor("room for 1 more"); // the only one that takes tasks is not first in line
+    expect(alone.shows("text:/takes new tasks first|First in line/")).toBe(false);
     const old = await page({}, { hosts: [...workers(0), machine("older")] });
     expect(old.shows("text:/room for/")).toBe(false);
   });
@@ -384,7 +453,7 @@ describe("machines", () => {
       puts.push(current);
       return { body: { ...view, current } };
     } });
-    await app.type("id:tags-mini", "bench");
+    await app.type("id:tags-tower", "bench");
     await app.press("id:machine-open-box");
     await app.waitFor("id:page-host");
     await app.type("id:page-host >> id:tags-box", "docker");
@@ -393,7 +462,7 @@ describe("machines", () => {
     expect(puts).toEqual([{ fleet: { host_tags: { box: ["docker"] } } }]);
     await app.press("id:back");
     await app.waitFor("id:tags-save");
-    expect(app.value("id:tags-mini")).toBe("bench");
+    expect(app.value("id:tags-tower")).toBe("bench");
   });
 
   test("joining shows both installers and the command for an existing install", async () => {
@@ -427,8 +496,8 @@ describe("Noob tab", () => {
     const app = await demo(390, 844);
     await app.waitFor("id:tab-noob");
     await app.press("id:tab-noob");
-    await app.waitFor("text:/4 个 Skill，6 篇知识/");
-    await app.waitFor("id:nav-knowledge >> text:/来自 T-0116/");
+    await app.waitFor("4 个 Skill · 5 篇知识");
+    await app.waitFor("id:nav-knowledge >> text:/^学到的 · /");
     expect(app.shows("2 台机器在干活")).toBe(true);
     expect(app.shows("id:nav-knowledge >> text:/session cookie/")).toBe(true);
     expect(app.shows("id:nav-skills >> text:31")).toBe(true);
@@ -454,13 +523,13 @@ describe("Noob tab", () => {
     expect(app.shows("id:auth-stuck-claude")).toBe(false);
   });
 
-  test("a lesson names the task that wrote it, skips old lines and never polls", async () => {
+  test("a lesson says when it was learned, not by which task, skips old lines and never polls", async () => {
     let lists = 0, histories = 0;
     const app = await open("./App.tsx", { ...phone, clock: {}, network: { ...hub([]),
       [`GET ${URL}/api/skills`]: { status: 404 },
       [`GET ${URL}/api/files/list?*`]: (r: { url: string }) => {
         lists++;
-        return { body: { files: r.url.includes("memory") ? [{ path: "memory/lessons.md", used: ["T-0010"] }] : [] } };
+        return { body: { files: r.url.includes("memory") ? [{ path: "memory/lessons.md", updated: new Date(Date.now() - 2 * 3600_000).toISOString(), used: ["T-0010"] }] : [] } };
       },
       [`GET ${URL}/api/files/history?*`]: () => {
         histories++;
@@ -470,11 +539,60 @@ describe("Noob tab", () => {
     await app.waitFor("id:tab-noob");
     expect(lists).toBe(0);
     await app.press("id:tab-noob");
-    await app.waitFor("From T-0123");
+    await app.waitFor("Learned · 2 h ago");
     expect(app.shows("Wait for login")).toBe(true);
-    expect(app.shows("From T-0010")).toBe(false);
+    expect(app.shows("id:nav-knowledge >> text:/T-/")).toBe(false);
     await app.clock!.runFor(30_000);
-    expect([lists, histories]).toEqual([4, 1]);
+    expect([lists, histories]).toEqual([3, 1]);
+  });
+
+  test("nothing on the tab moves when its numbers come, and coming back shows the last ones at once", async () => {
+    let asked = 0;
+    const slow = () => (++asked > 3 ? 60_000 : 400);
+    const app = await open("./App.tsx", { ...phone, clock: {}, network: { ...hub([]),
+      [`GET ${URL}/api/skills`]: { status: 404 },
+      [`GET ${URL}/api/files/list?*`]: (r: { url: string }) => ({ delay: slow(), body: { files: r.url.includes("memory") ? [{ path: "memory/lessons.md", updated: new Date().toISOString() }] : [] } }),
+      [`GET ${URL}/api/files/history?*`]: { body: { history: [{ content: btoa("- Wait for the session cookie") }] } },
+    } });
+    const places = () => ["noob-counts", "nav-machines", "nav-knowledge", "nav-chat"].map((id) => { const at = app.layout(`id:${id}`)!; return [id, at.y, at.height]; });
+    await app.waitFor("id:tab-noob");
+    await app.press("id:tab-noob");
+    await app.waitFor("id:nav-knowledge >> text:Loading…");
+    const before = places();
+    await app.clock!.runFor(1000);
+    await app.waitFor("id:nav-knowledge >> text:Wait for the session cookie");
+    expect(places()).toEqual(before);
+    await app.press("id:tab-projects");
+    await app.waitUntil(() => !app.shows("id:nav-knowledge"));
+    await app.press("id:tab-noob");
+    await app.waitFor("id:nav-knowledge");
+    expect(app.shows("id:nav-knowledge >> text:Wait for the session cookie")).toBe(true);
+    expect(places()).toEqual(before);
+    expect(asked).toBe(6); // asked again behind it
+  });
+
+  test("at scale: the pages in force are counted and named, the machine at work stands first, one that only schedules stays away", async () => {
+    const updated = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
+    const files = [
+      { path: "knowledge/shop.md", title: "Shop, its release and stock (checked 03-08 07:30 UTC, T-0123)", updated: updated(1) },
+      { path: "memory/focus.md", title: "Current focus (perishable; kept by the weekly check)", updated: updated(2) },
+      ...Array.from({ length: 80 }, (_, i) => ({ path: `knowledge/shop/archive-${i}.md`, title: `Shop archive ${i}`, updated: updated(0) })),
+    ];
+    const host = (name: string, more = {}) => ({ ...status.hosts[0], host: name, primary: false, busy: 0, running: [], ...more });
+    const asked: string[] = [];
+    const app = await open("./App.tsx", { ...phone, network: { ...hub([]),
+      [`GET ${URL}/api/status`]: { body: { ...status, hosts: [host("scheduler", { primary: true, worker_disabled: true }), host("resting"), host("builder", { running: status.hosts[0]!.running })] } },
+      [`GET ${URL}/api/files/list?*`]: (r: { url: string }) => { const pre = decodeURIComponent(r.url.split("prefix=")[1]!); asked.push(pre); return { body: { files: files.filter((f) => f.path.startsWith(pre)) } }; },
+    } });
+    await app.waitFor("id:tab-noob");
+    await app.press("id:tab-noob");
+    await app.waitFor("text:/2 pages of knowledge/");
+    expect(app.shows("id:nav-knowledge >> text:Shop, its release and stock")).toBe(true);
+    expect(app.shows("id:nav-knowledge >> text:Current focus")).toBe(true);
+    expect(app.shows("id:nav-knowledge >> text:/archive/")).toBe(false);
+    expect(asked).toEqual(["memory/", "knowledge/", "policies/"]);
+    expect(app.layout("id:noob-machine-builder")!.y).toBeLessThan(app.layout("id:noob-machine-resting")!.y);
+    expect(app.shows("id:noob-machine-scheduler")).toBe(false);
   });
 
   test("an older server still opens machines without invented counts or errors", async () => {

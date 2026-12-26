@@ -2,23 +2,24 @@
 import { cleanup, computed, effect, lifecycle, signal, untracked, View } from "nsh";
 import { Input, Menu } from "nsh/base";
 import { type Desk, keepsWriting, type Route } from "../desk";
-import { areaAutonomy, type Automation, automationOf, automationTitle, autonomyLabel, cliKey, cliLabel, everyLabel, needsLabel, patches, type TaskInfo } from "../hub";
+import { areaAutonomy, type Automation, automationOf, automationTitle, autonomyLabel, cliKey, cliLabel, doing, everyLabel, needsLabel, patches, type TaskInfo } from "../hub";
 import { L } from "../i18n";
 import { ago, AutonomyPick, Dropdown, Field, FieldLabel, giveUp, RunnerPick, since, TextArea } from "../parts";
 import { BarButton, Button, colors, dense, Dot, fieldFocus, float, focusRing, Frame, Group, H, hovered, Icon, IconButton, ListColumn, ListGroup, ListRow, Live, menuBox, menuEnter, MenuPanel, MenuRow, Note, Nothing, Panel, Para, Ring, Row, RowLine, Screen, showAlert, Switch, T, V, well } from "../ui";
-import { canRun, manual, RunButton, RunMessage, running, Runs, step } from "./automation-runs";
+import { canRun, lastSeen, manual, RunButton, RunMessage, running, Runs } from "./automation-runs";
 import { byPrimary, Days, reads, Schedule, zoneNote } from "./automation-schedule";
-import { fleetClock, everyOf, type Plan, planOf } from "./automation-time";
+import { type FleetClock, fleetClock, everyOf, type Plan, planOf, skipsDays, UNITS } from "./automation-time";
 
 // ---------------------------------------------------------------- one automation in words
 
 /** What stands in its name field. */
 const named = (a?: Automation) => (a?.titles || a?.desc ? automationTitle(a) : "");
-const lastOf = (a: Automation) => a.last ? (a.on_change ? L(`Last looked ${ago(a.last)}`, `上次查看 ${ago(a.last)}`) : L(`Last run ${ago(a.last)}`, `上次运行 ${ago(a.last)}`)) : "";
-const whenOf = (a: Automation) => {
+/** The primary knows only its own start of one that every machine runs. */
+const lastOf = (a: Automation) => a.last && !a.each ? (a.on_change ? L(`Last looked ${ago(a.last)}`, `上次查看 ${ago(a.last)}`) : L(`Last run ${ago(a.last)}`, `上次运行 ${ago(a.last)}`)) : "";
+const whenOf = (a: Automation, short = false) => {
   const plan = planOf(a.every);
   if (plan.kind === "other") return L(`Never runs: the schedule “${a.every}” is unknown`, `不会运行：看不懂「${a.every}」这个时间`);
-  return everyLabel(everyOf(plan)) + (a.on_change ? L(" on change", "，有变化才跑") : "") + (a.only_if === "discord" ? L(", needs Discord turned on", "，需要开启 Discord") : "");
+  return everyLabel(everyOf(plan)) + (a.on_change && !short ? L(" on change", "，有变化才跑") : "") + (a.only_if === "discord" ? L(", needs Discord turned on", "，需要开启 Discord") : "");
 };
 
 // names the primary, its statistics and the settings already give a meaning to
@@ -67,19 +68,19 @@ const offTitle = () => L("Off", "已关闭");
 const ownTitle = () => L("Noob’s own upkeep", "Noob 自己的维护");
 const empty = () => L("Nothing runs by itself yet. Describe something you do regularly and Noob can do it on time.", "还没有会自己运行的事。把定期要做的事写下来，Noob 到点就做。");
 const loading = () => L("Loading…", "读取中…");
-const byTime = (a: Automation, b: Automation) => (next(a) ?? Infinity) - (next(b) ?? Infinity);
-const next = (a: Automation) => a.enabled && a.next && Number.isFinite(Date.parse(a.next)) ? Date.parse(a.next) : undefined;
+type Next = (a: Automation) => number | undefined;
+export const nextBy = (d: Desk, clock: FleetClock, now: number): Next => (a) => a.enabled ? clock.starts(a, now, d.hub.status()?.hub?.online !== false, a.last ? undefined : lastSeen(d, a.name)) : undefined;
 const routines = (d: Desk) => d.settings.view()?.effective.routines ?? [];
-const on = (d: Desk) => routines(d).filter((a) => a.enabled && a.task !== false).sort(byTime);
+const on = (d: Desk, next: Next) => routines(d).filter((a) => a.enabled && a.task !== false).sort((a, b) => (next(a) ?? Infinity) - (next(b) ?? Infinity));
 export const firstAutomation = (d: Desk): Route | null => {
   const all = routines(d);
-  const first = all.find((x) => running(d, x.name).length) ?? on(d)[0] ?? all.find((x) => x.task !== false) ?? all[0];
+  const first = all.find((x) => running(d, x.name).length) ?? on(d, nextBy(d, fleetClock(d.settings.view()?.effective.tz), Date.now()))[0] ?? all.find((x) => x.task !== false) ?? all[0];
   return first ? route(first.name) : null;
 };
 const until = (ms: number) => {
   const m = Math.ceil(ms / 60_000), h = Math.floor(m / 60), days = Math.floor(h / 24);
-  return m <= 0 ? L("Due now", "即将运行") : m < 60 ? L(`In ${m} min`, `${m} 分钟后`) : days
-    ? L(`In ${days} d ${h % 24} h`, `${days} 天 ${h % 24} 小时后`) : L(`In ${h} h ${m % 60} min`, `${h} 小时 ${m % 60} 分钟后`);
+  return m <= 0 ? L("Due now", "即将运行") : m < 60 ? L(`In ${m} min`, `${m} 分钟后`) : (days
+    ? L(`In ${days} d ${h % 24} h`, `${days} 天 ${h % 24} 小时后`) : L(`In ${h} h ${m % 60} min`, `${h} 小时 ${m % 60} 分钟后`)).replace(/ 0 (h|min|小时|分钟)/, "");
 };
 
 function useClock(d: Desk) {
@@ -88,7 +89,8 @@ function useClock(d: Desk) {
   cleanup(() => clearInterval(timer));
   const tz = computed(() => d.settings.view()?.effective.tz);
   const clock = computed(() => fleetClock(tz()));
-  return { now, clock };
+  const next: Next = (a) => nextBy(d, clock(), now())(a);
+  return { now, clock, next };
 }
 const GAP = 5 * 60_000;
 let asked = 0;
@@ -97,7 +99,7 @@ let asked = 0;
 function follow(d: Desk, now: () => number) {
   const frame = Frame();
   const runs = computed(() => { const s = d.hub.status(); return s && [...s.active, ...(s.recent ?? [])].filter((t) => automationOf(t)).map((t) => `${t.id}:${t.state}`).join(); });
-  const late = () => !d.hub.offline() && d.hub.status()?.hub?.online !== false && routines(d).some((a) => (next(a) ?? Infinity) < now() - 60_000);
+  const late = () => !d.hub.offline() && d.hub.status()?.hub?.online !== false && routines(d).some((a) => a.enabled && !a.each && (a.last || planOf(a.every).kind !== "every") && Date.parse(a.next ?? "") < now() - 60_000);
   let seen: string | null | undefined = null;
   effect(() => {
     const key = runs(), due = late() && now() - asked >= GAP;
@@ -110,10 +112,10 @@ function follow(d: Desk, now: () => number) {
   });
 }
 function board(d: Desk) {
-  const save = useSettings(d, true), { now, clock } = useClock(d);
+  const save = useSettings(d, true), { now, clock, next } = useClock(d);
   asked = Date.now();
   follow(d, now);
-  const enabled = computed(() => on(d));
+  const enabled = computed(() => on(d, next));
   const off = () => routines(d).filter((a) => !a.enabled && a.task !== false);
   const own = () => routines(d).filter((a) => a.task === false);
   const active = () => (d.hub.status()?.active ?? []).filter((t) => !!automationOf(t));
@@ -126,8 +128,9 @@ function board(d: Desk) {
     return at - now() < 3_600_000 ? until(at - now()) : clock().at(at, now()).label;
   };
   const sub = () => {
-    const a = first(), at = a && clock().at(next(a)!, now());
-    return [a && at ? L(`${automationTitle(a)} at ${at.time}`, `${automationTitle(a)}，${at.time} 开始`) : "", zoneNote(clock())].filter(Boolean).join(" · ");
+    const a = first(), left = a ? next(a)! - now() : 0;
+    // The headline has the time itself, unless it counts the minutes.
+    return [a && (left > 0 && left < 3_600_000 ? L(`${automationTitle(a)} at ${clock().at(next(a)!, now()).time}`, `${automationTitle(a)}，${clock().at(next(a)!, now()).time} 开始`) : automationTitle(a)), zoneNote(clock())].filter(Boolean).join(" · ");
   };
   const sources = () => {
     const e = d.settings.view()?.effective;
@@ -135,9 +138,9 @@ function board(d: Desk) {
     return [
       { id: "slack" as const, title: "Slack", status: e?.slack?.state, detail: L("Direct messages and mentions", "有人私信或 @ 你时") },
       { id: "discord" as const, title: "Discord", status: e?.discord?.state, detail: L("Questions in watched channels", "关注的频道里有人提问时") },
-    ].flatMap(({ status, ...x }) => status ? [{ ...x, state: state[status], connected: status === "connected", warn: status === "error" }] : []);
+    ].flatMap(({ status, ...x }) => status ? [{ ...x, state: state[status], off: status === "off", connected: status === "connected", warn: status === "error" }] : []);
   };
-  return { d, now, clock, save, enabled, off, own, first, active, headline, sub, sources };
+  return { d, now, clock, next, save, enabled, off, own, first, active, headline, sub, sources };
 }
 type Board = ReturnType<typeof board>;
 function NewButton(props: { desk: Desk }) {
@@ -164,12 +167,16 @@ function Problem(props: { desk: Desk }) {
 function Due(props: { board: Board; a: Automation; list?: boolean }) {
   const b = props.board, d = b.d, a = () => props.a, id = a().name, r = route(id);
   const plan = computed(() => planOf(a().every));
-  const when = () => next(a()) ? b.clock().at(next(a())!, b.now()) : undefined;
+  const when = () => {
+    const ms = b.next(a());
+    return !ms ? undefined : ms > b.now() ? b.clock().at(ms, b.now()) : { today: true, day: "", time: L("Soon", "即将"), label: L("Due now", "即将运行") };
+  };
   const time = () => when()?.time ?? (["every", "other"].includes(plan().kind) ? "—" : plan().time);
-  const day = () => when()?.day ?? (!a().enabled ? offTitle() : "");
-  const cadence = () => whenOf(a()).replace(` ${time()}`, "");
+  const day = () => when()?.today ? "" : when()?.day ?? "";
+  // That it starts only on a change is on its own page: here it took the project's room.
+  const cadence = () => whenOf(a(), true).replace(` ${time()}`, "");
   const live = () => running(d, id)[0];
-  const words = () => [cadence(), live() ? L("Running", "正在运行") : "", projectName(d, a().project), !when() ? lastOf(a()) : ""].filter(Boolean).join(" · ");
+  const words = () => [live() ? L("Running", "正在运行") : cadence(), projectName(d, a().project), !when() ? lastOf(a()) : ""].filter(Boolean).join(" · ");
   const controls = () => <H gap={3}><RunButton desk={d} a={a()} small /><OnOff a={a()} save={b.save} /></H>;
   const label = () => [automationTitle(a()), whenOf(a()), when()?.label, !a().enabled ? offTitle() : ""].filter(Boolean).join(" · ");
   const bad = () => a().enabled && plan().kind === "other";
@@ -194,8 +201,8 @@ function Due(props: { board: Board; a: Automation; list?: boolean }) {
         </H>
       }>
         <ListRow testID={`automation-${id}`} label={label()} title={automationTitle(a())} lines={2} selected={d.selected(r)} onPress={() => d.pick(r)}
-          sub={<V><T t="subh" c={bad() ? colors.warn : colors.muted} num lines={2}>{[when()?.label ?? day(), when() ? cadence() : whenOf(a())].filter(Boolean).join(" · ")}</T>
-            <If when={live()}>{(task) => <H gap={5}><Ring size={13} /><Live mono={!!task().activity?.command}>{step(task()) || L("Running", "正在运行")}</Live></H>}</If>
+          sub={<V><T t="subh" c={bad() ? colors.warn : colors.muted} num lines={2}>{[when()?.today ? time() : when()?.label ?? (!a().enabled ? offTitle() : ""), when() ? cadence() : whenOf(a(), true)].filter(Boolean).join(" · ")}</T>
+            <If when={live()}>{(task) => <H gap={5}><Ring size={13} /><Live>{doing(task().activity) || L("Running", "正在运行")}</Live></H>}</If>
             <RunMessage desk={d} id={id} /></V>} beside={controls()} />
       </If>
     </>
@@ -219,17 +226,17 @@ function Timeline(props: { board: Board }) {
       return { left, hour, label: hour && minutes >= 32 && left <= 94 ? time(b.now() + minutes * 60_000) : "" };
     }).filter((t) => t.left >= 4 && t.left <= 96);
   });
-  const marker = () => nextOne() ? (next(nextOne()!)! - b.now()) / 60_000 : 0;
+  const marker = () => nextOne() ? (b.next(nextOne()!)! - b.now()) / 60_000 : 0;
   return (
     <Group testID="automation-timeline">
       <View style={{ height: 118, paddingHorizontal: 14 }}>
         <H style={{ height: 76, paddingTop: 12 }}>
           <View style={{ width: "31%", paddingRight: 8 }}>
             <If when={current()}>{(t) =>
-              <View role="button" testID={`running-${t().id}`} accessibilityLabel={`${name(t())} · ${step(t())}`} onPress={() => d.open({ name: "task", id: t().id })}
+              <View role="button" testID={`running-${t().id}`} accessibilityLabel={`${name(t())} · ${doing(t().activity)}`} onPress={() => d.open({ name: "task", id: t().id })}
                 activeStyle={{ opacity: 0.7 }} focusStyle={focusRing()} style={{ minHeight: 44, justifyContent: "center", gap: 2 }}>
-                <H gap={4}><T t="foot" w={500} lines={1} style={{ flex: 1 }}>{name(t())}</T><Ring size={15} /></H>
-                <If when={step(t())}><Live mono={!!t().activity?.command} t="cap">{step(t())}</Live></If>
+                <H gap={4}><T t="foot" w={500} lines={2} style={{ flex: 1 }}>{name(t())}</T><Ring size={15} /></H>
+                <Live t="cap">{doing(t().activity) || since(t().started)}</Live>
               </View>}
             </If>
           </View>
@@ -252,7 +259,7 @@ function Timeline(props: { board: Board }) {
           <Dot c={colors.text} size={10} /><View style={{ width: 2, height: 74, backgroundColor: colors.text }} /><T t="cap" w={700} num>{time(b.now())}</T>
         </View>
       </View>
-      <Each of={b.active().slice(1)} key={(t) => t.id}>{(t) => <Row lead={<Ring />} title={name(t())} sub={<Live mono={!!t().activity?.command}>{step(t()) || t().host || L("Running", "正在运行")}</Live>} go onPress={() => d.open({ name: "task", id: t().id })} />}</Each>
+      <Each of={b.active().slice(1)} key={(t) => t.id}>{(t) => <Row lead={<Ring />} title={name(t())} sub={<Live>{doing(t().activity) || t().host || L("Running", "正在运行")}</Live>} go onPress={() => d.open({ name: "task", id: t().id })} />}</Each>
     </Group>
   );
 }
@@ -270,6 +277,12 @@ function NextStart(props: { desk: Desk; a: Automation }) {
 }
 export function AutomationsPage(props: { desk: Desk }) {
   const d = props.desk, b = board(d);
+  const events = (off: boolean) => (
+    <Each of={b.sources().filter((e) => e.off === off)} key={(e) => e.id}>{(e) =>
+      <Row testID={`event-${e().id}`} icon="bubble" iconTint={e().warn ? colors.warn : colors.text} title={L(`Started from ${e().title}`, `${e().title} 来消息时开始`)}
+        sub={off ? undefined : [e().state, e().connected ? e().detail : ""].filter(Boolean).join(L(" · ", "，"))} subLines={2} go onPress={() => d.openSettings(e().id)} />}
+    </Each>
+  );
   return (
     <Screen testID="automations" title={title()} head="huge" heading={b.headline()} sub={b.sub()} actions={<NewButton desk={d} />} root gap={20}>
       <UndoNote desk={d} />
@@ -279,14 +292,12 @@ export function AutomationsPage(props: { desk: Desk }) {
         <Group testID="automations-on" title={onTitle()} trailing={String(b.enabled().length)}>
           <If when={!b.enabled().length}><Para><T c={colors.muted}>{empty()}</T></Para></If>
           <Each of={b.enabled()} key={(a) => a.name}>{(a) => <Due board={b} a={a()} />}</Each>
-          <If when={b.sources().length}>
-            <View testID="automation-events"><Each of={b.sources()} key={(e) => e.id}>{(e) =>
-              <Row testID={`event-${e().id}`} icon="bubble" iconTint={e().warn ? colors.warn : colors.text} title={L(`Started from ${e().title}`, `${e().title} 来消息时开始`)}
-                sub={[e().state, e().connected ? e().detail : ""].filter(Boolean).join(L(" · ", "，"))} subLines={2} go onPress={() => d.openSettings(e().id)} />}
-            </Each></View>
-          </If>
+          {events(false)}
         </Group>
-        <If when={b.off().length}><Group testID="automations-off" title={offTitle()}><Each of={b.off()} key={(a) => a.name}>{(a) => <Due board={b} a={a()} />}</Each></Group></If>
+        <If when={b.off().length || b.sources().some((e) => e.off)}><Group testID="automations-off" title={offTitle()}>
+          <Each of={b.off()} key={(a) => a.name}>{(a) => <Due board={b} a={a()} />}</Each>
+          {events(true)}
+        </Group></If>
         <If when={b.own().length}><Group testID="automations-own" title={ownTitle()}><Each of={b.own()} key={(a) => a.name}>{(a) => <Due board={b} a={a()} />}</Each></Group></If>
       </If>
     </Screen>
@@ -457,13 +468,19 @@ function OneAutomation(props: { desk: Desk; id: string }) {
   const slot = () => {
     const x = a();
     if (!x?.enabled || !c.clock().known) return;
-    if (next(x)) return next(x);
+    if (c.next(x)) return c.next(x);
     // The primary may not have reported the first slot of a new schedule yet.
     if (!x.last && first?.created && everyOf(first.created.plan ?? planOf("daily 09:00")) === x.every) return first.first;
   };
   const upcoming = () => {
     const ms = slot();
-    if (!ms) return a()?.enabled ? L("Not set yet", "暂未确定") : L("None", "没有");
+    if (!ms) {
+      const p = planOf(a()?.every ?? ""), unit = UNITS().find((u) => u[0] === p.unit)![1];
+      if (!a()?.enabled) return L("None", "没有");
+      if (d.hub.status()?.hub?.online === false) return L("When the primary is back", "等主控机上线");
+      // Another machine starts it, and the primary does not hear when.
+      return p.kind === "every" && a()?.next ? L(`Within ${p.n} ${p.n === 1 ? unit.slice(0, -1) : unit}`, `${p.n} ${unit}内`) : L("Not set yet", "暂未确定");
+    }
     return ms <= c.now() ? until(0) : c.clock().at(ms, c.now()).label;
   };
 
@@ -566,7 +583,8 @@ function OneAutomation(props: { desk: Desk; id: string }) {
     (x.autonomy_own ?? (x.project ? areaAutonomy(d.settings.view()!, x.project) : null) ?? d.settings.view()!.effective.autonomy) === "onboarding" && !neverWaits(x) ? L("While it is onboarding, each scheduled run waits for your approval. “Run now” does not.", "还在学习期：按时间开始的每次运行要你先批准，「现在运行」不用。") : "",
   ].filter(Boolean).join(L(" ", ""));
   const noPrompt = (x: Automation) => x.task === undefined ? L("Update Noob on the primary to see and change the instructions.", "更新主控机上的 Noob 后就能查看和修改内容。")
-    : x.each ? L("Each machine reads what you wrote to Claude Code and Codex, removes the keys and passwords it recognises and summarises your preferences locally. Machines where you declined skip this. To change it, run “noob edit config.local.toml” there and set history under [learn].", "每台机器读你在那里写给 Claude Code 和 Codex 的话，去掉认得出的密钥和密码，在本机把偏好总结进知识库。安装时你没同意的机器不读这些对话。想改的话，在那台机器上运行「noob edit config.local.toml」，改 [learn] 下的 history。")
+    : x.each ? L("Each machine reads what you wrote to Claude Code and Codex, removes the keys and passwords it recognises and summarises your preferences locally. Machines where you declined skip this.", "每台机器读你在那里写给 Claude Code 和 Codex 的话，去掉认得出的密钥和密码，在本机把偏好总结进知识库。安装时你没同意的机器不读这些对话。")
+      + (d.wide() ? L(" To change it, run “noob edit config.local.toml” there and set history under [learn].", "想改的话，在那台机器上运行「noob edit config.local.toml」，改 [learn] 下的 history。") : "")
     : works(x) ? L("The primary supplies the instructions.", "运行内容由主控机提供。") : L("A program does this. There are no instructions to edit.", "由程序完成，这里没有要写的内容。");
   const scheduleTitle = () => L("Schedule", "时间");
   const scheduleEditor = () => <Schedule plan={planNow()} onChange={plan.set} zone={zoneNote(c.clock())} />;
@@ -574,7 +592,8 @@ function OneAutomation(props: { desk: Desk; id: string }) {
   const ask = () => L("Hand over a job", "交代一件事");
   const resetLabel = () => L("Go back to the original", "恢复原来的");
   const machine = (x: Automation) => x.each ? L("Every machine, on schedule only", "每台机器，只按时间运行") : x.requires ? needsLabel(x.requires) : L("Any available machine", "空闲的执行节点");
-  const sub = (x: Automation) => [x.enabled && !d.wide() && planOf(x.every).kind !== "other" ? L(`Runs automatically · ${whenOf(x)}`, `${whenOf(x)}，自己开始`) : whenOf(x), x.enabled ? "" : offTitle(), zoneNote(c.clock())].filter(Boolean).join(" · ");
+  // Its runs are listed below. A look that found no change leaves none.
+  const sub = (x: Automation) => [whenOf(x), x.enabled ? "" : offTitle(), x.on_change || !works(x) ? lastOf(x) : "", zoneNote(c.clock())].filter(Boolean).join(" · ");
   const upcomingCard = (x: () => Automation) => (
     <V gap={dense() ? 16 : 10} style={{ padding: d.wide() ? 0 : 12 }}>
       <H gap={12} style={{ paddingHorizontal: d.wide() ? 0 : 4, alignItems: dense() ? "flex-end" : "center", flexWrap: "wrap" }}>
@@ -586,12 +605,12 @@ function OneAutomation(props: { desk: Desk; id: string }) {
         <If when={!d.wide() || !d.selected(route(id))}><OnOff detail a={x()} save={save} /></If>
         <If when={d.wide()}><RunButton desk={d} a={x()} /></If>
       </H>
-      <If when={c.clock().known && planOf(x().every).kind !== "other"}><Days clock={c.clock()} every={x().every} next={slot()} now={c.now()} running={!!current()} /></If>
+      <If when={c.clock().known && skipsDays(planOf(x().every))}><Days clock={c.clock()} every={x().every} next={slot()} now={c.now()} running={!!current()} /></If>
       <If when={!d.wide()}>
         <If when={current()}>{(t) =>
-          <View testID="running-step" role="button" accessibilityLabel={`${L("Running", "正在运行")} · ${step(t())}`} onPress={() => d.open({ name: "task", id: t().id })} activeStyle={{ opacity: 0.75 }} focusStyle={focusRing(-2)}
+          <View testID="running-step" role="button" accessibilityLabel={`${L("Running", "正在运行")} · ${doing(t().activity)}`} onPress={() => d.open({ name: "task", id: t().id })} activeStyle={{ opacity: 0.75 }} focusStyle={focusRing(-2)}
             style={{ flexDirection: "row", paddingHorizontal: 14, alignItems: "center", minHeight: 52, gap: 10, borderRadius: 18, ...well() }}>
-            <Ring size={18} /><T t="head">{L("Running", "正在运行")}</T><V style={{ flex: 1 }}><Live mono={!!t().activity?.command} t="foot">{step(t()) || t().host || ""}</Live></V>
+            <Ring size={18} /><T t="head">{L("Running", "正在运行")}</T><V style={{ flex: 1 }}><Live t="foot">{doing(t().activity) || t().host || ""}</Live></V>
             <T t="subh" c={colors.muted} num>{since(t().started)}</T><Icon name="chevron" size={16} tint={colors.muted} />
           </View>}
         </If>
@@ -599,6 +618,17 @@ function OneAutomation(props: { desk: Desk; id: string }) {
       </If>
       <RunMessage desk={d} id={id} />
     </V>
+  );
+  const limits = (x: () => Automation) => (
+    <Group testID="limits" title={d.wide() ? L("Project and permissions", "项目和权限") : L("How it runs", "怎么运行")} foot={works(x()) ? rules(x()) : undefined}>
+      <If when={!d.wide()}>
+        <Row testID="schedule" icon="clock" title={scheduleTitle()} sub={planned() ? L(`Not saved yet: ${reads(planNow())}`, `还没保存：${reads(planNow())}`) : undefined} end={<H gap={4} style={{ maxWidth: "68%" }}><T t="subh" num c={colors.muted} lines={2}>{everyLabel(x().every)}</T><Icon name="updown" size={16} tint={colors.muted} /></H>} onPress={() => timing.set(true)} />
+      </If>
+      <If when={works(x())}>
+        <Options desk={d} a={x()} save={save} />
+        <If when={x().task !== undefined}><Row title={L("Machine", "执行节点")} icon={d.wide() ? undefined : "machine"} end={<T t="subh" c={colors.muted} lines={3} style={{ maxWidth: "65%" }}>{machine(x())}</T>} /></If>
+      </If>
+    </Group>
   );
   return (
     <>
@@ -631,6 +661,7 @@ function OneAutomation(props: { desk: Desk; id: string }) {
                   </V>
                 </Group>
               </If>
+              <If when={!d.wide()}>{limits(x)}</If>
               <Group testID="content" title={PROMPT_LABEL()} trailing={<If when={!d.wide() && x().prompt !== undefined && !editing()}>
                 <IconButton testID="edit-content" icon="pencil" label={L("Edit instructions", "编辑运行内容")} onPress={() => editing.set(true)} />
               </If>}>
@@ -650,18 +681,7 @@ function OneAutomation(props: { desk: Desk; id: string }) {
                   </If>
                 </If>
               </Group>
-              <If when={!d.wide() || works(x())}>
-                <Group testID="limits" title={d.wide() ? L("Project and permissions", "项目和权限") : L("How it runs", "怎么运行")} foot={works(x()) ? rules(x()) : undefined}>
-                  <If when={!d.wide()}>
-                    <Row testID="schedule" icon="clock" title={scheduleTitle()} sub={planned() ? L(`Not saved yet: ${reads(planNow())}`, `还没保存：${reads(planNow())}`) : undefined} end={<H gap={4} style={{ maxWidth: "68%" }}><T t="subh" num c={colors.muted} lines={2}>{everyLabel(x().every)}</T><Icon name="updown" size={16} tint={colors.muted} /></H>} onPress={() => timing.set(true)} />
-                  </If>
-                  <If when={works(x())}>
-                    <Options desk={d} a={x()} save={save} />
-                    <If when={x().task !== undefined}><Row title={L("Machine", "执行节点")} icon={d.wide() ? undefined : "machine"} end={<T t="subh" c={colors.muted} lines={3} style={{ maxWidth: "65%" }}>{machine(x())}</T>} /></If>
-                  </If>
-                </Group>
-              </If>
-              <If when={lastOf(x())}><T t="subh" c={colors.muted}>{lastOf(x())}</T></If>
+              <If when={d.wide() && works(x())}>{limits(x)}</If>
               <If when={d.wide() && (removable() || changed())}><H gap={8}>
                 <If when={changed()}><Button testID="reset" icon="refresh" label={resetLabel()} disabled={busy()} onPress={() => void reset()} /></If>
                 <If when={removable()}><Button testID="remove" icon="trash" label={discardLabel()} disabled={busy()} onPress={() => void remove()} /></If>
@@ -690,7 +710,7 @@ function Options(props: { desk: Desk; a: Automation; save: Save }) {
     <>
       <Row title={L("Project", "项目")} icon={d.wide() ? undefined : "project"} end={<View style={{ maxWidth: "62%" }}><ProjectPick hideLabel desk={d} slug={props.a.project ?? ""} onPick={(project) => void props.save(patches.routine(id, { project }))} /></View>} />
       <If when={d.settings.view()?.options.clis.length}><Row title={L("Runners", "运行器")} icon={d.wide() ? undefined : "terminal"}
-        end={<View style={{ maxWidth: "62%" }}><RunnerPick hideLabel view={d.settings.view()!} area={id} own={props.a.clis_own ?? null} save={props.save} /></View>} /></If>
+        end={<View style={{ maxWidth: "65%" }}><RunnerPick hideLabel view={d.settings.view()!} area={id} own={props.a.clis_own ?? null} save={props.save} /></View>} /></If>
       <If when={d.settings.view()?.options.autonomy.length}><Row title={L("Autonomy", "自主程度")} icon={d.wide() ? undefined : "gauge"}
         end={<View style={{ maxWidth: "62%" }}><AutonomyPick hideLabel view={d.settings.view()!} area={id} own={props.a.autonomy_own ?? null} save={props.save} /></View>} /></If>
     </>

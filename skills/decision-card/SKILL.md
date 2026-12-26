@@ -28,11 +28,11 @@ policies/autonomy.md says what has to be asked. This is about asking well. Every
 
 - `question`: under 30 characters, with the object in it: "Merge owner/repo#12?", not "Approve?". It is the headline, and a later run that looks for a precedent finds only this and the option they chose. A routine that raises the same standing question again keeps the wording: that refreshes its open card instead of adding one.
 - `summary`: what it changes for the people who use it, what is verified and what is not, what is at stake. Two or three sentences with full links. Leave out the history, how you got there, internal names, and why you are asking.
-- `options`: two to four, the recommended one first, each as `A: <what happens> — <consequence>`.
+- `options`: two to four, the recommended one first, each as `A: <name> — <exactly what happens, and its consequence>`. The name is what a button shows: at most 8 Chinese characters or 16 letters, and it says how this option differs from the others. Many answer from the name alone, so what cannot be undone is in the name: "Delete for good", not "Clean up".
   - The capital letter with a colon makes the button. Numbers or small letters give no button on this kind of card.
   - Never write ` | ` inside an option. It is the separator, and the option falls into two.
   - Only one letter counts. If a combination makes sense, it is an option of its own.
-  - You resume with the letter and the text of that option, so write it as the instruction you will follow: "A: Merge at abc1234 and publish 1.4.0 — users get it today, a published version cannot be taken back".
+  - You resume with the letter and the text of that option, so write it as the instruction you will follow: "A: Merge and publish — merge at abc1234 and publish 1.4.0; users get it today, a published version cannot be taken back".
   - Say what cannot be undone, and what waiting costs if "not now" is a real choice. No invented option to fill the list.
 - `recommendation`: the bare letter. If you cannot recommend one, a fact is still missing: find it first.
 - `attachments`: absolute paths of what has to be seen. For anything visual, screenshots before and after at phone size, or a recording. For a long comparison a `.md` file. The primary machine sends the card, and a file it does not find at that same path is dropped without a word. From another machine only a file in the hub (reports/<task-id>/, below 1.5 MB) has a chance, so never let the choice depend on one.
@@ -47,8 +47,8 @@ One task has one open card. A second `needs_decision` of the same task replaces 
   "question": "Merge owner/repo#12?",
   "summary": "https://github.com/owner/repo/pull/12 stops the double charge when a payment is retried. About 40 orders a week are affected. Tests and a replay of last week's retries pass; not tried against the live provider.",
   "options": [
-    "A: Merge at abc1234, it deploys by itself — fixed today, a revert takes 5 minutes",
-    "B: Try it in the provider's sandbox first — one day later, about 6 more double charges"
+    "A: Merge now — merge at abc1234, it deploys by itself; fixed today, a revert takes 5 minutes",
+    "B: Sandbox first — try it in the provider's sandbox, then merge; one day later, about 6 more double charges"
   ],
   "recommendation": "A",
   "attachments": ["/abs/path/replay.md"]

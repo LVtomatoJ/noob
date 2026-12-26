@@ -100,7 +100,7 @@ describe("skills in the demo", () => {
     const app = await library();
     await app.waitFor("id:recent-changes");
     await app.press("id:recent-changes-toggle");
-    await says(app, "提出改动 · v3 · studio");
+    await says(app, "提出改动 v3");
     expect(app.texts().some((t) => t.includes("随 Noob 提供"))).toBe(false); // what an install brings is no news
     await app.press("id:skill-review-pr");
     await app.waitUntil(() => app.shows("text:/按 PR 的最新提交审查/"));
@@ -440,6 +440,128 @@ describe("skills on a server", () => {
     await app.press("id:nav-skills");
     await app.waitFor("id:skills-problem");
     await says(app, "连不上服务器");
+  });
+});
+
+describe("skills the way a grown store has them", () => {
+  const SAID = "当要整理一个小组件（widget layout）的版面、间距和颜色时用。先看现有的样子，再动手。";
+  const grown = (get: (url: string) => object, opts: Parameters<typeof store>[2] = {}) => {
+    const net = store([], () => ({ body: { ok: true } }), opts) as Record<string, any>, all = net[`GET ${URL}/api/skills`], was = net[`GET ${URL}/api/skills/get*`];
+    const row = { ...all.body.skills[0], name: "小组件版面", description: SAID, uses: 12, last_used: ts };
+    return {
+      ...net, [`GET ${URL}/api/skills`]: { body: { ...all.body, skills: [row] } },
+      [`GET ${URL}/api/skills/get*`]: (r: { url: string }) => { const { body } = was(r); return { body: { ...body, ...row }, ...get(r.url) }; },
+    };
+  };
+  const phone = (network: object, more: object = {}) => open("./App.tsx", { ...more, storage: { "hub.url": URL, "hub.token": "tok", "hub.notifyAsked": "1", "hub.lang": "zh" }, network: network as never, width: 390, height: 844, platform: "ios", colorScheme: "light" });
+
+  test("a Chinese description is read without the words that are there for the agent; any other stays as written", () => {
+    const say = (description: string) => skillSummary({ description });
+    expect(say(SAID)).toBe("整理一个小组件的版面、间距和颜色。先看现有的样子，再动手。");
+    expect(say("当需要改文案时使用这个 Skill。")).toBe("当需要改文案时使用这个 Skill。");
+    expect(say("当要更新 Demo（示例网站）的首页、改 Logo（标志）时用。")).toBe("更新 Demo 的首页、改 Logo。");
+    expect(say("写周报（周五）。")).toBe("写周报（周五）。");
+    expect(say("Use when shipping.")).toBe("Use when shipping.");
+  });
+
+  test("a skill's page has its name and what it is for at once, gives up a read that never ends, and opens again without waiting", async () => {
+    let delay = 600_000;
+    const app = await phone(grown(() => ({ delay })), { clock: {} });
+    await go(app, "skills");
+    await app.press("id:skill-ship");
+    await app.waitFor("读取中…");
+    await app.waitFor("id:skill-page >> text:小组件版面");
+    await app.waitFor("id:skill-page >> text:/^整理一个小组件的版面/");
+    expect(app.shows("id:skill-page >> text:/用过 12 次/")).toBe(true);
+    await app.clock!.runFor(46_000);
+    await app.waitFor("id:skill-problem");
+    expect(app.shows("读取中…")).toBe(false);
+    delay = 0;
+    await app.press("id:skill-problem >> text:重试");
+    await app.waitFor("id:skill-content");
+    await app.press("id:back");
+    await app.waitFor("id:skill-ship");
+    delay = 600_000;
+    await app.press("id:skill-ship");
+    await app.waitFor("id:skill-content");
+    expect(app.shows("读取中…")).toBe(false);
+  });
+
+  test("a skill opened again shows the copy read last, and can be changed only once it was read anew", async () => {
+    const sent: Sent[] = [], old = { state: "superseded", origin: "owner", description: "Ship.", note: "", evidence: [], risk: null, by: "owner", ts, outcomes: {} };
+    let live = 3, delay = 0;
+    const net = store(sent, (_, b) => { live = b.version ?? live; return { body: { ok: true } }; }) as Record<string, any>, all = net[`GET ${URL}/api/skills`], was = net[`GET ${URL}/api/skills/get*`];
+    const row = () => ({ ...all.body.skills[0], version: live });
+    const app = await phone({ ...net, [`GET ${URL}/api/skills`]: () => ({ body: { ...all.body, skills: [row()] } }),
+      [`GET ${URL}/api/skills/get*`]: (r: { url: string }) => { const { body } = was(r); return { delay, body: { ...body, ...row(), shown: live, versions: [2, 3, 4].filter((n) => n <= Math.max(live, 3)).map((n) => ({ ...old, version: n, hash: String(n), state: n === live ? "active" : "superseded" })).reverse(),
+        files: body.files.map((f: { path: string }) => (f.path === "SKILL.md" ? { ...f, text: `---\nname: ship\ndescription: Use when shipping.\n---\n\nMethod of v${live}.\n` } : f)) } }; },
+    }, { clock: {} });
+    await go(app, "skills");
+    await app.press("id:skill-ship");
+    await app.waitFor("text:Method of v3.");
+    await app.press("id:back");
+    await app.waitFor("id:skill-ship");
+    live = 4; delay = 5000;
+    await app.press("id:skill-ship");
+    await app.waitFor("text:Method of v3."); // to read while it is asked for again
+    const refused = async (what: string) => expect(await app.press(what).then(() => "pressed", (e: Error) => e.message)).toContain("is disabled");
+    await app.press("id:skill-menu");
+    for (const x of ["edit-open", "lock", "archive"]) await refused(`id:skill-${x}`);
+    await app.keyboard.press("escape");
+    await app.press("id:skill-page >> text:版本");
+    await app.waitFor("id:rollback-2");
+    app.onDialog(() => "回到这一版");
+    await refused("id:rollback-2");
+    await app.clock!.runFor(5100);
+    await app.waitFor("id:rollback-3");
+    delay = 0;
+    await app.press("id:rollback-2");
+    await app.waitUntil(() => sent.length === 1);
+    await app.press("id:skill-note-toast >> text:撤回");
+    await app.waitUntil(() => sent.length === 2);
+    expect(sent.map((x) => [x.path, x.body.version])).toEqual([["rollback", 2], ["rollback", 4]]);
+    await app.press("id:skill-page >> text:做法");
+    await app.waitFor("text:Method of v4.");
+    await app.press("id:skill-menu");
+    await app.press("id:skill-edit-open");
+    await app.waitFor("id:skill-body");
+  });
+
+  test("versions and history say what happened and when, not on which machine and in which task", async () => {
+    const learned = { origin: "learned", by: "box/T-0009", evidence: [], risk: null, ts, outcomes: {}, description: "" };
+    const app = await phone(grown(() => ({}), {
+      extraVersions: [{ ...learned, version: 1, state: "superseded", hash: "1", note: "先量一遍每个元素的边距，再决定哪些可以合并，最后才改颜色和字号" }],
+      log: [
+        { ts, skill: "ship", version: 1, action: "published by learning", by: "box/T-0009", note: "Brought over from the fleet's former roles, policies and notes." },
+        { ts, skill: "ship", version: 2, action: "published", by: "owner", note: "" },
+      ],
+    }));
+    await go(app, "skills");
+    await app.press("id:skill-ship");
+    await app.waitFor("id:skill-content");
+    await app.press("版本");
+    await app.waitFor("id:version-1");
+    const words = app.layout("id:version-1 >> text:/^先量一遍/")!, button = app.layout("id:rollback-1")!;
+    expect(words.x + words.width).toBeLessThanOrEqual(button.x);
+    await app.press("id:skill-log-toggle");
+    await says(app, "由以前的分工、规则和笔记整理而来");
+    expect(app.texts().filter((t) => /T-0009|box/.test(t))).toEqual([]);
+  });
+
+  test("a change is named while it is read; one that is settled leads to the skill", async () => {
+    const files = [{ path: "SKILL.md", text: MD, size: MD.length }];
+    let settled = false;
+    const app = await phone(grown((url) => (settled ? { status: 404, body: {} } : { delay: url.includes("version=") ? 3000 : 0 }), { files, headline: "先看手机，再看窗口" }));
+    await go(app, "skills");
+    await says(app, "先看手机，再看窗口");
+    await app.press("id:change-ship");
+    await app.waitFor("id:loading-change >> text:先看手机，再看窗口");
+    await app.waitFor("id:diff");
+    await app.press("id:back");
+    settled = true;
+    await app.press("id:change-ship");
+    await app.press("id:moved-skill");
+    await app.waitFor("id:skill-page");
   });
 });
 

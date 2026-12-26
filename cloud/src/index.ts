@@ -519,14 +519,19 @@ export class Hub extends DurableObject<Env> {
     const note = notificationFor(ev, (this.get("settings")?.current?.notify_prefs ?? {}) as NotifyRules);
     if (!note) return null;
     const ref = typeof ev.ref === "string" ? ev.ref : undefined;
-    const opts = Array.isArray(ev.options) ? (ev.options as unknown[]).map((o) => String(o).slice(0, 20)).slice(0, 3) : [];
+    // What a notification can be answered with: every option whole where there is room, on a browser's button or under the
+    // words on an iPhone, else their short names ("A: name — what happens"), if no two are alike. Without either it is
+    // answered in the app.
+    const all = (kind === "decision" || kind === "menu") && Array.isArray(ev.options) ? (ev.options as unknown[]).map(String) : [];
+    const names = all.map((o) => o.split(/\s*—+\s*/)[0]), apart = new Set(names.map((o) => o.replace(/^\s*[A-Z]\s*[:：.、)]\s*/, "").toLowerCase())).size === all.length;
+    const fit = (room: number) => [all, ...(apart ? [names] : [])].find((l) => l.every((o) => o.length <= room)) ?? [];
     const decisions = (this.get("status")?.decisions ?? []) as { held?: boolean }[];
     return {
       urgency: kind === "decision" || kind === "login" ? "high" : "normal",
-      options: kind === "decision" && ref && Array.isArray(ev.options) ? (ev.options as unknown[]).map((o) => String(o).slice(0, 60)) : [],
+      options: kind === "decision" && ref ? fit(160) : [],
       payload: {
         ...note,
-        ref, kind, options: kind === "decision" || kind === "menu" ? opts : [],
+        ref, kind, options: fit(24).slice(0, 3),
         url: ref ? `/?ref=${encodeURIComponent(ref)}` : "/", tag: ref ?? kind,
         badge: decisions.filter((d) => !d.held).length,
       },

@@ -81,9 +81,9 @@ export const thumb = (): ViewStyle => pick(soft(),
 const flat = platform.os === "linux" || (platform.os === "android" && Number(platform.version) < 31);
 /** iOS 26 and later draw Liquid Glass, which brings its own edge and light. */
 export const iosGlass = platform.os === "ios" && Number.parseFloat(platform.version) >= 26;
-/** What floats over content: bars, bar buttons, the tab bar, a note. `solid`: with rows of text on it (a menu), nearly opaque. */
-export const float = (solid = false): ViewStyle => iosGlass
-  ? { backgroundColor: solid ? alpha(colors.popover, isDark() ? 0.5 : 0.6) : "transparent", glassEffect: "regular", backdropFilter: "blur(24px)", boxShadow: "none" }
+/** What floats over content: bars, bar buttons, the tab bar, a note. `solid`: with rows of text on it (a menu), nearly opaque. `pressed`: a button, whose glass gives under the finger. */
+export const float = (solid = false, pressed = false): ViewStyle => iosGlass
+  ? { backgroundColor: solid ? alpha(colors.popover, isDark() ? 0.5 : 0.6) : "transparent", glassEffect: pressed ? "regular interactive" : "regular", backdropFilter: "blur(24px)", boxShadow: "none" }
   : { ...(flat ? {} : { backdropFilter: "blur(24px) saturate(160%)" }), ...pick(
     { backgroundColor: flat ? "#fdfdfe" : `rgba(253,253,254,${solid ? 0.97 : 0.86})`, boxShadow: `inset 0 1px 0 #ffffff, 0 0 0 0.75px rgba(24,24,36,0.12), 0 1px 2px rgba(24,24,36,0.05), 0 14px 26px -18px rgba(24,24,36,${solid ? 0.42 : 0.26})` },
     { backgroundColor: flat ? "#26262a" : `rgba(38,38,42,${solid ? 0.96 : 0.8})`, boxShadow: "inset 0 1px 0 rgba(255,255,255,0.14), inset 0 0 0 0.75px rgba(255,255,255,0.08), 0 12px 28px -12px rgba(0,0,0,0.9)" }) };

@@ -46,8 +46,9 @@ describe("settings", () => {
     await go(app, "settings");
     await app.waitFor("id:phone-settings");
     for (const t of ["Notifications", "Permissions", "Commands", "MCP & keys", "AI accounts", "Slack", "Discord", "Appearance & language", "Storage", "Version"]) expect(app.shows(`id:phone-settings >> text:${t}`)).toBe(true);
-    // the connection opens the index as a card: the server, hidden, and its state
-    expect(app.shows("id:settings-section-account >> text:****")).toBe(true);
+    // the connection opens the index as a card: its state, and the server only while private values show
+    expect(app.shows("id:settings-section-account >> text:Account & connection")).toBe(true);
+    expect(app.shows("text:****")).toBe(false);
     await app.waitFor("id:settings-conn"); // this server has no stream, so it says it is connecting
     expect(app.shows("id:phone-settings >> text:Sign out")).toBe(false);
     expect(app.shows("id:autonomy-assisted")).toBe(false);
@@ -231,6 +232,15 @@ describe("permissions", () => {
 });
 
 describe("saving", () => {
+  test("a disk about to fill is told apart from the others", async () => {
+    const hosts = [["linux-box", 412, 61], ["studio-mac-mini-m4-pro", 7, 32]].map(([host, diskFreeGB, diskFreePct]) => ({ ...status.hosts[0], host, stats: { ...status.hosts[0].stats, diskFreeGB, diskFreePct } }));
+    const app = await open("./App.tsx", { ...desk, network: { ...settingsServer([]), [`GET ${URL}/api/status`]: { body: { ...status, hosts } } } });
+    await section(app, "storage");
+    const ink = (host: string, text: string) => app.spanStyle(`id:disk-${host} >> text:${text}`).color;
+    await app.waitFor("id:disk-studio-mac-mini-m4-pro");
+    expect(ink("studio-mac-mini-m4-pro", "7 GB free")).not.toBe(ink("linux-box", "412 GB free"));
+  });
+
   test("picks how long images are kept", async () => {
     const puts: unknown[] = [];
     const app = await open("./App.tsx", { ...desk, network: settingsServer(puts) });
@@ -365,7 +375,8 @@ describe("account and connection", () => {
     await app.waitFor("id:allow-row-203.0.113.7");
     expect(app.shows("example")).toBe(false);
     expect(app.shows("203.0")).toBe(false);
-    expect(app.count("text:****")).toBeGreaterThanOrEqual(3); // the list's row, the email, the allow-list's row
+    expect(app.count("text:****")).toBe(1); // the allow-list's row: the list and the page's top say what they are instead
+    expect(app.shows("Signed in")).toBe(true);
     await app.press("id:show-private");
     await app.waitFor("text:ceo@example.com");
     expect(app.shows("id:settings-tab-account >> text:noob.example.io")).toBe(true);
@@ -545,6 +556,20 @@ describe("version", () => {
     expect(updates).toBe(1);
   });
 
+  test("the index counts the versions only when the machines differ, and never shows a commit", async () => {
+    for (const revs of [["c1cc085f0", "c1cc085f0"], ["c1cc085f0", "0a1b2c3d4"]]) {
+      const hosts = revs.map((rev, i) => ({ ...status.hosts[0], host: ["linux-box", "studio-mac-mini-m4-pro"][i], rev }));
+      const app = await open("./App.tsx", { ...phone, network: { ...noSettings(), [`GET ${URL}/api/status`]: { body: { ...status, hosts } } } });
+      await go(app, "settings");
+      await app.waitFor("id:settings-section-version");
+      const differ = revs[0] !== revs[1];
+      expect([app.shows("id:settings-section-version >> text:2 versions"), app.shows("text:/c1cc085/")]).toEqual([differ, false]);
+      await press(app, "version");
+      await app.waitFor(differ ? "The machines run different code" : "Every machine runs the same code");
+      expect([app.shows("id:version-studio-mac-mini-m4-pro >> text:/^[0-9a-f]{7}$/"), app.shows("id:version-shell")]).toEqual([true, false]); // no shell row while it is fine
+    }
+  });
+
   test("a machine that reported no version is not one that runs different code", async () => {
     const hosts = [status.hosts[0], { ...status.hosts[0], host: "old-box", rev: undefined }, { ...status.hosts[0], host: "mac-mini" }];
     const app = await open("./App.tsx", { ...desk, network: { ...noSettings(), [`GET ${URL}/api/status`]: { body: { ...status, hosts } } } });
@@ -653,12 +678,21 @@ describe("notifications", () => {
     await app.waitUntil(() => log.puts.length === 2);
     const tz = new Intl.DateTimeFormat().resolvedOptions().timeZone; // the hours are this device's
     expect(log.puts[1]).toEqual({ notify_prefs: { quiet_hours: { start: "22:00", end: "08:00" }, tz } });
-    await app.waitFor(`text:/Time zone: ${tz}\\./`);
+    await app.waitFor("text:/^Sign-ins and urgent decisions/");
+    expect(app.shows("text:/Time zone/")).toBe(false); // named only when it is another device's
     expect(app.accessibility("id:notify-result")?.checked).toBe("false");
     await app.waitUntil(() => !app.shows("id:settings-toast") && !app.shows("id:quiet-22:00-08:00")); // both lie over the buttons
     await app.press("id:push-disable");
     await app.waitUntil(() => log.unsubs.length === 1);
     expect(log.unsubs[0]).toEqual({ endpoint: "https://push.test/e1" });
+  });
+
+  test("quiet hours set on a device elsewhere name its time zone, and each kind says what it is", async () => {
+    const view = { ...settingsView(), current: { notify_prefs: { quiet_hours: { start: "22:00", end: "08:00" }, tz: "Pacific/Kiritimati" } } };
+    const app = await open("./App.tsx", { ...phone, host: { handlers: browser(device()) }, network: { ...server(newLog()), [`GET ${URL}/api/settings`]: { body: view } } });
+    await section(app, "notify");
+    await app.waitFor("text:/Time zone: Pacific\\/Kiritimati\\./");
+    expect(app.shows("What needs your call")).toBe(true);
   });
 
   test("a window says in one line what this device gets, and shows the day's quiet part", async () => {

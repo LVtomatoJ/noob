@@ -3,14 +3,16 @@
 import { cleanup, computed, effect, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { Input as BaseInput } from "nsh/base";
 import type { Desk, Route } from "../desk";
-import { everyLabel, type TaskInfo } from "../hub";
+import { everyLabel, RULE_PREFIXES } from "../hub";
 import { L, lang } from "../i18n";
 import {
   ageLabel, describeLastChange, type Doc, type Draft, drafts, EDITABLE, editDiffSummary, editorPlaceholder,
   entryDiffLines, FOUND_MAX, type Found, groupHint, groupKnowledge, type HistoryEntry, isDirty, knowledgeOf,
-  lastChangeHeadline, linesOnlyIn, nameOf, paperBlocks, parsePrecedent, placeOf, plainLine, readOnlyNote, setDraft,
-  splitHeading, why,
+  type KnowledgeGroup, type KnowledgeItem, lastChangeHeadline, linesOnlyIn, paperBlocks, parsePrecedent, placeOf, plainLine, readOnlyNote, setDraft,
+  splitHeading, tasksOf, titleOf, wholeTitle, why,
 } from "../knowledge";
+import { shortGitHubRefs } from "../message";
+import { near } from "./search";
 import { giveUp, Problem, stateText } from "../parts";
 import {
   alpha, Badge, BarButton, Button, colors, corner, dense, Diff, Dot, fieldFocus, float, focusRing, Group, H,
@@ -18,25 +20,43 @@ import {
   SearchField, showAlert, T, TaskMark, V,
 } from "../ui";
 
-/** What closed decision cards asked, from events the app already holds (fallback when an older server sends no `title`). */
-const askedMap = (d: Desk) => computed(() => new Map(
-  d.hub.events().filter((e) => e.kind === "decision" && e.ref).map((e) => [
-    `decisions/closed/${e.ref}.md` as string,
+/** Names the app knows by itself: a project's for what was learned in it, the question of a closed card where an older server sends no `title`. */
+export const fileNames = (d: Desk) => computed(() => new Map<string, string>([
+  ...d.projects.list().flatMap((c) => [`memory/experience/${c.slug}.md`, `knowledge/${c.slug}.md`].map((path): [string, string] => [path, c.name || c.slug])),
+  ...d.hub.events().filter((e) => e.kind === "decision" && e.ref).map((e): [string, string] => [
+    `decisions/closed/${e.ref}.md`,
     plainLine(e.text.split("\n").find((l) => l.trim() && !/(?:needs you to merge|需要你点合并)$/.test(l)) ?? ""),
   ]),
-));
+]));
 
+/** As many rows of a long list are drawn at once; of what a search found, so that both kinds are in sight. */
+const PAGE = 50, FIRST_FOUND = 10;
 function useKnowledgeList(d: Desk) {
   const store = knowledgeOf(d.hub);
-  const asked = askedMap(d);
+  const names = fileNames(d);
   // a list that could not be read must not look empty
-  const groups = () => (store.lists() ? groupKnowledge(store.lists()!, asked()).filter((g) => !store.error() || g.items.length || g.older.length) : []);
+  const groups = () => (store.lists() ? groupKnowledge(store.lists()!, names()).filter((g) => !store.error() || g.items.length || g.older.length) : []);
   const unsaved = () => Object.entries(drafts()).filter(([, x]) => isDirty(x)).map(([path]) => path);
   const words = () => store.searched().toLowerCase().split(/\s+/).filter(Boolean);
   const isOpen = (key: string) => store.unfolded().includes(key);
+  const drawn = signal<Record<string, number>>({});
+  const room = (key: string) => drawn()[key] ?? (key === "found" || key === "settled" ? FIRST_FOUND : PAGE);
+  const older = (g: KnowledgeGroup) => g.older.slice(0, room(g.key));
+  const more = (key: string) => drawn.update((n) => ({ ...n, [key]: room(key) + PAGE }));
+  effect(() => { store.searched(); untracked(() => drawn.update(({ found: _, settled: __, ...rest }) => rest)); });
+  const hits = () => (store.found() ?? []).slice(0, room("found"));
+  /** Settled decisions whose question has every word: the server's search leaves them out, their questions are here already. */
+  const settled = computed(() => {
+    const g = words().length ? groupKnowledge({ "decisions/closed/": store.lists()?.["decisions/closed/"] ?? [] }, names()).find((x) => x.key === "decisions") : undefined;
+    return g ? { ...g, key: "settled", items: [], older: [...g.items, ...g.older].filter((it) => words().every((w) => it.title.toLowerCase().includes(w))) } : undefined;
+  });
   void store.load();
-  return { store, asked, groups, unsaved, words, isOpen };
+  return { store, names, groups, unsaved, words, isOpen, older, more, settled, hits };
 }
+type KnowledgeModel = ReturnType<typeof useKnowledgeList>;
+const moreLabel = (left: number) => { const n = Math.min(PAGE, left); return L(`Show ${n} more`, `再看 ${n} 个`); };
+const nothingFound = () => L("Nothing found. Of past decisions only the questions are searched.", "没有找到。以前的决定只按问题来找。");
+const olderLabel = (g: KnowledgeGroup, open: boolean) => (open ? L("Hide older", "收起") : g.key === "decisions" ? L(`${g.older.length} older`, "更早的") : L(`${g.older.length} put away`, "归档的"));
 
 /** A matching line with the searched words highlighted. */
 function Marked(props: { text: string; words: string[] }) {
@@ -59,8 +79,8 @@ function FoundRow(props: { desk: Desk; file: Found; words: string[]; title: stri
   const d = props.desk;
   const route = (): Route => ({ name: "doc", path: props.file.path });
   const selected = () => !!props.list && d.selected(route());
-  const more = () => props.file.count - props.file.lines.length;
-  const lines = () => (props.file.lines.length ? props.file.lines : [props.file.path]);
+  /** One line that has the words. A heading only says the file's name again. */
+  const line = () => near(shortGitHubRefs(props.file.lines.filter((l) => !/^\s*#\s/.test(l) && l !== props.title).join("\n")), props.words);
   return (
     <View
       role="button"
@@ -77,13 +97,10 @@ function FoundRow(props: { desk: Desk; file: Found; words: string[]; title: stri
     >
       <If when={!props.list}><RowLine inset={16} /></If>
       <H gap={8} style={{ alignItems: "baseline" }}>
-        <T t={props.list ? "row" : "head"} w={600} lines={1} style={{ flex: 1 }}>{props.title}</T>
+        <T t={props.list ? "row" : "head"} w={600} lines={2} style={{ flex: 1 }}>{props.title}</T>
         <If when={props.group}><T t="subh" c={colors.muted} lines={1} style={{ flexShrink: 0 }}>{props.group}</T></If>
       </H>
-      <Each of={lines()}>{(l) => <Marked text={l().replace(/^(?:#+|[-*>]|\d+\.)\s+/, "")} words={props.words} />}</Each>
-      <If when={more() > 0}>
-        <T t="cap" c={colors.faint}>{L(`${more()} more ${more() === 1 ? "line" : "lines"}`, `还有 ${more()} 行`)}</T>
-      </If>
+      <If when={line()}><Marked text={line()} words={props.words} /></If>
     </View>
   );
 }
@@ -107,6 +124,7 @@ function OwnerCard(props: { desk: Desk; title: string; item: { path: string; tit
       >
         <H gap={8}>
           <T t="subh" w={600} c={colors.muted} style={{ flex: 1 }}>{props.title}</T>
+          <If when={props.lines.length}><T t="subh" c={colors.muted} lines={1} style={{ flexShrink: 1 }}>{props.item.title}</T></If>
           <View style={{ marginRight: -4, opacity: 0.7 }}><Icon name="chevron" size={16} weight={2.4} tint={colors.muted} /></View>
         </H>
         <If when={props.lines.length} else={
@@ -126,7 +144,14 @@ function OwnerCard(props: { desk: Desk; title: string; item: { path: string; tit
 
 export function KnowledgePage(props: { desk: Desk }) {
   const d = props.desk;
-  const { store, asked, groups, unsaved, words, isOpen } = useKnowledgeList(d);
+  const m = useKnowledgeList(d), { store, names, groups, unsaved, words, isOpen } = m;
+  const row = (it: () => KnowledgeItem, w?: number) => <Row testID={`file-${it().path}`} title={it().title} w={w} lines={2} trail={ageLabel(it().updated)} go onPress={() => d.pick({ name: "doc", path: it().path })} />;
+  const Older = (p: { g: KnowledgeGroup }) => (
+    <>
+      <Each of={m.older(p.g)} key={(it) => it.path}>{(it) => row(it)}</Each>
+      <If when={m.older(p.g).length < p.g.older.length}><Row testID={`more-${p.g.key}`} title={moreLabel(p.g.older.length - m.older(p.g).length)} c={colors.muted} trail={String(p.g.older.length)} onPress={() => m.more(p.g.key)} /></If>
+    </>
+  );
   const ownerGroup = () => groups().find((g) => g.key === "owner");
   const restGroups = () => groups().filter((g) => g.key !== "owner");
   const firstOwner = () => ownerGroup()?.items[0];
@@ -164,8 +189,8 @@ export function KnowledgePage(props: { desk: Desk }) {
                     testID={`unsaved-${p()}`}
                     icon="pencil"
                     iconTint={colors.warn}
-                    title={placeOf(p(), store.lists(), asked()).title}
-                    sub={p()}
+                    title={placeOf(p(), store.lists(), names()).title}
+                    sub={placeOf(p(), store.lists(), names()).group}
                     go
                     onPress={() => d.pick({ name: "doc", path: p() })}
                   />
@@ -180,15 +205,13 @@ export function KnowledgePage(props: { desk: Desk }) {
                 <View testID="group-owner" style={{ gap: 12 }}>
                   <If when={og().items.length} else={
                     <Group title={og().title}>
-                      <Para line={false}><T t="subh" c={colors.faint}>{L("Nothing yet.", "还没有内容。")}</T></Para>
+                      <Para line={false}><T t="subh" c={colors.muted}>{og().loading ? L("Loading…", "读取中…") : L("Nothing yet.", "还没有内容。")}</T></Para>
                     </Group>
                   }>
                     <OwnerCard desk={d} title={og().title} item={og().items[0]!} lines={ownerLines()} />
                     <If when={og().items.length > 1}>
                       <Group>
-                        <Each of={og().items.slice(1)} key={(it) => it.path}>
-                          {(it) => <Row testID={`file-${it().path}`} title={it().title} w={600} trail={ageLabel(it().updated)} go onPress={() => d.pick({ name: "doc", path: it().path })} />}
-                        </Each>
+                        <Each of={og().items.slice(1)} key={(it) => it.path}>{(it) => row(it, 600)}</Each>
                       </Group>
                     </If>
                   </If>
@@ -198,45 +221,20 @@ export function KnowledgePage(props: { desk: Desk }) {
             <Each of={restGroups()} key={(g) => g.key}>
               {(g) => (
                 <Group testID={`group-${g().key}`} title={g().title} trailing={g().key === "policies" ? L("Only you", "只有你能改") : undefined}>
-                  <Each of={g().items} key={(it) => it.path}>
-                    {(it) => (
-                      <Row
-                        testID={`file-${it().path}`}
-                        title={it().title}
-                        w={600}
-                        sub={it().path.startsWith("decisions/closed/") && it().title !== it().stem ? it().stem : undefined}
-                        trail={ageLabel(it().updated)}
-                        go
-                        onPress={() => d.pick({ name: "doc", path: it().path })}
-                      />
-                    )}
-                  </Each>
+                  <Each of={g().items} key={(it) => it.path}>{(it) => row(it, 600)}</Each>
                   <If when={!g().items.length && !g().older.length}>
-                    <Para line={false}><T t="subh" c={colors.faint}>{L("Nothing yet.", "还没有内容。")}</T></Para>
+                    <Para line={false}><T t="subh" c={colors.muted}>{g().loading ? L("Loading…", "读取中…") : L("Nothing yet.", "还没有内容。")}</T></Para>
                   </If>
                   <If when={g().older.length}>
                     <Row
                       testID={`older-${g().key}`}
-                      title={isOpen(g().key) ? L("Hide older", "收起") : L(`${g().older.length} older`, "更早的")}
+                      title={olderLabel(g(), isOpen(g().key))}
                       c={colors.muted}
                       trail={!isOpen(g().key) && lang() === "zh" ? String(g().older.length) : undefined}
                       end={<Icon name={isOpen(g().key) ? "chevron-up" : "chevron-down"} size={16} weight={2.2} tint={colors.muted} />}
                       onPress={() => store.toggle(g().key)}
                     />
-                    <If when={isOpen(g().key)}>
-                      <Each of={g().older} key={(it) => it.path}>
-                        {(it) => (
-                          <Row
-                            testID={`file-${it().path}`}
-                            title={it().title}
-                            sub={it().path.startsWith("decisions/closed/") && it().title !== it().stem ? it().stem : undefined}
-                            trail={ageLabel(it().updated)}
-                            go
-                            onPress={() => d.pick({ name: "doc", path: it().path })}
-                          />
-                        )}
-                      </Each>
-                    </If>
+                    <If when={isOpen(g().key)}><Older g={g()} /></If>
                   </If>
                 </Group>
               )}
@@ -244,23 +242,27 @@ export function KnowledgePage(props: { desk: Desk }) {
           </If>
         </>
       }>
-        <Group
+        <If when={store.found()!.length || !m.settled()?.older.length}><Group
           testID="found"
           title={L(`Files with “${store.searched()}”`, `包含「${store.searched()}」的文件`)}
           trailing={String(store.found()!.length)}
           foot={(store.found()?.length ?? 0) >= FOUND_MAX ? L(`Only the ${FOUND_MAX} with the most matches. Add a word to narrow it down.`, `只列出匹配最多的 ${FOUND_MAX} 个，再加一个词可以缩小范围。`) : undefined}
         >
           <If when={store.found()!.length} else={
-            <Para line={false}><T t="subh" c={colors.muted}>{L("Nothing found. Past decisions are not searched: look through them in the list.", "没有找到。以前的决定不在搜索范围内，请到列表里看。")}</T></Para>
+            <Para line={false}><T t="subh" c={colors.muted}>{nothingFound()}</T></Para>
           }>
-            <Each of={store.found()!} key={(f) => f.path}>
+            <Each of={m.hits()} key={(f) => f.path}>
               {(f) => {
-                const p = () => placeOf(f().path, store.lists(), asked());
+                const p = () => placeOf(f().path, store.lists(), names());
                 return <FoundRow desk={d} file={f()} words={words()} title={p().title} group={p().group} />;
               }}
             </Each>
+            <If when={m.hits().length < store.found()!.length}><Row testID="more-found" title={moreLabel(store.found()!.length - m.hits().length)} c={colors.muted} onPress={() => m.more("found")} /></If>
           </If>
-        </Group>
+        </Group></If>
+        <If when={m.settled()?.older.length}>
+          <Group testID="found-decisions" title={m.settled()!.title} trailing={String(m.settled()!.older.length)}><Older g={m.settled()!} /></Group>
+        </If>
       </If>
     </Screen>
   );
@@ -270,8 +272,14 @@ export function KnowledgePage(props: { desk: Desk }) {
 
 export function KnowledgeList(props: { desk: Desk }) {
   const d = props.desk;
-  const { store, asked, groups, unsaved, words, isOpen } = useKnowledgeList(d);
-  const row = (path: string) => ({ selected: d.selected({ name: "doc", path }), onPress: () => d.pick({ name: "doc", path }) });
+  const m = useKnowledgeList(d), { store, names, groups, unsaved, words, isOpen } = m;
+  const row = (it: () => KnowledgeItem, w = 600) => <ListRow testID={`file-${it().path}`} title={it().title} w={w} lines={2} trail={ageLabel(it().updated)} selected={d.selected({ name: "doc", path: it().path })} onPress={() => d.pick({ name: "doc", path: it().path })} />;
+  const Older = (p: { g: KnowledgeGroup }) => (
+    <>
+      <Each of={m.older(p.g)} key={(it) => it.path}>{(it) => row(it, 500)}</Each>
+      <If when={m.older(p.g).length < p.g.older.length}><ListRow testID={`more-${p.g.key}`} title={moreLabel(p.g.older.length - m.older(p.g).length)} w={400} c={colors.muted} trail={String(p.g.older.length)} onPress={() => m.more(p.g.key)} /></If>
+    </>
+  );
   return (
     <ListColumn
       testID="knowledge-list"
@@ -303,8 +311,8 @@ export function KnowledgeList(props: { desk: Desk }) {
                     testID={`unsaved-${p()}`}
                     icon="pencil"
                     iconTint={colors.warn}
-                    title={placeOf(p(), store.lists(), asked()).title}
-                    sub={p()}
+                    title={placeOf(p(), store.lists(), names()).title}
+                    sub={placeOf(p(), store.lists(), names()).group}
                     onPress={() => d.pick({ name: "doc", path: p() })}
                   />
                 )}
@@ -320,27 +328,21 @@ export function KnowledgeList(props: { desk: Desk }) {
             <Each of={groups()} key={(g) => g.key}>
               {(g) => (
                 <ListGroup testID={`group-${g().key}`} title={g().title} trailing={g().key === "policies" ? L("Only you", "只有你能改") : undefined}>
-                  <Each of={g().items} key={(it) => it.path}>
-                    {(it) => <ListRow testID={`file-${it().path}`} title={it().title} trail={ageLabel(it().updated)} {...row(it().path)} />}
-                  </Each>
+                  <Each of={g().items} key={(it) => it.path}>{(it) => row(it)}</Each>
                   <If when={!g().items.length && !g().older.length}>
-                    <T t="subh" c={colors.faint} style={{ paddingHorizontal: 10, paddingVertical: 4 }}>{L("Nothing yet.", "还没有内容。")}</T>
+                    <T t="subh" c={colors.muted} style={{ paddingHorizontal: 10, paddingVertical: 4 }}>{g().loading ? L("Loading…", "读取中…") : L("Nothing yet.", "还没有内容。")}</T>
                   </If>
                   <If when={g().older.length}>
                     <ListRow
                       testID={`older-${g().key}`}
-                      title={isOpen(g().key) ? L("Hide older", "收起") : L(`${g().older.length} older`, "更早的")}
+                      title={olderLabel(g(), isOpen(g().key))}
                       w={400}
                       c={colors.muted}
                       trail={!isOpen(g().key) && lang() === "zh" ? String(g().older.length) : undefined}
                       end={<Icon name={isOpen(g().key) ? "chevron-up" : "chevron-down"} size={14} weight={2.2} tint={colors.muted} />}
                       onPress={() => store.toggle(g().key)}
                     />
-                    <If when={isOpen(g().key)}>
-                      <Each of={g().older} key={(it) => it.path}>
-                        {(it) => <ListRow testID={`file-${it().path}`} title={it().title} w={500} trail={ageLabel(it().updated)} {...row(it().path)} />}
-                      </Each>
-                    </If>
+                    <If when={isOpen(g().key)}><Older g={g()} /></If>
                   </If>
                 </ListGroup>
               )}
@@ -348,7 +350,7 @@ export function KnowledgeList(props: { desk: Desk }) {
           </If>
         </>
       }>
-        <ListGroup
+        <If when={store.found()!.length || !m.settled()?.older.length}><ListGroup
           testID="found"
           title={L(`Files with “${store.searched()}”`, `包含「${store.searched()}」的文件`)}
           trailing={String(store.found()!.length)}
@@ -360,17 +362,21 @@ export function KnowledgeList(props: { desk: Desk }) {
           </If>
           <If when={store.found()!.length} else={
             <T t="subh" c={colors.muted} style={{ paddingHorizontal: 10, paddingVertical: 4 }}>
-              {L("Nothing found. Past decisions are not searched: look through them in the list.", "没有找到。以前的决定不在搜索范围内，请到列表里看。")}
+              {nothingFound()}
             </T>
           }>
-            <Each of={store.found()!} key={(f) => f.path}>
+            <Each of={m.hits()} key={(f) => f.path}>
               {(f) => {
-                const p = () => placeOf(f().path, store.lists(), asked());
+                const p = () => placeOf(f().path, store.lists(), names());
                 return <FoundRow desk={d} file={f()} words={words()} title={p().title} group={p().group} list />;
               }}
             </Each>
+            <If when={m.hits().length < store.found()!.length}><ListRow testID="more-found" title={moreLabel(store.found()!.length - m.hits().length)} w={400} c={colors.muted} onPress={() => m.more("found")} /></If>
           </If>
-        </ListGroup>
+        </ListGroup></If>
+        <If when={m.settled()?.older.length}>
+          <ListGroup testID="found-decisions" title={m.settled()!.title} trailing={String(m.settled()!.older.length)}><Older g={m.settled()!} /></ListGroup>
+        </If>
       </If>
     </ListColumn>
   );
@@ -378,20 +384,23 @@ export function KnowledgeList(props: { desk: Desk }) {
 
 /** What the last column opens with in a window: the first listed file (the owner's preferences first). */
 export function firstKnowledge(d: Desk): Route | null {
-  const lists = knowledgeOf(d.hub).lists();
+  const store = knowledgeOf(d.hub), lists = store.lists();
   if (!lists) return null;
   const groups = groupKnowledge(lists);
-  for (const g of groups) if (g.items[0]) return { name: "doc", path: g.items[0].path };
+  for (const g of groups) {
+    if (g.items[0]) return { name: "doc", path: g.items[0].path };
+    if (g.loading && !store.error()) return null; // what is still being read comes before what was put away
+  }
   for (const g of groups) if (g.older[0]) return { name: "doc", path: g.older[0].path };
   return null;
 }
 
 /** The last column while nothing is picked yet, or when the knowledge store is empty. */
 export function KnowledgeNone(props: { desk: Desk }) {
-  const store = knowledgeOf(props.desk.hub);
+  const store = knowledgeOf(props.desk.hub), reading = () => !store.error() && RULE_PREFIXES.some((p) => !store.lists()?.[p]);
   return (
     <View testID="knowledge-none" style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.window }}>
-      <If when={store.lists()} else={<T t="subh" c={colors.muted}>{L("Loading…", "读取中…")}</T>}>
+      <If when={!reading()} else={<T t="subh" c={colors.muted}>{L("Loading…", "读取中…")}</T>}>
         <Nothing
           icon="knowledge"
           title={L("No knowledge yet", "还没有知识文件")}
@@ -413,7 +422,7 @@ export function DocPage(props: { desk: Desk; path: string }) {
   const store = knowledgeOf(d.hub);
   const doc = signal<Doc | null>(null);
   const error = signal("");
-  const history = signal<HistoryEntry[] | null>(null);
+  const history = signal<HistoryEntry[] | null>(null), historyError = signal("");
   const draft = () => drafts()[props.path];
   const dirty = () => isDirty(draft());
   const editable = () => EDITABLE.test(props.path);
@@ -434,7 +443,8 @@ export function DocPage(props: { desk: Desk; path: string }) {
     if (x && !isDirty(x)) setDraft(props.path, null);
   });
 
-  const fileMeta = () => placeOf(props.path, store.lists()).file;
+  const names = fileNames(d), place = () => placeOf(props.path, store.lists(), names());
+  const fileMeta = () => place().file;
 
   const read = async (): Promise<Doc | string> => {
     const r = await d.hub.api("GET", `/api/files/read?path=${encodeURIComponent(props.path)}`);
@@ -450,6 +460,7 @@ export function DocPage(props: { desk: Desk; path: string }) {
     if (!alive || mine !== histSeq) return;
     // 404 / 403 on an older server means "not there yet": stay quiet and hide the section
     history.set(r.ok && Array.isArray(r.data.history) ? (r.data.history as HistoryEntry[]) : null);
+    historyError.set(r.ok || r.status === 404 || r.status === 403 ? "" : L(`Earlier versions could not be read: ${why(r)}`, `以前的版本没读出来：${why(r)}`));
   };
 
   const edit = () => {
@@ -575,9 +586,11 @@ export function DocPage(props: { desk: Desk; path: string }) {
   void load();
   if (props.path === "memory/preferences.md" && !untracked(d.settings.view)) d.settings.load();
 
-  const card = () => (props.path.startsWith("decisions/closed/") && doc() ? parsePrecedent(doc()!.content) : null);
+  const isDecision = props.path.startsWith("decisions/closed/");
+  const card = () => (isDecision && doc() ? parsePrecedent(doc()!.content) : null);
   const split = () => splitHeading(doc()?.content ?? "");
-  const pageTitle = () => card()?.question ?? split().heading ?? fileMeta()?.title ?? nameOf(props.path);
+  // the list's name for it, which tells it from its likes, until the text says another
+  const pageTitle = () => { const line = isDecision ? null : split().heading; return line && line !== fileMeta()?.title ? titleOf(props.path, line, names()) : place().title; };
   const paper = () => paperBlocks(split().text);
   const lastChange = () => describeLastChange(history() ?? []);
   const previewDiff = () => {
@@ -597,10 +610,8 @@ export function DocPage(props: { desk: Desk; path: string }) {
     return parts.length ? parts : [{ title: L("Only blank lines or the order of lines.", "只有空行或行的顺序变了。"), lines: [], kind: "note" }];
   };
 
-  const taskLookup = (id: string): TaskInfo | undefined => {
-    const s = d.hub.status(), active = s?.active?.find((t) => t.id === id);
-    return active ? { ...active, state: "active" } : s?.recent?.find((t) => t.id === id);
-  };
+  const tasks = tasksOf(d.hub), taskLookup = tasks.find;
+  effect(() => { const ids = [card()?.task, ...usedTasks()].filter((x) => !!x) as string[]; if (ids.length) tasks.want(ids); });
 
   /** Real sources that add to or use this page: automations, projects, tasks, rules. */
   const contextItems = (): ContextItem[] => {
@@ -631,13 +642,13 @@ export function DocPage(props: { desk: Desk; path: string }) {
       }
     }
     const lc = lastChange();
-    if (lc?.latest.task) {
-      const tid = lc.latest.task, t = taskLookup(tid);
+    if (lc?.latest.task && lc.latest.task !== card()?.task) {
+      const tid = lc.latest.task;
       out.push({
         id: `from-${tid}`,
         icon: "check",
-        title: t ? t.title : tid,
-        sub: L(`Latest entry came from ${tid}`, `最近一条来自 ${tid}`),
+        title: taskLookup(tid)?.title ?? tid,
+        sub: L("The last change came from this task", "最后一次修改来自这个任务"),
         onPress: () => d.open({ name: "task", id: tid }),
       });
     }
@@ -653,7 +664,8 @@ export function DocPage(props: { desk: Desk; path: string }) {
     return out;
   };
 
-  const usedTasks = () => fileMeta()?.used ?? [];
+  // the ones with a name first: a bare number says nothing
+  const usedTasks = () => { const ids = fileMeta()?.used ?? [], known = (id: string) => !!taskLookup(id); return [...ids.filter(known), ...ids.filter((id) => !known(id))]; };
   const visibleUsed = () => (usedAll() ? usedTasks() : usedTasks().slice(0, 5));
   const hint = () => groupHint(props.path);
 
@@ -727,18 +739,18 @@ export function DocPage(props: { desk: Desk; path: string }) {
   };
 
   const subLine = () => {
-    const cur = doc();
-    if (cur && !cur.version) return `${props.path} · ${L("new, created when you save", "新文件，保存后创建")}`;
-    return props.path;
+    const cur = doc(), at = ageLabel(cur?.updated ?? fileMeta()?.updated);
+    if (cur && !cur.version) return `${place().group} · ${L("new, created when you save", "新文件，保存后创建")}`;
+    return isDecision ? at : [place().group, at && L(`updated ${at}`, `${at}更新`)].filter(Boolean).join(" · ");
   };
 
   return (
     <Screen
       testID="doc"
-      head="small"
+      head={draft() || isDecision || paper() ? "small" : "large"}
       width={620}
       gap={draft() ? 22 : dense() ? 28 : 24}
-      title={pageTitle()}
+      title={isDecision ? L("Past decision", "以前的决定") : pageTitle()}
       sub={subLine()}
       actions={
         <>
@@ -759,6 +771,7 @@ export function DocPage(props: { desk: Desk; path: string }) {
           </If>
         }>
           {/* Main document content */}
+          <If when={!isDecision && wholeTitle(split().heading ?? "")}><T testID="doc-whole" t="subh" c={colors.muted} select>{wholeTitle(split().heading ?? "")}</T></If>
           <If when={card()} else={
             <If when={split().text.trim()} else={<T t="subh" c={colors.faint}>{L("This file is empty.", "这个文件是空的。")}</T>}>
               <If when={paper()} else={<View testID="doc-text">{d.rich(split().text, true)}</View>}>
@@ -803,7 +816,7 @@ export function DocPage(props: { desk: Desk; path: string }) {
                   }>
                     <Row
                       lead={<Icon name="check" size={dense() ? 18 : 20} weight={2.4} tint={colors.text} />}
-                      title={c().answer}
+                      title={shortGitHubRefs(c().answer)}
                       w={700}
                       sub={c().by || undefined}
                       lines={0}
@@ -813,7 +826,7 @@ export function DocPage(props: { desk: Desk; path: string }) {
                   <If when={c().recommended}>
                     <Row
                       lead={<View style={{ width: dense() ? 18 : 20 }} />}
-                      title={c().recommended!}
+                      title={shortGitHubRefs(c().recommended!)}
                       w={400}
                       c={colors.muted}
                       trail={L("Noob’s suggestion", "Noob 当时的建议")}
@@ -833,7 +846,7 @@ export function DocPage(props: { desk: Desk; path: string }) {
                     <Row
                       icon="layers"
                       title={taskLookup(c().task!)?.title ?? c().task!}
-                      sub={L(`From task ${c().task}`, `来自任务 ${c().task}`)}
+                      sub={L("The task that asked", "提出这个问题的任务")}
                       go
                       onPress={() => d.open({ name: "task", id: c().task! })}
                     />
@@ -846,11 +859,9 @@ export function DocPage(props: { desk: Desk; path: string }) {
           {/* Last change + diff + revert (omitted on single-version read-only precedents whose Answer card already records who decided) */}
           <If when={!card() || (history()?.length ?? 0) > 1 ? lastChange() : null}>
             {(lc) => {
-              const hasDiff = () => !!(lc().diff && (lc().diff!.added || lc().diff!.removed));
               const sub = () => [
                 ageLabel(lc().latest.ts),
-                hasDiff() && lc().latest.by && lc().latest.by !== "owner" ? lc().latest.by : "",
-                lc().latest.task ? L(`from ${lc().latest.task}`, `来自 ${lc().latest.task}`) : "",
+                lc().latest.by !== "owner" ? lc().latest.by : "",
               ].filter(Boolean).join(" · ");
               return (
                 <Group
@@ -900,7 +911,6 @@ export function DocPage(props: { desk: Desk; path: string }) {
                       testID={`used-${id()}`}
                       lead={<If when={t()} else={<Icon name="layers" size={dense() ? 18 : 21} tint={colors.muted} />}>{(x) => <TaskMark state={x().state} label={stateText(x().state)} />}</If>}
                       title={t()?.title ?? id()}
-                      sub={t() ? id() : undefined}
                       trail={t()?.updated ? ageLabel(t()!.updated) : undefined}
                       go
                       onPress={() => d.open({ name: "task", id: id() })}
@@ -920,6 +930,7 @@ export function DocPage(props: { desk: Desk; path: string }) {
           </If>
 
           {/* Version history */}
+          <Problem testID="doc-history-error" text={historyError()} again={loadHistory} />
           <If when={(history()?.length ?? 0) > 1}>
             <Group testID="doc-history">
               <Row
@@ -937,7 +948,7 @@ export function DocPage(props: { desk: Desk; path: string }) {
                     const lines = () => entryDiffLines(entry(), older());
                     const expanded = () => openVersionDiff() === entry().version;
                     const who = () => (entry().by === "owner" ? L("You", "你") : entry().by || "Noob");
-                    const meta = () => [who(), ageLabel(entry().ts), entry().task].filter(Boolean).join(" · ");
+                    const meta = () => [who(), ageLabel(entry().ts), entry().task && (taskLookup(entry().task!)?.title ?? entry().task)].filter(Boolean).join(" · ");
                     return (
                       <View>
                         <Row

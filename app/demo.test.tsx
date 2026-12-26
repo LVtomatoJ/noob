@@ -25,13 +25,27 @@ describe("demo server", () => {
 
   test("answering the open decision closes it", async () => {
     const hub = createDemoHub({ pace: 0 });
-    expect(hub.status().decisions.map((d) => d.id)).toEqual(["D-0041", "P-0007"]);
+    expect(hub.status().decisions.map((d) => d.id)).toEqual(["D-0041", "P-0007", "D-0042"]);
     await hub.handle("POST", "/api/messages", { text: "D-0041 A", reply_to: "D-0041" });
-    expect(hub.status().decisions.map((d) => d.id)).toEqual(["P-0007"]);
+    expect(hub.status().decisions.map((d) => d.id)).toEqual(["P-0007", "D-0042"]);
     await hub.handle("POST", "/api/messages", { text: "What would the second one cost?", reply_to: "P-0007" }); // a list takes only a pick
-    expect(hub.status().decisions.map((d) => d.id)).toEqual(["P-0007"]);
+    expect(hub.status().decisions.map((d) => d.id)).toEqual(["P-0007", "D-0042"]);
     await hub.handle("POST", "/api/messages", { text: "P-0007 1" });
-    expect(hub.status().decisions).toEqual([]);
+    expect(hub.status().decisions.map((d) => d.id)).toEqual(["D-0042"]);
+  });
+
+  test("each decision gets the report of what was decided, not another one's", async () => {
+    const after = async (id: string, pick: string) => {
+      const hub = createDemoHub({ pace: 0 });
+      await hub.handle("POST", "/api/messages", { text: `${id} ${pick}`, reply_to: id });
+      return ((await hub.handle("GET", "/api/feed")).data as { events: { text: string; ref?: string }[] }).events.slice(-1)[0];
+    };
+    expect((await after("D-0041", "A")).text).toContain("PR #42");
+    for (const pick of ["A", "B"]) {
+      const said = await after("D-0042", pick);
+      expect([said.ref, /PR #42/.test(said.text), said.text.includes(pick === "A" ? "214" : "412")]).toEqual(["T-0115", false, true]);
+    }
+    expect((await after("D-0042", "C")).text).toBe("Got D-0042: C.");
   });
 
   test("history, task detail, channels, files and settings answer", async () => {

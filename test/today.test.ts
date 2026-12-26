@@ -16,6 +16,10 @@ const task = (id: string, state: string, over = {}) => ({ id, title: id, agent: 
 test("problems: only what needs a look now, worst first", () => {
   lang.set("en");
   expect(problems(null, NOW)).toEqual([]);
+  // what a CLI printed when it broke off is no sentence for the owner
+  expect(problems(status({ recent: [task("T-net", "failed", { summary: "agent returned no result block. tail: read ECONNRESET 10.0.0.1:443" })] }), NOW)[0].detail).toBe("Failed · The AI service could not be reached");
+  // what the agent said last is, and no word in it is a cause
+  expect(problems(status({ recent: [task("T-said", "failed", { summary: "agent returned no result block. tail: Added logging to the importer and pushed the branch." })] }), NOW)[0].detail).toBe("Failed · Added logging to the importer and pushed the branch.");
   expect(problems(status(), NOW)).toEqual([]);
   const account = (state: string, over = {}) => ({ cli: "claude", name: "default", state, ...over }) as any;
   const found = problems(status({

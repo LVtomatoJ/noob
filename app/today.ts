@@ -1,7 +1,7 @@
 // What the Today page says, worked out from the pushed status: no UI and no I/O, so the repository's bun tests run it.
 import { L } from "./i18n";
 import type { Route } from "./route";
-import { cliName, clock, needsWords, type Status, type TaskInfo } from "./hub";
+import { cliName, clock, needsWords, type Status, type TaskInfo, whyFailed } from "./hub";
 
 export type Problem = { id: string; tone: "danger" | "warn"; title: string; detail?: string; /** Where it is dealt with. */ route?: Route };
 
@@ -22,7 +22,7 @@ export function problems(s: Status | null, now = Date.now()): Problem[] {
   });
   const cards = new Set(s.decisions.flatMap((d) => [d.id, d.task ?? ""]));
   for (const t of s.recent ?? []) {
-    if (t.state === "failed" && now - Date.parse(t.updated ?? "") < FAILED_FOR) out.push({ id: t.id, tone: "danger", title: t.title, detail: L("Failed", "失败了") + (t.summary || t.runs?.at(-1)?.summary ? ` · ${firstLine(t.summary || t.runs!.at(-1)!.summary)}` : ""), route: { name: "task", id: t.id } });
+    if (t.state === "failed" && now - Date.parse(t.updated ?? "") < FAILED_FOR) out.push({ id: t.id, tone: "danger", title: t.title, detail: L("Failed", "失败了") + (t.summary || t.runs?.at(-1)?.summary ? ` · ${firstLine(whyFailed((t.summary || t.runs!.at(-1)!.summary)!).text)}` : ""), route: { name: "task", id: t.id } });
     // a blocked task without an open card would wait for ever: nobody is asked anything
     if (t.state === "blocked" && !cards.has(t.id) && !cards.has(t.decision ?? "-")) out.push({ id: t.id, tone: "warn", title: t.title, detail: L("Stopped, with no open question to answer", "停下了，但没有待回答的问题"), route: { name: "task", id: t.id } });
   }

@@ -5,7 +5,7 @@ import { routineNow, runRoutines, wakeParents } from "../src/cli";
 import { openDecision, closeDecision, ignoreDecision } from "../src/decisions";
 import { proposeBatch, resolveProposals } from "../src/autonomy";
 import { createChannel } from "../src/channels";
-import { saveSettings, taskView } from "../src/server";
+import { journalLines, saveSettings, taskView } from "../src/server";
 
 const state = P("logs", "routine-state.json");
 const clean = () => {
@@ -177,4 +177,15 @@ test("a card survives the removal of an automation it names: the other items and
   expect(loadConfig().routines).toEqual({ links: { removed: true } });
   expect(closeDecision(menu(), "none", "owner(chat)")).toBe(true);
   expect(ignoreDecision(menu(), "owner(chat)")).toBe(true);
+});
+
+test("a task's timeline has its own journal lines, not those that only mention it", () => {
+  writeDoc(P("tasks", "active", "T-0007.md"), { id: "T-0007", title: "Fix the gallery" }, "Fix the gallery.");
+  writeFileSync(P("journal", "2026-12-25.md"), [
+    "- 09:29 `studio` ▶ T-0007 claude: Fix the gallery",
+    "- 09:40 `studio` 🧩 T-0007 delegated to T-0008, T-0009",
+    "- 10:05 `studio` ✅ T-0006 Nothing new; T-0007 is still at work",
+  ].join("\n"));
+  const steps = taskView(P("tasks", "active", "T-0007.md"), "active", journalLines()).steps as { kind: string; text: string }[];
+  expect(steps.map((s) => [s.kind, s.text])).toEqual([["start", "claude: Fix the gallery"], ["delegated", "delegated to T-0008, T-0009"]]);
 });

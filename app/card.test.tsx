@@ -260,7 +260,7 @@ test("a change shows evidence, opens its diff and can be turned down and reopene
   await app.waitFor("id:change-result >> text:/已发布 v3/");
   expect(app.shows("id:refuse")).toBe(false);
   await app.press("id:back");
-  await app.waitFor("2 件等你");
+  await app.waitFor("3 件等你");
   expect(app.shows("id:skill-changes")).toBe(false);
 });
 
@@ -271,6 +271,8 @@ test("a window moves to the next question after Undo expires", async () => {
   await app.clock!.runFor(8000);
   await app.waitFor("id:card-P-0007");
   expect(app.shows("id:waits-D-0041")).toBe(false);
+  await app.press("id:later");
+  await app.waitFor("id:card-D-0042");
   await app.press("id:later");
   await app.waitFor("id:diff");
   await app.press("id:refuse");
@@ -346,7 +348,7 @@ test("a quiet phone opens running work, and a proposal left on its own stays a r
   await app.waitFor("id:page-task");
   const other = await open("./App.tsx", { ...phone, storage: demo });
   await other.press("id:first-yes");
-  await other.waitFor("2 件等你");
+  await other.waitFor("3 件等你");
   expect(other.shows("id:first-open")).toBe(false);
   await other.press("id:waits-P-0007");
   await other.waitFor("id:approve-P-0007");
@@ -599,4 +601,49 @@ test("Later goes on to every question that waits, then starts again", async () =
   const card = (n: number) => ({ id: `q${n}`, ts: ts(10 + n), from: "hub", kind: "decision", ref: `D-000${n}`, text: `Question ${n}?`, options: ["A: Yes"] });
   const app = await open("./App.tsx", { ...wide, network: { ...hub([]), [`GET ${URL}/api/feed`]: { body: { events: [1, 2, 3].map(card) } }, [`GET ${URL}/api/status`]: { body: { ...status, decisions: [1, 2, 3].map((n) => ({ id: `D-000${n}`, kind: "decision", held: true })) } } } });
   for (const n of [1, 2, 3, 1]) { await app.waitFor(`id:card-D-000${n}`); await app.press("id:later"); }
+});
+
+test("options too long for a button and without a short name: the button leads to them first, and sends only what has been on the screen", async () => {
+  for (const at of [phone, { ...wide, height: 620 }]) {
+    const posts: Posts = [], more = "with every step written out so that nothing about it has to be guessed later on";
+    const app = await open("./App.tsx", { ...at, network: { ...one(posts, { ref: "D-0009", kind: "decision", text: `Move the pictures?\n\n${"Proof that has to be read before the options. ".repeat(40)}\n\nRecommended: *A*`,
+      options: [`A: Half first, ${more}`, `B: All at once, ${more}`, `C: Not now, ${more}`] }), [`GET ${URL}/api/status`]: { body: { ...status, decisions: [{ id: "D-0009", kind: "decision", held: true, task: "T-0007" }] } } } });
+    if (at === phone) await app.press("id:first-open");
+    await app.waitFor("id:send-D-0009 >> text:See the 3 options");
+    await app.press("id:send-D-0009");
+    await app.clock!.runFor(1000);
+    await app.waitFor("id:send-D-0009 >> text:Go with this");
+    if (at !== phone) { // the key that sends it is not for a card behind a panel or another page
+      await app.keyboard.press("shift+/");
+      await app.waitUntil(() => app.shows("text:Keyboard shortcuts"));
+      await app.keyboard.press("mod+enter");
+      await app.keyboard.press("escape");
+      await app.waitUntil(() => !app.shows("text:Keyboard shortcuts"));
+      await app.keyboard.press("mod+n");
+      await app.type("id:ask >> id:composer", "check the backups");
+      await app.keyboard.press("mod+enter");
+      await app.waitFor("text:Handed over");
+      await app.keyboard.press("mod+enter");
+      await app.clock!.runFor(8000);
+      await app.keyboard.press("mod+enter");
+      await app.keyboard.press("escape");
+      await app.waitUntil(() => !app.shows("id:ask"));
+      await app.press("id:card-task");
+      await app.waitFor("id:page-task");
+      await app.keyboard.press("mod+enter");
+      await app.clock!.runFor(8000);
+      expect(posts.map((p) => p.text)).toEqual(["check the backups"]);
+      posts.length = 0;
+      await app.press("id:back");
+      await app.waitFor("id:send-D-0009");
+    }
+    await app.clock!.runFor(8000);
+    expect(posts).toEqual([]);
+    await app.press("id:opt-D-0009-B");
+    await app.press("id:send-D-0009 >> text:Go with this");
+    await app.clock!.runFor(8000);
+    await app.waitUntil(() => posts.length === 1);
+    expect(posts[0]).toMatchObject({ text: "D-0009 B" });
+    app.dispose();
+  }
 });

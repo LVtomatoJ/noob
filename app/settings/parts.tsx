@@ -23,6 +23,8 @@ export const priv = (value: string) => revealed() ? value : MASK;
 const ADDRESS = /(?:(?:[0-9a-f]{0,4}:){2,7}(?:\d+(?:\.\d+){3}|[0-9a-f]{0,4})|\d+(?:\.\d+){3})(?:\/\d+)?/gi;
 /** A text the server wrote, the IP addresses and ranges in it as `priv` shows them. */
 export const privIn = (text: string) => revealed() ? text : text.replace(ADDRESS, MASK);
+/** The same where a row or a title has other words to stand with: nothing instead of the mask. */
+export const shown = (text: string) => (text && text !== MASK ? text : undefined);
 /** An account by its name: only one that is an email or an address is private, a name the owner chose is not. */
 export const privName = (value: string) => /@|:\/\//.test(value) ? priv(value) : value;
 /** The server as a title: its host without the scheme, `****` while hidden (the public demo hub stays readable). */

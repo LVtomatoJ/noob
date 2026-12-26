@@ -1,9 +1,10 @@
 // A plan and the steps taken to carry it out. Earlier runs keep their own steps, even if two plans read alike.
 import { computed, signal, View } from "nsh";
-import { cliName, type LogLine, type PlanItem, type TaskInfo, timeOf } from "../hub";
+import { cliName, dayKey, type LogLine, type PlanItem, timeOf } from "../hub";
 import { L } from "../i18n";
+import { shortGitHubRefs } from "../message";
 import { since } from "../parts";
-import { alpha, Button, colors, corner, dense, Group, GroupHead, H, Icon, key, Ring, Row, RowLine, T, V, well } from "../ui";
+import { alpha, Button, Code, colors, corner, dense, focusRing, Group, GroupHead, H, Icon, key, Ring, Row, RowLine, T, V, well } from "../ui";
 import type { TaskModel } from "./task-model";
 
 const progress = (plan: PlanItem[]) => {
@@ -58,11 +59,13 @@ export function Plan(props: { m: TaskModel }) {
 
 type Section = { id: string; title: string; lines: LogLine[] };
 type Run = { index: number; groups: Section[] };
-const stepCount = (n: number) => L(`${n} ${n === 1 ? "step" : "steps"}`, `${n} 步`);
-function runs(t: TaskInfo): Run[] {
+export const stepCount = (n: number) => L(`${n} ${n === 1 ? "step" : "steps"}`, `${n} 步`);
+/** How long it has run, or took: "just now" is no length. */
+export const lasted = (started: string, end?: string) => { const s = since(started, end); return s === L("just now", "刚刚") ? L("under a minute", "不到 1 分钟") : s; };
+function runs(log: LogLine[]): Run[] {
   const out: Run[] = [];
-  for (const line of t.log ?? []) {
-    const index = line.run ?? 0, title = line.item || L("Steps", "运行步骤");
+  for (const line of log) {
+    const index = line.run ?? 0, title = line.item ?? "";
     let run = out.at(-1);
     if (!run || run.index !== index) out.push(run = { index, groups: [] });
     let group = run.groups.at(-1);
@@ -94,55 +97,89 @@ function Scale(props: { groups: Section[] }) {
   );
 }
 
+/** The command itself, without the shell it was handed to. */
+const bare = (command: string) => /^\S*sh -\w*c (["'])([\s\S]*?)\1?$/.exec(command.trim())?.[2] ?? command.trim();
+const flat = (s: string) => s.replace(/\s+/g, " ").trim();
+/** What a step was for. A step with no words of its own is its command, or the tool it used. */
+function told(line: LogLine): { text: string; mono?: boolean } {
+  const cmd = flat(bare(line.command ?? "")), text = flat(line.text);
+  if (cmd && (!text || cmd.startsWith(text.replace(/…$/, "")) || flat(line.command!).startsWith(text.replace(/…$/, "")))) return { text: cmd, mono: true };
+  const tool = /^mcp__(.+?)__(.+)$/.exec(text);
+  return { text: text === "Skill" ? L("Opened a skill", "打开了一个 Skill") : text === "TaskStop" ? L("Stopped a background job", "停掉了一个后台命令") : tool ? `${tool[1]} · ${tool[2]}` : text };
+}
+/** One step on one line; a press shows its command, or the rest of what it says. */
 function Line(props: { line: LogLine; stamp?: string }) {
-  const open = signal(false), cmd = () => props.line.command ?? "";
-  const long = () => cmd().length > 28 || cmd().includes("\n");
+  const open = signal(false), it = () => told(props.line), command = () => props.line.command?.trim(), more = () => !!command() || it().text.length > 60;
   return (
-    <H gap={10} style={{ paddingHorizontal: 15, paddingVertical: 6, alignItems: "flex-start" }}>
-      <View style={{ width: dense() ? 20 : 28, alignItems: "center", paddingTop: 8 }}>
-        <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: colors.muted }} />
+    <View>
+      <View testID="log-line" role={more() ? "button" : undefined} accessibilityLabel={more() ? it().text : undefined} accessibilityState={more() ? { expanded: open() } : undefined} onPress={more() ? () => open.set(!open()) : undefined}
+        hoverStyle={more() ? { backgroundColor: colors.codeFill } : undefined} activeStyle={more() ? { backgroundColor: colors.wash } : undefined} focusStyle={more() ? focusRing(-3) : undefined}
+        style={{ minHeight: more() && !dense() ? 44 : 30, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: dense() ? 14 : 16, paddingVertical: 5 }}>
+        <T t={it().mono ? "foot" : "subh"} mono={it().mono} c={it().mono ? colors.muted : colors.text} lines={open() && !it().mono ? 0 : command() ? 1 : 3} style={{ flex: 1 }}>{it().text}</T>
+        <T t="foot" num c={colors.muted}>{props.stamp ?? timeOf(props.line.at)}</T>
       </View>
-      <V gap={2} style={{ flex: 1 }}>
-        <If when={props.line.text !== cmd()}><T t="subh" select>{props.line.text}</T></If>
-        <If when={cmd()}><T testID="log-command" t="foot" mono select lines={long() && !open() ? 1 : 0} c={colors.muted}>{cmd()}</T></If>
-        <If when={long()}><View style={{ alignSelf: "flex-start" }}>
-          <Button testID="log-expand" size={dense() ? "sm" : "md"} variant="ghost" label={open() ? L("Show less", "收起") : L("Show full command", "查看完整命令")} onPress={() => open.set(!open())} />
-        </View></If>
-      </V>
-      <T t="foot" num c={colors.muted}>{props.stamp ?? timeOf(props.line.at)}</T>
-    </H>
+      <If when={open() && command()}><View style={{ paddingHorizontal: dense() ? 14 : 16, paddingBottom: 8 }}><Code testID="log-command">{bare(props.line.command!)}</Code></View></If>
+    </View>
+  );
+}
+
+/** The latest of a long run of steps; what came before them is behind a row. */
+const LATEST = 20;
+function Lines(props: { lines: LogLine[] }) {
+  const all = signal(false), hidden = () => all() || props.lines.length <= LATEST + 5 ? 0 : props.lines.length - LATEST;
+  return (
+    <V style={{ paddingVertical: 6 }}>
+      <If when={hidden()}><Row testID="log-earlier" icon="chevron-up" title={L(`${hidden()} earlier steps`, `更早的 ${hidden()} 步`)} c={colors.muted} onPress={() => all.set(true)} /></If>
+      <Each of={props.lines.slice(hidden())}>{(l) => <Line line={l()} />}</Each>
+    </V>
   );
 }
 
 export function TaskLog(props: { m: TaskModel }) {
-  const m = props.m, task = () => m.task()!, groups = computed(() => runs(task()));
+  const m = props.m, task = () => m.task()!, groups = computed(() => {
+    const out = runs(m.log()), now = m.active() ? task().activity : undefined;
+    // the log is as old as the page; what it is doing now came with the status
+    if (now?.step && out.length && Date.parse(now.at) > Date.parse(out.at(-1)!.groups.at(-1)!.lines.at(-1)!.at)) {
+      // the Worker has the log of the runs that are over: this step begins the next one
+      const index = Math.max(out.at(-1)!.index, task().runs?.length ?? 0);
+      if (index > out.at(-1)!.index) out.push({ index, groups: [{ id: `${index}-0`, title: "", lines: [] }] });
+      out.at(-1)!.groups.at(-1)!.lines.push({ at: now.at, text: now.step, command: now.command });
+    }
+    return out;
+  });
   const expanded = signal<Record<string, boolean>>({});
   const latest = (r: Run) => r === groups().at(-1) && (!task().runs?.length || r.index >= task().runs!.length - (m.active() ? 0 : 1));
   const plan = (r: Run, s: Section) => latest(r) ? m.plan().find((x) => x.text === s.title) : undefined;
   const open = (r: Run, s: Section) => expanded()[s.id] ?? (r === groups().at(-1) && s === r.groups.at(-1));
+  /** Steps of no plan: the run itself is the row. */
+  const plain = (r: Run) => r.groups.length === 1 && !r.groups[0].title;
+  const cli = (r: Run) => cliName(task().runs?.[r.index]?.cli ?? "");
   const single = () => groups().length === 1 && groups()[0].index === 0;
-  const scale = () => single() && groups()[0].groups.length <= 5 && groups()[0].groups.every((s) => s.lines.length * 6 >= m.steps());
-  const time = () => task().started && (task().finished || m.active()) ? since(task().started, task().finished) : "";
+  const scale = () => single() && groups()[0].groups.length > 1 && groups()[0].groups.length <= 5 && groups()[0].groups.every((s) => s.lines.length * 6 >= m.steps());
+  const time = () => task().started && (task().finished || m.active()) ? lasted(task().started!, m.active() ? undefined : task().finished) : "";
   return (
     <V testID="task-log" gap={16}>
       <H gap={10} style={{ alignItems: "baseline" }}>
         <T t={dense() ? "title2" : "huge"} header num style={{ flex: 1 }}>{m.steps() ? stepCount(m.steps()) : L("Activity log", "运行记录")}</T>
-        <If when={time()}><T t="subh" num c={colors.muted}>{m.active() ? L(`Running for ${time()}`, `已运行 ${time()}`) : time()}</T></If>
+        <If when={time()}><T t="subh" num c={colors.muted}>{m.active() ? L(`Running for ${time()}`, `已运行 ${time()}`) : L(`Took ${time()}`, `用时 ${time()}`)}</T></If>
       </H>
       <If when={task().log_more}><T t="subh" c={colors.muted}>{L("Earlier steps are unavailable.", "更早的记录已不可用。")}</T></If>
       <If when={scale()}><Scale groups={groups()[0].groups} /></If>
       <Each of={groups()} key={(r) => r.index}>{(r) =>
-        <Group title={single() ? undefined : L(`Run ${r().index + 1}`, `第 ${r().index + 1} 次`)} trailing={cliName(task().runs?.[r().index]?.cli ?? "")}>
+        <Group title={single() || plain(r()) ? undefined : L(`Run ${r().index + 1}`, `第 ${r().index + 1} 次`)} trailing={cli(r())}>
           <Each of={r().groups} key={(s) => s.id}>{(s) =>
             <>
-              <Row testID={`log-group-${s().id}`} title={s().title} w={600} lines={0} sub={stepCount(s().lines.length)}
-                lead={<If when={plan(r(), s())} else={<Icon name="terminal" tint={colors.muted} size={17} />}>{(p) =>
-                  <Mark state={p().state} failed={m.state() === "failed"} active={m.active()} />
-                }</If>}
-                end={<Icon name={open(r(), s()) ? "chevron-down" : "chevron"} size={16} tint={colors.muted} />}
-                label={`${s().title} · ${stepCount(s().lines.length)} · ${open(r(), s()) ? L("Collapse", "收起") : L("Expand", "展开")}`}
-                onPress={() => expanded.update((prev) => ({ ...prev, [s().id]: !open(r(), s()) }))} />
-              <If when={open(r(), s())}><V style={{ paddingBottom: 8 }}><Each of={s().lines}>{(l) => <Line line={l()} />}</Each></V></If>
+              <If when={!single() || !plain(r())}>
+                <Row testID={`log-group-${s().id}`} title={plain(r()) ? L(`Run ${r().index + 1}`, `第 ${r().index + 1} 次`) : s().title || L("Other steps", "其他步骤")} w={600} lines={0} sub={plain(r()) ? undefined : stepCount(s().lines.length)}
+                  trail={plain(r()) ? [cli(r()), stepCount(s().lines.length)].filter(Boolean).join(" · ") : undefined}
+                  lead={<If when={plan(r(), s())} else={<Icon name="terminal" tint={colors.muted} size={17} />}>{(p) =>
+                    <Mark state={p().state} failed={m.state() === "failed"} active={m.active()} />
+                  }</If>}
+                  end={<Icon name={open(r(), s()) ? "chevron-down" : "chevron"} size={16} tint={colors.muted} />}
+                  label={[s().title, stepCount(s().lines.length), open(r(), s()) ? L("Collapse", "收起") : L("Expand", "展开")].filter(Boolean).join(" · ")}
+                  onPress={() => expanded.update((prev) => ({ ...prev, [s().id]: !open(r(), s()) }))} />
+              </If>
+              <If when={open(r(), s())}><Lines lines={s().lines} /></If>
             </>
           }</Each>
           <If when={latest(r())}><Each of={m.plan().filter((p) => p.state === "todo" && !r().groups.some((s) => s.title === p.text))}>
@@ -151,7 +188,7 @@ export function TaskLog(props: { m: TaskModel }) {
         </Group>
       }</Each>
       <If when={!groups().length && task().steps?.length}><Group><Each of={task().steps ?? []}>
-        {(s) => <Line line={{ at: "", text: s().text }} stamp={[s().day, s().time].filter(Boolean).join(" ")} />}
+        {(s) => <Line line={{ at: "", text: shortGitHubRefs(s().text) }} stamp={[s().day === dayKey(new Date().toISOString()) ? "" : s().day?.replace(/^\d{4}-/, ""), s().time].filter(Boolean).join(" ")} />}
       </Each></Group></If>
       <If when={!m.steps() && !task().log_more}><T c={colors.muted}>{L("No steps recorded yet.", "还没有运行记录。")}</T></If>
       <If when={m.active()}><Button icon="refresh" label={L("Refresh log", "刷新记录")} onPress={() => void m.read()} /></If>

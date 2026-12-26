@@ -1,6 +1,6 @@
 // The Slack connection.
 import { cleanup, signal } from "nsh";
-import { type SlackView, slackChannels, type SlackCheckItem, type SlackCheck, patches, slackCreateUrl, slackSignature } from "../hub";
+import { type SlackView, slackChannels, type SlackCheckItem, type SlackCheck, clock, patches, slackCreateUrl, slackSignature } from "../hub";
 import { L } from "../i18n";
 import type { Hub } from "../look";
 import { Field } from "../parts";
@@ -54,7 +54,6 @@ function SlackChannelRows(props: { st: Settings; channels: string[]; names?: Rec
       <Each of={props.channels} key={(c) => c}>
         {(c) => <Row testID={`slack-channel-${c()}`} icon="chat"
           title={<T t="row" lines={2} testID={`slack-channel-name-${c()}`}>{`#${props.names?.[c()] ?? c()}`}</T>}
-          sub={props.names?.[c()] ? c() : undefined}
           end={<IconButton testID={`slack-channel-remove-${c()}`} icon="close" disabled={!!st.saving()}
             label={L(`Remove #${props.names?.[c()] ?? c()}`, `移除 #${props.names?.[c()] ?? c()}`)}
             onPress={() => { const id = c(); void save((channels) => channels.filter((x) => x !== id)); }} />} />}
@@ -130,10 +129,10 @@ function SlackCheckRows(props: { hub: Hub; st: Settings; view: () => SlackView }
         {(c) => <>
           <Row testID="slack-check-summary" onPress={() => open.set(!expanded())}
             title={<T testID="slack-check-result" t="row" w={600}>{bad().length ? L(`${bad().length} of ${c().items.length} checks need attention`, `${c().items.length} 项检查中 ${bad().length} 项有问题`) : L(`All ${c().items.length} checks passed`, `${c().items.length} 项检查全部通过`)}</T>}
-            sub={new Date(c().at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+            sub={clock(c().at)}
             end={<Icon name={expanded() ? "chevron-up" : "chevron-down"} size={16} tint={colors.muted} />} />
           <If when={expanded()}>
-            <Each of={c().items} key={(i) => i.id}>
+            <Each of={bad().length ? bad() : c().items} key={(i) => i.id}>
               {(i) => {
                 const line = () => slackCheckLine(i(), props.view().names);
                 return <Row testID={`slack-check-item-${i().id}`} icon={i().status === "ok" ? "check" : "close"}
@@ -152,7 +151,8 @@ export function SlackSettings(props: { hub: Hub; settings: Settings; Wrap: Wrap 
   const st = props.settings, W = props.Wrap;
   void st.loadSecrets();
   const has = (name: string) => st.secrets()?.some((k) => k.name === name);
-  const saved = () => SLACK_KEYS.every((k) => has(k.name));
+  /** The primary connects with both tokens: while it is connected they are there, whether or not the keys have been read. */
+  const saved = () => st.view()?.effective.slack?.state === "connected" || SLACK_KEYS.every((k) => has(k.name));
   const next = (v: SlackView) => {
     if (v.state === "error" && v.error === "missing_scope") return 0;
     if (v.state === "error" && (v.error === "token_rejected" || v.error === "token_type")) return 1;
@@ -169,12 +169,14 @@ export function SlackSettings(props: { hub: Hub; settings: Settings; Wrap: Wrap 
           hint={L("Noob checks DMs, mentions and threads you replied in. It can reply once with verified facts or an earlier decision. It never commits you to dates, prices or promises, or replies after you do.", "Noob 关注私信、提及和你回复过的讨论串，只用核实过的事实或已有决定代答。每个讨论串最多一次，不承诺日期、金额或其他事项。你回复后它就不代答。")}
           detail={v().state === "error" ? slackError(v().error) : !v().rules.enabled ? L("Turn on to watch Slack.", "开启后关注 Slack。") : saved()
             ? L("The primary machine connects within a minute or two.", "主控机会在一两分钟内连接。") : L("Finish the three steps below.", "完成下方三步。")} />
+        <If when={v().rules.enabled}>
         <If when={!saved() || v().state === "error"}><Setup st={st} view={v()} next={next(v())} Wrap={W} hub={props.hub} /></If>
         <W title={L("Where Noob may reply", "允许代答的地方")} hint={L("For other channels and past the daily limit, Noob drafts a reply and asks you.", "其他频道或超过上限的消息，Noob 会拟好回复交给你决定。")}>
           <SlackChannelRows st={st} channels={v().rules.channels} names={v().names} />
         </W>
         <W title={L("Signature", "署名")}><ReplyField st={st} id="slack" value={v().rules.signature} placeholder={slackSignature(v().user)} /></W>
         <If when={saved() && v().state !== "error"}><Setup st={st} view={v()} next={next(v())} Wrap={W} hub={props.hub} /></If>
+        </If>
       </>}
     </If>
   );
@@ -189,7 +191,7 @@ function Setup(props: { st: Settings; hub: Hub; view: SlackView; next: number; W
           url: props.view.manifest ? slackCreateUrl(props.view.manifest) : undefined, label: L("Open Slack", "打开 Slack"), actionID: "slack-create" },
         ...SLACK_KEYS.map((k) => ({ id: `slack-key-${k.name}`, title: k.label(), key: k.name, hint: k.hint(), actionID: `slack-key-set-${k.name}` })),
       ]} />
-      <If when={props.view.rules.enabled}><SlackCheckRows hub={props.hub} st={props.st} view={() => props.view} /></If>
+      <SlackCheckRows hub={props.hub} st={props.st} view={() => props.view} />
     </W>
   );
 }

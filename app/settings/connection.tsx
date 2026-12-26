@@ -67,7 +67,7 @@ export function Connection(props: {
   const set = (patch: { daily_limit?: number; enabled?: boolean }) => { if (!st.saving()) void st.save(patches[id](patch)); };
   const pick = (v: string) => set({ daily_limit: Number(v) });
   const options = () => props.limits.map((n) => ({ id: String(n), value: String(n), label: label(n), testID: `${id}-limit-${n}` }));
-  const compact = () => !dense() && props.limits.includes(limit());
+  const compact = () => !dense() && props.limits.includes(limit()), on = () => rules().enabled;
   return (
     <>
       <If when={props.view.state === "connected"}>
@@ -86,13 +86,13 @@ export function Connection(props: {
           title={<T t="row" w={600} testID={props.account ? `${id}-account` : `${id}-state`} lines={2}>{props.account || props.state}</T>}
           sub={<T testID={props.account ? `${id}-state` : undefined} t="subh" c={props.view.state === "error" ? colors.warn : colors.muted}>{props.account ? props.state : props.detail}</T>}
           end={<Switch testID={`${id}-enabled`} label={watch} checked={rules().enabled} disabled={!!st.saving()} onChange={(enabled) => set({ enabled })} />} />
-        <If when={!compact()}>
+        <If when={on() && !compact()}>
           <Row testID={`${id}-limit`} title={title} lines={2} subLines={0}
             sub={slack ? L("Past the limit, messages wait for you.", "超过上限后，消息都等你处理。") : L("Past the limit, questions go in the digest.", "超过上限后，问题留到每日汇总。")}
             end={<Dropdown testID={`${id}-limit-menu`} label={L("Up to", "上限")} value={label(limit())} options={options()} selected={String(limit())} onPick={pick} />} />
         </If>
       </W>
-      <If when={compact()}>
+      <If when={on() && compact()}>
         <V gap={7}>
           <T t="subh" w={600} c={colors.muted} style={{ paddingHorizontal: 16 }}>{title}</T>
           <Segmented fill label={title} value={String(limit())} options={options()} onChange={pick} />
@@ -103,9 +103,9 @@ export function Connection(props: {
 }
 
 type Step = { id: string; actionID: string; title: string; hint: string; label?: string; url?: string; key?: string };
-/** A token can be pasted directly, even if the owner already did the other steps in the browser. */
+/** A token can be pasted directly, even if the owner already did the other steps in the browser. Once all are done (`next` below 0) they fold into one row. */
 export function Steps(props: { st: Settings; steps: Step[]; next: number }) {
-  const st = props.st, open = signal<number | undefined>(undefined), opening = signal(false);
+  const st = props.st, open = signal<number | undefined>(undefined), opening = signal(false), unfolded = signal(false);
   const current = () => open() ?? props.next;
   effect(() => { void props.next; open.set(undefined); });
   const stored = (step: Step) => !!step.key && !!st.secrets()?.some((k) => k.name === step.key);
@@ -127,7 +127,11 @@ export function Steps(props: { st: Settings; steps: Step[]; next: number }) {
   };
   return (
     <>
-      <Each of={props.steps} key={(s) => s.id}>
+      <If when={props.next < 0}>
+        <Row testID="steps-done" title={L("Connection steps", "连接步骤")} trail={L("Done", "已完成")} onPress={() => unfolded.update((x) => !x)}
+          end={<Icon name={unfolded() ? "chevron-up" : "chevron-down"} size={16} tint={colors.muted} />} />
+      </If>
+      <Each of={props.next < 0 && !unfolded() ? [] : props.steps} key={(s) => s.id}>
         {(s, i) => {
           const expanded = () => i() === current();
           const toggle = () => open.set(expanded() ? -1 : i());
@@ -163,8 +167,7 @@ export function ReplyField(props: { st: Settings; id: Service | "keywords"; valu
       <Field label={keywords ? L("Only follow messages containing", "只跟进包含这些关键词的消息") : L("Shown under each reply", "附在每条回复下")}
         testID={keywords ? "discord-keywords" : `${id}-signature`} value={draft() ?? props.value} placeholder={keywords ? props.placeholder : L("Noob’s default signature", "Noob 的默认署名")}
         onChange={draft.set} onSubmit={() => void save()} maxLength={keywords ? undefined : 120}
-        hint={keywords ? L("Separate with commas. Case doesn’t matter. Mentions count as @name. Clear to follow every message.", "用逗号分隔，不分大小写。提及按 @名字 匹配。清空则跟进所有消息。")
-          : L("Leave blank for Noob’s own signature.", "留空则用 Noob 的默认署名。")} />
+        hint={keywords ? L("Separate with commas. Case doesn’t matter. Mentions count as @name. Clear to follow every message.", "用逗号分隔，不分大小写。提及按 @名字 匹配。清空则跟进所有消息。") : undefined} />
       <If when={!keywords}>
         <V gap={3} testID={`${id}-signature-preview`} style={{ paddingLeft: 10, borderLeftWidth: 3, borderColor: colors.border }}>
           <T t="subh">{L("Thanks, the fix is in the latest release.", "谢谢，最新版本已经修复。")}</T>

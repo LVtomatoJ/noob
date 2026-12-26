@@ -397,10 +397,13 @@ export function PhoneVersions(props: { desk: Desk; skill: SkillDetail; read: Ver
             <Group testID={`version-${v().version}`}>
               <Row
                 title={
-                  <H gap={8} style={{ flexWrap: "wrap" }}>
-                    <T t="row" w={600} num>{`v${v().version} ${versionTitle(v())}`}</T>
-                    <If when={badge()}>{(b) => <Badge label={b().label} variant={b().variant} size="sm" />}</If>
-                  </H>
+                  <V gap={3}>
+                    <H gap={8}>
+                      <T t="row" w={600} num>{`v${v().version}`}</T>
+                      <If when={badge()}>{(b) => <Badge label={b().label} variant={b().variant} size="sm" />}</If>
+                    </H>
+                    <T t="row" lines={4}>{versionTitle(v())}</T>
+                  </V>
                 }
                 sub={versionByLine(v())}
                 minHeight={64}

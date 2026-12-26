@@ -1,7 +1,7 @@
 // The connection to a hub: the saved address and session, the live feed and status, and the demo switch.
 import { computed, host, setColorScheme, Storage, signal, untracked, effect, lifecycle } from "nsh";
 import { isDemo, DEMO_URL, DEMO_TOKEN, type Socket, hubFetch, openSocket } from "./demo";
-import { asksOf, normalizeUrl, type HubEvent, type Status, merge, wsUrl, type Attachment, type SettingsView } from "./hub";
+import { asksOf, normalizeUrl, tidyTitles, type HubEvent, type Status, merge, wsUrl, type Attachment, type SettingsView } from "./hub";
 import { LANG_KEY, lang, L } from "./i18n";
 import { themePref } from "./look";
 import { failure } from "./parts";
@@ -113,6 +113,8 @@ const RETRY_EVERY = 3000, RETRY_MOST = 120_000;
  * chat "live" but frozen. Ping on this interval; no frame back within STALE_AFTER means the socket is dead. */
 const PING_EVERY = 25_000;
 const STALE_AFTER = 60_000;
+/** A read without an answer for this long is given up: its page says so and offers to try again, instead of reading for ever. Once it has begun to come, a long one on a slow network gets the second. */
+const READ_MS = 45_000, BODY_MS = 120_000;
 
 /** What this device last knew of a server: the app opens with it where there is no connection. */
 type Kept = { at: string; status: Status; events: HubEvent[] };
@@ -192,7 +194,7 @@ export function createHub(cfg: Config) {
   async function loadStatus() {
     try {
       const r = await hubFetch(`${cfg.url}/api/status`, { headers });
-      if (r.ok) setStatus((await r.json()) as Status);
+      if (r.ok) setStatus(tidyTitles((await r.json()) as Status));
     } catch {
       /* the feed reports the connection */
     }
@@ -241,7 +243,7 @@ export function createHub(cfg: Config) {
       if (ws === socket) { lastFrame = Date.now(); hear(); }
       if (m.data === "pong") return;
       try {
-        const d = JSON.parse(String(m.data)) as HubEvent & { $status?: Status };
+        const d = tidyTitles(JSON.parse(String(m.data)) as HubEvent & { $status?: Status });
         if (d.$status) setStatus(d.$status);
         else events.update((evs) => merge(evs, [d]));
       } catch {
@@ -295,18 +297,25 @@ export function createHub(cfg: Config) {
 
   /** A JSON call of the hub's API: never throws (status 0 when unreachable); a 401 ends the session. */
   async function api(method: string, path: string, body?: unknown): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> {
+    const late = new AbortController(), limit = (ms: number) => (method === "GET" ? setTimeout(() => late.abort(), ms) : undefined);
+    let timer = limit(READ_MS);
     try {
-      const r = await hubFetch(`${cfg.url}${path}`, method === "GET" ? { headers } : { method, headers, body: JSON.stringify(body ?? {}) });
+      const r = await hubFetch(`${cfg.url}${path}`, method === "GET" ? { headers, signal: late.signal } : { method, headers, body: JSON.stringify(body ?? {}) });
+      clearTimeout(timer);
+      timer = limit(BODY_MS);
       if (r.status === 401) conn.set("unauthorized");
       let data: Record<string, unknown> = {};
       try {
-        data = ((await r.json()) ?? {}) as Record<string, unknown>;
-      } catch {
+        data = tidyTitles(((await r.json()) ?? {}) as Record<string, unknown>);
+      } catch (e) {
+        if (late.signal.aborted) throw e;
         /* no body */
       }
       return { ok: r.ok, status: r.status, data };
     } catch {
       return { ok: false, status: 0, data: {} };
+    } finally {
+      clearTimeout(timer);
     }
   }
 

@@ -10,7 +10,7 @@ import { Text, View } from "nsh";
 import { Input as BaseInput, NumberInput as BaseNumberInput, OtpInput, type OtpInputRef, Switch as BaseSwitch } from "nsh/base";
 import { Icon, type IconName } from "./icons";
 import { follow, Spinner } from "./motion";
-import { alpha, colors, fieldFocus, float, focusRing, hovered, isDark, key, motion, raise, slab, soft, tints, well } from "./theme";
+import { alpha, colors, fieldFocus, float, focusRing, hovered, iosGlass, isDark, key, motion, raise, slab, soft, tints, well } from "./theme";
 import { controlFont, controlMetrics, type ControlSize, corner, dense, duration, font, leading, press as give, size, touch } from "./tokens";
 import { Tooltip } from "./tooltip";
 
@@ -79,7 +79,7 @@ export function Button(props: {
         alignItems: "flex-start",
         justifyContent: "center",
         gap: m().gap,
-        paddingHorizontal: m().padX,
+        paddingHorizontal: props.grow ? 12 : m().padX, // one that shares a row has room beside its words already
         paddingVertical: (m().height - m().line) / 2,
         borderRadius: m().height / 2,
         borderCurve: "continuous",
@@ -99,7 +99,7 @@ export function Button(props: {
         <View style={{ marginTop: (m().line - m().icon) / 2 }}><Icon name={props.icon!} size={m().icon} tint={fg()} weight={2} /></View>
       </If>
       <View style={{ flexShrink: 1, minWidth: 0, gap: 1 }}>
-        <Text style={{ textAlign: "center", fontSize: m().font, lineHeight: m().line, fontWeight: props.size === "sm" && !touch ? "500" : "600", color: fg() }}>{props.label}</Text>
+        <Text class="text-pretty" style={{ textAlign: "center", fontSize: m().font, lineHeight: m().line, fontWeight: props.size === "sm" && !touch ? "500" : "600", color: fg() }}>{props.label}</Text>
         <If when={props.note}><Text style={{ textAlign: "center", fontSize: font.xs, lineHeight: leading.xs, color: alpha(fg(), 0.72) }}>{props.note}</Text></If>
       </View>
       <If when={props.checked}>
@@ -130,7 +130,7 @@ export function IconButton(props: {
 }) {
   const round = () => props.variant === "float" || props.variant === "primary";
   const box = () => (touch ? (props.size === "sm" ? 36 : 44) : round() ? 32 : 28);
-  const look = (): ViewStyle => (props.variant === "primary" ? key() : props.variant === "float" ? float() : { backgroundColor: props.selected ? colors.selected : "transparent" });
+  const look = (): ViewStyle => (props.variant === "primary" ? key() : props.variant === "float" ? float(false, true) : { backgroundColor: props.selected ? colors.selected : "transparent" });
   return (
     <View
       role="button"
@@ -140,7 +140,7 @@ export function IconButton(props: {
       onPress={() => !props.disabled && props.onPress()}
       tooltip={!touch && props.tooltip !== false ? <Tooltip label={props.label} shortcut={props.shortcut} /> : undefined}
       hoverStyle={props.disabled ? undefined : round() ? { opacity: 0.86 } : hovered()}
-      activeStyle={props.disabled ? undefined : { ...(round() ? { opacity: 0.78 } : { backgroundColor: colors.press }), transform: [{ scale: give.control }] }}
+      activeStyle={props.disabled || (iosGlass && props.variant === "float") ? undefined : { ...(round() ? { opacity: 0.78 } : { backgroundColor: colors.press }), transform: [{ scale: give.control }] }}
       focusStyle={focusRing()}
       hitSlop={touch && box() < 44 ? 4 : undefined}
       style={{
