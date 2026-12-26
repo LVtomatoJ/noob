@@ -148,7 +148,11 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
     ]);
     Object.assign(files.get("memory/lessons.md")!, { version: 2, by: "linux-box", updated: iso(38) });
     Object.assign(files.get("knowledge/website.md")!, { used: ["T-0115", "T-0117"] });
-    Object.assign(files.get("memory/preferences.md")!, { by: "owner", used: ["T-0116", "T-0117", "T-0118"] });
+    past.set("memory/preferences.md", [
+      { seq: ++seq, version: 2, ts: iso(60 * 30), by: "studio", msg: "", task: "T-0112", content: files.get("memory/preferences.md")!.content },
+      { seq: ++seq, version: 1, ts: iso(60 * 24 * 12), by: "owner", msg: "", content: files.get("memory/preferences.md")!.content.replace(/- [^\n]*\n$/, "") },
+    ]);
+    Object.assign(files.get("memory/preferences.md")!, { version: 2, by: "studio", used: ["T-0116", "T-0117", "T-0118"] });
     files.set("agents/dev/memory.md", { updated: iso(60 * 24 * 30), content: L("# Old notes on development\n\n- CI needs Node 22.\n", "# 以前的开发笔记\n\n- CI 需要 Node 22。\n") });
     files.set("decisions/closed/D-0038.md", { updated: iso(60 * 24 * 4), content: L( // as closeDecision in src/decisions.ts files it
       `---\nid: D-0038\nquestion: Merge the fix of the flaky checkout test?\noptions: A: Merge it | B: Close it and look for the cause\nrecommendation: A\nanswer: B\nanswered_by: owner(app)\nanswered: ${iso(60 * 24 * 4)}\n---\n## Context\nThe test passes with the fix, but it also fails on main without it.\n\n## Options\n- A: Merge it\n- B: Close it and look for the cause\n\n## Answer (owner(app))\nB\n`,

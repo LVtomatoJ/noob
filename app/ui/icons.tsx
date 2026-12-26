@@ -91,5 +91,5 @@ export type IconName = keyof typeof ICONS;
 export function Icon(props: { name: IconName; size?: number; tint: string; weight?: number }) {
   // The icon draws in the text color, which any element takes.
   const style = (): TextStyle => ({ pointerEvents: "none", color: props.tint });
-  return <SetIcon icon={ICONS[props.name]} size={props.size ?? 20} strokeWidth={props.name === "noob" || props.name === "github" ? undefined : (props.weight ?? 1.8) + (props.name === "more" ? 1 : 0)} style={style()} />;
+  return <SetIcon icon={ICONS[props.name]} size={props.size ?? 20} strokeWidth={props.name === "noob" || props.name === "github" ? undefined : (props.weight ?? 1.8) + (props.name === "more" ? 1.7 : 0)} style={style()} />;
 }
