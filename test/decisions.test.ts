@@ -9,10 +9,11 @@ import { choice } from "../src/waits";
 const W = mkdtempSync(join(tmpdir(), "hub-decisions-"));
 let judgeReply: any = null;
 const sent: string[] = [];
+let onSent: (() => void) | undefined;
 const realRunner = await import("../src/runner");
 mock.module("../src/runner", () => ({ ...realRunner, ask: async () => judgeReply }));
 const realNotify = await import("../src/notify");
-mock.module("../src/notify", () => ({ ...realNotify, openDecisionIds: () => new Set<string>(), pollReplies: async () => [], notify: async (t: string) => { sent.push(t); return ["test"]; } }));
+mock.module("../src/notify", () => ({ ...realNotify, openDecisionIds: () => new Set<string>(), pollReplies: async () => [], notify: async (t: string) => { sent.push(t); onSent?.(); return ["test"]; } }));
 
 let core: typeof import("../src/core"), dec: typeof import("../src/decisions"), auto: typeof import("../src/autonomy");
 beforeAll(async () => {
@@ -331,4 +332,13 @@ test("amendDecision leaves closed card untouched when the task is missing", () =
   expect(dec.amendDecision(id, "B", "owner(chat)")).toBeNull();
   expect(closed(id).answer).toBe("A");
   expect(closed(id).amended).toBeUndefined();
+});
+
+test("a card answered while its message goes out stays closed", async () => {
+  judgeReply = { verdict: "hold", reason: "taste" };
+  const id = open("A");
+  onSent = () => dec.closeDecision(id, "B", "owner(chat)");
+  try { await dec.routeDecision(id, cfg, "h"); } finally { onSent = undefined; }
+  expect(existsSync(core.P("decisions", "open", `${id}.md`))).toBe(false);
+  expect(closed(id).answer).toBe("B");
 });

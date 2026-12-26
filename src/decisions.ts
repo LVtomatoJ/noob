@@ -358,6 +358,7 @@ export async function routeDecision(id: string, cfg: Cfg, host: string, verdict?
   const ids = await notify(text, cfg, { kind: menu ? "menu" : "decision", ref: id, options: opts,
     attachments: (meta.attachments ?? "").split(" | ").filter(Boolean), from: `${agentName(meta.agent)}@${meta.host}`,
     ...(menu ? {} : { brief: { tag: "decide" as const } }) });
+  if (!existsSync(P("decisions", "open", `${id}.md`))) return; // answered while the message went out: do not open it again
   writeDoc(P("decisions", "open", `${id}.md`), { ...meta, held: now(), notified: ids.join(",") }, body);
   journal(host, `📨 ${id} held for owner: ${meta.question}`);
 }
