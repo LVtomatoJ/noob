@@ -195,6 +195,23 @@ export function taskProducts(m: Record<string, string>): { changes?: TaskChanges
   return { ...(changes ? { changes } : {}), ...(pulls?.length ? { pulls } : {}), ...(message ? { message } : {}) };
 }
 
+/** Where a cancelled task returns on restore: the state it had before cancelling, else the queue (`inbox`). */
+export function restoreTarget(
+  meta: Record<string, string>,
+  hasCard: boolean,
+): { folder: "inbox" | "waiting" | "blocked" | "proposed" | "failed"; state: string } {
+  const from = meta.cancelled_from;
+  if (from === "failed" || (!from && meta.status === "failed")) return { folder: "failed", state: "failed" };
+  if (from === "proposed") return { folder: "proposed", state: "proposed" };
+  if (from === "waiting") {
+    const parked = !!(meta.cancelled_wake_at || meta.wake_at || meta.wait_kind);
+    return { folder: "waiting", state: parked ? "parked" : "waiting" };
+  }
+  if (from === "blocked" && hasCard) return { folder: "blocked", state: "blocked" };
+  const state = meta.parked && meta.requires ? "nohost" : "inbox";
+  return { folder: "inbox", state };
+}
+
 /** Where a task came from and what it used: its automation or request, projects, skills, and whether it found nothing to do. */
 export const taskOrigin = (m: Record<string, string>, state: string, summary = "") => ({
   source: m.source, channels: m.channels ? taskChannels(m) : undefined, skills: m.skills_used, quiet: (state === "done" && isNoChangeRoutine(m.source, summary)) || undefined });

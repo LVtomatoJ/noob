@@ -19,7 +19,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { b64dec, b64enc, handleFiles, handleReadFiles, initFilesSchema, writeOwnerFile } from "./files";
 import { FREE, LEAN, PLANS, SHED, TARGET, latestOnly } from "./budget";
-import { type ChannelEdit, channelEdit, channelFeed, channelsView, feedLimit, historyQuery, listChannelRows, taskHistory, taskInfo } from "./tools";
+import { type ChannelEdit, channelEdit, channelFeed, channelsView, feedLimit, historyQuery, listChannelRows, parseDoc, restoreTarget, TASK_ID, taskHistory, taskInfo } from "./tools";
 import { CODE_RE, newCode, normCode } from "./authcode";
 import { newSecret, otpauthUri, totpMatch } from "./totp";
 import { mediaResponse, ownerAttachments, sniffImage, uploadId, uploadProblem } from "./uploads";
@@ -543,6 +543,12 @@ export class Hub extends DurableObject<Env> {
   }
 
   hostOnline() { if (this.ctx.getWebSockets("host").length) return true; const seen = this.get("host_seen"); return !!seen && Date.now() - seen < STALE_MS; }
+  /** Whether the primary understands this inbox item type; false when a primary pushed state without announcing it (older version). */
+  hostSupports(action: string): boolean {
+    const caps = this.get("host_inbox") as string[] | null;
+    if (Array.isArray(caps)) return caps.includes(action);
+    return !this.get("status");
+  }
   /** The primary pushes live agent activity only while someone looks: tell it when that changes. */
   tellWatchers() {
     const n = this.ctx.getWebSockets("owner").filter((ws) => ws.readyState === WebSocket.OPEN).length;
@@ -999,6 +1005,35 @@ export class Hub extends DurableObject<Env> {
       this.toInbox({ type: "cancel", id, done: done === true });
       return json({ ok: true });
     }
+    if (p === "/api/tasks/retry" && m === "POST") { // owner: retry a failed task; the primary host puts it back in the queue
+      if (who === "machine") return json({ error: "forbidden" }, 403);
+      const { id, cli } = (await req.json().catch(() => ({}))) as { id?: unknown; cli?: unknown };
+      if (typeof id !== "string" || !TASK_ID.test(id)) return json({ error: "id required" }, 400);
+      if (!this.hostSupports("retry"))
+        return json({ error: L("The primary machine runs an older Noob and cannot retry tasks yet", "主控机还是旧版 Noob，还不支持重试任务") }, 404);
+      const t = taskInfo(this.mcp.store(), id);
+      if (!t || t.state !== "failed") return json({ error: "not failed" }, 409);
+      const runner = cli === "claude" || cli === "codex" || cli === "agy" ? cli : undefined;
+      this.toInbox({ type: "retry", id, ...(runner ? { cli: runner } : {}) });
+      return json({ ok: true });
+    }
+    if (p === "/api/tasks/restore" && m === "POST") { // owner: undo a cancel; the primary host puts the task back
+      if (who === "machine") return json({ error: "forbidden" }, 403);
+      const { id } = (await req.json().catch(() => ({}))) as { id?: unknown };
+      if (typeof id !== "string" || !TASK_ID.test(id)) return json({ error: "id required" }, 400);
+      if (!this.hostSupports("restore"))
+        return json({ error: L("The primary machine runs an older Noob and cannot restore tasks yet", "主控机还是旧版 Noob，还不支持恢复任务") }, 404);
+      const store = this.mcp.store();
+      const t = taskInfo(store, id);
+      const f = t?.state === "cancelled" ? store.read(`tasks/rejected/${id}.md`) : null;
+      const meta = f ? parseDoc(f.text).meta : null;
+      if (!meta?.cancelled) return json({ error: "not cancelled" }, 409);
+      const closedCard = meta.decision ? store.read(`decisions/closed/${meta.decision}.md`) : null;
+      const hasCard = !!(meta.decision && (store.read(`decisions/open/${meta.decision}.md`) || (closedCard && parseDoc(closedCard.text).meta.cancelled_with === id)));
+      const { state } = restoreTarget(meta, hasCard);
+      this.toInbox({ type: "restore", id });
+      return json({ ok: true, state });
+    }
     if (p === "/api/channels" && m === "GET") {
       const v = channelsView(this.mcp.store(), undefined, undefined, (slug) =>
         this.sql.exec("SELECT ts FROM events WHERE json_extract(json, '$.channel') = ? ORDER BY seq DESC LIMIT 1", slug).toArray()[0]?.ts as string | undefined);
@@ -1097,9 +1132,11 @@ export class Hub extends DurableObject<Env> {
       return json(this.append(e));
     }
     if (p === "/api/host/state" && m === "PUT") {
-      const { status, settings } = (await req.json()) as { status?: unknown; settings?: unknown };
+      const { status, settings, inbox } = (await req.json()) as { status?: unknown; settings?: unknown; inbox?: unknown };
       // over budget the dashboard refreshes at most every 10 minutes
       const shed = this.level() === "shed" && Date.now() - (this.flushed.get("status_at") ?? 0) < 10 * 60_000;
+      if (Array.isArray(inbox)) this.set("host_inbox", inbox.filter((x): x is string => typeof x === "string").slice(0, 40));
+      else if (status) this.set("host_inbox", []);
       if (settings) this.set("settings", settings);
       if (status && !shed) { this.flushed.set("status_at", Date.now()); this.set("status", status); this.mcp.onChanged(["noob://status"]); this.pushStatus(); }
       else if (settings) this.pushStatus(); // the primary has taken over what the owner saved: open pages read it again

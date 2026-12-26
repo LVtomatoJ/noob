@@ -439,6 +439,14 @@ export const setCancelTask = (fn: (tid: string, done?: boolean) => Promise<strin
 /** The owner cancels a task (queued, waiting, blocked, proposed or running). */
 /** done: the owner finished it himself (merged by hand, …): it ends as done, not cancelled. */
 export const cancelTask = async (tid: string, done = false) => (cancelHook ? cancelHook(tid, done) : "not available");
+let retryHook: ((tid: string, cli?: string) => Promise<"ok" | "not failed">) | null = null;
+export const setRetryTask = (fn: (tid: string, cli?: string) => Promise<"ok" | "not failed">) => { retryHook = fn; };
+/** The owner retries a failed task, optionally pinned to one runner for that run only. */
+export const retryTask = async (tid: string, cli?: string): Promise<"ok" | "not failed" | "not available"> => (retryHook ? retryHook(tid, cli) : "not available");
+let restoreHook: ((tid: string) => Promise<{ ok: true; state: string } | { error: string }>) | null = null;
+export const setRestoreTask = (fn: (tid: string) => Promise<{ ok: true; state: string } | { error: string }>) => { restoreHook = fn; };
+/** The owner undoes a cancel: puts a cancelled task back to its prior state (or the queue). */
+export const restoreTask = async (tid: string): Promise<{ ok: true; state: string } | { error: string }> => (restoreHook ? restoreHook(tid) : { error: "not available" });
 let opHook: ((op: any) => Promise<unknown>) | null = null;
 export const setApplyOp = (fn: (op: any) => Promise<unknown>) => { opHook = fn; };
 /** A write the cloud MCP server handed over (create/amend/cancel a task, remember, …): performed here, where the data lives. */
@@ -702,6 +710,18 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
         const { id, done } = (await req.json().catch(() => ({}))) as { id?: string; done?: boolean };
         if (!id || !/^T-[\w]*\d{4}$/.test(id)) return json({ error: "id required" }, 400);
         return json({ ok: true, result: await cancelTask(id, done === true) });
+      }
+      if (url.pathname === "/api/tasks/retry" && req.method === "POST") {
+        const { id, cli } = (await req.json().catch(() => ({}))) as { id?: unknown; cli?: unknown };
+        if (typeof id !== "string" || !TASK_ID.test(id)) return json({ error: "id required" }, 400);
+        const r = await retryTask(id, isAgentCli(cli) ? cli : undefined);
+        return r === "ok" ? json({ ok: true }) : json({ error: r }, r === "not failed" ? 409 : 503);
+      }
+      if (url.pathname === "/api/tasks/restore" && req.method === "POST") {
+        const { id } = (await req.json().catch(() => ({}))) as { id?: unknown };
+        if (typeof id !== "string" || !TASK_ID.test(id)) return json({ error: "id required" }, 400);
+        const r = await restoreTask(id);
+        return "ok" in r ? json(r) : json(r, r.error === "not cancelled" ? 409 : 503);
       }
       if (url.pathname === "/api/channels" && req.method === "GET") {
         const last = new Map(feed("", 5000).flatMap((e) => (e.channel ? [[e.channel, e.ts] as const] : [])));

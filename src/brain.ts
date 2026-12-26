@@ -97,7 +97,10 @@ async function ghJson(args: string[]): Promise<any | null> {
 /** A task is one conversation: the owner's message on a finished task puts it back in the queue, same id, its runs as context. */
 export function reopenTask(file: string, text: string) {
   const { meta, body } = readDoc(file);
-  writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, claimed_by: undefined, status: undefined, finished: undefined, wake_at: undefined, decision: undefined, attempt: undefined, killed_runs: undefined, resumed: "yes" },
+  const pin = meta.cli_restore !== undefined
+    ? { cli: meta.cli_restore === "auto" ? undefined : meta.cli_restore, cli_restore: undefined }
+    : {};
+  writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, ...pin, claimed_by: undefined, status: undefined, finished: undefined, wake_at: undefined, decision: undefined, attempt: undefined, killed_runs: undefined, resumed: "yes" },
     `${body}\n\n## Owner follow-up ${now()}\n> ${text.replace(/\n/g, "\n> ")}\n\nReopened by the owner's message above: the earlier runs are your context, act on it now.\n`);
   unlinkSync(file);
 }

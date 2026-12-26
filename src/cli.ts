@@ -35,9 +35,9 @@ import { githubStarved, refreshOpenPulls, taskPulls } from "./github";
 import { prMergeCmd, pushCmd } from "./merge";
 import { sharedSecrets } from "./secrets";
 import { doctor, visual } from "./visual";
-import { ackInbound, answerFromChat, appendEvent, cancelTask, feed, forwardEvent, handleOwnerMessage, mediaDays, wordsToAnsweredCard, pendingInbound, pruneMedia, recentChat, routineTitle, setApplyOp, setCancelTask, setUpdateFleet, setRunRoutine, onSettingsSaved, startServer, status as hubStatus, uploadMedia } from "./server";
+import { ackInbound, answerFromChat, appendEvent, cancelTask, feed, forwardEvent, handleOwnerMessage, mediaDays, wordsToAnsweredCard, pendingInbound, pruneMedia, recentChat, routineTitle, setApplyOp, setCancelTask, setRestoreTask, setRetryTask, setUpdateFleet, setRunRoutine, onSettingsSaved, startServer, status as hubStatus, uploadMedia } from "./server";
 import { addFollowUp, isAck, reopenTask, routeWithoutModel, type BrainOut, createChatModel, systemPrompt, dataActs, localStore, githubItem, logBrain, think } from "./brain";
-import { isWrite, runTool } from "../cloud/src/tools";
+import { isWrite, restoreTarget, runTool } from "../cloud/src/tools";
 import { cloudDeploy, startCloudBridge } from "./cloud";
 import { adoptCloudUrl, clockSkewMs, readHubToml } from "./sync";
 import { judgeAccuracy, level, needsApproval, newerParkedCopy, newestParkedCopies, noteStuckRoutine, proposeBatch, resolveProposals, retireParkedCopy, retireUnrunnableCopy, retireUnrunnableProposed, routineParkedOnDecision, routineQueued, routinesAwaitingApproval, supersedeProposed } from "./autonomy";
@@ -400,7 +400,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
     journal(host, `  ↳ ${id}: ${f.title}`);
   }
   // gate_channels: the projects the task had before a run named its own (work.ts gated); "" is none, and has to stay
-  const done = { ...meta, ...products, channels: chans, gate_channels: meta.gate_channels ?? meta.channels ?? "", cli_used: cli, finished: now(), status: res.status, gate_override: undefined, requeue_note: undefined, stalls: undefined, killed_runs: undefined };
+  const done = { ...meta, ...products, ...restoreCliPin(meta), channels: chans, gate_channels: meta.gate_channels ?? meta.channels ?? "", cli_used: cli, finished: now(), status: res.status, gate_override: undefined, requeue_note: undefined, stalls: undefined, killed_runs: undefined };
   // followups asked for but not created are recorded, never dropped silently; a rerun re-emitting them is not news
   const left = asked.slice(spawn.length);
   const dropped = droppedFollowups(left, capped);
@@ -416,7 +416,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
     journal(host, `↻ ${meta.id} rerun with the owner's follow-up`);
     const ran = body;
     body += added;
-    await requeue(`[${host}] ${meta.id} follow-up`, products, () => ran + runNote + body.slice(ran.length) +
+    await requeue(`[${host}] ${meta.id} follow-up`, { ...products, ...restoreCliPin(meta) }, () => ran + runNote + body.slice(ran.length) +
       "\nThe owner added the follow-up above while you were working: handle the whole request including it.\n");
     return;
   }
@@ -465,6 +465,12 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   }
   await _commitPush(`[${host}] ${res.status} ${meta.id}: ${meta.title}`);
   });
+}
+
+/** Undo a one-run CLI pin (`retryTask`) once that run has finished. */
+function restoreCliPin(meta: Record<string, string>): Record<string, string | undefined> {
+  if (meta.cli_restore === undefined) return {};
+  return { cli: meta.cli_restore === "auto" ? undefined : meta.cli_restore, cli_restore: undefined };
 }
 
 /** Collect worktree diff counts and confirmed GitHub PRs once a run ends (outside the sync lock). */
@@ -890,6 +896,7 @@ async function handleFailure(meta: Record<string, string>, body: string, { summa
       if (kept) unlinkSync(claim);
       unlinkSync(f);
       writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta,
+        ...restoreCliPin(meta),
         ...(failedMeta.changes ? { changes: failedMeta.changes } : {}),
         ...(failedMeta.pulls ? { pulls: failedMeta.pulls } : {}),
         gate_override: (kept?.meta ?? meta).gate_override, claimed_by: undefined, status: undefined,
@@ -1277,7 +1284,7 @@ export async function tick(cfg: Cfg, background = false) {
     // (on macOS a parked subscription's check starts a `security` process)
     const startable = new Map<string, boolean>();
     const canStart = (m: Record<string, string>) => {
-      const k = JSON.stringify([allowedClis(m, cfg), clisFor(m, cfg) ?? null]);
+      const k = JSON.stringify([allowedClis(m, cfg), clisFor(m, cfg) ?? null, m.cli_restore !== undefined]);
       if (!startable.has(k)) startable.set(k, !!taskAccount(cfg, m));
       return startable.get(k)! && !(updating && isExclusive(m)); // the new version's tests are not to run beside it
     };
@@ -1481,7 +1488,7 @@ export const closeTask = async (host: string, tid: string, done = false) => {
   agentProcs.get(tid)?.kill("SIGTERM");
   if (done) writeDoc(P("tasks", "done", `${tid}.md`), { ...meta, ...(pulls ? { pulls } : {}), claimed_by: undefined, finished: now(), wake_at: undefined },
     `${body}\n\n## Done ${now()}\nThe owner marked this task done (finished it himself).\n`);
-  else writeDoc(P("tasks", "rejected", `${tid}.md`), { ...meta, claimed_by: undefined, cancelled: now(), wake_at: undefined },
+  else writeDoc(P("tasks", "rejected", `${tid}.md`), { ...meta, claimed_by: undefined, cancelled: now(), cancelled_from: where, ...(where === "waiting" && meta.wake_at ? { cancelled_wake_at: meta.wake_at } : {}), wake_at: undefined },
     `${body}\n\n## Cancelled ${now()}\nThe owner cancelled this task.\n`);
   unlinkSync(f);
   for (const kid of (meta.children ?? "").split(",").filter(Boolean)) { // its sub-tasks go with it
@@ -1489,13 +1496,13 @@ export const closeTask = async (host: string, tid: string, done = false) => {
     if (!k) continue;
     const kd = readDoc(P("tasks", k, `${kid}.md`));
     if (done) writeDoc(P("tasks", "done", `${kid}.md`), { ...kd.meta, finished: now() }, `${kd.body}\n\n## Done ${now()}\nParent ${tid} was marked done by the owner.\n`);
-    else writeDoc(P("tasks", "rejected", `${kid}.md`), { ...kd.meta, cancelled: now() }, `${kd.body}\n\n## Cancelled ${now()}\nParent ${tid} was cancelled.\n`);
+    else writeDoc(P("tasks", "rejected", `${kid}.md`), { ...kd.meta, cancelled: now(), cancelled_from: k, cancelled_with: tid, ...(k === "waiting" && kd.meta.wake_at ? { cancelled_wake_at: kd.meta.wake_at } : {}), wake_at: undefined }, `${kd.body}\n\n## Cancelled ${now()}\nParent ${tid} was cancelled.\n`);
     unlinkSync(P("tasks", k, `${kid}.md`));
   }
   for (const d of list(P("decisions", "open"))) { // its open cards go too: nothing is left to answer
     const dd = readDoc(d);
     if (dd.meta.task !== tid) continue;
-    writeDoc(P("decisions", "closed", basename(d)), { ...dd.meta, answer: done ? L("Done", "已完成") : L("Cancelled", "已取消"), answered_by: "owner(app)", answered: now() },
+    writeDoc(P("decisions", "closed", basename(d)), { ...dd.meta, answer: done ? L("Done", "已完成") : L("Cancelled", "已取消"), answered_by: "owner(app)", answered: now(), ...(!done ? { cancelled_with: tid } : {}) },
       `${dd.body}\n## Closed (owner)\nTask ${tid} was ${done ? "marked done" : "cancelled"} by the owner.\n`);
     unlinkSync(d);
   }
@@ -1504,6 +1511,129 @@ export const closeTask = async (host: string, tid: string, done = false) => {
   return done ? "done" : "cancelled";
   });
 };
+
+const CANCEL_NOTE = /\n\n## Cancelled [^\n]+\n(?:The owner cancelled this task\.|Parent [^\n]+ was cancelled\.)\n?$/;
+const CARD_CANCEL_NOTE = /\n## Closed \(owner\)\nTask [^\n]+ was cancelled by the owner\.\n?$/;
+
+/** The owner asked to retry a failed task: back to the queue with its notes, pinned for this one run if a known runner
+ *  was named. A retry is never an approval: gate_override is cleared and open questions stay as they are. */
+export const retryTask = (host: string, tid: string, cli?: string) => locked(async (): Promise<"ok" | "not failed"> => {
+  await _pull();
+  const f = P("tasks", "failed", `${tid}.md`);
+  if (!existsSync(f)) return "not failed";
+  const { meta, body } = readDoc(f);
+  const runner = isAgentCli(cli) ? cli : undefined;
+  const pin = runner ? { cli: runner, cli_restore: meta.cli_restore ?? meta.cli ?? "auto" } : {};
+  const attempt = String((Number(meta.attempt ?? 1) || 1) + 1);
+  writeDoc(P("tasks", "inbox", `${tid}.md`), {
+    ...meta,
+    ...pin,
+    attempt,
+    claimed_by: undefined,
+    started: undefined,
+    status: undefined,
+    finished: undefined,
+    wake_at: undefined,
+    wait_kind: undefined,
+    wait_ready: undefined,
+    stalls: undefined,
+    killed_runs: undefined,
+    run_limits: undefined,
+    retried_after: undefined,
+    gate_override: undefined,
+    resumed: "yes",
+    requeue_note: `Retried by the owner after an earlier failure${runner ? ` (pinned to ${runner} for this run)` : ""}. Read the prior run notes and existing work first; do not repeat work that is already done.`,
+  }, body);
+  unlinkSync(f);
+  journal(host, runner
+    ? L(`↻ ${tid} retried by you on ${runner}`, `↻ ${tid} 已按你的要求用 ${runner} 重试`)
+    : L(`↻ ${tid} retried by you`, `↻ ${tid} 已按你的要求重试`));
+  await _commitPush(`[${host}] retry ${tid}`);
+  wakeDaemon();
+  return "ok";
+});
+
+/** The owner undid a cancel: move a cancelled task back to the state it was in before cancelling (else the queue), keeping
+ *  its notes and runs so completed work is not repeated. Never grants an approval. */
+export const restoreTask = (host: string, tid: string) => locked(async (): Promise<{ ok: true; state: string } | { error: string }> => {
+  await _pull();
+  const f = P("tasks", "rejected", `${tid}.md`);
+  if (!existsSync(f)) return { error: "not cancelled" };
+  const { meta, body } = readDoc(f);
+  if (!meta.cancelled) return { error: "not cancelled" };
+
+  const cleanBody = body.replace(CANCEL_NOTE, "");
+  let hasCard = !!(meta.decision && existsSync(P("decisions", "open", `${meta.decision}.md`)));
+  const closedCard = !hasCard && meta.decision ? P("decisions", "closed", `${meta.decision}.md`) : "";
+  const reopenCard = closedCard && existsSync(closedCard) && readDoc(closedCard).meta.cancelled_with === tid ? closedCard : "";
+  if (reopenCard) hasCard = true;
+
+  const { folder, state } = restoreTarget(meta, hasCard);
+  if (reopenCard && folder === "blocked") {
+    const cd = readDoc(reopenCard);
+    writeDoc(P("decisions", "open", basename(reopenCard)), {
+      ...cd.meta, answer: undefined, answered_by: undefined, answered: undefined, cancelled_with: undefined,
+    }, cd.body.replace(CARD_CANCEL_NOTE, ""));
+    unlinkSync(reopenCard);
+  }
+
+  const baseMeta: Record<string, string | undefined> = {
+    ...meta,
+    cancelled: undefined,
+    cancelled_from: undefined,
+    cancelled_wake_at: undefined,
+    cancelled_with: undefined,
+    claimed_by: undefined,
+    gate_override: undefined,
+  };
+
+  if (folder === "inbox") {
+    const hasPrior = /## Run /.test(cleanBody) || !!meta.started || !!meta.changes || !!meta.pulls || !!meta.children;
+    writeDoc(P("tasks", "inbox", `${tid}.md`), {
+      ...baseMeta,
+      started: undefined,
+      status: undefined,
+      finished: undefined,
+      wake_at: undefined,
+      ...(hasPrior ? {
+        resumed: "yes",
+        requeue_note: "This task was cancelled and restored by the owner. Read the prior run notes, existing branch/worktree, commits, PRs and subtasks first; continue from where it left off and do not repeat work that is already done.",
+      } : {}),
+    }, cleanBody);
+  } else if (folder === "waiting") {
+    writeDoc(P("tasks", "waiting", `${tid}.md`), {
+      ...baseMeta,
+      ...(meta.cancelled_wake_at ? { wake_at: meta.cancelled_wake_at } : {}),
+    }, cleanBody);
+    for (const kid of (meta.children ?? "").split(",").filter(Boolean)) {
+      const kf = P("tasks", "rejected", `${kid}.md`);
+      if (!existsSync(kf)) continue;
+      const kd = readDoc(kf);
+      if (kd.meta.cancelled_with !== tid) continue;
+      const kclean = kd.body.replace(CANCEL_NOTE, "");
+      const ktarget = restoreTarget(kd.meta, !!(kd.meta.decision && existsSync(P("decisions", "open", `${kd.meta.decision}.md`))));
+      const kHasPrior = /## Run /.test(kclean) || !!kd.meta.started || !!kd.meta.changes || !!kd.meta.pulls;
+      writeDoc(P("tasks", ktarget.folder, `${kid}.md`), {
+        ...kd.meta,
+        cancelled: undefined, cancelled_from: undefined, cancelled_wake_at: undefined, cancelled_with: undefined,
+        claimed_by: undefined, gate_override: undefined,
+        ...(ktarget.folder === "waiting" && kd.meta.cancelled_wake_at ? { wake_at: kd.meta.cancelled_wake_at } : {}),
+        ...(ktarget.folder === "inbox" ? {
+          started: undefined, status: undefined, finished: undefined, wake_at: undefined,
+          ...(kHasPrior ? { resumed: "yes", requeue_note: "This subtask was cancelled with its parent and restored. Check existing work and prior run notes first; do not repeat work that is already done." } : {}),
+        } : {}),
+      }, kclean);
+      unlinkSync(kf);
+    }
+  } else {
+    writeDoc(P("tasks", folder, `${tid}.md`), baseMeta, cleanBody);
+  }
+  unlinkSync(f);
+  journal(host, L(`↩️ ${tid} restored by you (${state})`, `↩️ ${tid} 已按你的要求恢复（${state}）`));
+  await _commitPush(`[${host}] restore ${tid}`);
+  if (folder === "inbox") wakeDaemon();
+  return { ok: true, state };
+});
 
 async function daemon(cfg: Cfg) {
   const host = hostName(cfg);
@@ -1555,6 +1685,8 @@ async function daemon(cfg: Cfg) {
     return onlineHosts(cfg).length;
   }));
   setCancelTask((tid, done) => closeTask(host, tid, done));
+  setRetryTask((tid, cli) => retryTask(host, tid, cli));
+  setRestoreTask((tid) => restoreTask(host, tid));
   // A new task from the owner's chat (created by the chat brain, or by create_task over MCP). It carries the channel's
   // recent conversation and the task it continues, so terse follow-ups ("不行，…", "这个细节记下来") keep their meaning.
   // the owner message the brain is handling, per message: the app's own connection can bring a second one while the first is thought about
