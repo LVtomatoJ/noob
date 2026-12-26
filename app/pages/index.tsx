@@ -9,6 +9,7 @@ import { TeamSettings } from "../settings";
 import { Screen } from "../ui";
 import { AutomationPage, AutomationsList, AutomationsPage, firstAutomation, NoAutomation } from "./automations";
 import { CardPage } from "./card";
+import { ChangePage } from "./change";
 import { ChatPage } from "./chat";
 import { TaskHistory } from "./history";
 import { DocPage, firstKnowledge, KnowledgeList, KnowledgeNone, KnowledgePage } from "./knowledge";
@@ -18,7 +19,7 @@ import { firstProject, NoProject, ProjectPage, ProjectsPage } from "./projects";
 import { firstSkill, SkillPage, SkillsList, SkillsNone, SkillsPage, SkillVersionsPage } from "./skills";
 import { NoobPage } from "./noob";
 import { TaskPage } from "./task";
-import { firstToday, TodayList, TodayPage } from "./today";
+import { firstToday, TodayList, TodayPage, TodaySummary } from "./today";
 
 export type PlaceView = {
   page: (d: Desk) => JSX.Element;
@@ -33,7 +34,7 @@ export type PlaceView = {
 const old = (title: string, page: JSX.Element, root = false) => <Screen title={title} head="small" root={root} fill={(u) => <View style={{ flex: 1, paddingTop: u.top, paddingBottom: u.bottom }}>{page}</View>} />;
 
 export const PLACE: Record<Place, PlaceView> = {
-  today: { page: (d) => <TodayPage desk={d} />, List: (d) => <TodayList desk={d} />, first: firstToday },
+  today: { page: (d) => <TodayPage desk={d} />, List: (d) => <TodayList desk={d} />, first: firstToday, none: (d) => <TodaySummary desk={d} /> },
   projects: { page: (d) => <ProjectsPage desk={d} />, List: (d) => <ProjectsPage desk={d} />, first: firstProject, none: (d) => <NoProject desk={d} /> },
   automations: { page: (d) => <AutomationsPage desk={d} />, List: (d) => <AutomationsList desk={d} />, first: firstAutomation, none: (d) => <NoAutomation desk={d} /> },
   skills: { page: (d) => <SkillsPage desk={d} />, List: (d) => <SkillsList desk={d} />, first: firstSkill, none: (d) => <SkillsNone desk={d} /> },
@@ -50,7 +51,7 @@ export const PLACE: Record<Place, PlaceView> = {
 export function pageOf(d: Desk, r: Route): JSX.Element {
   switch (r.name) {
     case "card": return <CardPage desk={d} id={r.id} />;
-    case "change": return <SkillPage desk={d} id={r.id} />;
+    case "change": return <ChangePage desk={d} id={r.id} version={r.version} />;
     case "task": return <TaskPage desk={d} id={r.id} />;
     case "tasks": return <TaskHistory desk={d} state={r.state} />;
     case "reports": return <ReportsPage desk={d} />;

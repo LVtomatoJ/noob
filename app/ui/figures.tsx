@@ -41,10 +41,12 @@ export function Tries(props: { ok: number; of: number; label: string; quiet?: bo
   const n = () => Math.min(100, Math.max(1, Math.round(props.of)));
   // which of them failed is not known: they are spread evenly, and the name of the drawing says only how many
   const failed = () => { const bad = props.ok >= props.of ? 0 : Math.max(1, Math.round((1 - props.ok / props.of) * n())); return new Set(Array.from({ length: bad }, (_, k) => Math.floor(((k + 0.5) * n()) / bad))); };
+  // in rows of ten each row is moved on by three, or the misses of a round number stand in one column
+  const missed = (k: number) => failed().has(n() % 10 ? k : k - k % 10 + (k % 10 + Math.floor(k / 10) * 3) % 10);
   if (props.grid) return (
     <View testID={props.testID} accessibilityLabel={`${props.label} ${props.ok} / ${props.of}`} style={{ flex: 1, flexDirection: "row", flexWrap: "wrap" }}>
       {Array.from({ length: n() }, (_, k) => <View style={{ width: "10%", height: 16, alignItems: "center", justifyContent: "center" }}>
-        <View style={{ width: 10, height: 10, borderRadius: 5, ...(failed().has(k) ? { ...well(), backgroundColor: colors.warn } : key()) }} />
+        <View style={{ width: 10, height: 10, borderRadius: 5, ...(missed(k) ? { ...well(), backgroundColor: isDark() ? "#ffb340" : "#e0a04a" } : key()) }} />
       </View>)}
     </View>
   );

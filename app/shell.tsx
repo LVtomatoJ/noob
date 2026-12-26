@@ -114,7 +114,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
   const count = computed(() => badgeCount(hub.status(), sender.answered(), pending().length));
   const card = (id: string) => asksOf(hub.events()).find((e) => e.ref === id);
   /** The card the keys act on: the one on screen, in the conversation the newest. */
-  const target = () => { const t = top(); return t.name === "card" ? (sender.answered().has(t.id) ? null : t.id) : t.name === "chat" ? pending().at(-1)?.ref ?? null : null; };
+  const target = () => { const t = top(); return t.name === "card" ? (sender.answered().has(t.id) || !(waiting().some((w) => w.id === t.id) || card(t.id)?.kind === "login") ? null : t.id) : t.name === "chat" ? pending().at(-1)?.ref ?? null : null; };
 
   const helping = signal(false), replying = signal<string | null>(null);
   effect(() => { const id = replying(), t = top(); if (id && !(t.name === "card" && t.id === id)) replying.set(null); });

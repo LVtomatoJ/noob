@@ -284,6 +284,7 @@ describe("skills on a server", () => {
     });
     await app.waitFor("id:changes");
     await says(app, "快一点");
+    asked.length = 0; // Today, where the app opened, had read the change it shows first
     // Open versions and switch v2 -> v1 -> v2 -> v1: v1 is fetched once, v2 is reused from the initial detail read
     await app.press("id:skill-versions-open");
     await app.waitFor("id:diff");
