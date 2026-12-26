@@ -11,7 +11,7 @@ import { AutomationPage, AutomationsPage } from "./automations";
 import { CardPage } from "./card";
 import { ChatPage } from "./chat";
 import { TaskHistory } from "./history";
-import { DocPage, KnowledgePage } from "./knowledge";
+import { DocPage, firstKnowledge, KnowledgeList, KnowledgeNone, KnowledgePage } from "./knowledge";
 import { MachineDetail } from "./machine";
 import { MachinesPage } from "./machines";
 import { ProjectAbout, ProjectsPage, ProjectTasks } from "./projects";
@@ -36,7 +36,7 @@ export const PLACE: Record<Place, PlaceView> = {
   projects: { page: (d) => old(L("Projects", "项目"), <ProjectsPage desk={d} />, true) },
   automations: { page: (d) => old(L("Automations", "自动化"), <AutomationsPage desk={d} />, true) },
   skills: { page: (d) => old("Skills", <SkillsPage desk={d} />) },
-  knowledge: { page: (d) => old(L("Knowledge", "知识库"), <KnowledgePage desk={d} />) },
+  knowledge: { page: (d) => <KnowledgePage desk={d} />, List: (d) => <KnowledgeList desk={d} />, first: firstKnowledge, none: (d) => <KnowledgeNone desk={d} /> },
   machines: { page: (d) => old(L("Machines", "执行节点"), <MachinesPage desk={d} />) },
   chat: { page: (d) => <ChatPage desk={d} /> },
   settings: {
@@ -57,7 +57,7 @@ export function pageOf(d: Desk, r: Route): JSX.Element {
     case "about": return old(r.slug, <ProjectAbout desk={d} slug={r.slug} />);
     case "automation": return old(r.id, <AutomationPage desk={d} id={r.id} />);
     case "skill": return old(r.id, <SkillPage desk={d} id={r.id} />);
-    case "doc": return old(r.path, <DocPage desk={d} path={r.path} />);
+    case "doc": return <DocPage desk={d} path={r.path} />;
     case "host": return old(r.host, <MachineDetail hub={d.hub} host={r.host} wide={d.wide()} onTask={(id) => d.open({ name: "task", id })} />);
     case "setting": return old(phoneSectionTitle(r.section as PhoneSection), r.section === "notify" ? <PhoneNotify push={d.push} settings={d.settings} /> : <PhoneSettingsSection section={r.section as PhoneSection} hub={d.hub} push={d.push} settings={d.settings} onOpen={d.open} onDisconnect={d.signOut} />);
     case "chat": return <ChatPage desk={d} at={r.at} />;
