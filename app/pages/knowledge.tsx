@@ -306,7 +306,7 @@ export function KnowledgeList(props: { desk: Desk }) {
                     iconTint={colors.warn}
                     title={placeOf(p(), store.lists(), asked()).title}
                     sub={p()}
-                    {...row(p())}
+                    onPress={() => d.pick({ name: "doc", path: p() })}
                   />
                 )}
               </Each>
@@ -755,10 +755,10 @@ export function DocPage(props: { desk: Desk; path: string }) {
                     <Each of={blocks()}>
                       {(b) => (
                         <If when={b().kind === "h2"} else={
-                          <Text style={{ fontSize: dense() ? 28 : 32, lineHeight: dense() ? 42 : 44, fontWeight: "700", letterSpacing: -0.4, color: colors.text, userSelect: "text" }}>
+                          <Text style={{ fontSize: 28, lineHeight: dense() ? 42 : 40, fontWeight: "700", letterSpacing: -0.4, color: colors.text, userSelect: "text" }}>
                             <Each of={(b() as { kind: "p"; segs: { code: boolean; text: string }[] }).segs}>
                               {(seg) => seg().code
-                                ? <Text style={{ fontFamily: mono, fontSize: dense() ? 22 : 24, fontWeight: "500", letterSpacing: 0, backgroundColor: colors.codeFill }}>{` ${seg().text} `}</Text>
+                                ? <Text style={{ fontFamily: mono, fontSize: 22, fontWeight: "500", letterSpacing: 0, backgroundColor: colors.codeFill }}>{` ${seg().text} `}</Text>
                                 : <Text>{seg().text}</Text>}
                             </Each>
                           </Text>
@@ -831,12 +831,13 @@ export function DocPage(props: { desk: Desk; path: string }) {
             )}
           </If>
 
-          {/* Last change + diff + revert */}
-          <If when={lastChange()}>
+          {/* Last change + diff + revert (omitted on single-version read-only precedents whose Answer card already records who decided) */}
+          <If when={!card() || (history()?.length ?? 0) > 1 ? lastChange() : null}>
             {(lc) => {
+              const hasDiff = () => !!(lc().diff && (lc().diff!.added || lc().diff!.removed));
               const sub = () => [
                 ageLabel(lc().latest.ts),
-                lc().latest.by && lc().latest.by !== "owner" ? lc().latest.by : "",
+                hasDiff() && lc().latest.by && lc().latest.by !== "owner" ? lc().latest.by : "",
                 lc().latest.task ? L(`from ${lc().latest.task}`, `来自 ${lc().latest.task}`) : "",
               ].filter(Boolean).join(" · ");
               return (
@@ -850,6 +851,7 @@ export function DocPage(props: { desk: Desk; path: string }) {
                     title={lastChangeHeadline(lc())}
                     w={600}
                     sub={sub() || undefined}
+                    subLines={2}
                     end={
                       <If when={editable() && lc().prev && !lc().prev!.deleted}>
                         <Button testID="doc-revert" size="sm" label={L("Undo", "撤掉")} loading={reverting()} onPress={() => void confirmRevert(lc().prev!, true)} />
@@ -1009,7 +1011,7 @@ export function DocPage(props: { desk: Desk; path: string }) {
               borderCurve: "continuous",
               paddingHorizontal: dense() ? 24 : 16,
               paddingVertical: dense() ? 20 : 14,
-              minHeight: Math.max(240, windowSize().height - (dense() ? 380 : 340)),
+              minHeight: dense() ? 280 : Math.max(220, windowSize().height - 380),
               color: colors.text,
               fontSize: 17,
               lineHeight: dense() ? 30 : 26,
