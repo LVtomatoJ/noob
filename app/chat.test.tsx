@@ -117,6 +117,17 @@ describe("the timeline", () => {
     expect(app.shows("id:to-end")).toBe(false);
   });
 
+  test("messages that arrive together are all counted", async () => {
+    const later: unknown[] = [];
+    const app = await chat({ ...WINDOW, network: { ...hub([], many(120, "Old")), [`GET ${URL}/api/feed?*`]: () => ({ body: { events: later.splice(0) } }) } });
+    await app.waitFor("Old message 119");
+    await app.wait(300);
+    await app.scroll("id:timeline", -1500);
+    await app.waitFor("label:Back to bottom");
+    later.push(...[1, 2, 3].map((n) => ({ id: `b${n}`, ts: new Date(Date.now() + n).toISOString(), from: "agent", kind: "notice", text: `Batch ${n}` })));
+    await app.waitFor("label:3 new messages", { timeout: 10000 });
+  });
+
   test("a new message preserves existing content", async () => {
     let arrival = false;
     const old = { id: "old", ts: "2026-11-07T01:00:00Z", from: "lead", kind: "notice", text: "Existing message stays in place" };

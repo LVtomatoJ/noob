@@ -446,3 +446,103 @@ test("a new skill reads more evidence only on demand, and an older server can la
   expect(app.shows("id:change-result >> text:/wasn’t published/")).toBe(true);
   expect(app.shows("id:publish")).toBe(false);
 });
+
+test("each option shows the number key that picks it, whatever its place; a phone shows none", async () => {
+  const app = await open("./App.tsx", { ...wide, network: hub([]) });
+  for (const [c, key] of [["A", "1"], ["B", "2"], ["C", "3"]]) await app.waitFor(`id:opt-D-0001-${c} >> text:${key}`);
+  const small = await open("./App.tsx", { ...phone, network: hub([]) });
+  await small.press("id:first-open");
+  await small.waitFor("id:opt-D-0001-A");
+  expect(small.shows("id:opt-D-0001-A >> text:1")).toBe(false);
+});
+
+test("options keep their letters where the question speaks of them by letter", async () => {
+  const e = { kind: "decision", ref: "D-0500", text: "How to store it?\nA keeps the old table and B drops it.\n\nRecommended: *B*", options: ["A: SQLite", "B: Files"] };
+  const app = await open("./App.tsx", { ...wide, network: one([], e) });
+  await app.waitFor("id:opt-D-0500-A >> text:A: SQLite");
+  await app.waitFor("id:opt-D-0500-B >> text:B: Files");
+  const small = await open("./App.tsx", { ...phone, network: one([], e) });
+  await small.waitFor("id:first-yes >> text:B: Files");
+});
+
+const jobs = { ref: "P-0007", kind: "proposals", text: "Approve?", options: ["1", "2", "all", "none"], items: [{ n: 1, title: "Fix links" }, { n: 2, title: "Summarize" }] };
+test("a number key sends nothing on a list to approve, where one item would turn the others down", async () => {
+  const posts: Posts = [];
+  const app = await open("./App.tsx", { ...wide, network: one(posts, jobs) });
+  await app.waitFor("Approve selected (2)");
+  for (const key of ["1", "alt+1", "3", "4"]) await app.keyboard.press(key);
+  await app.clock!.runFor(8000);
+  expect(posts).toEqual([]);
+  expect(app.shows("id:approve-P-0007")).toBe(true);
+});
+
+test("a question about a list to approve leaves it open: only a pick answers it", async () => {
+  const posts: Posts = [];
+  const app = await open("./App.tsx", { ...wide, network: one(posts, jobs) });
+  await app.press("id:other-P-0007");
+  await app.type("id:composer", "What would the second one cost?");
+  await app.press("id:send");
+  await app.press("id:sent-note >> text:Undo");
+  expect(app.value("id:composer")).toBe("What would the second one cost?");
+  await app.press("id:send");
+  await app.clock!.runFor(8000);
+  await app.waitUntil(() => posts.length === 1);
+  expect(posts[0]).toMatchObject({ text: "What would the second one cost?", reply_to: "P-0007" });
+  expect(app.shows("id:nav-today-count")).toBe(true);
+  await go(app, "chat");
+  await app.press("id:proposal-P-0007-2");
+  await app.press("id:approve-P-0007");
+  await app.clock!.runFor(8000);
+  await app.waitUntil(() => posts.length === 2);
+  expect(posts[1].text).toBe("P-0007 2");
+  expect(app.shows("id:nav-today-count")).toBe(false);
+});
+
+test("a sign-in waits on Today and in Chat, though the hub lists none, until a notice says it is over or its link has run out", async () => {
+  const login = (min: number) => ({ id: "l", ts: ts(min), from: "hub@box", kind: "login", ref: "L-0003", text: "🔑 *L-0003* · the claude account \"work\" on box needs to log in again\n1. Open: https://example.com/login" });
+  const over = (text: string, from = "hub@box") => ({ id: "n", ts: ts(58), from, kind: "notice", text });
+  for (const [events, waits] of [
+    [[login(50)], true], [[login(50), over("claude-work logged in, the fleet continues", "hub@other")], true], [[login(50), over("claude-home logged in, the fleet continues")], true],
+    [[login(50), over("claude-work logged in, the fleet continues")], false], [[login(50), over("claude-work 登录成功，fleet 继续运转")], false], [[login(50), over("L-0003 login did not finish (exit 1), a new link will follow")], false],
+    [[login(20)], false],
+  ] as const) {
+    const app = await open("./App.tsx", { ...wide, network: { ...hub([]), [`GET ${URL}/api/feed`]: { body: { events } }, [`GET ${URL}/api/status`]: { body: { ...status, decisions: [] } } } });
+    await app.waitFor(waits ? "id:waits-L-0003 >> text:the claude account \"work\" on box needs to log in again" : "Nothing waits for you");
+    expect(app.shows("id:nav-today-count")).toBe(waits);
+    if (waits) await app.waitFor("id:login-link");
+    await go(app, "chat");
+    await app.waitFor(waits ? "id:card-L-0003" : "id:replied-L-0003");
+  }
+});
+
+test("a question older than the feed is read with its task; where there is none it can still be answered in words", async () => {
+  const posts: Posts = [], old = { id: "D-0009", kind: "decision", question: "Merge?", held: true };
+  const network = (task?: string) => ({ ...hub(posts), [`GET ${URL}/api/status`]: { body: { ...status, decisions: [{ ...old, task }] } },
+    [`GET ${URL}/api/tasks/get?*`]: { body: { id: "T-0008", title: "Fix it", request: "Fix it", events: [{ id: "old", ts: ts(-9000), from: "hub", kind: "decision", ref: "D-0009", text: "Merge?\nThe tests pass.", options: ["A: Merge", "B: Wait"] }] } } });
+  const app = await open("./App.tsx", { ...wide, network: network("T-0008") });
+  await app.press("id:opt-D-0009-A");
+  await app.clock!.runFor(8000);
+  await app.waitUntil(() => posts.length === 1);
+  expect(posts[0].text).toBe("D-0009 A");
+  const bare = await open("./App.tsx", { ...wide, network: network() });
+  await bare.waitFor("id:ignore-D-0009");
+  await bare.type("id:composer", "Yes, merge it");
+  await bare.press("id:send");
+  await bare.waitFor("Already answered");
+  await bare.press("id:sent-note >> text:Undo");
+  expect(bare.value("id:composer")).toBe("Yes, merge it");
+});
+
+test("how it came to a question does not put an automation's words in the owner's mouth", async () => {
+  for (const [source, says] of [["routine:weekly", "Started automatically: Run npm outdated"], ["owner@chat", "You asked: Run npm outdated"], ["followup:T-0001", "The job: Run npm outdated"]]) {
+    const app = await open("./App.tsx", { ...wide, network: { ...hub([]), [`GET ${URL}/api/status`]: { body: { ...status, decisions: [{ ...status.decisions[0], task: "T-0008" }] } },
+      [`GET ${URL}/api/tasks/get?*`]: { body: { id: "T-0008", title: "Updates", source, request: "Run npm outdated", created: ts(0), events: [] } } } });
+    await app.waitFor(`id:card-story >> text:${says}`);
+  }
+});
+
+test("Later goes on to every question that waits, then starts again", async () => {
+  const card = (n: number) => ({ id: `q${n}`, ts: ts(10 + n), from: "hub", kind: "decision", ref: `D-000${n}`, text: `Question ${n}?`, options: ["A: Yes"] });
+  const app = await open("./App.tsx", { ...wide, network: { ...hub([]), [`GET ${URL}/api/feed`]: { body: { events: [1, 2, 3].map(card) } }, [`GET ${URL}/api/status`]: { body: { ...status, decisions: [1, 2, 3].map((n) => ({ id: `D-000${n}`, kind: "decision", held: true })) } } } });
+  for (const n of [1, 2, 3, 1]) { await app.waitFor(`id:card-D-000${n}`); await app.press("id:later"); }
+});

@@ -23,6 +23,27 @@ describe("today", () => {
     expect(posts[0]).toMatchObject({ text: "D-0001 B" });
   });
 
+  test("the second press of a double tap does not answer the card that takes the first one's place", async () => {
+    const posts: { text: string }[] = [], next = { id: "n", ts: ts(9), from: "hub", kind: "decision", ref: "D-0002", text: "Delete the old database?\n\nRecommended: *A*", options: ["A: Delete it", "B: Keep it"] };
+    const app = await open("./App.tsx", { ...phone, clock: {}, network: { ...hub(posts, [next]), [`GET ${URL}/api/status`]: { body: { ...status, decisions: [...status.decisions, { id: "D-0002", kind: "decision", held: true }] } } } });
+    await app.press("id:first-yes");
+    await app.waitFor("id:first-D-0002");
+    await app.press("id:first-yes");
+    await app.clock!.runFor(8000);
+    expect(posts.map((p) => p.text)).toEqual(["D-0001 B"]);
+    await app.press("id:first-yes"); // meant for it
+    await app.clock!.runFor(8000);
+    expect(posts.map((p) => p.text)).toEqual(["D-0001 B", "D-0002 A"]);
+  });
+
+  test("the figures on the first card are rounded, named, and said to be the agent's", async () => {
+    const blocks = [{ type: "compare", title: "Monthly cost", from: "Before", to: "After", rows: [{ label: "Hosting", from: 1234567.891, to: 99.5, unit: "USD" }] }];
+    const app = await open("./App.tsx", { ...phone, network: { ...hub([]), [`GET ${URL}/api/feed`]: { body: { events: [{ id: "c", ts: ts(9), from: "hub", kind: "decision", ref: "D-0001", text: "Move?", options: ["A: Yes"], blocks }] } } } });
+    await app.waitFor("id:first-D-0001 >> text:1,234,567.89");
+    await app.waitFor("id:first-D-0001 >> text:/Monthly cost · Hosting/");
+    await app.waitFor("id:first-D-0001 >> text:/not verified/");
+  });
+
   test("a window opens with what waits, and a row of the list takes its place", async () => {
     const app = await open("./App.tsx", { ...wide, network: hub([]) });
     await app.waitFor("id:page-card");

@@ -10,10 +10,10 @@ import { badgeCount, isWaiting } from "./badge";
 import { composerNow, createBoxes } from "./composer";
 import { conversationNow } from "./conversation";
 import { hostCall } from "./connect";
-import { type Desk, type Place, type Route, sameRoute, type Tab, tabOf } from "./desk";
+import { type Desk, type Place, type Route, sameRoute, type Tab, tabOf, type Waiting } from "./desk";
 import { DropTarget } from "./drop";
 import { HelpSheet } from "./help";
-import { asksOf, choicesOf, choiceLabel, slashQuery } from "./hub";
+import { asksOf, choicesOf, choiceLabel, type HubEvent, loginWaits, slashQuery } from "./hub";
 import { L, lang } from "./i18n";
 import { type Hub, READER_WIDTH, toggleTheme } from "./look";
 import { answerText, type Outgoing } from "./message";
@@ -59,6 +59,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
   const boxes = createBoxes();
   const sender = createSender(hub, (o) => {
     boxes.putBack(o);
+    if (o.ref && sameRoute(top(), { name: "card", id: o.ref })) replying.set(o.ref);
     if (o.channel && o.box === `project:${o.channel}` && !sameRoute(top(), { name: "project", slug: o.channel })) desk.openProject(o.channel);
     setTimeout(() => { if (!elsewhere()) composerNow()?.focus(); }, 50);
   });
@@ -121,17 +122,20 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
   const pick = (r: Route) => { if (untracked(wide)) { auto = null; keep([r]); } else open(r); };
 
   // ---- what waits
-  const pending = computed(() => asksOf(hub.events()).filter((e) => !sender.answered().has(e.ref!)));
+  const pending = computed(() => asksOf(hub.events()).filter((e) => !sender.answered().has(e.ref!) && (e.kind !== "login" || loginWaits(e, hub.events()))));
   const waiting = computed(() => {
-    const s = hub.status(), done = sender.answered(), open = pending();
-    if (!s) return open.map((event) => ({ id: event.ref!, kind: event.kind as string, event }));
-    return s.decisions.filter((d) => isWaiting(d) && !done.has(d.id)).map((d) => ({ id: d.id, question: d.question, task: d.task, kind: d.kind, event: open.find((e) => e.ref === d.id) }));
+    const s = hub.status(), done = sender.answered(), open = pending(), asked = (event: HubEvent): Waiting => ({ id: event.ref!, kind: event.kind, event });
+    if (!s) return open.map(asked);
+    return [
+      ...s.decisions.filter((d) => isWaiting(d) && !done.has(d.id)).map((d): Waiting => ({ id: d.id, question: d.question, task: d.task, kind: d.kind, event: open.find((e) => e.ref === d.id) })),
+      ...open.filter((e) => e.kind === "login" && !s.decisions.some((d) => d.id === e.ref)).map(asked), // no hub lists a sign-in
+    ];
   });
-  /** The badge and the tray count the hub's open cards (see badge.ts). */
-  const count = computed(() => badgeCount(hub.status(), sender.answered(), pending().length));
+  /** The badge and the tray count the hub's open cards (see badge.ts), and the sign-ins it does not list. */
+  const count = computed(() => badgeCount(hub.status(), sender.answered(), pending().length) + (hub.status() ? waiting().filter((w) => w.kind === "login").length : 0));
   const card = (id: string) => asksOf(hub.events()).find((e) => e.ref === id);
-  /** The card the keys act on: the one on screen, in the conversation the newest. */
-  const target = () => { const t = top(); return t.name === "card" ? (sender.answered().has(t.id) || !(waiting().some((w) => w.id === t.id) || card(t.id)?.kind === "login") ? null : t.id) : t.name === "chat" ? pending().at(-1)?.ref ?? null : null; };
+  /** The card the keys act on: the one on screen, in the conversation the newest that waits there. */
+  const target = () => { const t = top(); return t.name === "card" ? (waiting().some((w) => w.id === t.id) ? t.id : null) : t.name === "chat" ? conversationNow()?.pending()?.ref ?? null : null; };
 
   const helping = signal(false), replying = signal<string | null>(null);
   effect(() => { const id = replying(), t = top(); if (id && !(t.name === "card" && t.id === id)) replying.set(null); });
@@ -296,7 +300,8 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
     if (untracked(place) === "today" && untracked(wide)) pick({ name: "card", id: next.id });
     else goto(next.id);
   };
-  const choose = (n: number) => { if (covered()) return; const id = untracked(target), e = untracked(top).name === "project" ? conversationNow()?.pending() : id ? card(id) : undefined, c = e && choicesOf(e)[n]; if (e && c && !unsent()) sender.answer(e.ref!, c); };
+  /** 1 to 9: an option of a decision. On a list a number would approve that item and turn the others down, whatever is ticked. */
+  const choose = (n: number) => { if (covered()) return; const id = untracked(target), e = untracked(top).name === "project" ? conversationNow()?.pending() : id ? card(id) : undefined, c = e?.kind === "decision" && choicesOf(e)[n]; if (e && c && !unsent()) sender.answer(e.ref!, c); };
   const compose = () => { if (covered()) return; const c = composerNow(); if (c) c.focus(); else desk.ask(); };
   const reply = () => {
     const id = untracked(target);
@@ -365,7 +370,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
   const sent = () => {
     const o = sender.last(), t = top();
     if (!o || layers().length) return null;
-    if (o.state === "held" && ((t.name === "card" && o.text.startsWith(t.id)) || (t.name === "card" && o.ref === t.id))) return null;
+    if (o.state === "held" && t.name === "card" && (o.text.startsWith(t.id) || o.ref === t.id) && card(t.id) && sender.answered().has(t.id)) return null; // its page offers Undo itself
     const c = conversationNow();
     return c?.atEnd() && c.shows(o.id) ? null : o;
   };

@@ -2,26 +2,28 @@
 // page; in a window the list beside what is picked in it.
 import { effect, platform, untracked, View } from "nsh";
 import { BigCap } from "../big-cap";
-import { type Block, readBlocks } from "../blocks";
+import { amount, type Block, readBlocks } from "../blocks";
 import { Composer, composerNow } from "../composer";
 import type { Desk, Route, Waiting } from "../desk";
 import { activityLine, automationTitle, cardText, choicesOf, cliName, dateTimeOf, dayKey, everyLabel, type HubEvent, isQueued, recommended, type TaskInfo, timeOf } from "../hub";
 import { L, lang } from "../i18n";
-import { askLine, optionText } from "../message";
+import { askLine, optionText, optionWords } from "../message";
 import { ago, since } from "../parts";
 import { pendingCardBody } from "./skills-common";
 import { headline, type Problem, problems, results } from "../today";
 import { BarButton, Button, Card, colors, dense, focusRing, Group, GroupHead, H, Icon, type IconName, ListColumn, ListGroup, ListRow, Live, Ring, Row, Screen, T, V } from "../ui";
 
 const KIND: Record<string, IconName> = { decision: "today", menu: "noob", proposals: "noob", login: "lock" };
+/** The line a card asks with, without its id: "🔑 *L-0003* · the claude account …". */
+export const askedIn = (text: string) => askLine(text).replace(/^\u{1f511}\s*/u, "").replace(/^[DLP]-[A-Z]?\d{4,}\s*·\s*/, "");
 /** What a waiting card asks, in one line, and a second line where it says more. */
 export function asks(w: Waiting): { title: string; sub: string; icon: IconName } {
   const e = w.event, items = e?.items ?? [];
   const icon = /\bPR\b|pull request/i.test(w.question ?? "") ? "merge" : KIND[e?.kind ?? w.kind ?? "decision"] ?? "today";
   if (items.length) return { icon: "noob", title: L(`Noob would like to do ${items.length === 1 ? "this" : `these ${items.length} things`}`, `Noob 想做这 ${items.length} 件事`), sub: items.map((i) => i.title).join(L(", ", "，")) };
   const text = cardText(e?.text ?? ""), lines = text.split("\n").map(askLine).filter(Boolean);
-  const title = w.question || lines[0] || w.id;
-  return { icon, title, sub: lines.find((l) => l !== title && !title.startsWith(l) && !/^\*?[DLP]-/.test(l)) ?? "" };
+  const title = w.question || askedIn(lines[0] ?? "") || w.id;
+  return { icon, title, sub: e?.kind === "login" ? L("The link to sign in works for 30 minutes", "登录链接 30 分钟内有效") : lines.find((l) => l !== title && !title.startsWith(l) && !/^\*?[DLP]-/.test(l)) ?? "" };
 }
 const model = (d: Desk) => {
   const s = d.hub.status;
@@ -54,14 +56,13 @@ const mark = (name: IconName) => <Icon name={name} size={dense() ? 17 : 20} weig
 export type Compare = Extract<Block, { type: "compare" }>;
 /** An option in words, without its letter. */
 export const answerLabel = (e: HubEvent, c: string) => optionText(e, c).replace(/^\s*[A-Z]\s*[:：.、)]\s*/, "");
-/** The first thing that waits, opened up: the question large, the proof as figures, the answer under the thumb. */
-function First(props: { desk: Desk; w: Waiting }) {
+/** The first thing that waits, opened up: the question large, the proof as figures, the answer under the thumb. `settled`: it has stood there long enough for a press to be meant for it. */
+function First(props: { desk: Desk; w: Waiting; settled: () => boolean }) {
   const d = props.desk, a = () => asks(props.w);
   const e = () => props.w.event;
   const best = () => { const x = e(); if (!x || x.kind !== "decision") return null; const c = choicesOf(x); return c.find((k) => k === recommended(x)) ?? null; };
   const figures = () => readBlocks(e()?.blocks).blocks.find((b): b is Compare => b.type === "compare");
   const route = (): Route => ({ name: "card", id: props.w.id });
-  const label = (c: string) => answerLabel(e()!, c);
   return (
     <View testID={`first-${props.w.id}`} style={{ gap: 14, paddingTop: 18, paddingHorizontal: 16, paddingBottom: 16 }}>
       <View role="button" accessibilityLabel={a().title} onPress={() => d.pick(route())} activeStyle={{ opacity: 0.8 }} focusStyle={focusRing()} style={{ gap: 12 }}>
@@ -71,7 +72,7 @@ function First(props: { desk: Desk; w: Waiting }) {
       <H gap={10}>
         <If when={best()} else={<Button testID="first-open" size="lg" variant="onYou" grow label={L("Take a look", "看看")} onPress={() => d.pick(route())} />}>
           {(c) => <>
-            <Button testID="first-yes" size="lg" variant="onYou" grow label={label(c())} onPress={() => { if (d.card(props.w.id)?.id === e()?.id && !d.answered().has(props.w.id)) d.answer(props.w.id, c()); }} />
+            <Button testID="first-yes" size="lg" variant="onYou" grow label={optionWords(e()!, c())} onPress={() => { if (props.settled() && d.card(props.w.id)?.id === e()?.id && !d.answered().has(props.w.id)) d.answer(props.w.id, c()); }} />
             <Button testID="first-open" size="lg" variant="youLine" label={L("See why", "看依据")} onPress={() => d.pick(route())} />
           </>}
         </If>
@@ -79,8 +80,10 @@ function First(props: { desk: Desk; w: Waiting }) {
     </View>
   );
 }
+/** Said beside an agent's figures wherever an answer stands under them. */
+export const claim = () => L("Supplied by the agent, not verified", "由 Noob 填写，未经核对");
 /** "50 / 50" as the number to show large and what follows it. */
-export const figure = (v: string | number, unit?: string) => { const [, n, rest] = String(v).match(/^([\d.,%+-]+)\s*(.*)$/) ?? ["", String(v), ""]; return { n, rest: [rest, unit].filter(Boolean).join(" ") }; };
+export const figure = (v: string | number, unit?: string) => { const text = typeof v === "number" ? amount(v) : v, [, n, rest] = text.match(/^([\d.,%+-]+)\s*(.*)$/) ?? ["", text, ""]; return { n, rest: [rest, unit].filter(Boolean).join(" ") }; };
 /** The first row of a comparison, its numbers large. */
 function Figures(props: { of: Compare }) {
   const r = props.of.rows[0], cut = (v: string | number) => figure(v, r.unit);
@@ -90,7 +93,13 @@ function Figures(props: { of: Compare }) {
       <T t="subh" c={colors.onYou} lines={1}>{[cut(v).rest, label].filter(Boolean).join(" ")}</T>
     </H>
   );
-  return <H gap={24} style={{ alignItems: "baseline" }}>{one(r.from, props.of.from, true)}{one(r.to, props.of.to)}</H>;
+  return (
+    <V gap={4}>
+      <H gap={24} style={{ alignItems: "baseline", flexWrap: "wrap" }}>{one(r.from, props.of.from, true)}{one(r.to, props.of.to)}</H>
+      <T t="subh" c={colors.onYou}>{[props.of.title, r.label].filter(Boolean).join(" · ")}</T>
+      <T t="foot" c={colors.onYou}>{claim()}</T>
+    </V>
+  );
 }
 
 export function WaitingGroup(props: { desk: Desk; more?: boolean }) {
@@ -99,10 +108,13 @@ export function WaitingGroup(props: { desk: Desk; more?: boolean }) {
   const count = () => d.waiting().length + skills();
   const first = () => d.waiting()[0]?.event?.kind === "decision" ? d.waiting()[0] : null;
   const rest = () => d.waiting().slice(first() ? 1 : 0);
+  // The next card takes the place of the one just answered: the second press of a double tap is not meant for it.
+  let at = 0, shown: string | undefined;
+  effect(() => { const id = first()?.id; if (shown !== undefined && id !== shown) at = Date.now(); shown = id; });
   return (
     <If when={count()}>
       <Group you testID={props.more ? "still-waiting" : "needs-you"} title={props.more ? L(`${count()} still waiting for you`, `还有 ${count()} 件等你`) : undefined}>
-        <If when={first()}>{(w) => <Each of={[w()]} key={(x) => x.event!.id}>{(x) => <First desk={d} w={x()} />}</Each>}</If>
+        <If when={first()}>{(w) => <Each of={[w()]} key={(x) => x.event!.id}>{(x) => <First desk={d} w={x()} settled={() => Date.now() - at > 500} />}</Each>}</If>
         <Each of={rest()} key={(w) => w.id}>
           {(w) => <Row you testID={`waits-${w().id}`} icon={asks(w()).icon} title={asks(w()).title} w={600} sub={asks(w()).sub} minHeight={64} onPress={() => d.pick({ name: "card", id: w().id })} />}
         </Each>
@@ -196,14 +208,13 @@ export const firstToday = (d: Desk): Route | null => {
   return d.skills.pending() ? change(d)?.route ?? null : null;
 };
 
-/** Later leaves the question open. After an answer a window takes the next waiting item. */
+/** Later leaves the question open and goes on to the one after it, from the last to the first. After an answer a window takes the first waiting item. */
 export function nextToday(d: Desk, except: string) {
   if (!d.wide() || !d.selected(d.top())) return d.back();
-  const w = d.waiting().find((x) => x.id !== except);
-  if (w) return d.pick({ name: "card", id: w.id });
-  const s = d.skills.list()?.find((x) => x.pending && x.id !== except);
-  if (s) return d.pick({ name: "change", id: s.id, version: s.pending });
-  d.back();
+  const all = [...d.waiting().map((w) => ({ name: "card", id: w.id }) as const), ...(d.skills.list() ?? []).filter((s) => s.pending).map((s) => ({ name: "change", id: s.id, version: s.pending }) as const)];
+  const next = all[(all.findIndex((x) => x.id === except) + 1) % all.length];
+  if (next && next.id !== except) d.pick(next);
+  else d.back();
 }
 
 function Running(props: { d: Desk; tasks: TaskInfo[] }) {

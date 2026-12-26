@@ -5,14 +5,14 @@ import { Blocks } from "../blocks-view";
 import { Composer } from "../composer";
 import type { Desk } from "../desk";
 import { isDoc, recentDocs } from "../files";
-import { answerOf, cardText, choicesOf, type HubEvent, mediaUrl, recommended, TAGS, type TaskInfo } from "../hub";
+import { answerOf, asksOf, automationOf, cardText, choicesOf, type HubEvent, mediaUrl, merge, recommended, TAGS, type TaskInfo } from "../hub";
 import { L } from "../i18n";
 import { MediaRow } from "../media";
-import { answerText, askLine, optionText } from "../message";
+import { answerText, askLine, optionText, optionWords } from "../message";
 import { ago } from "../parts";
-import { BarButton, Button, colors, dense, Group, H, Icon, Para, Row, Screen, Story, T, V } from "../ui";
+import { BarButton, Button, colors, dense, Group, H, Icon, Para, Row, Screen, Story, T, touch, V } from "../ui";
 import { Approved, Offers, offersOf } from "./offers";
-import { asks, nextToday, WaitingGroup } from "./today";
+import { askedIn, asks, nextToday, WaitingGroup } from "./today";
 
 const option = (e: HubEvent, c: string) => optionText(e, c).replace(/^\s*[A-Z]\s*[:：.、)]\s*/, "") || c;
 const skip = "忽略";
@@ -20,7 +20,7 @@ const other = () => L("Something else…", "其他指示…");
 const later = () => L("Later", "以后再说");
 const withoutLetter = (s: string) => s.replace(/^[A-Z]\s*[:：.、)]\s*/, "");
 const titleOf = (e: HubEvent, question?: string) => {
-  const first = askLine(e.text).replace(/^\u{1f511}\s*/u, "").replace(/^[DLP]-[A-Z]?\d{4,}\s*·\s*/, "");
+  const first = askedIn(e.text);
   return e.kind === "login" ? first || question || e.ref! : question || first || e.ref!;
 };
 
@@ -59,7 +59,7 @@ function Evidence(props: { d: Desk; e: HubEvent; task?: string; question: string
   const story = computed(() => {
     const x = t(), steps = [];
     const request = x?.request || (x?.message && d.hub.events().find((m) => m.id === x.message)?.text);
-    if (request) steps.push({ time: ago(x?.created ?? x?.started), text: L("You asked: ", "你说：") + request.slice(0, 450) });
+    if (x && request) steps.push({ time: ago(x.created ?? x.started), text: (automationOf(x) ? L("Started automatically: ", "自动开始：") : x.message || /^owner/.test(x.source ?? "") ? L("You asked: ", "你说：") : L("The job: ", "这件事：")) + request.slice(0, 450) });
     const run = x?.runs?.findLast((r) => r.ts <= e.ts && !!r.summary);
     const note = related().findLast((m) => m.kind === "notice");
     if (run || note) steps.push({ time: ago(run?.ts ?? note?.ts), text: (run?.summary ?? askLine(note!.text)).slice(0, 500) });
@@ -103,15 +103,32 @@ function Login(props: { e: HubEvent }) {
 export function CardPage(props: { desk: Desk; id: string }) {
   const d = props.desk, id = props.id;
   const w = () => d.waiting().find((x) => x.id === id);
+  // The feed holds the newest events only. The card of a question that has waited for days is still in its task's conversation.
+  let asked = false;
+  effect(() => {
+    const task = w()?.task;
+    if (asked || !task || !d.hub.loaded() || d.card(id)) return;
+    asked = true;
+    void d.hub.api("GET", `/api/tasks/get?id=${encodeURIComponent(task)}`).then((r) => {
+      const e = Array.isArray(r.data.events) && asksOf(r.data.events as HubEvent[]).find((x) => x.ref === id);
+      if (e) d.hub.events.update((all) => merge(all, [e]));
+      else if (!r.status) asked = false; // no connection: again with the next status
+    });
+  });
+  /** Not here and still waiting: it can be answered in words. */
+  const blind = () => !!w() && d.hub.loaded();
   const missing = () => d.answered().has(id) ? L("Already answered", "已经答复") : !d.hub.loaded() ? L("Loading…", "读取中…")
     : d.hub.conn() === "offline" && !d.hub.status() ? L("Offline. Reconnect to read the question.", "已离线，连上后再看这个问题。")
     : w() ? L("The full question hasn’t arrived yet.", "还没收到完整的问题。") : L("This card is unavailable.", "找不到这张卡。");
-  return <If when={d.card(id)} else={<Screen title={id} head="small" testID={`card-${id}`}>
+  return <If when={d.card(id)} else={<Screen title={id} head="small" testID={`card-${id}`} foot={<If when={blind()}><Composer desk={d} box={`card:${id}`} about={id} placeholder={other()} /></If>}>
     <If when={w()?.question}><T t="large" header>{w()?.question}</T></If>
     <T c={colors.muted}>{missing()}</T>
     <If when={w()?.task}><Row title={w()!.task} go onPress={() => d.open({ name: "task", id: w()!.task! })} /></If>
+    <If when={blind() && id.startsWith("D-")}><Ignore d={d} id={id} /></If>
   </Screen>}>{(event) => <Each of={[event()]} key={(x) => x.id}>{(x) => <Question d={d} e={x()} />}</Each>}</If>;
 }
+
+const Ignore = (props: { d: Desk; id: string }) => <Button testID={`ignore-${props.id}`} label={L("Ignore", "忽略")} variant="ghost" disabled={props.d.hub.offline()} onPress={() => void props.d.sender.answer(props.id, skip)} />;
 
 function Question(props: { d: Desk; e: HubEvent }) {
   const { d, e } = props, id = e.ref!, box = `card:${id}`;
@@ -121,7 +138,7 @@ function Question(props: { d: Desk; e: HubEvent }) {
   effect(() => { const x = w(); if (x) original.set(x); });
   const title = () => titleOf(e, original()?.question);
   const done = () => d.answered().has(id);
-  const open = () => !done() && d.card(id)?.id === e.id && (e.kind === "login" || !!w());
+  const open = () => !done() && d.card(id)?.id === e.id && !!w();
   const writing = () => open() && d.replying() === id;
   const pending = () => d.sender.outbox().find((o) => o.ref === id || o.text.startsWith(id + " "));
   const answer = () => answerOf([...d.hub.events(), ...d.sender.events()], id);
@@ -156,9 +173,11 @@ function Question(props: { d: Desk; e: HubEvent }) {
   const undo = () => { const o = pending(); if (o && d.sender.undo(o.id) && o.ref) d.replying.set(id); };
   const choices = choicesOf(e), rec = recommended(e);
   const ordered = [...choices].sort((a, b) => Number(b === rec) - Number(a === rec));
-  const long = () => ordered.length > 3 || ordered.some((c) => option(e, c).length > (d.wide() ? 48 : 30));
-  const button = (c: string, grow = false) => <Button testID={`opt-${id}-${c}`} label={option(e, c)} variant={c === rec ? "you" : "secondary"}
-    size="lg" grow={grow} disabled={d.hub.offline()} accessibilityLabel={c === rec ? L(`${option(e, c)}, recommended`, `${option(e, c)}，推荐`) : option(e, c)} onPress={() => choose(c)} />;
+  const long = () => ordered.length > 3 || ordered.some((c) => optionWords(e, c).length > (d.wide() ? 48 : 30));
+  // The recommended one stands first, but the number keys keep the order of the hub, as in the tray's window: each says its own.
+  const digit = (c: string) => { const n = choices.indexOf(c) + 1; return touch || n > 9 ? undefined : String(n); };
+  const button = (c: string, grow = false) => <Button testID={`opt-${id}-${c}`} label={optionWords(e, c)} kbd={digit(c)} variant={c === rec ? "you" : "secondary"}
+    size="lg" grow={grow} disabled={d.hub.offline()} accessibilityLabel={c === rec ? L(`${optionWords(e, c)}, recommended`, `${optionWords(e, c)}，推荐`) : optionWords(e, c)} onPress={() => choose(c)} />;
   const no = () => <Button testID={`opt-${id}-none`} size="lg" grow={!d.wide()} disabled={d.hub.offline()} label={L("None", "都不要")} onPress={() => choose(e.kind === "menu" ? "都不要" : "none")} />;
   const yes = () => <Button testID={`approve-${id}`} label={L(`Approve selected (${picked().size})`, `批准所选（${picked().size}）`)}
     size="lg" variant="you" disabled={!picked().size || d.hub.offline()} onPress={() => choose([...picked()].sort((a, b) => a - b).join(","))} />;
@@ -179,7 +198,7 @@ function Question(props: { d: Desk; e: HubEvent }) {
   }>
     <If when={narrow()} else={<H gap={8} style={{ flexWrap: "wrap" }}>
       <If when={items.length} else={<If when={!long()}><Each of={ordered}>{(c) => <View style={{ minWidth: c() === rec ? 120 : undefined, maxWidth: "100%" }}>{button(c())}</View>}</Each></If>}>{yes()}{no()}</If>
-      <View style={{ flex: 1 }} />{reply()}{leave()}
+      <H gap={8} style={{ flexGrow: 1, justifyContent: "flex-end" }}>{reply()}{leave()}</H>
     </H>}>
       <V gap={8}>
         <H gap={8}><Each of={ordered}>{(c, i) => button(c(), i() === 0)}</Each></H>
@@ -242,7 +261,7 @@ function Question(props: { d: Desk; e: HubEvent }) {
       <If when={media.length}><MediaRow hub={d.hub} paths={media} gap={10} /></If>
       <If when={open() && !writing()}>
         <If when={!items.length && long()}><V gap={8}><Each of={ordered}>{(c) => button(c())}</Each></V></If>
-        <If when={id.startsWith("D-")}><Button testID={`ignore-${id}`} label={L("Ignore", "忽略")} variant="ghost" onPress={() => choose(skip)} /></If>
+        <If when={id.startsWith("D-")}><Ignore d={d} id={id} /></If>
       </If>
     </Screen>
   );
