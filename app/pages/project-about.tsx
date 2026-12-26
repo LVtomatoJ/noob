@@ -5,6 +5,7 @@ import { type Desk, keepsWriting } from "../desk";
 import { areaAutonomy, areaClis, automationTitle, everyLabel } from "../hub";
 import { L } from "../i18n";
 import { ago, AutonomyPick, failure, Field, FormDialog, giveUp, Problem, RunnerPick, showAlert, TextArea } from "../parts";
+import { Rich } from "../rich";
 import { skillSummary } from "../skills";
 import { BarButton, Button, colors, dense, Frame, Group, H, Icon, IconButton, Para, Row, Screen, T, V } from "../ui";
 
@@ -150,9 +151,7 @@ function Notes(props: { desk: Desk; project: Channel }) {
         </If>
       </H>
       <If when={editing()} else={
-        <If when={notes() && notes().length <= 220} else={<T select c={notes() ? colors.text : colors.muted}>{notes() || L("No notes yet", "还没有说明")}</T>}>
-          <T t="title" select>{notes().split(/(`[^`\n]+`)/).map((s, i) => i % 2 ? <T t="title2" mono style={{ backgroundColor: colors.codeFill }}>{s.slice(1, -1)}</T> : s)}</T>
-        </If>
+        <If when={notes().trim()} else={<T c={colors.muted}>{L("No notes yet", "还没有说明")}</T>}><Rich text={notes()} /></If>
       }>
         <TextArea testID="notes" name={title()} value={notes()} minHeight={dense() ? 70 : 100} onChange={write} placeholder={L("For example, run npm test before a pull request.", "例如，提 PR 前先跑 npm test。")} />
       </If>
@@ -193,12 +192,15 @@ function Repositories(props: { repos: string[] }) {
   );
 }
 
+/** The knowledge files shown before the rest is asked for. */
+const FILES = 3;
 type File = { path: string; title?: string; updated: string };
 
 function Resources(props: { desk: Desk; project: Channel }) {
   const d = props.desk, slug = props.project.slug, frame = Frame();
   const main = `knowledge/${slug}.md`;
-  const files = signal<File[] | null>(null), error = signal(""), missing = signal(false);
+  // the project's own file first, then what changed last: an archive of daily files is asked for
+  const files = signal<File[] | null>(null), all = signal(false), few = () => (all() || files()!.length <= FILES + 1 ? files()! : files()!.slice(0, FILES)), error = signal(""), missing = signal(false);
   let request = 0;
   const read = async () => {
     const mine = ++request;
@@ -206,7 +208,8 @@ function Resources(props: { desk: Desk; project: Channel }) {
     if (request !== mine) return;
     missing.set(r.status === 403 || r.status === 404);
     error.set(!r.ok && !missing() ? failure(r) : "");
-    if (r.ok) files.set(((r.data.files ?? []) as File[]).filter((f) => f.path.startsWith(`knowledge/${slug}/`) || f.path.startsWith(`knowledge/${slug}.`)));
+    if (r.ok) files.set(((r.data.files ?? []) as File[]).filter((f) => f.path.startsWith(`knowledge/${slug}/`) || f.path.startsWith(`knowledge/${slug}.`))
+      .sort((a, b) => Number(b.path === main) - Number(a.path === main) || (b.updated ?? "").localeCompare(a.updated ?? "")));
   };
   // A file may have been written on the page above this one.
   effect(() => { if (frame.top()) untracked(() => void read()); });
@@ -219,7 +222,8 @@ function Resources(props: { desk: Desk; project: Channel }) {
       <If when={!missing()}>
         <View testID="project-knowledge">
           <If when={!files() && !error()}><Row icon="knowledge" title={L("Loading knowledge files…", "正在读取知识文件…")} c={colors.muted} /></If>
-          <Each of={files() ?? []} key={(f) => f.path}>{(f) => <Row icon="knowledge" title={f().title || f().path.replace(/^knowledge\/|\.md$/g, "")} sub={L(`Knowledge · Updated ${ago(f().updated)}`, `知识文件，${ago(f().updated)}更新`)} go onPress={() => d.open({ name: "doc", path: f().path })} />}</Each>
+          <Each of={files() ? few() : []} key={(f) => f.path}>{(f) => <Row icon="knowledge" title={f().title || f().path.replace(/^knowledge\/|\.md$/g, "")} sub={L(`Knowledge · Updated ${ago(f().updated)}`, `知识文件，${ago(f().updated)}更新`)} go onPress={() => d.open({ name: "doc", path: f().path })} />}</Each>
+          <If when={files() && few().length < files()!.length}><Row testID="all-knowledge" icon="knowledge" title={L(`All ${files()!.length} knowledge files`, `全部 ${files()!.length} 篇知识`)} c={colors.muted} end={<Icon name="chevron-down" size={16} tint={colors.muted} />} onPress={() => all.set(true)} /></If>
           <If when={files() && !files()!.some((f) => f.path === main)}><Row testID="write-knowledge" icon="knowledge" title={L("Write a knowledge file", "写一条知识")} go onPress={() => d.open({ name: "doc", path: main })} /></If>
           <If when={error()}><Para><Problem text={error()} again={read} /></Para></If>
         </View>
@@ -263,17 +267,15 @@ export function Details(props: { desk: Desk; project: Channel; actions?: import(
     busy.set(false);
   };
   return (
-    <Screen testID="project-about" title={c().name} head="small" sub={c().goal} gap={18}
+    <Screen testID="project-about" title={c().name} head="small" gap={18}
       actions={props.actions ?? <BarButton testID="edit-project" text={L("Edit", "编辑")} label={L("Edit project", "编辑项目")} onPress={edit} />}>
-      <If when={d.wide()}>
-        <H testID="project-head" gap={12}>
-          <V style={{ flex: 1 }}>
-            <T t="title" header>{c().name}</T>
-            <T t="subh" c={colors.muted}>{c().goal || L("No goal yet", "还没有目标")}</T>
-          </V>
-          <If when={props.actions}><Button testID="edit-project" icon="pencil" label={L("Edit", "编辑")} onPress={edit} /></If>
-        </H>
-      </If>
+      <H testID="project-head" gap={12} style={{ paddingHorizontal: d.wide() ? 0 : 16 }}>
+        <V style={{ flex: 1 }}>
+          <If when={d.wide()}><T t="title" header>{c().name}</T></If>
+          <T t={d.wide() ? "subh" : "body"} c={d.wide() ? colors.muted : colors.text}>{c().goal || L("No goal yet", "还没有目标")}</T>
+        </V>
+        <If when={props.actions}><Button testID="edit-project" icon="pencil" label={L("Edit", "编辑")} onPress={edit} /></If>
+      </H>
       <Notes desk={d} project={c()} />
       <Group testID="project-running" title={c().repos ? L("Repositories and runs", "仓库和运行方式") : L("How it runs", "怎么运行")}>
         <If when={c().repos}>{(repos) => <Repositories repos={repos()} />}</If>

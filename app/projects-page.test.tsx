@@ -80,7 +80,7 @@ describe("projects", () => {
     expect(lastRead()).toBe(true);
   });
 
-  test("the busiest active project opens first, with calendar days and a lower bound when the server caps its items", async () => {
+  test("the busiest active project opens first, with calendar days, and counts nothing the server listed only in part", async () => {
     const app = await open("./App.tsx", { ...desk, clock: { time: new Date(2026, 11, 31, 12) }, network: {
       ...network([]), [`GET ${URL}/api/status`]: { body: status }, [`GET ${URL}/api/channels/feed?*`]: { body: { events: [] } },
       [`GET ${URL}/api/channels`]: { body: { channels: [
@@ -89,9 +89,9 @@ describe("projects", () => {
       ] } },
     } });
     await visit(app, "projects");
-    await app.waitFor("id:channel-page >> text:1 day left");
+    await app.waitFor("id:channel-page >> text:1 waiting for you"); // what waits comes before the days left
     expect(app.shows("id:due-week")).toBe(true);
-    expect(app.shows("id:channel-page >> text:1 running, 1 in line, 1+ done")).toBe(true);
+    expect(app.shows("id:channel-page >> text:1 day left, 1 running, 1 in line")).toBe(true); // one done of twelve that are not all here
     expect(app.shows("id:project-other >> text:Due today")).toBe(true);
     expect(app.shows("id:project-old >> text:1 day overdue")).toBe(true);
     expect(app.shows("id:channel-page >> text:Task T-0301")).toBe(true);
@@ -159,6 +159,59 @@ describe("projects", () => {
     expect(app.shows("id:project-shop")).toBe(true);
     await app.press("id:project-old"); // a match is not hidden in the fold
     await app.waitFor("id:restore-project");
+  });
+
+  const PR = "https://github.com/acme/gateway/pull/1230";
+  const GOAL = "The gateway with its limits, alerts and logs, the two hosts it runs on, and every change that reaches customers during the busy season";
+  const busy = {
+    ...status, active: [task("T-9010", "active", { channels: ["gateway"], title: "Gateway: replay last night's requests", started: ago(12) }), task("T-9011", "active", { channels: ["gateway"], title: "Gateway: compare the two logs", started: ago(9) })],
+    recent: [task("T-9001", "blocked", { channels: ["gateway"], title: "Gateway: fix the timeout of large uploads" }), ...Array.from({ length: 8 }, (_, i) => task(`T-902${i}`, "waiting", { channels: ["gateway"], title: `Gateway: watch the error rate of release ${i}`, summary: `**Fine** so far, ${PR}#issuecomment-1234567 has the numbers` })),
+      task("T-9030", "done", { channels: ["ops"], title: "Morning round" })],
+    decisions: [{ id: "D-9004", kind: "decision", question: `${PR} needs you to merge`, held: true, task: "T-9001" }],
+  };
+  const gateway = project("gateway", { name: "Gateway", goal: GOAL, count: 1744, refs: ["T-9001", "D-9004"], items: [task("T-0800", "done", { kind: "task", title: "Gateway: an old one" })] });
+  const many = { [`GET ${URL}/api/status`]: { body: busy }, [`GET ${URL}/api/channels`]: { body: { channels: [gateway, project("ops", { name: "Rounds", count: 4402 }), ...Array.from({ length: 6 }, (_, i) => project(`p${i}`, { last_activity: ago(100 + i) }))] } } };
+
+  test("many projects are rows on a phone: what waits in red words, what runs, what was done last, and no zeros", async () => {
+    const app = await open("./App.tsx", { ...phone, network: { ...network([]), ...many, [`GET ${URL}/api/channels/feed?*`]: { body: { events: [] } } } });
+    await visit(app, "projects");
+    await app.waitFor("id:project-gateway >> text:1 waiting for you");
+    expect(app.shows("id:project-gateway >> text:replay last night's requests, compare the two logs")).toBe(true);
+    expect(app.shows("id:project-gateway >> text:8 in line")).toBe(true);
+    expect(app.shows("id:project-ops >> text:Last done: Morning round")).toBe(true);
+    expect(app.count("id:project-ops >> text:/\\b0\\b/")).toBe(0);
+    expect(app.shows("id:counts-ops")).toBe(false);
+    const last = app.layout("id:project-p5")!; // all eight at once
+    expect(last.y + last.height).toBeLessThan(844);
+  });
+
+  test("a busy project on a phone starts with what waits, then five of its open tasks, without its own name or an address in each", async () => {
+    const app = await open("./App.tsx", { ...phone, network: { ...network([]), ...many, [`GET ${URL}/api/channels/feed?*`]: { body: { events: [] } } } });
+    await visit(app, "projects");
+    await app.waitFor("id:project-gateway");
+    await app.press("id:project-gateway");
+    await app.waitFor("id:project-waits >> text:gateway#1230 needs you to merge");
+    expect(app.count("id:project-open >> id:task-row")).toBe(5);
+    expect(app.shows("id:project-open >> text:fix the timeout of large uploads")).toBe(true);
+    await app.scroll("id:timeline", 300);
+    await app.press("id:project-open-all >> text:Show all 11");
+    await app.waitFor("id:project-open >> text:watch the error rate of release 7");
+    expect(app.shows("id:project-open >> text:/Fine so far, gateway#1230 has the numbers/")).toBe(true);
+    expect(app.shows("id:project-tasks >> text:/https:/")).toBe(false);
+    await app.scroll("id:timeline", -2000);
+    await app.press("id:waits-D-9004");
+    await app.waitFor("id:page-card");
+  });
+
+  test("in a window the headline is the project's state, and a long goal stands under it in small words", async () => {
+    const app = await hub([], { ...many, [`GET ${URL}/api/channels`]: { body: { channels: [gateway, project("ops", { name: "Rounds", goal: GOAL, count: 4402 })] } } });
+    await app.waitFor("id:side-project-ops");
+    await app.press("id:side-project-ops");
+    await app.waitFor("id:channel-page >> text:Nothing under way");
+    expect(app.layout(`id:channel-page >> text:${GOAL}`)!.height).toBeLessThan(50); // two lines of plain text
+    await app.press("id:side-project-gateway");
+    await app.press("id:channel-page >> id:project-waits"); // "1 waiting for you" leads to the card
+    await app.waitFor("id:page-card");
   });
 
   test("a project that cannot be created says so and keeps what was typed", async () => {
@@ -393,6 +446,23 @@ describe("a project's page", () => {
     await app.waitFor("Codex → Claude");
     await app.press("image-budget");
     await app.waitFor("id:page-skill");
+  });
+
+  test("on a phone its notes read as text, and of many knowledge files its own and the latest stand first", async () => {
+    const files = Array.from({ length: 24 }, (_, i) => ({ path: `knowledge/shop/day-${i}.md`, title: `Archive of day ${i}`, updated: ago(1440 * (30 - i)) }));
+    const app = await open("./App.tsx", { ...phone, network: { ...network([]), [`GET ${URL}/api/status`]: { body: status }, [`GET ${URL}/api/settings`]: { body: view }, [`GET ${URL}/api/channels/feed?*`]: { body: { events: [] } },
+      [`GET ${URL}/api/channels`]: { body: { channels: [{ ...shop, notes: "- Run `npm test` first\n- Read `docs/release.md`" }] } }, [`GET ${URL}/api/files/list?*`]: { body: { files: [...files, { path: "knowledge/shop.md", title: "Shop", updated: ago(90000) }] } } } });
+    await visit(app, "projects");
+    await app.waitFor("id:project-shop");
+    await app.press("id:project-shop");
+    await app.press("id:project-details");
+    await app.waitFor("id:project-knowledge >> text:Archive of day 23");
+    expect(app.shows("id:project-notes >> text:/^- /")).toBe(false);
+    expect(app.shows("id:project-head >> text:Goal of shop")).toBe(true);
+    expect(app.shows("id:project-knowledge >> text:Shop")).toBe(true);
+    expect(app.shows("id:project-knowledge >> text:Archive of day 21")).toBe(false);
+    await app.press("id:all-knowledge >> text:All 25 knowledge files");
+    await app.waitFor("id:project-knowledge >> text:Archive of day 0");
   });
 
   test("an edit goes on while pushed changes come in, and shows once saved", async () => {

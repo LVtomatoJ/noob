@@ -5,19 +5,18 @@ import {
 } from "nsh";
 import { channelDigest } from "./channels";
 import type { Desk } from "./desk";
-import { answeredIds, asksOf, dayLabel, type HubEvent, isAsk, loginOpen, merge, offers, type Row, rows } from "./hub";
+import { answeredIds, asksOf, dayLabel, type HubEvent, isAsk, merge, offers, type Row, rows } from "./hub";
 import { L } from "./i18n";
-import { Message, OwnerBubble, under as addLine } from "./message";
+import { IGNORE, Message, OwnerBubble, under as addLine } from "./message";
 import { Problem } from "./parts";
 import { isRead } from "./read";
 import { releaseKeyboard } from "./reader";
+import { isReceipt, settledIds } from "./reads";
 import { createTimelineWindow } from "./timeline";
 import { Button, colors, dense, float, focusRing, Frame, Icon, size, Spinner, standsBelow, T, touch } from "./ui";
 
-/** Newest messages shown; older ones wait behind a button, so the list stays short. */
-const PAGE = 200;
-/** How long a card may be missing from the hub's list of open ones before it counts as settled. */
-const SETTLED_MS = 120_000;
+/** Newest messages shown; older ones wait behind a button, so the list stays short. Under a project's tasks on a phone they are fewer: its end is where the news is. */
+const PAGE = 200, PAGE_BELOW = 30;
 /** This close to the end the list follows it. */
 const AT_END = 24;
 type TimelineRow = Row | { key: string; unread: true } | { key: string; more: number; asks?: boolean };
@@ -44,11 +43,11 @@ export function Conversation(props: {
   /** The message to show first instead of the end. */
   at?: string;
 }) {
-  const d = props.desk, hub = d.hub, slug = props.slug ?? null, frame = Frame();
+  const d = props.desk, hub = d.hub, slug = props.slug ?? null, frame = Frame(), page = props.header ? PAGE_BELOW : PAGE;
   const project = () => (slug ? d.projects.list().find((c) => c.slug === slug) : undefined);
 
   // ---- what is in it
-  const limit = signal(PAGE);
+  const limit = signal(page);
   /** A project's history beyond what this device holds; what is said there arrives live like the main chat's. */
   const feed = signal<{ events: HubEvent[]; /** The server has earlier ones. */ more?: boolean; state: "loading" | "ready" | "failed" }>({ events: [], state: slug ? "loading" : "ready" });
   let reads = 0;
@@ -76,25 +75,32 @@ export function Conversation(props: {
     return merge(channelDigest(merge(feed().events, hub.events()), refs, slug, Infinity), mine);
   });
   // one answer state for every view: the owner may answer a card in the main chat that a project also shows
-  const answered = computed(() => {
-    const here = shown(), done = new Set([...d.answered(), ...(slug ? answeredIds(here) : [])]), s = hub.status(), open = s?.decisions;
-    // the hub lists every open card but the sign-ins: one it no longer has was settled elsewhere. A new one may be here before that list is.
-    for (const e of here) if (isAsk(e) && (e.kind === "login" ? !loginOpen(e, s, hub.events()) : open && Date.now() - Date.parse(e.ts) > SETTLED_MS && !open.some((x) => x.id === e.ref))) done.add(e.ref!);
-    return done;
+  const answered = computed(() => { const here = shown(); return settledIds(hub, here, [...d.answered(), ...(slug ? answeredIds(here) : [])]); });
+  /** What gets a row. An answer by one of its options stands on its card, so once it is sent neither it nor the server's receipt is said again. */
+  const said = computed(() => {
+    const all = shown(), cards = new Map(asksOf(all).map((e) => [e.ref!, e])), leaving = new Set(d.sender.outbox().map((o) => o.id)), told = new Set<string>();
+    return [...all].reverse().filter((e) => {
+      if (e.kind !== "owner") return !isReceipt(e);
+      const [, ref = "", pick = ""] = e.text.match(/^([DLP]-[A-Z]?\d{4,}) (\S.*)$/) ?? [], card = cards.get(ref);
+      if (!card || card.ts > e.ts || told.has(ref)) return true; // the card shows the latest answer since it was asked
+      told.add(ref);
+      return leaving.has(e.id) || !!e.attachments?.length || !(pick === IGNORE || offers(card, pick));
+    }).reverse();
   });
 
   // ---- the rows. List tells them apart by identity: rebuilt ones would lose their measurements and the reader's place
   const divider = signal<string | null | undefined>(undefined);
   effect(() => {
     // above the first unread message on entering; fixed for the visit, so reading on doesn't move it
-    if (untracked(divider) !== undefined || !hub.loaded() || !d.reads.loaded() || (slug && !project())) return;
-    divider.set(untracked(shown).find((e) => e.kind !== "owner" && !isRead(e, untracked(d.reads.state)))?.id ?? null);
+    if (untracked(divider) !== undefined || !hub.loaded() || !hub.status() || !d.reads.loaded() || (slug && !project())) return;
+    const over = untracked(answered);
+    divider.set(untracked(said).find((e) => e.kind !== "owner" && !(isAsk(e) && over.has(e.ref!)) && !isRead(e, untracked(d.reads.state)))?.id ?? null);
   });
   const atEnd = signal(!props.at && !props.header), unseen = signal(0);
   let built = new Map<string, TimelineRow>();
-  const span = createTimelineWindow(PAGE);
+  const span = createTimelineWindow(page);
   const timeline = computed((): TimelineRow[] => {
-    const first = divider(), all = shown(), next = new Map<string, TimelineRow>(), out: TimelineRow[] = [];
+    const first = divider(), all = said(), next = new Map<string, TimelineRow>(), out: TimelineRow[] = [];
     const hidden = span.update(all, hub.loaded(), limit(), untracked(atEnd) && untracked(frame.top));
     const asks = !!slug && !!feed().more; // the server has earlier ones than those
     if (hidden || asks) {
@@ -144,14 +150,16 @@ export function Conversation(props: {
   /** A message asked for (a search result): shown once it is here, in a longer page where it is old. */
   let wanted = props.at;
   effect(() => {
-    const all = shown(), at = wanted ? all.findIndex((e) => e.id === wanted) : -1;
     if (!wanted || !hub.loaded()) return;
+    // an answer or a receipt has no row: its card stands for it
+    const all = said(), it = shown().find((e) => e.id === wanted), ref = it?.ref ?? it?.text.match(/[DLP]-[A-Z]?\d{4,}/)?.[0];
+    const own = all.findIndex((e) => e.id === wanted), at = own < 0 && ref ? all.findLastIndex((e) => isAsk(e) && e.ref === ref) : own;
     if (at < 0) {
       wanted = undefined;
       atEnd.set(true);
       return;
     }
-    const id = wanted;
+    const id = all[at].id;
     wanted = undefined;
     if (all.length - at > untracked(limit)) limit.set(all.length - at);
     setTimeout(() => go(untracked(timeline).findIndex((r) => "event" in r && r.event.id === id)), 80);
@@ -159,10 +167,10 @@ export function Conversation(props: {
   // The list follows its end by itself; further up it stays put and this counts what came below. Only others' messages:
   // the owner's own send has its note, and its local copy and the hub's echo would count twice.
   let count = 0, oldest = "";
-  const incoming = (since = "") => shown().reduce((n, e) => n + (e.kind === "owner" || e.ts < since ? 0 : 1), 0);
+  const incoming = (since = "") => said().reduce((n, e) => n + (e.kind === "owner" || e.ts < since ? 0 : 1), 0);
   effect(() => {
     const before = oldest, more = incoming(before) - count; // earlier ones the reader asked for are not new, nor is what it opens with
-    oldest = shown()[0]?.ts ?? "";
+    oldest = said()[0]?.ts ?? "";
     count = incoming();
     if (more > 0 && before && !untracked(atEnd) && (!props.header || untracked(feed).state === "ready")) unseen.update((u) => u + more);
   });

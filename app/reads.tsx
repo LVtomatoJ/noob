@@ -3,12 +3,25 @@ import { signal, Storage, untracked, computed, effect, cleanup } from "nsh";
 import { type Channel, sortChannels, channelDigest } from "./channels";
 import { KEYS } from "./connect";
 import { type ProjectPatch } from "./desk";
-import { type HubEvent } from "./hub";
+import { answeredIds, type HubEvent, isAsk, isHub, loginOpen } from "./hub";
 import { type Hub } from "./look";
 import { failure } from "./parts";
 import { type MessageReadState as ReadState, markRead, unreadEvents, toggleMessageRead } from "./read";
 
 export const HISTORY_PAGE = 50;
+
+/** The server's receipt for the owner's own answer (`notify` in src/cli.ts): the card says it already. */
+export const isReceipt = (e: HubEvent) => e.kind === "notice" && isHub(e.from)
+  && /^(?:Got [DLP]-\S+: .+ — task requeued|收到 [DLP]-[^\s：]+：.+ — 任务已重新排队|Saved your choices for \S+\.|已保存你对 \S+ 的选择。|Skipped [DLP]-\S+|已跳过 [DLP]-\S+。)$/s.test(e.text.trim());
+
+/** How long a card may be missing from the hub's list of open ones before it counts as settled: a new one may be here before that list is. */
+const SETTLED_MS = 120_000;
+/** The cards among these that wait no longer: answered (`done`), or no longer on the hub's list. Sign-ins are never on it. */
+export function settledIds(hub: Hub, events: HubEvent[], done: Iterable<string>): Set<string> {
+  const over = new Set(done), s = hub.status(), open = s && new Set(s.decisions.map((x) => x.id));
+  for (const e of events) if (isAsk(e) && (e.kind === "login" ? !loginOpen(e, s, hub.events()) : open && Date.now() - Date.parse(e.ts) > SETTLED_MS && !open.has(e.ref!))) over.add(e.ref!);
+  return over;
+}
 
 /** One event read record, shared by all views on this device. The old chat watermark migrates once. */
 export function createMessageReads(hub: Hub) {
@@ -31,7 +44,12 @@ export function createMessageReads(hub: Hub) {
     const next = markRead(base, events);
     if (next !== old) persist(next);
   };
-  const unread = computed(() => loaded() ? unreadEvents(hub.events(), state()) : []);
+  // what is dealt with is not news: a settled card, a receipt
+  const unread = computed(() => {
+    if (!loaded()) return [];
+    const all = hub.events(), over = settledIds(hub, all, answeredIds(all)), marked = state().marked ?? [];
+    return unreadEvents(all, state()).filter((e) => marked.includes(e.id) || !(isReceipt(e) || (isAsk(e) && over.has(e.ref!))));
+  });
   // the main chat's own: what was said inside a channel is counted on that channel only
   const main = computed(() => unread().filter((e) => !e.channel));
   return { loaded, state, read, unread, main,
