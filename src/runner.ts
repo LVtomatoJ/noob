@@ -2,6 +2,7 @@
 import { leaseHeld, registerAgent, unregisterAgent } from "./bench";
 import { scoped, stopScope } from "./scope";
 import { usesTaskTmp } from "./tasktmp";
+import { claudeInput, type Steering } from "./steer";
 import { stallCheck } from "./stall";
 import { FLAGS_PER_DAY } from "./briefing";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -211,7 +212,7 @@ export function cliCommand(cli: string, cfg: Cfg, gateOverride = false, mcpArgs:
   const c = cfg.clis?.[cli] ?? {};
   if (Array.isArray(c.command)) return c.command;
   if (cli === "claude") {
-    const cmd = ["claude", "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", c.permission_mode ?? "bypassPermissions"];
+    const cmd = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--replay-user-messages", "--verbose", "--permission-mode", c.permission_mode ?? "bypassPermissions"];
     cmd.push("--model", c.model ?? "claude-opus-5-6");
     const effort = claudeEffort(c.effort);
     if (effort) cmd.push("--effort", effort);
@@ -388,7 +389,7 @@ export async function mcpLaunch(cli: string, cfg: Cfg, secrets?: Record<string, 
 
 /** `retryEmpty` is internal: an empty completion gets exactly one rerun (see the end of the function). */
 export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cfg, logFile: string, gateOverride = false,
-  extraEnv: Record<string, string> = {}, retryEmpty = true, skills?: SkillSet): Promise<string> {
+  extraEnv: Record<string, string> = {}, retryEmpty = true, skills?: SkillSet, steering?: Steering): Promise<string> {
   const mcp = await mcpLaunch(cli, cfg).catch(() => ({ args: [] as string[], env: {} as Record<string, string>, file: undefined }));
   const cmd = cliCommand(cli, cfg, gateOverride, [...mcp.args, ...skillArgs(skills, cli, cfg)], extraEnv);
   const timeoutMs = (cfg.clis?.timeout_minutes ?? 60) * 60_000;
@@ -399,21 +400,24 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   // a measurement holds this host (src/bench.ts): a new agent would run unpaused through it, so start after it
   while (leaseHeld()) await Bun.sleep(2000);
   const agyJson = cli === "agy" && cmd.includes("stream-json");
-  const input = promptStdin(agyJson ? agyUserMessage(prompt) : prompt);
+  const streamed = cli === "claude" && cmd.includes("--input-format") && cmd[cmd.indexOf("--input-format") + 1] === "stream-json";
+  const input = streamed ? undefined : promptStdin(agyJson ? agyUserMessage(prompt) : prompt);
   const scope = `${logFile.split("/").pop()!.replace(/\.log$/, "")}-${Date.now()}`;
   const proc = Bun.spawn(scoped(unshim(cmd), scope), {
-    cwd: existsSync(dir) ? dir : ROOT, stdin: input.stdin, stdout: "pipe", stderr: "pipe",
+    cwd: existsSync(dir) ? dir : ROOT, stdin: input?.stdin ?? "pipe", stdout: "pipe", stderr: "pipe",
     // Claude -p stops background subagents 10 min after the last turn; our own run limit bounds the run instead
     // NOOB_MODEL: the run's model, for signatures the agent's commands add (`noob slack reply`)
     env: { ...process.env, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "0", NOOB_MODEL: startModel(cli, cmd, extraEnv.CODEX_HOME) ?? "", ...mcp.env, ...extraEnv, HUB_DATA: ROOT },
   });
-  input.done();
+  input?.done();
+  const stream = streamed ? claudeInput(proc.stdin as import("bun").FileSink, prompt, steering) : undefined;
   if (mcp.file) void proc.exited.finally(() => { try { rmSync(mcp.file!, { force: true }); } catch {} });
-  const tid = logFile.split("/").pop()!.match(/^([A-Z]-[\w]*?\d{4})-\d{10,}/)?.[1];
+  const tid = extraEnv.NOOB_TASK || basename(logFile).match(/^([A-Z]-[\w]*?\d{4})-\d{10,}/)?.[1];
   if (tid) { agentProcs.set(tid, proc); try { registerAgent(tid, proc.pid); } catch {} }
   // from here on, not after the streams end: a command the killed agent left behind may hold them open
   const swept = proc.exited.then((code) => (code === 137 ? stopScope(scope) : undefined));
   void proc.exited.then(() => {
+    stream?.close();
     if (tid && agentProcs.get(tid) === proc) agentProcs.delete(tid);
     if (tid) try { unregisterAgent(tid, proc.pid); } catch {}
   });
@@ -427,12 +431,13 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   let promptBlocked = false, eligibilityEOF = false;
   const touch = () => {
     act.at = Date.now();
-    if (tid) agentActivity.set(tid, { at: new Date(act.at).toISOString(), step: act.step, steps: act.steps, model: act.model, plan: act.plan });
+    if (tid) agentActivity.set(tid, { heard: stream?.heard, at: new Date(act.at).toISOString(), step: act.step, steps: act.steps, model: act.model, plan: act.plan });
   };
   touch();
   const onLine = (line: string) => {
     let e: any;
     try { e = JSON.parse(line); } catch { return line; }
+    if (stream?.event(e)) return "";
     if (cli === "claude") {
       const field = e.type === "result" && e.num_turns === 0 ? "result"
         : e.type === "system" && e.subtype === "informational" && e.level === "warning" ? "content" : undefined;
@@ -583,7 +588,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   const unreachable = nothingRan && !!code && (eligibilityEOF ? agyStartupDisconnect(raw) : UNREACHABLE.test(`${out}\n${err}`));
   if (retryEmpty && nothingRan && (unreachable || (!out.trim() && !code))) {
     const first = readFileSync(logFile, "utf8");
-    const again = await runAgent(cli, prompt, cwd, cfg, logFile, gateOverride, extraEnv, false, skills);
+    const again = await runAgent(cli, prompt, cwd, cfg, logFile, gateOverride, extraEnv, false, skills, steering);
     const why = unreachable ? "an unreachable API" : "an empty response";
     writeFileSync(logFile, `${first}\n\n[retried after ${why}]\n${readFileSync(logFile, "utf8")}`); // keep both attempts
     return again;

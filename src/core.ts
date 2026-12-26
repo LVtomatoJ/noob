@@ -428,7 +428,7 @@ export type HostBeat = { host: string; caps: string[]; seen: string; busy: numbe
   /** Its AI accounts: how each signs in, as whom, its state, and which one runs next (src/accounts.ts accountsInfo). */ accounts?: unknown[] };
 
 /** A running agent's latest sign of life: any output; for Claude also the step it took ("Bash · gh pr checks 814"). */
-export type Activity = { at: string; step?: string; steps: number;
+export type Activity = { at: string; heard?: string; step?: string; steps: number;
   /** The model actually answering (Claude reports it in its stream; Codex: the one it was started with). */ model?: string;
   /** Claude's own plan for the run, from its latest TodoWrite: each item and whether it is done, in progress or not started. */
   plan?: PlanItem[] };
