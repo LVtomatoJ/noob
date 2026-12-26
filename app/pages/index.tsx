@@ -18,7 +18,7 @@ import { MachinesPage } from "./machines";
 import { ProjectAbout, ProjectsPage, ProjectTasks } from "./projects";
 import { SkillPage, SkillsPage } from "./skills";
 import { TaskDetail } from "./task";
-import { firstToday, TodayList, TodayPage } from "./today";
+import { firstToday, TodayList, TodayPage, TodaySummary } from "./today";
 
 export type PlaceView = {
   page: (d: Desk) => JSX.Element;
@@ -33,7 +33,7 @@ export type PlaceView = {
 const old = (title: string, page: JSX.Element, root = false) => <Screen title={title} head="small" root={root} fill={(u) => <View style={{ flex: 1, paddingTop: u.top, paddingBottom: u.bottom }}>{page}</View>} />;
 
 export const PLACE: Record<Place, PlaceView> = {
-  today: { page: (d) => <TodayPage desk={d} />, List: (d) => <TodayList desk={d} />, first: firstToday },
+  today: { page: (d) => <TodayPage desk={d} />, List: (d) => <TodayList desk={d} />, first: firstToday, none: (d) => <TodaySummary desk={d} /> },
   projects: { page: (d) => old(L("Projects", "项目"), <ProjectsPage desk={d} />, true) },
   automations: { page: (d) => old(L("Automations", "自动化"), <AutomationsPage desk={d} />, true) },
   skills: { page: (d) => old("Skills", <SkillsPage desk={d} />) },

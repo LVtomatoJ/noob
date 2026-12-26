@@ -250,3 +250,48 @@ test("publish waits for both versions, and a conflict retires the buttons", asyn
   expect(app.shows("id:publish")).toBe(false);
   expect(requests).toEqual([3, 2, { id, version: 3 }]);
 });
+
+const quiet = (posts: Posts) => ({
+  ...hub(posts), [`GET ${URL}/api/feed`]: { body: { events: [] } },
+  [`GET ${URL}/api/status`]: { body: { ...status, decisions: [] } },
+  [`GET ${URL}/api/settings`]: { body: { current: {}, effective: { routines: [
+    { name: "check", desc: "Check links", enabled: true, every: "2h", next: ts(85) },
+    { name: "paused", enabled: false, every: "2h", next: ts(65) },
+  ] }, options: {} } },
+});
+
+test("a quiet window shows the next automation, and suggestions put words in a box with Undo", async () => {
+  const posts: Posts = [];
+  const app = await open("./App.tsx", { ...wide, network: quiet(posts) });
+  await app.waitFor("id:today-summary");
+  await app.waitFor("id:up-next >> text:Check links");
+  expect(app.shows("id:next-paused")).toBe(false);
+  expect(app.shows("id:tile-T-0007")).toBe(true);
+  await app.press("id:suggest-job >> nth=0");
+  expect(app.value("id:composer")).toBe("Review open pull requests");
+  await app.clock!.runFor(8000);
+  expect(posts).toEqual([]);
+  await app.press("id:send");
+  await app.press("id:sent-note >> text:Undo");
+  expect(app.value("id:composer")).toBe("Review open pull requests");
+  await app.keyboard.press("mod+enter");
+  await app.clock!.runFor(8000);
+  await app.waitUntil(() => posts.length === 1);
+  expect(posts[0].text).toBe("Review open pull requests");
+  await app.press("id:next-check");
+  await app.waitFor("id:page-automation");
+});
+
+test("a quiet phone opens running work, and a proposal left on its own stays a row", async () => {
+  const app = await open("./App.tsx", { ...phone, network: quiet([]) });
+  await app.waitFor("Nothing waits for you");
+  expect(app.shows("id:done-T-0005")).toBe(true);
+  await app.press("id:under-way >> id:running-T-0007");
+  await app.waitFor("id:page-task");
+  const other = await open("./App.tsx", { ...phone, storage: demo });
+  await other.press("id:first-yes");
+  await other.waitFor("2 件等你");
+  expect(other.shows("id:first-open")).toBe(false);
+  await other.press("id:waits-P-0007");
+  await other.waitFor("id:approve-P-0007");
+});

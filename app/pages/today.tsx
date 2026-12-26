@@ -1,15 +1,16 @@
 // 今天: what waits for the owner, what went wrong, what is under way and what came out of it, in that order. On a phone a
 // page; in a window the list beside what is picked in it.
-import { effect, View } from "nsh";
+import { effect, untracked, View } from "nsh";
 import { type Block, readBlocks } from "../blocks";
+import { Composer, composerNow } from "../composer";
 import type { Desk, Route, Waiting } from "../desk";
-import { activityLine, cardText, choicesOf, isQueued, recommended, type TaskInfo } from "../hub";
+import { activityLine, automationTitle, cardText, choicesOf, cliName, dateTimeOf, dayKey, everyLabel, isQueued, recommended, type TaskInfo, timeOf } from "../hub";
 import { L, lang } from "../i18n";
 import { askLine, optionText } from "../message";
 import { ago, since } from "../parts";
 import { skillSummary } from "../skills";
 import { headline, type Problem, problems, results } from "../today";
-import { BarButton, Button, colors, dense, focusRing, Group, H, Icon, type IconName, ListColumn, ListGroup, ListRow, Live, Ring, Row, Screen, T } from "../ui";
+import { BarButton, Button, Card, colors, dense, focusRing, Group, GroupHead, H, Icon, type IconName, ListColumn, ListGroup, ListRow, Live, Ring, Row, Screen, T, V } from "../ui";
 
 const KIND: Record<string, IconName> = { decision: "today", menu: "noob", proposals: "noob", login: "lock" };
 /** What a waiting card asks, in one line, and a second line where it says more. */
@@ -22,13 +23,12 @@ export function asks(w: Waiting): { title: string; sub: string; icon: IconName }
   return { icon, title, sub: lines.find((l) => l !== title && !title.startsWith(l) && !/^\*?[DLP]-/.test(l)) ?? "" };
 }
 const model = (d: Desk) => {
-  effect(() => { if (d.skills.pending()) d.skills.open(); }); // a waiting change is named by its skill
   const s = d.hub.status;
   const wrong = () => problems(s());
   const queued = () => (s()?.recent ?? []).filter((t) => isQueued(t.state));
   const running = () => s()?.active ?? [];
   const done = () => results(s());
-  const today = () => done().filter((t) => new Date(t.updated ?? 0).toDateString() === new Date().toDateString()).length;
+  const today = () => (s()?.recent ?? []).filter((t) => t.state === "done" && new Date(t.finished ?? t.updated ?? 0).toDateString() === new Date().toDateString()).length;
   const top = () => headline(d.waits(), wrong().length);
   const day = () => new Date().toLocaleDateString(lang() === "zh" ? "zh-CN" : "en-US", { weekday: "long" });
   const sub = () => [day(), running().length ? L(`${running().length} running`, `${running().length} 件在做`) : "", queued().length ? L(`${queued().length} in line`, `${queued().length} 件排队`) : ""].filter(Boolean).join(L(" · ", " · "));
@@ -62,7 +62,7 @@ function First(props: { desk: Desk; w: Waiting }) {
       <H gap={10}>
         <If when={best()} else={<Button testID="first-open" size="lg" variant="onYou" grow label={L("Take a look", "看看")} onPress={() => d.pick(route())} />}>
           {(c) => <>
-            <Button testID="first-yes" size="lg" variant="onYou" grow label={label(c())} onPress={() => d.answer(props.w.id, c())} />
+            <Button testID="first-yes" size="lg" variant="onYou" grow label={label(c())} onPress={() => { if (d.card(props.w.id)?.id === e()?.id && !d.answered().has(props.w.id)) d.answer(props.w.id, c()); }} />
             <Button testID="first-open" size="lg" variant="youLine" label={L("See why", "看依据")} onPress={() => d.pick(route())} />
           </>}
         </If>
@@ -84,12 +84,15 @@ function Figures(props: { of: Compare }) {
 
 export function TodayPage(props: { desk: Desk }) {
   const d = props.desk, m = model(d);
-  const rest = () => d.waiting().slice(1);
+  effect(() => { if (d.skills.pending()) d.skills.open(); });
+  const first = () => d.waiting()[0]?.event?.kind === "decision" ? d.waiting()[0] : null;
+  const queued = () => <Each of={m.queued()} key={(t) => t.id}>{(t) => <Row testID={`queued-${t().id}`} lead={mark("clock")} title={t().title} trail={L("in line", "排队")} go onPress={() => d.pick({ name: "task", id: t().id })} />}</Each>;
+  const rest = () => d.waiting().slice(first() ? 1 : 0);
   return (
     <Screen testID="today" root head="huge" title={L("Today", "今天")} heading={m.title()} sub={m.sub()} actions={<BarButton testID="search" icon="search" label={L("Search", "搜索")} onPress={d.search} />}>
       <If when={d.waits()}>
         <Group you testID="needs-you">
-          <If when={d.waiting()[0]}>{(w) => <Each of={[w()]} key={(x) => x.id}>{(x) => <First desk={d} w={x()} />}</Each>}</If>
+          <If when={first()}>{(w) => <Each of={[w()]} key={(x) => x.event!.id}>{(x) => <First desk={d} w={x()} />}</Each>}</If>
           <Each of={rest()} key={(w) => w.id}>
             {(w) => <Row you testID={`waits-${w().id}`} icon={asks(w()).icon} title={asks(w()).title} w={600} sub={asks(w()).sub} minHeight={64} onPress={() => d.pick({ name: "card", id: w().id })} />}
           </Each>
@@ -101,17 +104,25 @@ export function TodayPage(props: { desk: Desk }) {
           <Each of={m.wrong()} key={(p) => p.id}>{(p) => <Row testID={`problem-${p().id}`} lead={warn(p())} title={p().title} sub={p().detail} go={!!p().route} onPress={p().route && (() => d.pick(p().route!))} />}</Each>
         </Group>
       </If>
-      <If when={m.running().length || m.queued().length}>
+      <If when={!d.waits() && m.running().length} else={<If when={m.running().length || m.queued().length}>
         <Group title={L("Under way", "进行中")} testID="under-way">
           <Each of={m.running()} key={(t) => t.id}>
             {(t) => <Row testID={`running-${t().id}`} lead={ring()} title={t().title} sub={step(t()) ? <Live mono={step(t())!.mono}>{step(t())!.text}</Live> : t().host} trail={since(t().started)} go onPress={() => d.pick({ name: "task", id: t().id })} />}
           </Each>
-          <Each of={m.queued()} key={(t) => t.id}>{(t) => <Row testID={`queued-${t().id}`} lead={mark("clock")} title={t().title} trail={L("in line", "排队")} go onPress={() => d.pick({ name: "task", id: t().id })} />}</Each>
+          {queued()}
         </Group>
+      </If>}>
+        <V gap={10} testID="under-way">
+          <GroupHead title={L("Under way", "进行中")} />
+          <Running d={d} tasks={m.running()} />
+          <If when={m.queued().length}><Group>
+            {queued()}
+          </Group></If>
+        </V>
       </If>
       <If when={m.s()}>
         <Group title={L("Done", "已完成")} trailing={m.today() ? L(`${m.today()} today`, `今天 ${m.today()}`) : undefined} testID="results">
-          <Each of={m.done().slice(0, 3)} key={(t) => t.id}>{(t) => <Row testID={`done-${t().id}`} lead={mark("check")} title={t().title} trail={ago(t().updated)} go onPress={() => d.pick({ name: "task", id: t().id })} />}</Each>
+          <Each of={m.done().slice(0, 3)} key={(t) => t.id}>{(t) => <Row testID={`done-${t().id}`} lead={mark("check")} title={t().title} sub={!d.waits() ? t().summary || t().runs?.at(-1)?.summary : undefined} trail={ago(t().updated)} go onPress={() => d.pick({ name: "task", id: t().id })} />}</Each>
           <Row testID="open-tasks" icon="layers" title={L("All tasks", "全部任务")} go onPress={() => d.open({ name: "tasks" })} />
           <Row testID="open-reports" icon="document" title={L("Reports", "报告")} go onPress={() => d.open({ name: "reports" })} />
         </Group>
@@ -124,6 +135,7 @@ export function TodayPage(props: { desk: Desk }) {
 
 export function TodayList(props: { desk: Desk }) {
   const d = props.desk, m = model(d);
+  effect(() => { if (d.skills.pending()) d.skills.open(); });
   const row = (r: Route) => ({ selected: d.selected(r), onPress: () => d.pick(r) });
   return (
     <ListColumn testID="today-list" title={L("Today", "今天")} big={m.title()} sub={m.sub()} bar={<BarButton testID="search" icon="search" label={L("Search", "搜索")} shortcut="⌘K" onPress={d.search} />}>
@@ -154,21 +166,102 @@ export function TodayList(props: { desk: Desk }) {
     </ListColumn>
   );
 }
-/** What the last column opens with: what waits, else what runs, else what was finished last. */
+/** An empty last column is a summary where the owner can hand over work. */
 export const firstToday = (d: Desk): Route | null => {
-  const m = model(d), w = d.waiting()[0];
+  const w = d.waiting()[0];
   if (w) return { name: "card", id: w.id };
-  if (d.skills.pending()) return change(d)?.route ?? null;
-  const t = m.running()[0] ?? m.done()[0];
-  return t ? { name: "task", id: t.id } : null;
+  return d.skills.pending() ? change(d)?.route ?? null : null;
 };
 
 /** Later leaves the question open. After an answer a window takes the next waiting item. */
 export function nextToday(d: Desk, except: string) {
-  if (!d.wide()) return d.back();
+  if (!d.wide() || !d.selected(d.top())) return d.back();
   const w = d.waiting().find((x) => x.id !== except);
   if (w) return d.pick({ name: "card", id: w.id });
   const s = d.skills.list()?.find((x) => x.pending && x.id !== except);
   if (s) return d.pick({ name: "change", id: s.id, version: s.pending });
   d.back();
+}
+
+function Running(props: { d: Desk; tasks: TaskInfo[] }) {
+  const d = props.d;
+  return (
+    <H gap={10} style={{ flexWrap: "wrap", alignItems: "stretch" }}>
+      <Each of={props.tasks} key={(x) => x.id}>{(t) => {
+        const live = () => step(t());
+        const time = () => since(t().started).split(" ");
+        const host = () => [t().host, t().cli && cliName(t().cli!)].filter(Boolean).join(" · ");
+        return (
+          <View testID={`${d.wide() ? "tile" : "running"}-${t().id}`} role="button" accessibilityLabel={[t().title, host(), since(t().started), live()?.text].filter(Boolean).join(" · ")}
+            onPress={() => d.pick({ name: "task", id: t().id })} hoverStyle={{ opacity: 0.86 }} activeStyle={{ opacity: 0.7 }} focusStyle={focusRing()}
+            style={{ flexGrow: 1, flexBasis: "46%", minWidth: 0 }}>
+            <Card>
+              <V gap={dense() ? 12 : 8} style={{ padding: 16 }}>
+                <H gap={8}>{ring()}
+                  <If when={d.wide()} else={<T t="foot" c={colors.muted} align="right" lines={1} style={{ flex: 1 }}>{t().host}</T>}>
+                    <T t="row" w={600} lines={1} style={{ flex: 1 }}>{t().title}</T>
+                    <T t="subh" c={colors.muted} num>{since(t().started)}</T>
+                  </If>
+                </H>
+                <If when={!d.wide()}>
+                  <If when={t().started}><H gap={5} style={{ alignItems: "baseline" }}>
+                    <T t={/^\d+$/.test(time()[0]) ? "huge" : "title2"} num>{time()[0]}</T>
+                    <T t="subh" c={colors.muted}>{time().slice(1).join(" ")}</T>
+                  </H></If>
+                  <T t="head" lines={1}>{t().title}</T>
+                </If>
+                <If when={live()}>{(a) => <Live mono={a().mono} t={dense() ? "title3" : "subh"}>{a().text}</Live>}</If>
+                <If when={d.wide()}><T t="subh" c={colors.muted} lines={1}>{host()}</T></If>
+              </V>
+            </Card>
+          </View>
+        );
+      }}</Each>
+    </H>
+  );
+}
+
+export function TodaySummary(props: { desk: Desk }) {
+  const d = props.desk;
+  return <If when={d.top().name === "today" && d.hub.status()}><Summary d={d} /></If>;
+}
+
+function Summary(props: { d: Desk }) {
+  const d = props.d, m = model(d), box = "today";
+  effect(() => { if (!untracked(d.settings.view)) d.settings.load(); });
+  const running = () => m.running().length;
+  const online = () => (m.s()?.hosts ?? []).filter((h) => !h.primary || m.s()?.hub?.online !== false).length;
+  const next = () => m.s()?.hub?.online === false ? [] : (d.settings.view()?.effective.routines ?? []).filter((x) => x.enabled && x.task !== false && x.next && Date.parse(x.next) > Date.now())
+    .sort((a, b) => Date.parse(a.next!) - Date.parse(b.next!)).slice(0, 3);
+  const when = (iso: string) => {
+    const minutes = Math.ceil((Date.parse(iso) - Date.now()) / 60_000);
+    if (minutes < 60) return L(`In ${minutes} min`, `${minutes} 分钟后`);
+    if (dayKey(iso) === dayKey(new Date(Date.now() + 86400000).toISOString())) return L(`Tomorrow ${timeOf(iso)}`, `明天 ${timeOf(iso)}`);
+    return dateTimeOf(iso);
+  };
+  const jobs = () => [L("Review open pull requests", "审查一遍待处理的 PR"), L("Summarize this week’s issues", "汇总本周 issue"), L("Can we speed up the homepage?", "首页还能再快一点吗")];
+  const fill = (line: string) => { d.boxes.of(box).text.update((s) => s ? `${s}\n${line}` : line); composerNow()?.focus(); };
+  return (
+    <Screen testID="today-summary" head="small" title={running() ? L("Work under way", "工作正在进行") : L("Today", "今天")} sub={L(`${online()} ${online() === 1 ? "machine" : "machines"} online`, `${online()} 台机器在线`)}>
+      <V gap={14} style={{ paddingTop: 10 }}>
+        <V gap={6}>
+          <T t="large" header>{L(`${m.today()} finished today`, `今天做完了 ${m.today()} 件`)}</T>
+          <T c={colors.muted}>{[running() && L(`${running()} running`, `${running()} 件在做`), next()[0] && L(`Next automation · ${when(next()[0].next!)}`, `${when(next()[0].next!)}自动开始下一件`)].filter(Boolean).join(" · ")}</T>
+        </V>
+        <Composer desk={d} box={box} commands placeholder={L("Hand over a job, like reviewing open pull requests", "交代一件事，例如：审查一遍待处理的 PR")}
+          send={(text, files) => d.sender.send({ text, files, box })} />
+        <H gap={8} style={{ flexWrap: "wrap" }}>
+          <Each of={jobs()}>{(line) => <Button testID="suggest-job" label={line()} size={dense() ? "sm" : "md"} onPress={() => fill(line())} />}</Each>
+        </H>
+      </V>
+      <If when={running()}><V gap={8}><GroupHead title={L("Under way", "正在做")} /><Running d={d} tasks={m.running()} /></V></If>
+      <If when={next().length}>
+        <Group title={L("Up next", "接下来自己开始")} testID="up-next">
+          <Each of={next()} key={(x) => x.name}>{(x) =>
+            <Row testID={`next-${x().name}`} title={<H gap={12} style={{ flexWrap: "wrap" }}><T t="row" num w={600} style={{ minWidth: 110 }}>{when(x().next!)}</T><T t="row" lines={2} style={{ flexGrow: 1, flexShrink: 1 }}>{automationTitle(x())}</T></H>}
+              label={`${when(x().next!)} · ${automationTitle(x())} · ${everyLabel(x().every)}`} end={<T t="subh" c={colors.muted} style={{ maxWidth: "36%" }}>{everyLabel(x().every)}</T>} onPress={() => d.open({ name: "automation", id: x().name })} />}</Each>
+        </Group>
+      </If>
+    </Screen>
+  );
 }
