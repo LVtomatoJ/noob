@@ -122,15 +122,39 @@ const memoryIndex = () => [...list(P("memory")).filter((p) => !ALWAYS.includes(b
 const alsoRunning = (id: string) => list(P("tasks", "active"), /^T-.*\.md$/).map((p) => readDoc(p).meta).filter((m) => m.id !== id).slice(0, 8)
   .map((m) => `- ${m.id} ${m.title}${m.claimed_by ? ` (${m.claimed_by})` : ""}`).join("\n");
 
+const USED_PAGE = /^(?:memory|knowledge|policies|decisions\/closed|agents)\//;
+/** Record hub knowledge/memory/rule pages observed in a tool call's arguments (paths under `root`). */
+export function noteFileUse(used: Set<string> | undefined, text: string, root = ROOT) {
+  if (!used || !text) return;
+  const norm = text.replace(/\\+/g, "/"), base = root.replace(/\\/g, "/").replace(/\/+$/, "");
+  for (const rest of norm.split(`${base}/`).slice(1)) {
+    const m = /^((?:memory|knowledge|policies|decisions\/closed|agents)\/[\p{L}\p{N}._\/-]+\.md)/u.exec(rest);
+    if (m && !m[1].includes("..")) used.add(m[1]);
+  }
+}
+/** The task's `files_used` after this run: pages given in the prompt/recall or observed opened in a tool call. */
+export function filesUsed(before: string | undefined, used: Set<string>): string | undefined {
+  return [...new Set([...String(before ?? "").split(",").map((x) => x.trim()).filter((p) => USED_PAGE.test(p)), ...used])].sort().slice(0, 20).join(", ") || undefined;
+}
+
 /** Every run is the same agent: a goal, the rules it may not break, who it works for, what is known about this kind of
  *  work, and skills to choose from. How to do the work is left to it. Whatever is only sometimes needed (memory files,
  *  journals, methods) is named here, not pasted.
  *  `names`: skills Codex would load from a `$name` in this text (see `unmentionSkills`); the task itself keeps its `$`. */
 export function buildPrompt(meta: Record<string, string>, body: string, cfg: Cfg, resourceNote = "", limits = runLimits(cfg),
-  names = codexSkillNames(meta.workspace || ROOT), set?: SkillSet, cli = "codex"): string {
+  names = codexSkillNames(meta.workspace || ROOT), set?: SkillSet, cli = "codex", usedFiles?: Set<string>): string {
   const owner = cfg.owner?.name ?? "the owner";
-  const about = `${opening(P("memory", "owner.md"), 3000) || "(nothing recorded yet)"}\n${opening(P("memory", "focus.md"), 2500)}`;
+  const ownerText = opening(P("memory", "owner.md"), 3000), focusText = opening(P("memory", "focus.md"), 2500);
+  const about = `${ownerText || "(nothing recorded yet)"}\n${focusText}`;
   const known = recall(`${meta.title ?? ""}\n${body.slice(0, 6000)}`, { projects: (meta.channels ?? "").split(","), shown: about });
+  if (usedFiles) {
+    if (ownerText) usedFiles.add("memory/owner.md");
+    if (focusText) usedFiles.add("memory/focus.md");
+    for (const h of known) {
+      if (USED_PAGE.test(h.src)) usedFiles.add(h.src);
+      else if (/^[DP]-[\w]*\d+$/.test(h.src)) usedFiles.add(`decisions/closed/${h.src}.md`);
+    }
+  }
   const others = alsoRunning(meta.id);
   const shared = `You are Noob, ${owner}'s autonomous AI agent, running headless on host \`${meta.claimed_by || "?"}\`. Nobody watches this run: what you return is all the owner and the next run see.
 
@@ -388,7 +412,7 @@ export async function mcpLaunch(cli: string, cfg: Cfg, secrets?: Record<string, 
 
 /** `retryEmpty` is internal: an empty completion gets exactly one rerun (see the end of the function). */
 export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cfg, logFile: string, gateOverride = false,
-  extraEnv: Record<string, string> = {}, retryEmpty = true, skills?: SkillSet): Promise<string> {
+  extraEnv: Record<string, string> = {}, retryEmpty = true, skills?: SkillSet, usedFiles?: Set<string>): Promise<string> {
   const mcp = await mcpLaunch(cli, cfg).catch(() => ({ args: [] as string[], env: {} as Record<string, string>, file: undefined }));
   const cmd = cliCommand(cli, cfg, gateOverride, [...mcp.args, ...skillArgs(skills, cli, cfg)], extraEnv);
   const timeoutMs = (cfg.clis?.timeout_minutes ?? 60) * 60_000;
@@ -447,7 +471,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
       }
     }
     if (codexJson) {
-      if (e.type === "item.completed" && e.item?.type === "command_execution" && e.item.exit_code === 0) noteSkillUse(skills, { text: String(e.item.command ?? "") });
+      if (e.type === "item.completed" && e.item?.type === "command_execution" && e.item.exit_code === 0) { const cmdText = String(e.item.command ?? ""); noteSkillUse(skills, { text: cmdText }); noteFileUse(usedFiles, cmdText); }
       const text = codexMessage(e);
       if (text !== undefined) assistantText += text + "\n\n";
       // quota/auth walls arrive here, not as assistant text. Keep them out of assistantText so an
@@ -467,7 +491,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
           act.step = toolStep(step.name, step.input);
           if (first) act.steps++;
         } else {
-          if (step.state === "DONE") noteSkillUse(skills, { text: JSON.stringify(step.input) });
+          if (step.state === "DONE") { const rawIn = JSON.stringify(step.input); noteSkillUse(skills, { text: rawIn }); noteFileUse(usedFiles, rawIn); }
           if (!inFlight.has(step.id) && step.state === "DONE") { act.step = toolStep(step.name, step.input); act.steps++; }
           inFlight.delete(step.id);
         }
@@ -488,7 +512,9 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
       for (const c of e.message?.content ?? []) {
         if (c.type === "tool_use") {
           inFlight.set(c.id, c.name); act.step = toolStep(c.name, c.input); act.steps++;
-          noteSkillUse(skills, { skill: c.name === "Skill" ? c.input?.skill : undefined, text: JSON.stringify(c.input ?? {}) });
+          const rawIn = JSON.stringify(c.input ?? {});
+          noteSkillUse(skills, { skill: c.name === "Skill" ? c.input?.skill : undefined, text: rawIn });
+          noteFileUse(usedFiles, rawIn);
           if (c.name === "TodoWrite" && !e.parent_tool_use_id) act.plan = planOf(c.input) ?? act.plan;
         }
         else if (c.type === "text" && !e.parent_tool_use_id) assistantText += c.text;
@@ -583,7 +609,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   const unreachable = nothingRan && !!code && (eligibilityEOF ? agyStartupDisconnect(raw) : UNREACHABLE.test(`${out}\n${err}`));
   if (retryEmpty && nothingRan && (unreachable || (!out.trim() && !code))) {
     const first = readFileSync(logFile, "utf8");
-    const again = await runAgent(cli, prompt, cwd, cfg, logFile, gateOverride, extraEnv, false, skills);
+    const again = await runAgent(cli, prompt, cwd, cfg, logFile, gateOverride, extraEnv, false, skills, usedFiles);
     const why = unreachable ? "an unreachable API" : "an empty response";
     writeFileSync(logFile, `${first}\n\n[retried after ${why}]\n${readFileSync(logFile, "utf8")}`); // keep both attempts
     return again;

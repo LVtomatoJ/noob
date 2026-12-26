@@ -6,9 +6,9 @@
 //        → 200 {rev, files:[{path, version, hash, deleted}]} | 409 {conflicts:[path]} (nothing applied) | 400/413 {error}
 //        Compare-and-swap per path: base_version must equal the current version (0 = must not exist / be deleted).
 //        This is the distributed lock that task claims rely on (exactly one host wins a move).
-//   GET  /api/files/history?path=&limit=[&content=1] → {history:[{seq, version, hash, ts, by, msg, deleted, size, content?}]}
-//   POST /api/files/revert {path, version, msg?} → {rev, version} (writes the old content as a new version)
-//   GET  /api/files/list?prefix=<dir/> → {files:[{path, size, updated, version}]}   (owner read; READABLE prefixes only)
+//   GET  /api/files/history?path=&limit=[&content=1] → {history:[{seq, version, hash, ts, by, msg, task?, deleted, size, content?}]}
+//   POST /api/files/revert {path, seq|version, msg?} → {path, rev, version} (writes the old content as a new version)
+//   GET  /api/files/list?prefix=<dir/> → {files:[{path, title?, size, updated, version, by?, used?}]}   (owner read; READABLE prefixes only)
 //   GET  /api/files/read?path=        → {path, content (utf8), size, updated, version} | 404
 //   GET  /api/files/search?q=         → {files:[{path, updated, lines}]}: rules, memory and knowledge holding every word
 //   POST /api/files/write {path, content, version} → {path, version, updated} | 409 when it changed since `version`
@@ -39,9 +39,14 @@ export const REPORTS_PER_PRUNE = 2000;
 export { latestOnly };
 /** Versions of a path no prune takes: undoing a change to what steers the fleet needs more than the latest. */
 const KEEP_SQL = `CASE WHEN path LIKE 'policies/%' OR path LIKE 'memory/%' OR path LIKE 'knowledge/%' OR path IN ('config.toml', 'settings.json') THEN 10 ELSE 1 END`;
-const LATEST_ONLY_SQL = `(path LIKE 'journal/%' OR path LIKE 'logs/%' OR path LIKE 'fleet/%' OR path LIKE 'memory/experience/%' OR path IN ('memory/lessons.md', 'memory/judge-feedback.md'))`;
+/** Paths rewritten every tick that keep no history at all. Memory logs (memory/lessons.md, memory/experience/*) still
+ *  push lazily via latestOnly, but keep up to 10 versions (KEEP_SQL) so the owner can see what a run added and undo it. */
+const noHistory = (p: string) => p.startsWith("journal/") || p.startsWith("logs/") || p.startsWith("fleet/");
+const NO_HISTORY_SQL = `(path LIKE 'journal/%' OR path LIKE 'logs/%' OR path LIKE 'fleet/%')`;
+const MAX_USED_TASKS = 20;
 
 import { TARGET, latestOnly } from "./budget";
+import { docTitle } from "../../app/files";
 
 const json = (d: unknown, status = 200) => Response.json(d, { status });
 
@@ -51,9 +56,11 @@ export function initFilesSchema(sql: FilesSql) {
     CREATE INDEX IF NOT EXISTS files_rev ON files (rev);
     CREATE INDEX IF NOT EXISTS files_live ON files (path) WHERE deleted = 0;
     CREATE TABLE IF NOT EXISTS history (seq INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT, version INTEGER, hash TEXT,
-      content BLOB, ts TEXT, by TEXT, msg TEXT);
+      content BLOB, ts TEXT, by TEXT, msg TEXT, task TEXT);
     CREATE INDEX IF NOT EXISTS history_path ON history (path, version);
-    CREATE TABLE IF NOT EXISTS files_meta (k TEXT PRIMARY KEY, v INTEGER);`);
+    CREATE TABLE IF NOT EXISTS files_meta (k TEXT PRIMARY KEY, v INTEGER);
+    CREATE TABLE IF NOT EXISTS file_uses (path TEXT PRIMARY KEY, tasks TEXT NOT NULL) WITHOUT ROWID;`);
+  try { sql.exec("ALTER TABLE history ADD COLUMN task TEXT"); } catch { /* exists */ }
 }
 
 // ---------------------------------------------------------------- helpers
@@ -87,13 +94,61 @@ const liveVersion = (r?: Row) => (r && !r.deleted ? Number(r.version) : 0);
 
 type Prepared = { path: string; base: number; content: Uint8Array | null; hash: string | null };
 
+/** Task id named in a commit message ("[linux-box] done T-0116: …") or carried by the committed task file. */
+export const taskOfMsg = (msg: string | null | undefined): string | undefined => String(msg ?? "").match(/\b(T-[A-Z]?\d+)\b/)?.[1];
+function taskFromItems(items: Prepared[]): string | undefined {
+  const ids = [...new Set(items.flatMap((it) => { const m = it.path.match(/^tasks\/(?:done|failed|blocked|waiting|active)\/(T-[^/]+)\.md$/); return m ? [m[1]] : []; }))];
+  return ids.length === 1 ? ids[0] : undefined;
+}
+/** What a page is called: a settled decision's question (YAML front matter), else its first level-1 heading. */
+export function pageTitle(text: string): string | undefined {
+  let s = text.replace(/\uFFFD+$/, "");
+  if (/^---\r?\n/.test(s)) {
+    const end = s.indexOf("\n---", 3);
+    const head = end > 0 ? s.slice(4, end) : s.slice(4);
+    const q = head.match(/^question:[ \t]*(.+)$/m)?.[1]?.trim();
+    if (q) {
+      const plain = q.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(\*\*|__|\*|_|~~|`)(\S(?:.*?\S)?)\1/g, "$2").trim();
+      if (plain) return plain.slice(0, 200);
+    }
+    if (end > 0) s = s.slice(end + 4);
+  }
+  const t = docTitle(s);
+  return t ? t.slice(0, 200) : undefined;
+}
+/** Readable knowledge/memory/policy paths named in a task file's `files_used:` front matter. */
+export function parseFilesUsed(text: string): string[] {
+  const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+  const raw = fm?.[1].match(/^files_used:[ \t]*(.+)$/m)?.[1];
+  if (!raw) return [];
+  return [...new Set(raw.split(",").map((x) => x.trim()).filter((p) => validPath(p) && readable(p)))].slice(0, 20);
+}
+function recordFileUses(sql: FilesSql, items: Prepared[]) {
+  for (const it of items) {
+    if (!it.content) continue;
+    const m = it.path.match(/^tasks\/(done|failed|blocked|waiting)\/(T-[^/]+)\.md$/);
+    if (!m) continue;
+    const paths = parseFilesUsed(new TextDecoder().decode(it.content.subarray(0, 2048)));
+    if (!paths.length) continue;
+    const task = m[2];
+    for (const p of paths) {
+      const row = sql.exec("SELECT tasks FROM file_uses WHERE path = ?", p).toArray()[0];
+      const cur: string[] = row ? JSON.parse(String(row.tasks)) : [];
+      if (cur[0] === task) continue;
+      const next = [task, ...cur.filter((x) => x !== task)].slice(0, MAX_USED_TASKS);
+      sql.exec("INSERT INTO file_uses (path, tasks) VALUES (?, ?) ON CONFLICT(path) DO UPDATE SET tasks = excluded.tasks", p, JSON.stringify(next));
+    }
+  }
+}
+
 /** Synchronous check-and-apply: no awaits inside, so the DO cannot interleave another request. */
-function applyCas(sql: FilesSql, items: Prepared[], actor: string, msg: string, historyBytes: number): Response {
+function applyCas(sql: FilesSql, items: Prepared[], actor: string, msg: string, historyBytes: number, explicitTask?: string): Response {
   const conflicts = items.filter((it) => liveVersion(rowOf(sql, it.path)) !== it.base).map((it) => it.path);
   if (conflicts.length) return json({ conflicts }, 409);
   let rev = curRev(sql);
   const ts = new Date().toISOString();
   const over = (sql.databaseSize ?? 0) > historyBytes;
+  const task = actor === "owner" ? null : (explicitTask && /^T-[\w-]*\d+$/.test(explicitTask) ? explicitTask : taskOfMsg(msg) ?? taskFromItems(items)) ?? null;
   const out: { path: string; version: number; hash: string | null; deleted: boolean }[] = [];
   for (const it of items) {
     const r = rowOf(sql, it.path);
@@ -108,10 +163,11 @@ function applyCas(sql: FilesSql, items: Prepared[], actor: string, msg: string, 
       ON CONFLICT(path) DO UPDATE SET content = excluded.content, hash = excluded.hash, version = excluded.version,
         updated = excluded.updated, by = excluded.by, deleted = excluded.deleted, rev = excluded.rev`,
       it.path, it.content ? blob(it.content) : null, it.hash, version, ts, actor, it.content ? 0 : 1, rev);
-    if (!latestOnly(it.path) && !(over && it.path.startsWith("reports/"))) sql.exec("INSERT INTO history (path, version, hash, content, ts, by, msg) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      it.path, version, it.hash, it.content ? blob(it.content) : null, ts, actor, msg);
+    if (!noHistory(it.path) && !(over && it.path.startsWith("reports/"))) sql.exec("INSERT INTO history (path, version, hash, content, ts, by, msg, task) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      it.path, version, it.hash, it.content ? blob(it.content) : null, ts, actor, msg, task);
     out.push({ path: it.path, version, hash: it.hash, deleted: !it.content });
   }
+  recordFileUses(sql, items);
   setRev(sql, rev);
   pruneHistory(sql, Date.now(), sql.databaseSize ?? 0, historyBytes);
   return json({ rev, files: out });
@@ -126,7 +182,7 @@ export function pruneHistory(sql: FilesSql, now = Date.now(), dbBytes = 0, histo
   const over = dbBytes > historyBytes;
   const past = (n: string | number) => `SELECT seq FROM (SELECT seq, path, ROW_NUMBER() OVER (PARTITION BY path ORDER BY seq DESC) AS rn FROM history) WHERE rn > ${n}`;
   sql.exec(`DELETE FROM history WHERE (ts < ? OR seq <= (SELECT MAX(seq) FROM history) - ?) AND seq IN (${past(KEEP_SQL)})`, cutoff, HISTORY_ROWS);
-  sql.exec(`DELETE FROM history WHERE ${LATEST_ONLY_SQL}`);
+  sql.exec(`DELETE FROM history WHERE ${NO_HISTORY_SQL}`);
   // older versions beyond the per-path cap (all but those of KEEP_SQL once the database is over its size)
   sql.exec(`DELETE FROM history WHERE seq IN (${past(over ? KEEP_SQL : HISTORY_PER_PATH)})`);
   if (over) sql.exec(`DELETE FROM history WHERE seq IN (SELECT seq FROM history
@@ -169,9 +225,17 @@ export function handleReadFiles(sql: FilesSql, url: URL): Response | null {
     let prefix = url.searchParams.get("prefix") ?? "";
     if (prefix && !prefix.endsWith("/")) prefix += "/";
     if (!readable(prefix)) return json({ error: "prefix not readable" }, 403);
-    const rows = sql.exec(`SELECT path, LENGTH(content) AS size, updated, version FROM files
-      WHERE path >= ? AND path < ? AND deleted = 0 ORDER BY path LIMIT ?`, prefix, prefixEnd(prefix), LIST_ROWS).toArray();
-    return json({ files: rows.map((r) => ({ path: r.path, size: Number(r.size ?? 0), updated: r.updated, version: Number(r.version) })) });
+    const rows = sql.exec(`SELECT f.path, LENGTH(f.content) AS size, substr(f.content, 1, 2048) AS head, f.updated, f.version, f.by, u.tasks AS used
+      FROM files f LEFT JOIN file_uses u ON u.path = f.path
+      WHERE f.path >= ? AND f.path < ? AND f.deleted = 0 ORDER BY f.path LIMIT ?`, prefix, prefixEnd(prefix), LIST_ROWS).toArray();
+    const dec = new TextDecoder();
+    return json({ files: rows.map((r) => {
+      const title = r.head == null ? undefined : pageTitle(typeof r.head === "string" ? r.head : dec.decode(bytes(r.head)));
+      let used: string[] | undefined;
+      if (typeof r.used === "string") try { const a = JSON.parse(r.used); if (Array.isArray(a) && a.length) used = a; } catch {}
+      return { path: r.path, ...(title ? { title } : {}), size: Number(r.size ?? 0), updated: r.updated, version: Number(r.version),
+        ...(r.by ? { by: r.by } : {}), ...(used ? { used } : {}) };
+    }) });
   }
   if (p === "/api/files/search") {
     const rows = SEARCHED.flatMap((pre) => sql.exec("SELECT path, content, updated FROM files WHERE path >= ? AND path < ? AND deleted = 0 ORDER BY path LIMIT ?", pre, prefixEnd(pre), LIST_ROWS).toArray());
@@ -243,7 +307,7 @@ export async function handleFiles(sql: FilesSql, req: Request, url: URL, actor: 
       if (content.length > MAX_FILE) return json({ error: `file too large: ${c.path} is ${content.length} bytes (max ${MAX_FILE}); keep large artifacts outside the data folder` }, 413);
       items.push({ path: c.path, base, content, hash: await sha256hex(content) });
     }
-    return applyCas(sql, items, actor, String(b.msg ?? "").slice(0, 500), historyBytes);
+    return applyCas(sql, items, actor, String(b.msg ?? "").slice(0, 500), historyBytes, typeof b.task === "string" ? b.task : undefined);
   }
 
   if (p === "/api/files/history" && req.method === "GET") {
@@ -251,31 +315,35 @@ export async function handleFiles(sql: FilesSql, req: Request, url: URL, actor: 
     if (!validPath(path)) return json({ error: "path required" }, 400);
     const limit = Math.min(500, Math.max(1, Number(url.searchParams.get("limit") ?? 50) || 50));
     const withContent = url.searchParams.get("content") === "1";
-    const rows = latestOnly(path) ? [] : sql.exec("SELECT seq, version, hash, content, ts, by, msg FROM history WHERE path = ? ORDER BY seq DESC LIMIT ?", path, limit).toArray();
+    const rows = noHistory(path) ? [] : sql.exec("SELECT seq, version, hash, content, ts, by, msg, task FROM history WHERE path = ? ORDER BY seq DESC LIMIT ?", path, limit).toArray();
     // no history row for the current version (journals always, reports/ past the plan's historyBytes): show it from files
-    const cur = sql.exec("SELECT 0 AS seq, version, hash, CASE WHEN deleted THEN NULL ELSE content END AS content, updated AS ts, by, '' AS msg FROM files WHERE path = ?", path).toArray()[0];
+    const cur = sql.exec("SELECT 0 AS seq, version, hash, CASE WHEN deleted THEN NULL ELSE content END AS content, updated AS ts, by, '' AS msg, NULL AS task FROM files WHERE path = ?", path).toArray()[0];
     if (cur && Number(rows[0]?.version) !== Number(cur.version)) { rows.unshift(cur); rows.splice(limit); }
     return json({
       history: rows.map((r) => {
         const c = r.content == null ? null : bytes(r.content);
+        const task = (typeof r.task === "string" && r.task) || (r.by !== "owner" ? taskOfMsg(r.msg) : undefined);
         return { seq: Number(r.seq), version: Number(r.version), hash: r.hash, ts: r.ts, by: r.by, msg: r.msg, deleted: c == null, size: c?.length ?? 0,
-          ...(withContent ? { content: c ? b64enc(c) : null } : {}) };
+          ...(task ? { task } : {}), ...(withContent ? { content: c ? b64enc(c) : null } : {}) };
       }),
     });
   }
 
   if (p === "/api/files/revert" && req.method === "POST") {
     const b = await body(req);
-    if (!validPath(b?.path) || !Number.isInteger(b?.version)) return json({ error: "{path, version} required" }, 400);
-    const h = sql.exec("SELECT content, hash FROM history WHERE path = ? AND version = ? ORDER BY seq DESC LIMIT 1", b.path, b.version).toArray()[0];
-    if (!h) return json({ error: `no history for ${b.path} v${b.version} (pruned or never existed)` }, 404);
+    const bySeq = Number.isInteger(b?.seq) && b.seq > 0, byVer = Number.isInteger(b?.version) && b.version >= 0;
+    if (!validPath(b?.path) || (!bySeq && !byVer)) return json({ error: "{path, seq|version} required" }, 400);
+    const h = (bySeq
+      ? sql.exec("SELECT version, content, hash FROM history WHERE path = ? AND seq = ? LIMIT 1", b.path, b.seq)
+      : sql.exec("SELECT version, content, hash FROM history WHERE path = ? AND version = ? ORDER BY seq DESC LIMIT 1", b.path, b.version)).toArray()[0];
+    if (!h) return json({ error: `no history for ${b.path} ${bySeq ? `#${b.seq}` : `v${b.version}`} (pruned or never existed)` }, 404);
     const content = h.content == null ? null : bytes(h.content);
     const base = liveVersion(rowOf(sql, b.path));
     const res = applyCas(sql, [{ path: b.path, base, content, hash: content ? String(h.hash) : null }], actor,
-      String(b.msg ?? `revert ${b.path} to v${b.version}`).slice(0, 500), historyBytes);
+      String(b.msg ?? `revert ${b.path} to v${h.version}`).slice(0, 500), historyBytes);
     if (res.status !== 200) return res;
     const r = await res.json() as any;
-    return json({ rev: r.rev, version: r.files[0].version });
+    return json({ path: b.path, rev: r.rev, version: r.files[0].version });
   }
 
   return json({ error: "not found" }, 404);
