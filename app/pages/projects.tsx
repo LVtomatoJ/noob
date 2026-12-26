@@ -8,7 +8,7 @@ import type { Desk, Route } from "../desk";
 import { activityLine, choicesOf, dayKey, isQueued, needsLabel, type TaskInfo } from "../hub";
 import { L } from "../i18n";
 import { ago, Empty, failure, Problem, since, STATE_OF } from "../parts";
-import { BarButton, Button, Card, colors, corner, dense, Dot, Group, H, Icon, ListColumn, ListRow, Live, Nothing, Ring, Row, Screen, SearchField, Segmented, size, soft, T, touch, V, well } from "../ui";
+import { BarButton, Big, Button, Card, colors, corner, dense, Dot, Group, H, Icon, ListColumn, ListRow, Live, Nothing, Ring, Row, Screen, SearchField, Segmented, size, soft, T, touch, V, well } from "../ui";
 import { Details, type Form, newProject, ProjectForm, validDate } from "./project-about";
 
 const ORDER = ["blocked", "proposed", "active", "waiting", "parked", "nohost", "inbox"];
@@ -21,30 +21,28 @@ function deadline(due?: string) {
   if (!due || !validDate(due)) return null;
   const now = new Date(), days = (Date.parse(due) - Date.parse(dayKey(now.toISOString()))) / 86400000;
   const text = days < 0 ? L(`${-days} ${days === -1 ? "day" : "days"} overdue`, `已过 ${-days} 天`) : days ? L(`${days} ${days === 1 ? "day" : "days"} left`, `还有 ${days} 天`) : L("Due today", "今天到期");
-  return { text, days, start: now.getDay(), due };
+  return { text, days, start: now.getDay(), week: days > 0 && days <= 6 };
 }
 type Deadline = NonNullable<ReturnType<typeof deadline>>;
 
 function Days(props: { end: Deadline }) {
   const e = () => props.end;
   return (
-    <If when={e().days > 0 && e().days <= 6}>
-      <H testID="due-week" style={{ padding: 3, borderRadius: 18, ...well() }}>
-        <Each of={Array.from({ length: e().days + 1 }, (_, i) => i)}>{(i) => {
-          const last = () => i() === e().days;
-          return (
-            <V gap={4} style={{ flex: 1, minHeight: dense() ? 56 : 50, alignItems: "center", justifyContent: "center", borderRadius: 15, ...(last() ? soft() : {}) }}>
-              <T t="cap" w={last() || !i() ? 600 : 400} c={i() && !last() ? colors.muted : colors.text}>{!dense() && !i() ? L("Today", "今天") : weekday((e().start + i()) % 7)}</T>
-              <View style={{ height: 16, justifyContent: "center" }}>
-                <If when={last()} else={<If when={dense() && !i()} else={<Dot size={i() ? 4 : 8} c={i() ? colors.faint : colors.text} />}><T t="cap">{L("Today", "今天")}</T></If>}>
-                  <Icon name="flag" size={15} tint={colors.text} weight={2} />
-                </If>
-              </View>
-            </V>
-          );
-        }}</Each>
-      </H>
-    </If>
+    <H testID="due-week" style={{ padding: 3, borderRadius: 18, ...well() }}>
+      <Each of={Array.from({ length: e().days + 1 }, (_, i) => i)}>{(i) => {
+        const last = () => i() === e().days;
+        return (
+          <V gap={4} style={{ flex: 1, minHeight: dense() ? 56 : 50, alignItems: "center", justifyContent: "center", borderRadius: 15, ...(last() ? soft() : {}) }}>
+            <T t="cap" w={last() || !i() ? 600 : 400} c={i() && !last() ? colors.muted : colors.text}>{!dense() && !i() ? L("Today", "今天") : weekday((e().start + i()) % 7)}</T>
+            <View style={{ height: 16, justifyContent: "center" }}>
+              <If when={last()} else={<If when={dense() && !i()} else={<Dot size={i() ? 4 : 8} c={i() ? colors.faint : colors.text} />}><T t="cap">{L("Today", "今天")}</T></If>}>
+                <Icon name="flag" size={15} tint={colors.text} weight={2} />
+              </If>
+            </View>
+          </V>
+        );
+      }}</Each>
+    </H>
   );
 }
 
@@ -83,13 +81,13 @@ function Figures(props: { data: NonNullable<ReturnType<typeof comparison>> }) {
   return (
     <V testID="project-figures" gap={6} style={{ marginTop: 10 }}>
       <Each of={rows()}>{(r, i) => (
-        <H gap={12}>
+        <H gap={12} style={{ flexDirection: dense() && r().pct !== null ? "row-reverse" : "row" }}>
           <If when={r().pct !== null} else={<T t="subh" c={colors.muted} style={{ flex: 1 }}>{r().name}</T>}>
             <View style={{ flex: 1, height: dense() ? 10 : 16, borderRadius: corner.item, overflow: "hidden", ...(i() ? well() : {}) }}>
               <View style={{ width: `${r().pct ?? 0}%`, height: "100%", borderRadius: corner.item, backgroundColor: i() ? colors.text : colors.press }} />
             </View>
           </If>
-          <T t={dense() ? "title2" : "subh"} label={`${props.data.label} · ${r().name} ${r().text}`} w={i() ? 700 : 400} num align="right" c={i() ? colors.text : colors.muted} style={{ minWidth: 66, maxWidth: "55%" }}>{r().text}</T>
+          <T t={dense() ? "huge" : "subh"} label={`${props.data.label} · ${r().name} ${r().text}`} w={i() ? 700 : 400} num align="right" c={i() ? colors.text : colors.muted} style={{ minWidth: dense() ? 110 : 66, maxWidth: "55%" }}>{r().text}</T>
         </H>
       )}</Each>
     </V>
@@ -104,20 +102,24 @@ function Running(props: { desk: Desk; task: TaskInfo; big?: boolean }) {
   const d = props.desk, t = () => props.task;
   const duration = () => since(t().started), number = () => duration().match(/^\d+/)?.[0];
   const where = () => [duration().slice(number()?.length ?? 0).trim(), t().host ? L(`on ${t().host}`, `在 ${t().host} 上`) : ""].filter(Boolean).join(L(" ", "，"));
-  const live = () => <If when={step(t())}>{(s) => <Live mono={s() === t().activity?.command} lines={props.big ? 3 : 1}>{s().slice(0, 240)}</Live>}</If>;
+  const ring = () => <Ring size={dense() ? 17 : 20} />;
   return (
-    <Row testID="task-row" lead={<Ring size={dense() ? 17 : 20} />} go onPress={() => d.open({ name: "task", id: t().id })}
-      label={[t().title, duration(), step(t())].filter(Boolean).join(" · ")}
-      title={<T t={props.big ? "title2" : "row"} lines={2}>{t().title}</T>} minHeight={props.big ? 136 : dense() ? 54 : 66}
+    <Row testID="task-row" lead={props.big ? undefined : ring()} go={!props.big} onPress={() => d.open({ name: "task", id: t().id })}
+      label={[t().title, duration(), t().host, step(t())?.slice(0, 240)].filter(Boolean).join(" · ")}
+      title={props.big ? <H gap={12}>
+        <V style={{ width: 28, alignItems: "center" }}>{ring()}</V>
+        <T t="title2" lines={2} style={{ flex: 1 }}>{t().title}</T>
+        <Icon name="chevron" size={18} tint={colors.faint} />
+      </H> : <T t="row" lines={2}>{t().title}</T>} minHeight={props.big ? 136 : dense() ? 54 : 66}
       trail={props.big ? undefined : [dense() ? t().host : "", duration()].filter(Boolean).join(" · ")}
-      below={<V gap={3}>
-        <If when={props.big}>
+      below={<V gap={3} style={{ marginLeft: props.big ? 40 : 0 }}>
+        <If when={props.big && (number() || where())}>
           <H gap={10} style={{ alignItems: "baseline", marginTop: 4 }}>
             <If when={number()}><T t="huge" num>{number()}</T></If>
             <T t="subh" c={colors.muted} lines={2} style={{ flex: 1 }}>{where()}</T>
           </H>
         </If>
-        {live()}
+        <If when={step(t())}>{(s) => <Live mono={s() === t().activity?.command} lines={props.big ? 3 : 1}>{s().slice(0, 240)}</Live>}</If>
       </V>} />
   );
 }
@@ -145,7 +147,10 @@ function ProjectCard(props: { desk: Desk; project: Channel }) {
             <T t="cap">{m().counts[0]}</T><Icon name="clock" size={14} tint={colors.muted} /><T t="cap">{m().counts[1]}</T>
             <T t="cap">{m().counts[2]}</T>
           </H>
-          <If when={first()}>{(t) => <Live t="cap">{[step(t()) || t().title, since(t().started)].filter(Boolean).join(" · ")}</Live>}</If>
+          <If when={first()}>{(t) => <>
+            <T t="cap" lines={1}>{[t().title, since(t().started)].filter(Boolean).join(" · ")}</T>
+            <If when={step(t())}>{(s) => <Live t="cap" mono={s() === t().activity?.command}>{s().slice(0, 240)}</Live>}</If>
+          </>}</If>
           <If when={last()}>{(t) => <T t="cap" lines={1} c={colors.muted}>{L(`Last done · ${t().title}`, `刚做完 · ${t().title}`)}</T>}</If>
           <If when={m().end}>{(e) => <T t="subh" w={600}>{e().text}</T>}</If>
         </V>} />
@@ -162,7 +167,7 @@ function ProjectCard(props: { desk: Desk; project: Channel }) {
               <T t="subh" c={colors.muted} lines={2} style={{ flex: 1 }}>{c().goal}</T>
               <If when={m().end}>{(e) => <T t="subh" num w={600}>{e().text}</T>}</If>
             </H>
-            <If when={m().end && m().end!.days > 0 && m().end!.days <= 6}><View style={{ paddingTop: 12 }}><Days end={m().end!} /></View></If>
+            <If when={m().end?.week}><View style={{ paddingTop: 12 }}><Days end={m().end!} /></View></If>
           </V>} />
         <Each of={m().running} key={(t) => t.id}>{(t) => <Running desk={d} task={t()} />}</Each>
         <Row label={m().counts.join(" · ")} onPress={pick} minHeight={54} title={<H testID={`counts-${c().slug}`}>
@@ -258,12 +263,16 @@ function Summary(props: { project: Channel; work: Work }) {
   return (
     <H gap={16} style={{ flexWrap: "wrap", alignItems: "flex-end" }}>
       <V gap={4} style={{ flexGrow: 999, flexShrink: 1, flexBasis: 240 }}>
-        <If when={m().end && c().goal}><T t="subh" c={colors.muted} lines={2}>{c().goal}</T></If>
-        <T t="huge" num header lines={3}>{m().end?.text || c().goal || c().name}</T>
+        <If when={m().end && m().end!.text.length <= 12} else={
+          <>
+            <If when={m().end && c().goal}><T t="subh" c={colors.muted} lines={2}>{c().goal}</T></If>
+            <T t="huge" num header lines={3}>{m().end?.text || c().goal || c().name}</T>
+          </>
+        }><Big label={c().goal || c().name} n={m().end!.text} /></If>
         <T t="body" c={colors.muted} num>{m().counts.join(L(", ", "，"))}</T>
         <If when={c().stale}><T t="subh" testID="channel-stale" c={colors.muted}>{L("Quiet for over a week", "一周多没有动静了")}</T></If>
       </V>
-      <If when={m().end && m().end!.days > 0 && m().end!.days <= 6}>
+      <If when={m().end?.week}>
         <V style={{ flexBasis: 272, flexGrow: 1, flexShrink: 1 }}><Days end={m().end!} /></V>
       </If>
     </H>
@@ -377,11 +386,11 @@ function Tasks(props: { desk: Desk; project: Channel; work: Work }) {
   const paged = signal(d.wide());
   const open = computed(() => {
     const known = new Map(live().map((t) => [t.id, t]));
-    for (const t of rows()) if (t.state === "proposed" && !known.has(t.id)) known.set(t.id, t);
+    for (const t of rows()) if (byState(t) >= 0 && !known.has(t.id)) known.set(t.id, t);
     return [...known.values()].filter((t) => byState(t) >= 0).sort((a, b) => byState(a) - byState(b));
   });
   const past = computed(() => {
-    const data = !paged() || unavailable() ? live() : rows();
+    const data = (!d.wide() && total() === null) || unavailable() ? live() : rows();
     return data.filter((t) => byState(t) < 0 && !open().some((o) => o.id === t.id));
   });
   // A phone has the project's own recent items already. Only ask for older ones on demand.

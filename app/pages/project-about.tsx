@@ -108,7 +108,7 @@ function Notes(props: { desk: Desk; project: Channel }) {
   const close = () => { drafts.update(({ [slug]: _, ...rest }) => rest); editing.set(d.wide()); };
   const write = (text: string) => {
     if (state() !== "saving") state.set("");
-    const from = draft()?.from ?? saved();
+    const from = changed() ? draft()?.from ?? saved() : saved();
     drafts.update((a) => ({ ...a, [slug]: { text, from } }));
   };
   const save = async () => {
@@ -135,7 +135,9 @@ function Notes(props: { desk: Desk; project: Channel }) {
         </If>
       </H>
       <If when={editing()} else={
-        <T t="title" select>{notes() || L("No notes yet", "还没有说明")}</T>
+        <If when={notes() && notes().length <= 220} else={<T select c={notes() ? colors.text : colors.muted}>{notes() || L("No notes yet", "还没有说明")}</T>}>
+          <T t="title" select>{notes().split(/(`[^`\n]+`)/).map((s, i) => i % 2 ? <T t="title2" mono style={{ backgroundColor: colors.codeFill }}>{s.slice(1, -1)}</T> : s)}</T>
+        </If>
       }>
         <TextArea testID="notes" name={title()} value={notes()} minHeight={dense() ? 70 : 100} onChange={write} placeholder={L("For example, run npm test before a pull request.", "例如，提 PR 前先跑 npm test。")} />
       </If>
@@ -160,6 +162,22 @@ function Notes(props: { desk: Desk; project: Channel }) {
   );
 }
 
+function Repositories(props: { repos: string[] }) {
+  return (
+    <View testID="project-repositories">
+      <Each of={props.repos}>{(r) => {
+        const github = () => /^[\w-]+\/[\w.-]+$/.test(r()) && !/\/\.{1,2}$/.test(r());
+        return <Row icon="project" title={<H gap={10}>
+          <T t="row">{L("Repository", "仓库")}</T>
+          <T t="subh" mono select c={colors.muted} align="right" style={{ flex: 1 }}>{r()}</T>
+        </H>} label={r()} end={github() ? <Icon name="link" size={16} tint={colors.muted} /> : undefined}
+          onPress={github() ? () => void openUrl(`https://github.com/${r()}`) : undefined} />;
+      }}</Each>
+      <If when={!props.repos.length}><Row icon="project" title={L("No repositories", "没有仓库")} sub={L("Add one under Edit", "在「编辑」里添加")} /></If>
+    </View>
+  );
+}
+
 type File = { path: string; title?: string; updated: string };
 
 function Resources(props: { desk: Desk; project: Channel }) {
@@ -181,31 +199,25 @@ function Resources(props: { desk: Desk; project: Channel }) {
   d.skills.open();
   const skills = () => d.skills.list()?.filter((k) => k.scope === slug && k.status !== "archived");
   const automations = () => d.settings.view()?.effective.routines.filter((r) => r.project === slug);
-  const repos = () => props.project.repos ?? [];
   return (
     <Group title={L("Used for this project", "做它的时候会用到")}>
-      <View testID="project-repositories">
-        <Each of={repos()}>{(r) => {
-          const github = () => /^[\w-]+\/[\w.-]+$/.test(r()) && !/\/\.{1,2}$/.test(r());
-          return <Row icon="project" title={<T t="row" mono select={!github()}>{r()}</T>} label={r()} end={github() ? <Icon name="link" size={16} tint={colors.muted} /> : undefined}
-            onPress={github() ? () => void openUrl(`https://github.com/${r()}`) : undefined} />;
-        }}</Each>
-        <If when={props.project.repos && !repos().length}><Row icon="project" title={L("No repositories", "没有仓库")} sub={L("Add one under Edit", "在「编辑」里添加")} /></If>
-      </View>
       <If when={!missing()}>
         <View testID="project-knowledge">
+          <If when={!files() && !error()}><Row icon="knowledge" title={L("Loading knowledge files…", "正在读取知识文件…")} c={colors.muted} /></If>
           <Each of={files() ?? []} key={(f) => f.path}>{(f) => <Row icon="knowledge" title={f().title || f().path.replace(/^knowledge\/|\.md$/g, "")} sub={L(`Knowledge · Updated ${ago(f().updated)}`, `知识文件，${ago(f().updated)}更新`)} go onPress={() => d.open({ name: "doc", path: f().path })} />}</Each>
           <If when={files() && !files()!.some((f) => f.path === main)}><Row testID="write-knowledge" icon="knowledge" title={L("Write a knowledge file", "写一条知识")} go onPress={() => d.open({ name: "doc", path: main })} /></If>
           <If when={error()}><Para><Problem text={error()} again={read} /></Para></If>
         </View>
       </If>
       <View testID="project-skills">
+        <If when={skills()?.length === 0}><Row icon="skill" title={L("No project skills yet", "还没有项目专用的 Skill")} c={colors.muted} /></If>
         <Each of={skills() ?? []} key={(k) => k.id}>{(k) => (
-          <Row icon="skill" title={k().name} sub={[k().pending ? L("Change to review", "有改动待确认") : "Skill", skillSummary(k())].filter(Boolean).join(L(" · ", "，"))} subLines={2} go onPress={() => d.open({ name: "skill", id: k().id })} />
+          <Row icon="skill" title={k().name} sub={[k().pending ? L("Change to review", "有改动待确认") : "Skill", skillSummary(k()).slice(0, 240)].filter(Boolean).join(L(" · ", "，"))} subLines={2} go onPress={() => d.open({ name: "skill", id: k().id })} />
         )}</Each>
         <If when={d.skills.error() && d.skills.error() !== "old"}><Para><Problem text={failure({ status: Number(d.skills.error()) || 0 })} again={d.skills.load} /></Para></If>
       </View>
       <View testID="project-automations">
+        <If when={automations()?.length === 0}><Row icon="automation" title={L("No automations yet", "还没有自动化")} c={colors.muted} /></If>
         <Each of={automations() ?? []} key={(r) => r.name}>{(r) => (
           <Row icon="automation" title={automationTitle(r())} sub={[L("Automation", "自动化"), everyLabel(r().every), r().enabled ? "" : L("Off", "已关闭")].filter(Boolean).join(L(" · ", "，"))} subLines={2} go onPress={() => d.open({ name: "automation", id: r().name })} />
         )}</Each>
@@ -248,7 +260,8 @@ export function Details(props: { desk: Desk; project: Channel; actions?: import(
         </H>
       </If>
       <Notes desk={d} project={c()} />
-      <Group testID="project-running" title={L("How it runs", "怎么运行")}>
+      <Group testID="project-running" title={c().repos ? L("Repositories and runs", "仓库和运行方式") : L("How it runs", "怎么运行")}>
+        <If when={c().repos}>{(repos) => <Repositories repos={repos()} />}</If>
         <If when={c().due}><Row icon="calendar" title={L("Due date", "目标日期")} trail={c().due} onPress={edit} /></If>
         <If when={d.settings.view()} else={<If when={!d.settings.error()}><Row title={L("Loading…", "读取中…")} c={colors.muted} /></If>}>
           {(v) => <>
