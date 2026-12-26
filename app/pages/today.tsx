@@ -162,3 +162,13 @@ export const firstToday = (d: Desk): Route | null => {
   const t = m.running()[0] ?? m.done()[0];
   return t ? { name: "task", id: t.id } : null;
 };
+
+/** Later leaves the question open. After an answer a window takes the next waiting item. */
+export function nextToday(d: Desk, except: string) {
+  if (!d.wide()) return d.back();
+  const w = d.waiting().find((x) => x.id !== except);
+  if (w) return d.pick({ name: "card", id: w.id });
+  const s = d.skills.list()?.find((x) => x.pending && x.id !== except);
+  if (s) return d.pick({ name: "change", id: s.id, version: s.pending });
+  d.back();
+}

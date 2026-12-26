@@ -1,0 +1,189 @@
+import { expect, open, test } from "nsh/test";
+import { go, hub, status, STORAGE, ts, URL } from "./testing";
+
+const wide = { width: 1280, height: 860, platform: "macos" as const, storage: STORAGE, clock: {} };
+const phone = { ...wide, width: 390, height: 844, platform: "ios" as const };
+const demo = { "hub.url": "http://demo", "hub.token": "demo", "hub.notifyAsked": "1", "hub.lang": "zh" };
+type Posts = { text: string; reply_to?: string }[];
+const one = (posts: Posts, e: { ref: string; kind: string; text: string; [key: string]: unknown }, extra: unknown[] = []) => ({
+  ...hub(posts), [`GET ${URL}/api/feed`]: { body: { events: [...extra, { id: "question", ts: ts(20), from: "hub", ...e }] } },
+  [`GET ${URL}/api/status`]: { body: { ...status, decisions: [{ id: e.ref, kind: e.kind, held: true }] } },
+});
+
+test("answers a decision with one tap, in the chat and on Today", async () => {
+  for (const chat of [false, true]) {
+    const posts: Posts = [];
+    const app = await open("./App.tsx", { ...wide, network: hub(posts) });
+    await app.waitFor("id:needs-you");
+    if (chat) await go(app, "chat");
+    await app.press("id:opt-D-0001-B");
+    if (!chat) expect(app.shows("id:needs-you")).toBe(false);
+    expect(posts).toEqual([]);
+    await app.clock!.runFor(8000);
+    await app.waitUntil(() => posts.length === 1);
+    expect(posts[0]).toMatchObject({ text: "D-0001 B" });
+    if (chat) await go(app, "today");
+    expect(app.shows("id:needs-you")).toBe(false);
+  }
+});
+
+test("a waiting card is answered in place, and the answer can be taken back while it is held", async () => {
+  const posts: Posts = [];
+  const app = await open("./App.tsx", { ...wide, network: hub(posts) });
+  await app.waitFor("id:opt-D-0001-B");
+  expect(app.layout("id:opt-D-0001-B")!.x).toBeLessThan(app.layout("id:opt-D-0001-A")!.x);
+  await app.press("id:opt-D-0001-B");
+  await app.waitFor("id:answer-sent >> text:Answered: 升级");
+  expect(app.shows("id:needs-you")).toBe(false);
+  await app.press("id:undo-answer");
+  await app.waitFor("id:needs-you");
+  await app.clock!.runFor(8000);
+  expect(posts).toEqual([]);
+  await app.press("id:other-D-0001");
+  expect(app.value("id:composer")).toBe("");
+  await app.press("Cancel");
+  await app.press("id:opt-D-0001-A");
+  await app.clock!.runFor(8000);
+  await app.waitUntil(() => posts.length === 1);
+  expect(posts[0]).toMatchObject({ text: "D-0001 A" });
+  expect(app.shows("id:today-list")).toBe(true);
+});
+
+test("an answer that did not go out says so and is sent again by one press", async () => {
+  const tries: string[] = [], posts: Posts = [];
+  const net = hub(posts), post = `POST ${URL}/api/messages`;
+  const app = await open("./App.tsx", { ...wide, network: { ...net, [post]: (r: { body?: string | null }) => {
+    tries.push(JSON.parse(r.body!).client_id);
+    return tries.length === 1 ? { status: 500, body: {} } : net[post](r);
+  } } });
+  await app.press("id:opt-D-0001-B");
+  await app.clock!.runFor(8000);
+  await app.waitFor("id:sent-note >> text:Not sent: D-0001 B");
+  await app.press("id:sent-note >> text:Try again");
+  await app.waitUntil(() => posts.length === 1 && !app.shows("id:sent-note"));
+  expect(posts[0]).toMatchObject({ text: "D-0001 B" });
+  expect(tries.length).toBe(2);
+  expect(new Set(tries).size).toBe(1);
+});
+
+test("a card asked again: only the newest one can be answered, in the chat and on Today", async () => {
+  const posts: Posts = [];
+  const e = { kind: "decision", ref: "D-0801", text: "Release 1.4.1?", options: ["A: Release 1.4.1", "B: Wait"] };
+  const old = { ...e, id: "r1", ts: ts(10), from: "hub", text: "Release 1.4.0?", options: ["A: Release 1.4.0"] };
+  const app = await open("./App.tsx", { ...wide, network: one(posts, e, [old]) });
+  await app.waitFor("id:card-D-0801 >> text:Release 1.4.1?");
+  expect(app.shows("text:/1.4.0/")).toBe(false);
+  await go(app, "chat");
+  await app.waitFor("id:replaced-r1");
+  await app.press("id:msg-r1 >> id:opt-D-0801-A").catch(() => {});
+  await app.press("id:msg-question >> id:opt-D-0801-A");
+  await app.clock!.runFor(8000);
+  await app.waitUntil(() => posts.length === 1);
+  expect(posts.map((p) => p.text)).toEqual(["D-0801 A"]);
+});
+
+test("a next-steps menu takes several items at once", async () => {
+  const posts: Posts = [];
+  const e = { kind: "menu", ref: "D-0900", text: "What next?", options: ["1. Fix keys", "2. Fix windows", "3. Fix dependencies"] };
+  const app = await open("./App.tsx", { ...wide, network: one(posts, e) });
+  await app.press("id:proposal-D-0900-3");
+  await app.press("id:proposal-D-0900-1");
+  await app.waitFor("Approve selected (2)");
+  await app.press("id:approve-D-0900");
+  await app.clock!.runFor(8000);
+  await app.waitUntil(() => posts.length === 1);
+  expect(posts[0].text).toBe("D-0900 1,3");
+});
+
+test("Later only leaves the question, Ignore closes it from either place", async () => {
+  for (const chat of [false, true]) {
+    const posts: Posts = [];
+    const app = await open("./App.tsx", { ...wide, network: hub(posts) });
+    await app.press("id:later");
+    await app.clock!.runFor(8000);
+    expect(posts).toEqual([]);
+    expect(app.shows("id:needs-you")).toBe(true);
+    if (chat) await go(app, "chat");
+    else await app.press("id:waits-D-0001");
+    await app.press("id:ignore-D-0001");
+    await app.clock!.runFor(8000);
+    await app.waitUntil(() => posts.length === 1);
+    expect(posts[0].text).toBe("D-0001 忽略");
+    if (chat) await app.waitFor("Ignored");
+    else expect(app.shows("id:needs-you")).toBe(false);
+  }
+});
+
+test("Other instructions replies to the item from the composer, undo restores its draft", async () => {
+  const posts: Posts = [];
+  const app = await open("./App.tsx", { ...wide, network: hub(posts) });
+  await app.press("id:other-D-0001");
+  await app.waitFor("id:card-D-0001 >> text:要不要升级依赖？");
+  await app.type("id:composer", "先等一周");
+  await app.keyboard.press("mod+enter");
+  await app.press("id:undo-answer");
+  await app.waitFor("id:composer");
+  expect(app.value("id:composer")).toBe("先等一周");
+  await app.press("id:send");
+  await app.clock!.runFor(8000);
+  await app.waitUntil(() => posts.length === 1);
+  expect(posts[0]).toMatchObject({ text: "先等一周", reply_to: "D-0001" });
+});
+
+test("macOS decision and proposal tags remain visible message text", async () => {
+  const app = await open("./App.tsx", { ...wide, network: hub([], [{ id: "e30", ts: ts(40), from: "noob@studio", kind: "notice", text: "按 D-0408 选 A 处理，参考 P-H0001" }]) });
+  await go(app, "chat");
+  await app.waitFor("text:/按 D-0408 选 A 处理/");
+  expect(app.shows("text:/P-H0001/")).toBe(true);
+});
+
+for (const alt of [false, true]) test(alt ? "Alt+number answers while the cursor is in the composer" : "number keys answer the pending decision; r replies to it", async () => {
+  const posts: Posts = [];
+  const app = await open("./App.tsx", { ...wide, network: hub(posts) });
+  await app.waitFor("id:opt-D-0001-B");
+  await app.keyboard.press("r");
+  await app.waitFor("id:composer");
+  if (alt) await app.type("id:composer", "");
+  else await app.keyboard.press("escape");
+  await app.keyboard.press(alt ? "alt+2" : "2");
+  await app.clock!.runFor(8000);
+  await app.waitUntil(() => posts.length === 1);
+  expect(posts[0].text).toBe("D-0001 B");
+});
+
+test("the phone shows the answer, Undo and its sources without leaving the page", async () => {
+  const app = await open("./App.tsx", { ...phone, storage: demo });
+  await app.press("id:first-open");
+  await app.waitFor("id:block-compare");
+  expect(app.shows("id:blocks-claim")).toBe(true);
+  await app.press("id:block-sources >> text:PR #42");
+  expect(app.openedUrls()).toEqual(["https://github.com/acme/website/pull/42"]);
+  await app.press("id:opt-D-0041-A");
+  await app.waitFor("id:answer-sent");
+  await app.press("id:undo-answer");
+  await app.press("id:similar-D-0038");
+  await app.waitFor("id:page-doc");
+});
+
+test("a proposal starts checked, its weekly preview follows the picks and the selected numbers are sent once", async () => {
+  const posts: Posts = [];
+  const app = await open("./App.tsx", { ...wide, network: one(posts, { ref: "P-0007", kind: "proposals", text: "Approve?", items: [
+    { n: 4, title: "Fix links", every: "daily 08:00", project: "website", why: "Two broken links" }, { n: 6, title: "Summarize", every: "weekly FRI 17:00" },
+  ] }) });
+  await app.waitFor("id:next-week >> text:8 runs");
+  await app.press("id:proposal-P-0007-4");
+  await app.waitFor("id:next-week >> text:1 run");
+  await app.press("id:approve-P-0007");
+  await app.clock!.runFor(8000);
+  await app.waitUntil(() => posts.length === 1);
+  expect(posts[0].text).toBe("P-0007 6");
+});
+
+test("a login link opens its destination without sending a reply", async () => {
+  const posts: Posts = [];
+  const app = await open("./App.tsx", { ...wide, network: one(posts, { ref: "L-0003", kind: "login", text: "Sign in to Codex on studio\n1. Open: https://example.com/login\n2. Enter the device code." }) });
+  await app.waitFor("Sign in to Codex on studio");
+  await app.press("id:login-link");
+  expect(app.openedUrls()).toEqual(["https://example.com/login"]);
+  expect(posts).toEqual([]);
+});

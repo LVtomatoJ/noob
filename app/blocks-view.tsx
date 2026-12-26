@@ -3,7 +3,7 @@ import { type JSX, openUrl, View } from "nsh";
 import { amount, type Block, change, readBlocks, siteOf } from "./blocks";
 import type { HubEvent } from "./hub";
 import { L } from "./i18n";
-import { alpha, Big, Button, Card, colors, dense, H, isWide, Para, Row, RowLine, T, Tries, V } from "./ui";
+import { alpha, Big, Button, Card, colors, dense, H, isWide, key, Para, Row, RowLine, T, Tries, V, well } from "./ui";
 
 type Of<T extends Block["type"]> = Extract<Block, { type: T }>;
 const shown = (v: string | number, unit?: string) => typeof v === "number" ? amount(v, unit) : v;
@@ -51,7 +51,14 @@ function Compare(props: { block: Of<"compare">; detail?: boolean }) {
       <View style={{ width: isWide() ? 116 : undefined }}>
         <Big label={label} n={String(n.ok)} unit={`/ ${n.of}`} c={before && isWide() ? colors.muted : colors.text} />
       </View>
-      <H style={{ flex: isWide() ? 1 : undefined }}><Tries label={label} ok={n.ok} of={n.of} quiet={before} /></H>
+      <If when={!isWide() && n.of <= 100 && n.of % 10 === 0} else={<H style={{ flex: isWide() ? 1 : undefined }}><Tries label={label} ok={n.ok} of={n.of} quiet={before} /></H>}>
+        <V gap={5}>
+          {Array.from({ length: n.of / 10 }, (_, row) => (
+            <H gap={4}>{Array.from({ length: 10 }, (_, i) =>
+              <View style={{ flex: 1, maxWidth: 12, height: 11, borderRadius: 6, ...(row * 10 + i < n.ok ? key() : well()) }} />)}</H>
+          ))}
+        </V>
+      </If>
     </View>
   );
   return (
