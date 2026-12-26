@@ -41,8 +41,18 @@ function readLine(f: FileRow) {
     hosts: [...new Set(runs.map((r) => r.host))], noChange: isNoChangeRoutine(meta.source, runs.at(-1)?.summary ?? ""),
   } };
 }
+const LINES = () => join(HOME_DIR, "lines.json");
+/** What the last daemon read. At once, not awaited: whoever asks first after a start would else read every file itself. */
+function loadLines(root: string, file: string) {
+  try {
+    const kept = JSON.parse(readFileSync(file, "utf8"));
+    if (kept.version === KEPT && kept.root === root) for (const [abs, hit] of kept.lines) if (!lineCache.has(abs)) lineCache.set(abs, hit);
+  } catch {} // none yet, or cut off by a crash
+}
+let loaded = false;
 /** A file's kept line, read again only when it changed. */
 function lineOf(abs: string, root: string) {
+  if (!loaded && (loaded = true)) loadLines(DATA, LINES());
   const { mtimeMs: mtime, size, mtime: at } = statSync(abs), hit = lineCache.get(abs);
   if (hit?.mtime === mtime && hit.size === size) return hit;
   const fresh = { mtime, size, ...readLine({ path: relative(root, abs).replaceAll("\\", "/"), text: readFileSync(abs, "utf8"), updated: at.toISOString() }) };
@@ -55,11 +65,8 @@ const docs = (dir: string): string[] => !existsSync(dir) ? []
 
 /** Fills `lineCache` beside the daemon's work. The first message after a restart read thousands of tasks from a slow disk:
  *  over a minute, in which nothing else ran. What was read is kept in `file`, so the next start only looks for changes. */
-export async function warmLines(root = DATA, file = join(HOME_DIR, "lines.json")): Promise<number> {
-  try {
-    const kept = JSON.parse(await readFile(file, "utf8"));
-    if (kept.version === KEPT && kept.root === root) for (const [abs, hit] of kept.lines) if (!lineCache.has(abs)) lineCache.set(abs, hit);
-  } catch {} // none yet, or cut off by a crash
+export async function warmLines(root = DATA, file = LINES()): Promise<number> {
+  loadLines(root, file);
   const all = ["tasks", "decisions"].flatMap((d) => docs(join(root, d))), left = [...all];
   let read = 0;
   await Promise.all(Array.from({ length: 8 }, async () => {
