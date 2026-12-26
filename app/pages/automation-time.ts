@@ -66,13 +66,18 @@ export function fleetClock(tz?: string) {
     return slot ? (gap ? Date.parse(slot) : instant(new Date(slot))) : undefined;
   };
   /** When one next starts; undefined where nobody can say. The primary answers "now" for one it takes to be due, which one that other machines start stays
-   *  for ever, and it reports a run with nothing to do only minutes later. So a time gone by is worked out again. */
-  const starts = (a: Pick<Automation, "every" | "last" | "next" | "each">, now: number, online = true) => {
+   *  for ever, and it reports a run with nothing to do only minutes later. So a time gone by is worked out again, unless the primary is about to start it.
+   *  `seen`: a start the primary has not reported. */
+  const starts = (a: Pick<Automation, "every" | "last" | "next" | "each" | "custom" | "builtin">, now: number, online = true, seen = "") => {
     const said = Date.parse(a.next ?? ""), plan = planOf(a.every);
     if (!online) return;
     if (said > now) return said;
+    // Its own are those it has started before and those made in the app or shipped. It starts them as soon as they are due, also for a time it slept through.
+    const own = !a.each && (a.last || a.custom || a.builtin);
+    if (own && said > now - SOON) return said;
+    if (own && a.last && !a.next && following(a.every, Date.parse(a.last))! <= now) return now; // just switched on: it has not answered yet
     if (plan.kind !== "every") return said > now - SOON && following(a.every, said - 1) === said ? said : following(a.every, now);
-    const gap = plan.n * { m: 60_000, h: 3_600_000, d: DAY }[plan.unit], due = Date.parse(a.last ?? "") + gap;
+    const gap = plan.n * { m: 60_000, h: 3_600_000, d: DAY }[plan.unit], due = Date.parse(a.last ?? seen) + gap;
     if (a.each || !due) return;
     return due > now - SOON ? due : due + Math.ceil((now - due) / gap) * gap;
   };

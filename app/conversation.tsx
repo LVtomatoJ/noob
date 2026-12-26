@@ -3,6 +3,7 @@
 import {
   cleanup, computed, createMotion, effect, lifecycle, List, type ListRef, reduceMotion, type Signal, signal, untracked, View,
 } from "nsh";
+import { saidTo, settles } from "./answers";
 import { channelDigest } from "./channels";
 import type { Desk } from "./desk";
 import { answeredIds, asksOf, dayLabel, type HubEvent, isAsk, merge, offers, type Row, rows } from "./hub";
@@ -11,12 +12,14 @@ import { IGNORE, Message, OwnerBubble, under as addLine } from "./message";
 import { Problem } from "./parts";
 import { isRead } from "./read";
 import { releaseKeyboard } from "./reader";
-import { isReceipt, settledIds } from "./reads";
+import { receipts, settledIds } from "./reads";
 import { createTimelineWindow } from "./timeline";
 import { Button, colors, dense, float, focusRing, Frame, Icon, size, Spinner, standsBelow, T, touch } from "./ui";
 
 /** Newest messages shown; older ones wait behind a button, so the list stays short. Under a project's tasks on a phone they are fewer: its end is where the news is. */
 const PAGE = 200, PAGE_BELOW = 30;
+/** The line above what is new waits this long for the status, which says which cards are settled. */
+const STATUS_MS = 1500;
 /** This close to the end the list follows it. */
 const AT_END = 24;
 type TimelineRow = Row | { key: string; unread: true } | { key: string; more: number; asks?: boolean };
@@ -78,23 +81,27 @@ export function Conversation(props: {
   const answered = computed(() => { const here = shown(); return settledIds(hub, here, [...d.answered(), ...(slug ? answeredIds(here) : [])]); });
   /** What gets a row. An answer by one of its options stands on its card, so once it is sent neither it nor the server's receipt is said again. */
   const said = computed(() => {
-    const all = shown(), cards = new Map(asksOf(all).map((e) => [e.ref!, e])), leaving = new Set(d.sender.outbox().map((o) => o.id)), told = new Set<string>();
-    return [...all].reverse().filter((e) => {
-      if (e.kind !== "owner") return !isReceipt(e);
-      const [, ref = "", pick = ""] = e.text.match(/^([DLP]-[A-Z]?\d{4,}) (\S.*)$/) ?? [], card = cards.get(ref);
-      if (!card || card.ts > e.ts || told.has(ref)) return true; // the card shows the latest answer since it was asked
-      told.add(ref);
-      return leaving.has(e.id) || !!e.attachments?.length || !(pick === IGNORE || offers(card, pick));
-    }).reverse();
+    const all = shown(), events = merge(hub.events(), all), cards = new Map(asksOf(all).map((e) => [e.ref!, e])), leaving = new Set(d.sender.outbox().map((o) => o.id)), told = new Set<string>(), folded = receipts(events);
+    for (const e of [...events].reverse()) {
+      const a = e.kind === "owner" ? saidTo(e) : null, card = a && cards.get(a.ref);
+      if (!a || !card || e.ts <= card.ts || told.has(a.ref) || !settles(a.ref, !!card.items?.length, a.said)) continue;
+      told.add(a.ref); // the card shows the latest answer since it was asked (`answerOf`), wherever it was given
+      if (!leaving.has(e.id) && !e.attachments?.length && (a.said === IGNORE || offers(card, a.said))) folded.add(e.id);
+    }
+    return all.filter((e) => !folded.has(e.id));
   });
 
   // ---- the rows. List tells them apart by identity: rebuilt ones would lose their measurements and the reader's place
-  const divider = signal<string | null | undefined>(undefined);
+  const divider = signal<string | null | undefined>(undefined), late = signal(false);
+  let wait: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => clearTimeout(wait));
   effect(() => {
     // above the first unread message on entering; fixed for the visit, so reading on doesn't move it
-    if (untracked(divider) !== undefined || !hub.loaded() || !hub.status() || !d.reads.loaded() || (slug && !project())) return;
-    const over = untracked(answered);
-    divider.set(untracked(said).find((e) => e.kind !== "owner" && !(isAsk(e) && over.has(e.ref!)) && !isRead(e, untracked(d.reads.state)))?.id ?? null);
+    if (untracked(divider) !== undefined || !hub.loaded() || !d.reads.loaded() || (slug && !project())) return;
+    if (!hub.status() && !late()) { wait ??= setTimeout(() => late.set(true), STATUS_MS); return; }
+    const all = untracked(said), over = untracked(answered), at = all.findIndex((e) => e.kind !== "owner" && !(isAsk(e) && over.has(e.ref!)) && !isRead(e, untracked(d.reads.state)));
+    divider.set(all[at]?.id ?? null);
+    if (at >= 0 && all.length - at > untracked(limit)) limit.set(Math.min(all.length - at, PAGE)); // what is new does not stay behind the button: reading on would mark it read unseen
   });
   const atEnd = signal(!props.at && !props.header), unseen = signal(0);
   let built = new Map<string, TimelineRow>();
@@ -195,7 +202,8 @@ export function Conversation(props: {
   effect(() => {
     clearTimeout(timer);
     if (!d.reads.loaded() || lifecycle() !== "active" || !frame.top()) return;
-    // At the end the newest row is on screen: all of it is read once it stayed there a moment (after the divider is placed)
+    if (hub.loaded() && divider() === undefined) return; // the line comes first: it finds only what is unread
+    // At the end the newest row is on screen: all of it is read once it stayed there a moment
     if (atEnd()) {
       shown();
       timer = setTimeout(() => { if (untracked(atEnd) && untracked(frame.top) && untracked(lifecycle) === "active") d.reads.read(untracked(shown)); }, 300);

@@ -69,7 +69,7 @@ const ownTitle = () => L("Noob’s own upkeep", "Noob 自己的维护");
 const empty = () => L("Nothing runs by itself yet. Describe something you do regularly and Noob can do it on time.", "还没有会自己运行的事。把定期要做的事写下来，Noob 到点就做。");
 const loading = () => L("Loading…", "读取中…");
 type Next = (a: Automation) => number | undefined;
-export const nextBy = (d: Desk, clock: FleetClock, now: number): Next => (a) => a.enabled ? clock.starts({ ...a, last: a.last ?? lastSeen(d, a.name) }, now, d.hub.status()?.hub?.online !== false) : undefined;
+export const nextBy = (d: Desk, clock: FleetClock, now: number): Next => (a) => a.enabled ? clock.starts(a, now, d.hub.status()?.hub?.online !== false, a.last ? undefined : lastSeen(d, a.name)) : undefined;
 const routines = (d: Desk) => d.settings.view()?.effective.routines ?? [];
 const on = (d: Desk, next: Next) => routines(d).filter((a) => a.enabled && a.task !== false).sort((a, b) => (next(a) ?? Infinity) - (next(b) ?? Infinity));
 export const firstAutomation = (d: Desk): Route | null => {
