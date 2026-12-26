@@ -300,4 +300,58 @@ describe("AI accounts", () => {
     expect(sent).toEqual([{ name: "CLAUDE_ACCOUNT_STUDIO_API_KEY", value: "test-key" }, { name: "CLAUDE_ACCOUNT_STUDIO_BASE_URL", value: "https://api.example.com" }]);
     expect(puts).toEqual([{ claude_accounts: { studio: { enabled: true } } }]);
   });
+
+  test("a cooldown ends locally while the account is open, without another machine report", async () => {
+    const until = new Date(Date.now() + 20_000).toISOString();
+    const accounts = [{ name: "default", cli: "claude", auth: "oauth", state: "cooldown", until }];
+    const app = await open("./App.tsx", { ...wide, clock: {}, network: {
+      ...server([]),
+      [`GET ${URL}/api/status`]: { body: { ...status, hosts: [{ ...status.hosts[0], accounts }] } },
+    } });
+    await go(app, "settings");
+    await app.press("id:settings-tab-claude");
+    await app.waitFor("id:account-status-default-cooldown");
+    await app.press("id:account-default");
+    await app.waitFor("id:account-quota >> text:/^Quota available on 0/");
+    await app.clock!.runFor(21_000);
+    await app.waitFor("id:account-quota >> text:/^Quota available on 1/");
+    expect(app.shows("id:account-status-default-cooldown")).toBe(false);
+  });
+
+  test("a private Host stays hidden and removing it leaves the account until a separate confirmation", async () => {
+    const prefix = "CLAUDE_ACCOUNT_STUDIO_";
+    const values: Record<string, string> = { [prefix + "API_KEY"]: "test-key", [prefix + "BASE_URL"]: "https://api.example.com" };
+    const sent: unknown[] = [], keys = () => Object.keys(values).map((name) => ({ name, updated: ts(30) }));
+    const app = await open("./App.tsx", { ...wide, storage: STORAGE, network: {
+      ...server([]),
+      [`GET ${URL}/api/secrets`]: () => ({ body: { secrets: keys() } }),
+      [`POST ${URL}/api/secrets/reveal`]: (r: { body?: string | null }) => {
+        const { names } = JSON.parse(r.body!);
+        return { body: { values: Object.fromEntries(names.map((n: string) => [n, values[n]])) } };
+      },
+      [`PUT ${URL}/api/secrets`]: (r: { body?: string | null }) => {
+        const body = JSON.parse(r.body!);
+        sent.push(body);
+        delete values[body.name];
+        return { body: { secrets: keys() } };
+      },
+    } });
+    await go(app, "settings");
+    await app.press("id:settings-tab-claude");
+    await app.press("id:account-studio");
+    await app.waitFor("text:****");
+    expect(app.shows("text:https://api.example.com")).toBe(false);
+    app.onDialog(() => "Cancel");
+    await app.press("id:account-cred-claude_account_studio_base_url-delete");
+    await app.waitUntil(() => app.dialogs().length === 1);
+    expect(sent.length).toBe(0);
+    app.onDialog(() => "Delete");
+    await app.press("id:account-cred-claude_account_studio_base_url-delete");
+    await app.waitFor("id:account-add-base");
+    expect(sent).toEqual([{ name: prefix + "BASE_URL", value: null }]);
+    await app.press("id:account-delete");
+    await app.waitUntil(() => !app.shows("id:account-studio"));
+    expect(app.dialogs().length).toBe(3);
+    expect(sent[1]).toEqual({ name: prefix + "API_KEY", value: null });
+  });
 });

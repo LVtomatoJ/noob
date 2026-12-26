@@ -4,7 +4,7 @@ import { keepsWriting } from "../desk";
 import { type DiscordView, type SlackView, patches } from "../hub";
 import { L } from "../i18n";
 import { Dropdown, Field } from "../parts";
-import { Big, Button, colors, dense, H, Icon, Indicator, type IndicatorStatus, Row, Segmented, Switch, T, touch, V } from "../ui";
+import { Big, Button, colors, dense, H, Icon, Row, Segmented, Switch, T, touch, V } from "../ui";
 import { openSecret, SecretEditor } from "./secrets";
 import type { Settings } from "./store";
 import { fleetLine, updateAllMachines } from "./version";
@@ -53,7 +53,7 @@ export function UpdatePrimary(props: { st: Settings; id: Service; Wrap: Wrap }) 
 
 export function Connection(props: {
   st: Settings; id: Service; view: SlackView | DiscordView; Wrap: Wrap; account: string; hint: string;
-  state: { label: string; status: IndicatorStatus }; detail: string; limits: number[];
+  state: string; detail: string; limits: number[];
 }) {
   const { st, id, Wrap: W } = props, slack = id === "slack";
   const rules = () => props.view.rules;
@@ -79,9 +79,9 @@ export function Connection(props: {
         </V>
       </If>
       <W title="" hint={props.hint}>
-        <Row testID={`${id}-status`} lead={<Indicator status={props.state.status} />}
-          title={<T t="row" w={600} testID={props.account ? `${id}-account` : `${id}-state`} lines={2}>{props.account || props.state.label}</T>}
-          sub={<T testID={props.account ? `${id}-state` : undefined} t="subh" c={props.view.state === "error" ? colors.warn : colors.muted}>{props.account ? props.state.label : props.detail}</T>}
+        <Row testID={`${id}-status`}
+          title={<T t="row" w={600} testID={props.account ? `${id}-account` : `${id}-state`} lines={2}>{props.account || props.state}</T>}
+          sub={<T testID={props.account ? `${id}-state` : undefined} t="subh" c={props.view.state === "error" ? colors.warn : colors.muted}>{props.account ? props.state : props.detail}</T>}
           end={<Switch testID={`${id}-enabled`} label={watch} checked={rules().enabled} disabled={!!st.saving()} onChange={(enabled) => set({ enabled })} />} />
         <If when={!compact()}>
           <Row testID={`${id}-limit`} title={title} lines={2} subLines={0}
@@ -129,7 +129,7 @@ export function Steps(props: { st: Settings; steps: Step[]; next: number }) {
           const expanded = () => i() === current();
           const toggle = () => open.set(expanded() ? -1 : i());
           return (
-            <Row testID={s().id} onPress={toggle} label={s().title} lines={0}
+            <Row testID={s().id} onPress={toggle} label={expanded() ? s().title + " " + s().hint : s().title} lines={0}
               lead={<Icon name={expanded() ? "chevron-up" : "chevron-down"} size={16} tint={colors.muted} />}
               title={`${i() + 1}. ${s().title}`} sub={expanded() ? s().hint : stored(s()) ? L("Saved", "已保存") : undefined} subLines={0}
               end={<Button testID={stored(s()) ? `${s().actionID}-edit` : s().actionID}
@@ -170,7 +170,7 @@ export function ReplyField(props: { st: Settings; id: Service | "keywords"; valu
       </If>
       <If when={draft() !== undefined}>
         <H style={{ justifyContent: "flex-end" }}>
-          <Button label={L("Save", "保存")} testID={keywords ? "discord-keywords-save" : `${id}-save`} size={touch ? "md" : "sm"} variant="primary"
+          <Button label={L("Save", "保存")} testID={keywords ? "discord-keywords-save" : `${id}-save`} size={touch ? "md" : "sm"} variant={keywords ? "secondary" : "primary"}
             disabled={!!st.saving()} onPress={() => void save()} />
         </H>
       </If>

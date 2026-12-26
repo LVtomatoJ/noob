@@ -478,4 +478,25 @@ describe("integrations", () => {
     await app.waitUntil(() => puts.length === 4);
     expect(puts[3]).toEqual({ discord: { guilds: [] } });
   });
+
+  test("a command path can be long and malformed variables are kept for correction", async () => {
+    const puts: unknown[] = [];
+    const app = await open("./App.tsx", { ...wide, network: server(puts) });
+    await go(app, "settings");
+    await app.press("id:settings-tab-mcp");
+    await app.press("id:mcp-new");
+    const path = "/opt/acme/tools/documentation/bin/mcp";
+    await app.type("id:mcp-name", "docs");
+    await app.type("id:mcp-command", path);
+    await app.type("id:mcp-env", "TEAM acme");
+    await app.press("id:mcp-save");
+    await app.waitFor("id:mcp-note");
+    expect(puts.length).toBe(0);
+    expect(app.value("id:mcp-env")).toBe("TEAM acme");
+    await app.clear("id:mcp-env");
+    await app.type("id:mcp-env", "TEAM=acme");
+    await app.press("id:mcp-save");
+    await app.waitUntil(() => puts.length === 1);
+    expect(puts).toEqual([{ mcp_servers: [{ name: "docs", type: "stdio", command: path, args: [], env: { TEAM: "acme" }, enabled: true }] }]);
+  });
 });

@@ -2,7 +2,7 @@
 import { type DiscordView, patches, discordInviteUrl, toggleDiscordChannel, discordSignature } from "../hub";
 import { L } from "../i18n";
 import { Dropdown } from "../parts";
-import { type IndicatorStatus, IconButton, Row } from "../ui";
+import { IconButton, Row } from "../ui";
 import { Connection, ReplyField, Steps, UpdatePrimary, type Wrap } from "./connection";
 import type { Settings } from "./store";
 
@@ -10,13 +10,13 @@ import type { Settings } from "./store";
 export const DISCORD_KEYS = [
   { name: "DISCORD_BOT_TOKEN", prefix: "", label: () => L("Bot token", "Bot 令牌"), hint: () => L("Bot → Reset Token, then copy it", "Bot 页 → Reset Token，然后复制") },
 ];
-const DISCORD_STATE = (v: DiscordView | undefined, saved = false): { status: IndicatorStatus; label: string } => {
+const DISCORD_STATE = (v: DiscordView | undefined, saved = false) => {
   switch (v?.state === "setup" && saved ? "connecting" : v?.state) {
-    case "connected": return { status: "online", label: L("Connected", "已连接") };
-    case "connecting": return { status: "waiting", label: L("Connecting…", "连接中…") };
-    case "setup": return { status: "waiting", label: L("Waiting for the bot token", "等待填写 Bot 令牌") };
-    case "error": return { status: "error", label: L("Can’t connect", "连接失败") };
-    default: return { status: "idle", label: L("Off", "未开启") };
+    case "connected": return L("Connected", "已连接");
+    case "connecting": return L("Connecting…", "连接中…");
+    case "setup": return L("Waiting for the bot token", "等待填写 Bot 令牌");
+    case "error": return L("Can’t connect", "连接失败");
+    default: return L("Off", "未开启");
   }
 };
 const discordError = (code?: string) =>

@@ -11,12 +11,15 @@ import type { Settings } from "./store";
 /** A short token may have no recognizable prefix. A credential field still needs a reference. */
 function literal(s: McpServer) {
   const sensitive = /(?:^|[-_])(?:authorization|password|secret|token|api[-_]?key)$/i;
-  const reference = (v: string) => /\$\{[a-z_]\w*\}/i.test(v);
+  const reference = (v: string) => /^(?:[a-z]+\s+)?\$\{[a-z_]\w*\}$/i.test(v);
   const arg = (s.args ?? []).some((v, i, args) => {
-    const [name, value] = v.split("=", 2);
-    return sensitive.test(name) && !reference(value ?? args[i + 1] ?? "");
+    const [name, ...value] = v.split("=");
+    return (sensitive.test(name) || name === "--key") && !reference(value.length ? value.join("=") : args[i + 1] ?? "");
   });
-  return arg || !!(s.command && looksSecret(s.command)) ||
+  // A long executable path can look like an opaque token. Still check it for known key prefixes.
+  const command = s.command ?? "";
+  const path = /^(?:\/|\.{1,2}\/|~\/|[a-z]:[\\/])/i.test(command);
+  return arg || looksSecret(path ? "run " + command : command) ||
     Object.entries(s.env ?? s.headers ?? {}).some(([k, v]) => sensitive.test(k) && !!v && !reference(v)) ||
     !!(s.url && (/^https?:\/\/[^/]*@/.test(s.url) || /[?&](?:token|access_token|key|api[_-]?key)=(?!\$\{)[^&]+/i.test(s.url)));
 }
@@ -91,6 +94,9 @@ function McpEditor(props: { settings: Settings }) {
     if (p?.code === "duplicate") return L(`“${s.name}” already exists`, `已经有「${s.name}」了`);
     if (p?.code === "command") return L("Enter the command that starts the server.", "填写启动服务的命令。");
     if (p?.code === "url") return L("Enter a server address starting with https:// or http://.", "请填写以 https:// 或 http:// 开头的服务地址。");
+    const lines = (http() ? d.headers() : d.env()).split("\n").map((line) => line.trim()).filter(Boolean);
+    if (lines.some((line) => line.indexOf(http() ? ":" : "=") < 1)) return http()
+      ? L("Use Name: value for each header.", "每个请求头写成 Name: value。") : L("Use KEY=value for each variable.", "每个变量写成 KEY=value。");
     if (p || literal(s)) return L("Add the key under Keys and use ${NAME} here.", "请先在「密钥」里添加密钥，这里写 ${NAME}。");
     return "";
   };

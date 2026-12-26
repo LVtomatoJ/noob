@@ -4,7 +4,7 @@ import { type SlackView, slackChannels, type SlackCheckItem, type SlackCheck, pa
 import { L } from "../i18n";
 import type { Hub } from "../look";
 import { Field } from "../parts";
-import { type IndicatorStatus, colors, IconButton, Icon, Button, Indicator, Row, T, touch } from "../ui";
+import { colors, IconButton, Icon, Button, Row, T, touch } from "../ui";
 import { Connection, ReplyField, Steps, UpdatePrimary, type Wrap } from "./connection";
 import { Editor } from "./editor";
 import type { Settings } from "./store";
@@ -15,13 +15,13 @@ export const SLACK_KEYS = [
   { name: "SLACK_USER_TOKEN", prefix: "xoxp-", label: () => L("User token", "用户令牌"), hint: () => L("Install App → User OAuth Token", "Install App → User OAuth Token") },
 ];
 /** `saved`: both tokens are already in Settings, so "setup" only means the primary has not read them yet. */
-const SLACK_STATE = (v: SlackView | undefined, saved = false): { status: IndicatorStatus; label: string } => {
+const SLACK_STATE = (v: SlackView | undefined, saved = false) => {
   switch (v?.state === "setup" && saved ? "connecting" : v?.state) {
-    case "connected": return { status: "online", label: L("Connected", "已连接") };
-    case "connecting": return { status: "waiting", label: L("Connecting…", "连接中…") };
-    case "setup": return { status: "waiting", label: L("Waiting for the two tokens", "等待填写两个令牌") };
-    case "error": return { status: "error", label: L("Can’t connect", "连接失败") };
-    default: return { status: "idle", label: L("Off", "未开启") };
+    case "connected": return L("Connected", "已连接");
+    case "connecting": return L("Connecting…", "连接中…");
+    case "setup": return L("Waiting for the two tokens", "等待填写两个令牌");
+    case "error": return L("Can’t connect", "连接失败");
+    default: return L("Off", "未开启");
   }
 };
 /** What a failed connection means, in words the owner can act on. */
@@ -30,7 +30,7 @@ const slackError = (code?: string) =>
   : code === "token_type" ? L("A token is in the wrong place: the App token starts with xapp-, the User token with xoxp-.", "令牌填反了：App 令牌以 xapp- 开头，用户令牌以 xoxp- 开头。")
   : code === "missing_scope" ? L("The app is missing a permission. Create it again from step 1.", "App 缺少权限，请按第 1 步重新创建。")
   : code ?? "";
-export const slackShort = (v: SlackView | undefined) => v ? SLACK_STATE(v).label : undefined;
+export const slackShort = (v: SlackView | undefined) => v ? SLACK_STATE(v) : undefined;
 const SLACK_LIMITS = [0, 5, 10, 20];
 
 function SlackChannelRows(props: { st: Settings; channels: string[]; names?: Record<string, string> }) {
@@ -87,7 +87,7 @@ function slackCheckLine(it: SlackCheckItem, names?: Record<string, string>): { t
   const app = kind === "app_token";
   return { title: app ? L("App token", "App 令牌") : L("User token", "用户令牌"), mono: false, text:
     it.status === "ok" ? (it.detail ?? L("Works", "可用"))
-    : it.code === "missing" ? L(`Not set: paste it in step ${app ? 2 : 3} below`, `未设置：在下方第 ${app ? 2 : 3} 步粘贴`)
+    : it.code === "missing" ? L(`Not set: paste it in step ${app ? 2 : 3}`, `未设置：在第 ${app ? 2 : 3} 步粘贴`)
     : slackError(it.code) };
 }
 
@@ -130,7 +130,6 @@ function SlackCheckRows(props: { hub: Hub; st: Settings; view: () => SlackView; 
       <If when={result()}>
         {(c) => <>
           <Row testID="slack-check-summary" onPress={() => open.set(!expanded())} label={L("Permission details", "权限详情")}
-            lead={<Indicator status={bad().some((i) => i.status === "fail") ? "error" : bad().length ? "waiting" : "online"} />}
             title={<T testID="slack-check-result" t="row" w={600}>{bad().length ? L(`${bad().length} of ${c().items.length} checks need attention`, `${c().items.length} 项检查中 ${bad().length} 项有问题`) : L(`All ${c().items.length} checks passed`, `${c().items.length} 项检查全部通过`)}</T>}
             sub={new Date(c().at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
             end={<Icon name={expanded() ? "chevron-up" : "chevron-down"} size={16} tint={colors.muted} />} />
@@ -139,7 +138,7 @@ function SlackCheckRows(props: { hub: Hub; st: Settings; view: () => SlackView; 
               {(i) => {
                 const line = () => slackCheckLine(i(), props.view().names);
                 return <Row testID={`slack-check-item-${i().id}`} icon={i().status === "ok" ? "check" : "close"}
-                  iconTint={i().status === "ok" ? colors.up : i().status === "warn" ? colors.warn : colors.danger}
+                  iconTint={i().status === "ok" ? colors.muted : i().status === "warn" ? colors.warn : colors.danger}
                   title={<T t="row" mono={line().mono}>{line().title}</T>} sub={line().text} subLines={0} />;
               }}
             </Each>
