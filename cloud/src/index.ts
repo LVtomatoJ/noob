@@ -13,6 +13,8 @@
 //   POST /api/auth/start {email} → mail code · POST /api/auth/verify {email, code} → {session} · POST /api/auth/logout
 // Web Push (owner session): GET /api/push/vapid · POST /api/push/subscribe {subscription, device_label}
 //   · POST /api/push/unsubscribe {endpoint} · POST /api/push/test · POST /api/push/answer {ref, answer}
+// Pushes to the iPhone app: POST /api/push/phone {token, device_label} → {ready}; its endpoint to unsubscribe is
+//   "apns:<token>". A tap on such a notification answers without a session: POST /api/push/answer {ref, answer, token}.
 // Guest workers (low-trust shared machines): /api/guest/* and /api/guests/* — see guests.ts.
 // MCP (Claude / ChatGPT connectors): /mcp + OAuth 2.1 at /oauth/* and /.well-known/oauth-* — see mcp.ts and docs/mcp.md.
 // Every other /api/* and /media/* needs Bearer <HUB_TOKEN|session> (or ?token= for WebSocket / <img>).
@@ -42,6 +44,7 @@ async function cfMail(binding: SendEmail, from: string, to: string, subject: str
   await binding.send(new EmailMessage(from, to, raw));
 }
 import { sendPush, type PushSub, type Vapid } from "./push";
+import { type Apns, IPHONE, cardToken, letters, providerToken, readCardToken, sendApns } from "./apns";
 import { CORS, Mcp, forgetLines } from "./mcp";
 import { L, setLang } from "./i18n";
 import { checkAllowEdit, ipAllowed, normalizeAllowList, parseAllowList } from "./ipallow";
@@ -55,6 +58,7 @@ interface Env {
   HUB_MAIL_FROM?: string;   // sender on a domain with Email Routing on, e.g. noob@example.com
   HUB_VAPID_PUBLIC?: string;  // b64url raw P-256 point
   HUB_VAPID_PRIVATE?: string; // JWK JSON
+  APNS_KEY?: string; APNS_KEY_ID?: string; APNS_TEAM_ID?: string; // pushes to the iPhone app (apns.ts), set by hand
   HUB_MOVED_TO?: string;    // the hub moved to another Worker (e.g. another account): forward every request there
   HUB_LANG?: string;        // [owner] language: "en" gives English text, otherwise Simplified Chinese
   HUB_ALLOW_IPS?: string;   // optional source-IP allow-list (IPs / CIDRs, comma or space separated); set → everyone else gets 403
@@ -432,7 +436,7 @@ export class Hub extends DurableObject<Env> {
     try { this.mcp.onEvent(ev); } catch (err) { console.error(`mcp: ${err}`); }
     this.pruneMedia();
     const n = this.notification(ev);
-    if (n) this.ctx.waitUntil(this.pushAll(n.payload, n.urgency).catch((err) => console.error(`push: ${err}`)));
+    if (n) this.ctx.waitUntil(this.pushAll(n.payload, n.urgency, undefined, n.options).catch((err) => console.error(`push: ${err}`)));
     return ev;
   }
 
@@ -508,7 +512,7 @@ export class Hub extends DurableObject<Env> {
   }
 
   /** Which events become a phone notification, honoring settings.current.notify_prefs. */
-  notification(ev: Ev): { payload: Record<string, unknown>; urgency: "normal" | "high" } | null {
+  notification(ev: Ev): { payload: Record<string, unknown>; urgency: "normal" | "high"; options: string[] } | null {
     const kind = ev.kind;
     const note = notificationFor(ev, (this.get("settings")?.current?.notify_prefs ?? {}) as NotifyRules);
     if (!note) return null;
@@ -517,6 +521,7 @@ export class Hub extends DurableObject<Env> {
     const decisions = (this.get("status")?.decisions ?? []) as { held?: boolean }[];
     return {
       urgency: kind === "decision" || kind === "login" ? "high" : "normal",
+      options: kind === "decision" && ref && Array.isArray(ev.options) ? (ev.options as unknown[]).map((o) => String(o).slice(0, 60)) : [],
       payload: {
         ...note,
         ref, kind, options: kind === "decision" || kind === "menu" ? opts : [],
@@ -526,20 +531,59 @@ export class Hub extends DurableObject<Env> {
     };
   }
 
-  async pushAll(payload: unknown, urgency: "normal" | "high", only?: string) {
-    const v = this.vapid();
-    if (!v) return { sent: 0, removed: 0, error: "vapid not configured" };
-    const rows = only ? this.sql.exec("SELECT * FROM push_subs WHERE session = ?", only).toArray() : this.sql.exec("SELECT * FROM push_subs").toArray();
-    let sent = 0, removed = 0;
+  apns(): Apns | null {
+    const { APNS_KEY: key, APNS_KEY_ID: keyId, APNS_TEAM_ID: team } = this.env;
+    return key && keyId && team ? { key, keyId, team } : null;
+  }
+  /** Apple refuses pushes when the provider token changes more than once in 20 minutes or is older than an hour, and
+   *  this object is evicted between two pushes: so one is kept, sealed with a key no machine has. */
+  apnsToken?: Promise<string>;
+  async keptApnsToken(a: Apns): Promise<string> {
+    const name = `apns:${a.team}:${a.keyId}`, kept = this.get("apns_token");
+    const old = kept && Date.now() - kept.at < 45 * 60_000 ? await unseal(a.key, name, kept.sealed) : null;
+    if (old) return old;
+    const at = Date.now(), made = await providerToken(a, at);
+    this.set("apns_token", { at, sealed: await seal(a.key, name, made) });
+    return made;
+  }
+  /** `row.p256dh` is the address the phone registered at, where its answers go. */
+  async pushPhone(a: Apns, row: Record<string, unknown>, payload: Record<string, unknown>, urgency: "normal" | "high", options: string[]) {
+    const jwt = await (this.apnsToken ??= this.keptApnsToken(a).finally(() => { this.apnsToken = undefined; }));
+    const answers = letters(options), { title, body, ref, tag, badge } = payload as { title: string; body: string; ref?: string; tag: string; badge: number };
+    return sendApns((row.endpoint as string).slice(IPHONE.length), jwt, {
+      aps: { alert: { title, body: answers ? [body, ...options].join("\n") : body }, badge, "thread-id": tag, ...(answers ? { category: `noob.${answers}` } : {}) },
+      ref, tag,
+      ...(answers ? { answer: { url: `${row.p256dh}/api/push/answer`, token: await cardToken(a.key, row.session as string, ref!, answers), failed: L("Your answer didn’t arrive. Open Noob to answer.", "你的回答没有送到，请打开 Noob 再答一次。") } } : {}),
+    }, { urgency, tag });
+  }
+
+  /** `options`: a card's, for the iPhone (a browser gets the first ones in the payload). */
+  async pushAll(payload: Record<string, unknown>, urgency: "normal" | "high", only?: string, options: string[] = []) {
+    const all = only ? this.sql.exec("SELECT * FROM push_subs WHERE session = ?", only).toArray() : this.sql.exec("SELECT * FROM push_subs").toArray();
+    const v = this.vapid(), a = this.apns(), phone = (r: Record<string, unknown>) => (r.endpoint as string).startsWith(IPHONE);
+    const rows = all.filter((r) => (phone(r) ? a : v));
+    let sent = 0, removed = 0, error = rows.length < all.length || (!all.length && !v) ? "push not configured" : undefined;
     await Promise.all(rows.map(async (r) => {
-      const sub: PushSub = { endpoint: r.endpoint as string, keys: { p256dh: r.p256dh as string, auth: r.auth as string } };
-      const tag = (payload as { tag?: string }).tag;
-      const st = await sendPush(sub, payload, v, { ttl: 86400, urgency, topic: tag }).catch(() => 0);
-      if (st === 404 || st === 410) { this.sql.exec("DELETE FROM push_subs WHERE endpoint = ?", sub.endpoint); removed++; }
-      else if (st >= 200 && st < 300) sent++;
-      else console.error(`push ${new URL(sub.endpoint).host}: HTTP ${st}`);
+      const web = async () => ({ status: await sendPush({ endpoint: r.endpoint as string, keys: { p256dh: r.p256dh as string, auth: r.auth as string } } satisfies PushSub, payload, v!, { ttl: 86400, urgency, topic: payload.tag as string }), reason: "" });
+      const { status: st, reason } = await (phone(r) ? this.pushPhone(a!, r, payload, urgency, options) : web()).catch((err) => ({ status: 0, reason: String(err) }));
+      if (st >= 200 && st < 300) { sent++; return; }
+      error = `${phone(r) ? "Apple" : new URL(r.endpoint as string).host}: HTTP ${st} ${reason}`.trim();
+      if (st === 404 || st === 410 || reason === "BadDeviceToken") { this.sql.exec("DELETE FROM push_subs WHERE endpoint = ?", r.endpoint); removed++; }
+      else console.error(`push ${error}`);
     }));
-    return { sent, removed, total: rows.length };
+    return { sent, removed, total: all.length, ...(error ? { error } : {}) };
+  }
+
+  /** A button on an iPhone's notification (native/push-answers): no session, only the token that came with that card. */
+  async cardAnswer(req: Request): Promise<Response> {
+    const b = (await req.json().catch(() => null)) as { ref?: unknown; answer?: unknown; token?: unknown } | null;
+    const ref = String(b?.ref ?? ""), answer = String(b?.answer ?? ""), token = String(b?.token ?? ""), a = this.apns();
+    const { until, answers, session } = readCardToken(token);
+    if (!a || !(until > Date.now()) || answer.length !== 1 || !answers.includes(answer) || !sameStr(token, await cardToken(a.key, session, ref, answers, until))) return json({ error: "unauthorized" }, 401);
+    const s = this.sql.exec("SELECT s.email, s.last_seen FROM sessions s JOIN push_subs p ON p.session = s.id WHERE s.id = ? AND p.endpoint LIKE 'apns:%'", session).toArray()[0];
+    if (!s || !this.ownerOk(s.email) || Date.now() - (s.last_seen as number) > SESSION_IDLE_MS) return json({ error: "unauthorized" }, 401);
+    const text = `${ref} ${answer}`, ev = this.ownerMessage(text, ref, undefined, false, `card:${token.slice(-43)}`); // one use: a repeat gets the first answer back
+    return ev.text === text ? json({ ok: true }) : json({ error: "already answered" }, 409);
   }
 
   async push(p: string, req: Request, who: "machine" | { session: string; scope: string }): Promise<Response> {
@@ -560,6 +604,16 @@ export class Hub extends DurableObject<Env> {
         ON CONFLICT(endpoint) DO UPDATE SET session = excluded.session, p256dh = excluded.p256dh, auth = excluded.auth, label = excluded.label`,
         s.endpoint, who.session, s.keys.p256dh, s.keys.auth, String(b.device_label ?? "").slice(0, 80), Date.now());
       return json({ ok: true });
+    }
+    if (p === "/api/push/phone") {
+      const device = String(b?.token ?? "").toLowerCase();
+      if (!/^[0-9a-f]{64,200}$/.test(device)) return json({ error: "invalid token" }, 400);
+      this.sql.exec("DELETE FROM push_subs WHERE session = ? AND endpoint LIKE 'apns:%' AND endpoint <> ?", who.session, IPHONE + device); // Apple gave this phone another token
+      // the app registers at every start: the same again writes nothing
+      this.sql.exec(`INSERT INTO push_subs (endpoint, session, p256dh, auth, label, created) VALUES (?, ?, ?, '', ?, ?)
+        ON CONFLICT(endpoint) DO UPDATE SET session = excluded.session, p256dh = excluded.p256dh WHERE session <> excluded.session OR p256dh <> excluded.p256dh`,
+        IPHONE + device, who.session, new URL(req.url).origin, String(b.device_label ?? "").slice(0, 80), Date.now());
+      return json({ ok: true, ready: !!this.apns() });
     }
     if (p === "/api/push/unsubscribe") {
       this.sql.exec("DELETE FROM push_subs WHERE endpoint = ? AND session = ?", String(b?.endpoint ?? ""), who.session);
@@ -749,6 +803,7 @@ export class Hub extends DurableObject<Env> {
       if (!g) return json({ error: "unauthorized" }, 401);
       return guestApi(this.sql, req, url, g, (id, guest) => this.append({ from: "hub", kind: "notice", ref: id, text: L(`Guest machine ${guest} returned the result of ${id} (not reviewed).`, `访客机器 ${guest} 交回了 ${id} 的结果（未经审查）。`) }));
     }
+    if (p === "/api/push/answer" && m === "POST" && !gt) return this.cardAnswer(req);
     // the browser lands here after signing in to an MCP server: no session, the one-time state is the credential
     if (p === "/api/mcp-oauth/callback" && m === "GET") return this.mcpOAuthCallback(url);
     if (isMcpPath(p)) return this.mcp.fetch(req, await this.who(req, url));

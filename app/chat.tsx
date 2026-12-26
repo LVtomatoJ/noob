@@ -34,6 +34,7 @@ import { SkillsPage, SkillPage } from "./pages/skills";
 import { TaskDetail } from "./pages/task";
 import { Workbench } from "./pages/workbench";
 import { dialogLayer, layers, Problem } from "./parts";
+import { Push as phonePush } from "./native-push";
 import { createPush, clearNotification, setBadge, systemNotifications, showing, closeNotification } from "./push";
 import { isRead } from "./read";
 import { readerAt, type DocRef, clearDocCache, reading, DocPane, PastedDoc, ReportsPage } from "./reader";
@@ -831,6 +832,17 @@ export function Chat(props: { hub: Hub; openRef?: string | null; onConnection: (
       if (untracked(hub.loaded)) setTimeout(() => pick(id), 50);
       else openRef = id;
     }));
+    if (phonePush) {
+      // In front the app shows a card itself; only the test from the settings has nothing else to be seen by.
+      phonePush.setForegroundPresentation({ banner: false, list: false, sound: false, badge: false });
+      phonePush.setForegroundPresentation({ banner: true, list: true, sound: false, badge: false }, { threadId: "test" });
+      cleanup(phonePush.on("press", ({ payload }) => {
+        const ref = (payload as { ref?: unknown } | null)?.ref;
+        if (typeof ref !== "string") return;
+        if (untracked(hub.loaded)) setTimeout(() => pick(ref), 50);
+        else openRef = ref;
+      }));
+    }
     // Back in the app: the owner may have changed the permission in the system's settings.
     effect(() => {
       if (lifecycle() === "active") void push.refresh();
@@ -849,7 +861,7 @@ export function Chat(props: { hub: Hub; openRef?: string | null; onConnection: (
       const fresh = evs.filter((e) => e.ts > since);
       if (!fresh.length) return;
       latest = last;
-      if (untracked(lifecycle) === "active" || !untracked(push.info)?.subscribed) return;
+      if (untracked(lifecycle) === "active" || !untracked(push.info)?.subscribed || untracked(push.remote) === "on") return;
       void hub.api("GET", "/api/settings").then((r) => {
         const prefs = (r.data.current as { notify_prefs?: NotifyRules } | undefined)?.notify_prefs ?? {};
         // Waking from sleep can bring many: the latest few say enough, the badge counts the rest.
@@ -863,9 +875,14 @@ export function Chat(props: { hub: Hub; openRef?: string | null; onConnection: (
       });
     });
     // Answered, here or on another device: the notification has done its job.
+    const gone = new Set<string>(); // the iPhone shows pushes this run knows nothing of: each answered card is taken back once
     effect(() => {
       const done = answered();
-      for (const id of [...showing]) if (done.has(id)) closeNotification(id);
+      for (const id of phonePush ? done : [...showing]) {
+        if (!done.has(id) || gone.has(id)) continue;
+        if (phonePush) gone.add(id);
+        closeNotification(id);
+      }
     });
   }
   // A new decision while the app is open: a quiet toast and a short vibration.

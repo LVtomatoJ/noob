@@ -31,12 +31,17 @@ security cms -D -i "$app/embedded.mobileprovision" > "$work/profile.plist"
 team=$(plist TeamIdentifier:0 "$work/profile.plist")
 [ "$(plist Entitlements:application-identifier "$work/profile.plist")" = "$team.$bundle" ] || { echo "the profile is not for $bundle" >&2; exit 1; }
 echo "profile expires $(plist ExpirationDate "$work/profile.plist")"
+# Only a profile made after Push Notifications was switched on for the app allows them (docs/ios-push.md). Without it the
+# app is signed as before and says that push is not set up.
+push=$(plist Entitlements:aps-environment "$work/profile.plist" 2> /dev/null) || push=""
+echo "push notifications: ${push:-not in this profile}"
 cat > "$work/entitlements.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>application-identifier</key><string>$team.$bundle</string>
+  ${push:+<key>aps-environment</key><string>$push</string>}
   <key>com.apple.developer.team-identifier</key><string>$team</string>
   <key>beta-reports-active</key><true/>
   <key>get-task-allow</key><false/>
