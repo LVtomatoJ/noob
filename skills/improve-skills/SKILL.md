@@ -58,10 +58,10 @@ the second gets worse, the change is too broad. A reader without your reasoning 
 noob skill list                          # "[v4 proposed]": a change already waits for the owner
 noob skill show <id>                     # text, note and results of every version; --json adds the latest tasks and the log
 noob skill get <id> <folder>             # writes an editable copy to <folder>/<name>; check it with: noob skill check <folder>/<name>
-noob skill propose <folder>/<name> --note "what changes and why" --evidence <task id>,<decision id>
+noob skill propose <folder>/<name> --note "what changes and why" --evidence <task id>,<decision id> [--headline "the change in one short sentence"]
 noob skill propose <id> --remove --note "why" --evidence <task id>
 ```
-- One change per proposal, so the owner can take one and leave another. But a skill holds only one open proposal, and yours
+- One change per proposal, so the owner can take one and leave another, with `--headline` summing it up in one short sentence. But a skill holds only one open proposal, and yours
   replaces the waiting one. Read that first (`noob skill show <id> --version 4`) and carry over what is still right.
 - Edits in the skill folder a run was given do not last; it is restored before the next run.
 - Write in the language of the owner's messages and of the skill you change. Only the shipped ones in the Noob repository stay English.
