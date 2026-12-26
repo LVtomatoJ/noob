@@ -519,6 +519,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         return ok({ path, version: live + 1, updated: iso() });
       }
       case "GET /api/push/vapid": return { status: 503, data: { error: L("Notifications are off in the demo", "演示里没有推送通知") } };
+      case "POST /api/push/phone": return ok({ ok: true, ready: false });
       case "POST /api/push/subscribe": case "POST /api/push/unsubscribe": case "POST /api/push/test": return ok();
     }
     return notFound;
