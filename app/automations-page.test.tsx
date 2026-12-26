@@ -1,6 +1,7 @@
 import { describe, expect, open, test } from "nsh/test";
-import { settingsShown, type Automation, type SettingsView } from "./hub";
+import { needsLabel, settingsShown, timeOf, type Automation, type SettingsView } from "./hub";
 import { automationName } from "./pages/automations";
+import { zoneNote } from "./pages/automation-schedule";
 import { clockOf, everyOf, fleetClock, planOf } from "./pages/automation-time";
 
 import { go, hub, STORAGE, URL } from "./testing";
@@ -69,8 +70,28 @@ describe("schedules and names", () => {
     expect(c.ahead("weekly FRI 09:00", weekly, fri).map((x) => x.time)).toEqual(["", "", "", "", "", "", "", "09:00"]);
     const weekdays = c.following("weekdays 09:00", fri);
     expect(c.ahead("weekdays 09:00", weekdays, fri).map((x) => x.time)).toEqual(["", "", "", "09:00", "09:00", "09:00", "09:00", "09:00"]);
-    expect(c.ahead("1m", c.following("1m", fri), fri).map((x) => x.time)).toEqual(["09:01", ...Array(7).fill("00:00")]);
+    expect(c.ahead("3d", c.following("3d", fri), fri).map((x) => x.time)).toEqual(["", "", "", "09:00", "", "", "09:00", ""]);
     expect(fleetClock("America/New_York").following("daily 09:00", Date.parse("2026-03-07T14:00:00Z"))).toBe(Date.parse("2026-03-08T13:00:00Z"));
+  });
+  test("a start that has gone by is worked out again, and claimed only where somebody can know it", () => {
+    const c = fleetClock("Asia/Shanghai"), at = (hm: string) => Date.parse(`2026-12-26T${hm}:00+08:00`), now = at("21:33");
+    const starts = (every: string, a: Partial<Automation>, online?: boolean) => { const ms = c.starts({ every, ...a }, now, online); return ms === undefined ? "" : c.at(ms, now).label; };
+    const report = new Date(now - 40_000).toISOString(), ago = (min: number) => new Date(now - min * 60_000).toISOString();
+    // the primary answers "now" for one that every machine starts by itself: its time is the schedule's
+    expect([starts("daily 04:00", { next: report, last: ago(30_000), each: true }), starts("weekly MON 09:00", { next: report, each: true })]).toEqual(["Tomorrow 04:00", "Next Mon 09:00"]);
+    // it has started, and the primary has not said so yet
+    expect([starts("daily 21:32", { next: new Date(at("21:32")).toISOString() }), starts("daily 21:00", { next: new Date(at("21:00")).toISOString() })]).toEqual(["Today 21:32", "Tomorrow 21:00"]);
+    expect([starts("30m", { last: ago(31), next: ago(1) }), starts("30m", { last: ago(70), next: ago(40) }), starts("12h", { last: ago(60), next: ago(-660) })]).toEqual(["Today 21:32", "Today 21:53", "Tomorrow 08:33"]);
+    // another machine starts it, or nobody does
+    expect([starts("2h", { next: report }), starts("1h", { each: true, last: ago(90), next: report }), starts("daily 04:00", { next: ago(-60) }, false), starts("1hr", { next: report })]).toEqual(["", "", "", ""]);
+  });
+  test("whose clock it is stands there only where the two differ, not where a zone has another name", () => {
+    const minutes = -new Date().getTimezoneOffset(), offset = (min: number) => `${min < 0 ? "-" : "+"}${String(Math.floor(Math.abs(min) / 60)).padStart(2, "0")}:${String(Math.abs(min) % 60).padStart(2, "0")}`;
+    const other = minutes > 0 ? -180 : 180, far = fleetClock(offset(minutes + other));
+    const steady = new Date(Date.now() + 8 * 86400000).getTimezoneOffset() === -minutes; // no clock change in the days shown
+    expect([zoneNote(fleetClock(offset(minutes))), zoneNote(fleetClock())]).toEqual([steady ? "" : "By the primary machine’s clock", ""]);
+    expect(zoneNote(far)).toBe(`By the primary machine’s clock, 3 h ${other > 0 ? "ahead of" : "behind"} here`);
+    expect(fleetClock("Nowhere/Land").known).toBe(false);
   });
   test("a time is taken the way people type it", () => {
     expect(["9", "930", "9：30", " 09:30 ", "0930", "23:59"].map(clockOf)).toEqual(["09:00", "09:30", "09:30", "09:30", "09:30", "23:59"]);
@@ -244,17 +265,36 @@ describe("one automation", () => {
     expect(waits).toEqual({ links: true, site: false, own: false, looks: false, evolve: false, "workflow-coach": false, "learn-me": false });
   });
 
-  test("runs: those with nothing to do can be hidden, earlier ones load", async () => {
-    const { s, network } = server({ routines: [routine({ name: "links" })], tasks: [...Array(8)].map((_, i) => run(`T-000${i}`, "links", i * 60, i % 2 ? { quiet: true, summary: "Nothing new." } : {})) });
-    const app = await visit(wide, network, "id:automation-links");
-    await app.waitFor("id:more-runs");
-    expect([app.count("id:task-row"), app.count("Nothing new.")]).toEqual([3, 2]);
-    await app.press("id:toggle-quiet");
-    expect([app.count("id:task-row"), app.count("Nothing new.")]).toEqual([3, 0]);
+  test("runs: those in a row with nothing to do are one row that opens, earlier ones load", async () => {
+    const quiet = [2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13];
+    const { s, network } = server({ routines: [routine({ name: "watch", every: "30m" })], tasks: [...Array(16)].map((_, i) => run(`T-10${i + 10}`, "watch", i * 30 + 9, quiet.includes(i) ? { quiet: true, summary: `No new alert, look ${i}.` } : {})) });
+    const app = await visit(phone, network, "id:automation-watch");
+    await app.waitFor("Nothing to do, 3 times");
+    expect([app.count("id:task-row"), app.count("id:quiet-runs"), app.shows("text:/No new alert/")]).toEqual([2, 1, false]);
     await app.press("id:more-runs");
-    await app.waitUntil(() => app.count("id:task-row") === 4);
-    expect(s.limits).toEqual([5, 25]);
-    expect(app.shows("id:more-runs")).toBe(false);
+    await app.waitFor("Nothing to do, 8 times");
+    expect([app.count("id:task-row"), app.count("id:quiet-runs"), app.shows("id:more-runs"), s.limits]).toEqual([5, 2, false, [5, 25]]);
+    await app.press("id:quiet-runs >> text:Nothing to do, 8 times");
+    await app.waitFor("No new alert, look 13.");
+    expect([app.count("text:/No new alert/"), app.count("id:quiet-runs")]).toEqual([8, 1]);
+  });
+
+  test("a run in the list says its result in words and its time once; a phone names no machine", async () => {
+    const link = "https://github.com/acme/docs-site/issues/4821", text = `The guide: ${link} (nine pages were missing) is **filled in**, see https://status.example.com/runs/8871?tab=all for \`check-links.sh\``;
+    const tasks = [run("T-2001", "watch", 30, { summary: text, host: "studio", cli: "codex" }), run("T-2002", "watch", 95, { state: "failed", summary: undefined, title: "Watch" })];
+    const { network } = server({ routines: [routine({ name: "watch", every: "30m" })], tasks });
+    for (const size of [phone, wide]) {
+      const app = await visit(size, network, "id:automation-watch");
+      await app.waitFor("The guide: #4821 (nine pages were missing) is filled in, see status.example.com for check-links.sh");
+      expect([app.shows("id:runs >> text:/studio.*Codex/"), app.shows("id:runs >> text:/ago/"), app.shows("id:task-row >> Failed")]).toEqual([size === wide, false, true]);
+    }
+  });
+
+  test("the days are shown for a schedule that skips some, not for one that says the same about each", async () => {
+    const { network } = server({ routines: ["30m", "12h", "1d", "daily 09:00", "3d", "weekdays 09:00", "weekly MON 09:00"].map((every, i) => routine({ name: `r${i}`, every, last: iso(20), next: iso(-10) })) });
+    const app = await visit(wide, network), shown: boolean[] = [];
+    for (let i = 0; i < 7; i++) { await app.press(`id:automation-r${i}`); await app.waitFor("id:automation-next"); shown.push(app.shows("id:next-days")); }
+    expect(shown).toEqual([false, false, false, false, true, true, true]);
   });
 
   test("run now: the primary’s reason shows, and so does a call that failed", async () => {
@@ -282,7 +322,7 @@ describe("one automation", () => {
     expect(app.enabled("id:run-now")).toBe(false); // the quiet one of before is not its answer
     s.tasks.unshift(run("T-0002", "links", 0, { quiet: true, summary: "New quiet one" }));
     await app.clock!.runFor(100_000);
-    await app.waitFor("New quiet one");
+    await app.waitFor("Nothing to do, 2 times"); // the new one stands with the old one
     expect([app.enabled("id:run-now"), app.shows("id:requested")]).toEqual([true, false]);
   });
 
@@ -421,7 +461,7 @@ describe("what starts next", () => {
     const child = run("T-0112", "audit", 10, { title: "Update image library", state: "failed", summary: "Build failed", source: "followup:T-0101", parent: "T-0101" });
     const { network } = server({ routines: [routine({ name: "audit" })], tasks: [child, run("T-0113", "other", 5)] });
     const app = await visit(wide, network);
-    await app.waitFor("text:/Follow-up to T-0101.*Build failed/");
+    await app.waitFor("text:/^Follow-up · Failed · /");
     expect(app.shows("Result of T-0113")).toBe(false);
     await app.press("Update image library");
     await app.waitFor("id:page-task");
@@ -447,13 +487,47 @@ describe("what starts next", () => {
   });
 });
 
+describe("a fleet with many automations", () => {
+  const long = (i: number) => `检查第 ${i} 个仓库里新开的 issue，能修的直接修好，其余的问我`;
+  test("nothing past is called next; what runs says so; one no other machine reports on makes no claim", async () => {
+    const later = timeOf(iso(-300)); // far enough from now not to be the nearest
+    const quiet = { state: "active", started: iso(37), activity: { at: iso(31), step: "Reading the monitoring dashboards of every service" } };
+    const { s, network } = server({
+      routines: [...Array(9)].map((_, i) => routine({ name: `w${i}`, desc: long(i), every: "30m", last: iso(75), next: iso(45), on_change: true, project: "website" })).concat([
+        routine({ name: "learn", desc: "Learn from your chats", every: `daily ${later}`, each: true, prompt: undefined, last: iso(30_000), next: iso(28) }),
+        routine({ name: "pinned", desc: "Restock the shop", every: "2h", next: iso(28) }),
+        routine({ name: "backups", desc: "Check every backup", every: "12h", last: iso(38), next: iso(-682) })]),
+      active: [run("T-3001", "backups", 38, quiet)],
+      effective: { slack: { state: "connected", received: 6, replied: 2, waiting: 0, rules: { enabled: true, channels: [], daily_limit: 10, signature: "" } }, discord: { state: "off", received: 0, replied: 0, waiting: 0, guilds: [], permissions: "", rules: { enabled: false, guilds: [], daily_limit: 10, signature: "" } } },
+    });
+    const app = await visit(phone, network);
+    await app.waitFor("text:/^In 1[45] min$/");
+    expect(app.count("id:automations-on >> text:/^Every 30 min · Website$/")).toBe(9);
+    expect([app.shows("id:automations-on >> text:/^Running/"), app.shows("Quiet for 31 min"), app.shows("text:/monitoring dashboards/")]).toEqual([true, true, false]);
+    expect([app.shows(`id:automation-learn >> ${later}`), app.shows("id:automation-pinned >> —")]).toEqual([true, true]);
+    expect([app.shows("id:automations-on >> id:event-slack"), app.shows("id:automations-on >> id:event-discord"), app.shows("id:automations-off >> id:event-discord")]).toEqual([true, false, true]);
+    await app.press("id:automation-pinned");
+    await app.waitFor("Within 2 hours");
+    expect(s.reads).toBe(1);
+  });
+  test("one that every machine starts does not keep an open page asking the primary", async () => {
+    const { s, network } = server({ routines: [routine({ name: "learn", every: "daily 04:00", each: true, prompt: undefined, next: iso(28) }), routine({ name: "pinned", every: "2h", next: iso(28) })] });
+    const app = await open("./App.tsx", { ...phone, storage: STORAGE, network, clock: {} });
+    await go(app, "automations");
+    await app.waitFor("id:automations-on");
+    const before = s.reads;
+    for (let i = 0; i < 3; i++) await app.clock!.fastForward(6 * 60_000);
+    expect(s.reads).toBe(before);
+  });
+});
+
 describe("changes and undo", () => {
   test("on a phone a name can come from the instructions, creation waits for the next slot and Undo restores the draft", async () => {
     const { s, network } = server({ effective: { tz: "Asia/Shanghai" } });
     const app = await open("./App.tsx", { ...phone, storage: STORAGE, network, clock: { time: Date.parse("2026-12-25T01:00:00Z") } });
     await go(app, "automations");
     await app.press("id:new-automation");
-    await app.waitFor("text:/First run Tomorrow 09:00.*Asia\\/Shanghai/");
+    await app.waitFor("text:/First run Tomorrow 09:00/");
     await app.type("id:automation-prompt", "Check links. Tell me what broke.");
     await app.press("id:kind-weekly");
     await app.press("id:day-FRI");
@@ -560,6 +634,7 @@ describe("changes and undo", () => {
     expect([app.shows("id:run-usage"), app.shows("id:run-learn")]).toEqual([false, false]);
     await app.press("id:automation-learn");
     await app.waitFor("text:/Every machine, on schedule only/");
+    expect(["host:studio", "cli:docker", "os:windows"].map(needsLabel)).toEqual(["studio", "A machine with docker", "Windows machine"]);
     await app.press("id:automation-usage");
     await app.waitFor("id:content");
     expect([app.shows("id:run-now"), app.shows("id:runs"), s.asked.length]).toEqual([false, false, 0]);

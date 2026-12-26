@@ -8,7 +8,9 @@ import { clockOf, DAYS, everyOf, type FleetClock, KINDS, type Plan, UNITS } from
 
 const timeLabel = () => L("Time", "几点");
 export const byPrimary = () => L("By the primary machine’s clock", "按主控机的时间");
-export const zoneNote = (c: FleetClock) => !c.known ? L(`Schedule in ${c.zone} · Dates in device time`, `计划按 ${c.zone} 时间，日期按本机时间`) : c.zone ? L(`Times in ${c.zone}`, `按 ${c.zone} 时间`) : "";
+const hours = (c: FleetClock) => Math.abs(Math.round(c.behind * 4) / 4);
+export const zoneNote = (c: FleetClock) => !c.known ? L(`Schedule in ${c.zone} · Dates in device time`, `计划按 ${c.zone} 时间，日期按本机时间`) : !c.zone ? "" : !hours(c) ? byPrimary()
+  : L(`${byPrimary()}, ${hours(c)} h ${c.behind > 0 ? "behind" : "ahead of"} here`, `${byPrimary()}，比这里${c.behind > 0 ? "慢" : "快"} ${hours(c)} 小时`);
 export const reads = (p: Plan) => {
   const every = everyOf(p);
   if (p.kind === "other") return L("Unknown schedule", "看不懂这个时间");
@@ -119,7 +121,7 @@ export function Schedule(props: { plan: Plan; onChange: (p: Plan) => void; creat
   const options = () => KINDS().map(([value], i) => ({ value, label: [L("Daily", "每天"), L("Weekdays", "工作日"), L("Weekly", "每周"), L("Interval", dense() ? "每隔一段时间" : "每隔")][i], testID: `kind-${value}` }));
   const hint = () => p().kind === "other" ? L("The primary can’t read this schedule. Pick one here.", "主控机看不懂这个时间，请重新选择。")
     : !everyOf(p()) ? L("Write the time like 09:00.", "时间请写成 09:00 这样。")
-    : p().kind === "every" && !props.creating ? L("From the last run", "从上次运行算起") : props.creating ? "" : props.zone || byPrimary();
+    : p().kind === "every" && !props.creating ? L("From the last run", "从上次运行算起") : props.creating ? "" : props.zone ?? "";
   return (
     <V gap={12}>
       <If when={full() && (p().kind === "weekly" || (dense() && p().kind !== "every"))}>
