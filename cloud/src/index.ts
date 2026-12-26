@@ -18,6 +18,7 @@
 // Every other /api/* and /media/* needs Bearer <HUB_TOKEN|session> (or ?token= for WebSocket / <img>).
 import { DurableObject } from "cloudflare:workers";
 import { b64dec, b64enc, handleFiles, handleReadFiles, initFilesSchema, writeOwnerFile } from "./files";
+import { BACKFILL_DAILY_STEPS, REPORT_INDEX_BYTES, backfillEvents, ensureBackfillCursor, ftsTokens, indexEvent, indexReport, initSearchSchema, isTextReport, searchHub } from "./search";
 import { FREE, LEAN, PLANS, SHED, TARGET, latestOnly } from "./budget";
 import { type ChannelEdit, channelEdit, channelFeed, channelsView, feedLimit, historyQuery, listChannelRows, taskHistory, taskInfo } from "./tools";
 import { CODE_RE, newCode, normCode } from "./authcode";
@@ -214,6 +215,7 @@ export class Hub extends DurableObject<Env> {
     initFilesSchema(this.sql);
     initGuestSchema(this.sql);
     initSkillsSchema(this.sql);
+    initSearchSchema(this.sql);
     // scope: "owner" (app / browser) or "mcp" (an OAuth access token for a Claude / ChatGPT connector: /mcp only)
     try { this.sql.exec("ALTER TABLE sessions ADD COLUMN scope TEXT"); } catch { /* exists */ }
     try { Object.assign(this.usage, JSON.parse(String(raw.exec("SELECT v FROM kv WHERE k = 'usage'").toArray()[0]?.v ?? "{}"))); } catch { /* fresh */ }
@@ -418,9 +420,12 @@ export class Hub extends DurableObject<Env> {
 
   append(e: Partial<Ev>): Ev {
     const ev = { id: crypto.randomUUID(), ts: new Date().toISOString(), ...e } as Ev;
-    this.sql.exec("INSERT INTO events (ts, json, ref) VALUES (?, ?, ?)", ev.ts, JSON.stringify(ev), typeof ev.ref === "string" ? ev.ref : null);
+    const cur = ensureBackfillCursor(this.sql, (k) => this.get(k), (k, v) => this.set(k, v));
+    const seq = Number(this.sql.exec("INSERT INTO events (ts, json, ref) VALUES (?, ?, ?) RETURNING seq", ev.ts, JSON.stringify(ev), typeof ev.ref === "string" ? ev.ref : null).toArray()[0]?.seq ?? 0);
+    if (seq) indexEvent(this.sql, seq, ev);
+    if (!cur.done && this.level() === "ok") backfillEvents(this.sql, (fn) => this.ctx.storage.transactionSync(fn), (k) => this.get(k), (k, v) => this.set(k, v), { dailyCap: BACKFILL_DAILY_STEPS });
     // what was said in a project stays. Only as far back as an earlier tidy-up can have missed: the kept ones are not read each time
-    if (Math.random() < 0.02) this.sql.exec("DELETE FROM events WHERE seq <= (SELECT MAX(seq) - 5000 FROM events) AND seq > (SELECT MAX(seq) - 10000 FROM events) AND json_extract(json, '$.channel') IS NULL");
+    if (Math.random() < 0.02) this.pruneEvents();
     const s = JSON.stringify(ev);
     for (const ws of this.ctx.getWebSockets("owner")) try { ws.send(s); } catch {}
     try { this.mcp.onEvent(ev); } catch (err) { console.error(`mcp: ${err}`); }
@@ -428,6 +433,22 @@ export class Hub extends DurableObject<Env> {
     const n = this.notification(ev);
     if (n) this.ctx.waitUntil(this.pushAll(n.payload, n.urgency).catch((err) => console.error(`push: ${err}`)));
     return ev;
+  }
+
+  /** Drops old non-channel events (past `keep`) and their FTS entries in one bounded transaction. */
+  pruneEvents(keep = 5000, batch = 200): number {
+    const hi = Number(this.sql.exec("SELECT MAX(seq) AS n FROM events").toArray()[0]?.n ?? 0);
+    if (hi <= keep) return 0;
+    const doomed = this.sql.exec("SELECT seq FROM events WHERE seq <= ? AND seq > ? AND json_extract(json, '$.channel') IS NULL LIMIT ?",
+      hi - keep, hi - keep * 2, batch).toArray().map((r) => Number(r.seq));
+    if (!doomed.length) return 0;
+    this.ctx.storage.transactionSync(() => {
+      for (const seq of doomed) {
+        this.sql.exec("DELETE FROM events WHERE seq = ?", seq);
+        this.sql.exec("DELETE FROM events_fts WHERE rowid = ?", seq);
+      }
+    });
+    return doomed.length;
   }
 
   /** Media older than settings `media_days` (7, 14, 30 or 90; 7 by default) goes, checked at most hourly. Ids start with Date.now(). */
@@ -438,7 +459,15 @@ export class Hub extends DurableObject<Env> {
     const s = this.get("settings");
     const want = Number(s?.current?.media_days ?? s?.effective?.media_days);
     const days = [7, 14, 30, 90].includes(want) ? want : 7;
-    this.sql.exec("DELETE FROM media WHERE instr(id, '-') = 14 AND CAST(substr(id, 1, 13) AS INTEGER) < ?", now - days * 86_400_000);
+    const cutoff = now - days * 86_400_000;
+    this.sql.exec("DELETE FROM media WHERE instr(id, '-') = 14 AND CAST(substr(id, 1, 13) AS INTEGER) < ?", cutoff);
+    const old = this.sql.exec("SELECT seq FROM media_docs WHERE ts < ? LIMIT 200", new Date(cutoff).toISOString()).toArray();
+    if (old.length) this.ctx.storage.transactionSync(() => {
+      for (const r of old) {
+        this.sql.exec("DELETE FROM media_docs_fts WHERE rowid = ?", r.seq);
+        this.sql.exec("DELETE FROM media_docs WHERE seq = ?", r.seq);
+      }
+    });
   }
 
   /** Projects the owner opened that the primary has not written yet: it may be asleep, and what the owner says there waits behind them. */
@@ -824,7 +853,7 @@ export class Hub extends DurableObject<Env> {
     if (p === "/api/host/export" && m === "GET") {
       if (who !== "machine") return json({ error: "forbidden" }, 403);
       const t = url.searchParams.get("table");
-      const names = this.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'").toArray().map((r) => r.name as string);
+      const names = this.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT LIKE '%_fts' AND name NOT LIKE '%_fts_%'").toArray().map((r) => r.name as string);
       if (!t) return json({ tables: Object.fromEntries(names.map((n) => [n, this.sql.exec(`SELECT COUNT(*) AS n FROM "${n}"`).one().n])) });
       if (!names.includes(t)) return json({ error: "no such table" }, 404);
       // ?after=<rowid of the last row> walks the table by key; ?offset= (old copiers) re-reads every skipped row
@@ -838,15 +867,24 @@ export class Hub extends DurableObject<Env> {
     if (p === "/api/host/import" && m === "POST") {
       if (who !== "machine") return json({ error: "forbidden" }, 403);
       const { table: t, rows, reset } = (await req.json()) as { table: string; rows: Record<string, unknown>[]; reset?: boolean };
-      const known = new Set(this.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'").toArray().map((r) => r.name as string));
+      const known = new Set(this.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT LIKE '%_fts' AND name NOT LIKE '%_fts_%'").toArray().map((r) => r.name as string));
       if (!known.has(t)) return json({ error: "no such table" }, 404);
       this.ctx.storage.transactionSync(() => {
-        if (reset) this.sql.exec(`DELETE FROM "${t}"`);
+        if (reset) {
+          this.sql.exec(`DELETE FROM "${t}"`);
+          if (t === "events") this.sql.exec("DELETE FROM events_fts");
+          if (t === "media_docs") this.sql.exec("DELETE FROM media_docs_fts");
+        }
         for (const r of rows) {
           const cols = Object.keys(r).filter((c) => c !== "_rowid"); // the export's paging key
           const vals = cols.map((c) => { const v = r[c] as any; return v && typeof v === "object" && "$b64" in v ? b64dec(v.$b64) : v; });
           this.sql.exec(`INSERT OR REPLACE INTO "${t}" (${cols.map((c) => `"${c}"`).join(",")}) VALUES (${cols.map(() => "?").join(",")})`, ...vals);
+          if (t === "media_docs" && r.seq != null) {
+            const tok = ftsTokens(`${String(r.title ?? "")}\n${String(r.text ?? "")}`, REPORT_INDEX_BYTES, 600);
+            if (tok) { this.sql.exec("DELETE FROM media_docs_fts WHERE rowid = ?", r.seq); this.sql.exec("INSERT INTO media_docs_fts (rowid, body) VALUES (?, ?)", r.seq, tok); }
+          }
         }
+        if (t === "events") { this.sql.exec("DELETE FROM kv WHERE k = 'events_fts_cursor'"); this.mem.delete("events_fts_cursor"); }
         if (t === "files") forgetLines(this.sql);
       });
       return json({ ok: true, n: rows.length });
@@ -865,6 +903,11 @@ export class Hub extends DurableObject<Env> {
       const since = url.searchParams.get("since") ?? "";
       const rows = this.sql.exec("SELECT json FROM (SELECT seq, json FROM events WHERE ts > ? ORDER BY ts DESC LIMIT 300) ORDER BY seq", since).toArray();
       return json({ events: rows.map((r) => JSON.parse(r.json as string)) });
+    }
+    if (p === "/api/search" && m === "GET") {
+      if (who === "machine") return json({ error: "forbidden" }, 403);
+      if (this.level() !== "shed") backfillEvents(this.sql, (fn) => this.ctx.storage.transactionSync(fn), (k) => this.get(k), (k, v) => this.set(k, v));
+      return json(searchHub(this.sql, url.searchParams.get("q") ?? ""));
     }
 
     if (p === "/api/messages" && m === "POST") { // the owner's words answer cards: a run that finds the machine key cannot speak for them
@@ -1071,8 +1114,10 @@ export class Hub extends DurableObject<Env> {
       if (f.size > MAX_MEDIA) return json({ error: "file too large" }, 413);
       const id = `${Date.now()}-${f.name.replace(/[^\w.\-]/g, "_")}`;
       const buf = new Uint8Array(await f.arrayBuffer());
+      const type = f.type || "application/octet-stream";
       for (let i = 0, n = 0; i < buf.length; i += CHUNK, n++)
-        this.sql.exec("INSERT INTO media (id, n, type, data) VALUES (?, ?, ?, ?)", id, n, f.type || "application/octet-stream", buf.slice(i, i + CHUNK));
+        this.sql.exec("INSERT INTO media (id, n, type, data) VALUES (?, ?, ?, ?)", id, n, type, buf.slice(i, i + CHUNK));
+      if (isTextReport(id, type)) indexReport(this.sql, id, buf, new Date().toISOString());
       return json({ url: `/media/${id}` });
     }
     if (p.startsWith("/media/")) {
