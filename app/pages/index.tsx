@@ -14,6 +14,7 @@ import { TaskHistory } from "./history";
 import { DocPage, KnowledgePage } from "./knowledge";
 import { MachineDetail } from "./machine";
 import { MachinesPage } from "./machines";
+import { NoobPage } from "./noob";
 import { ProjectAbout, ProjectsPage, ProjectTasks } from "./projects";
 import { SkillPage, SkillsPage } from "./skills";
 import { TaskDetail } from "./task";
@@ -61,7 +62,7 @@ export function pageOf(d: Desk, r: Route): JSX.Element {
     case "host": return <MachineDetail desk={d} host={r.host} />;
     case "setting": return old(phoneSectionTitle(r.section as PhoneSection), r.section === "notify" ? <PhoneNotify push={d.push} settings={d.settings} /> : <PhoneSettingsSection section={r.section as PhoneSection} hub={d.hub} push={d.push} settings={d.settings} onOpen={d.open} onDisconnect={d.signOut} />);
     case "chat": return <ChatPage desk={d} at={r.at} />;
-    case "noob": return null;
+    case "noob": return <NoobPage desk={d} />;
     default: return PLACE[r.name].page(d);
   }
 }

@@ -88,7 +88,7 @@ export function quota(hosts: Machine[], cli: string, now: number) {
   ].filter(Boolean).join(" · ") || (installed ? L("No account in use", "没有启用的账号") : L("Not on any machine that is online", "在线的机器都没装"));
   const warning = next ? L(`Back at ${clock(next)}`, `${clock(next)} 恢复`) : cooling ? L("Out of quota", "额度用完") : login ? L("Sign-in needed", "需要登录") : "";
   const short = ok ? L("Usable", "可用") : installed ? L("Installed", "已安装") : L("Not installed", "没装");
-  return { ok, cooling, login, note, warning, short };
+  return { ok, cooling, login, note, warning, short, next: next && clock(next) };
 }
 
 /** The code most machines run; the primary's when it is a draw. Hashes only: which one is newer cannot be told from here. */
