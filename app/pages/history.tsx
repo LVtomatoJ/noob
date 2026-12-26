@@ -6,7 +6,7 @@ import {
   activityLine, dayKey, dayRangeLabel, groupByDay, needsWords, type TaskInfo, timeOf,
 } from "../hub";
 import { L } from "../i18n";
-import { clock, since, STATE_OF } from "../parts";
+import { clock, since, stateText } from "../parts";
 import { HISTORY_PAGE } from "../reads";
 import { firstLine } from "../rich";
 import {
@@ -80,7 +80,7 @@ const headingFor = (state: FilterId, n: number | null): string => {
 };
 
 const stateWord = (t: TaskInfo): string =>
-  t.state === "nohost" && t.needs ? L(`Waiting for ${needsWords(t.needs)}`, `等 ${needsWords(t.needs)}`) : STATE_OF()[t.state ?? ""]?.[0] ?? t.state ?? "";
+  t.state === "nohost" && t.needs ? L(`Waiting for ${needsWords(t.needs)}`, `等 ${needsWords(t.needs)}`) : stateText(t.state);
 
 /** Sort order button in the page bar: keeps recently updated vs recently created without adding clutter. */
 function SortButton(props: { value: SortId; onPick: (v: SortId) => void; wide: boolean }) {

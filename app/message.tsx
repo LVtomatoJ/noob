@@ -7,7 +7,7 @@ import { type Attachment, type HubEvent, choiceLabel, isHub, asksOf, timeOf, isA
 import { L } from "./i18n";
 import type { Hub } from "./look";
 import { MediaRow } from "./media";
-import { STATE_OF } from "./parts";
+import { stateText } from "./parts";
 import { cardLink, firstLine, Rich, taskState, taskLink } from "./rich";
 import {
   Button, Card, colors, corner, dense, float, focusRing, H, hovered, Icon, type IconName, IconButton, menuBox, menuEnter, MenuPanel, MenuRow,
@@ -455,7 +455,7 @@ export function Message(props: {
 
 /** Which task a message in the chat is about, inline and light: its title and how it stands. */
 function TaskRefLine(props: { id: string; title: string; state?: string }) {
-  const st = () => STATE_OF()[props.state ?? ""]?.[0];
+  const st = () => stateText(props.state);
   return (
     <View role="link" testID={`task-ref-${props.id}`} accessibilityLabel={L(`Open task ${props.id}: ${props.title}`, `打开任务 ${props.id}：${props.title}`)} onPress={() => taskLink(props.id)} hitSlop={8} hoverStyle={{ opacity: 0.75 }} activeStyle={{ opacity: 0.6 }} focusStyle={focusRing()}
       style={{ flexDirection: "row", alignItems: "center", gap: 5, alignSelf: "flex-start", maxWidth: "100%", minHeight: dense() ? 20 : 26, borderRadius: 6 }}>

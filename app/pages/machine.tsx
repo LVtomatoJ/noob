@@ -3,7 +3,7 @@ import { Clipboard, effect, signal, windowSize } from "nsh";
 import type { Desk } from "../desk";
 import { activityLine, cliName, updateLine } from "../hub";
 import { L } from "../i18n";
-import { ago, PrimaryBadge, STATE_OF } from "../parts";
+import { ago, PrimaryBadge, stateText } from "../parts";
 import { accountTitle } from "../settings/accounts";
 import { priv, privName, revealed } from "../settings/parts";
 import { RevLink } from "../settings/version";
@@ -136,7 +136,7 @@ export function MachineDetail(props: { desk: Desk; host: string }) {
             <If when={!tasks().length}><Row title={L("No finished tasks yet", "还没有完成的任务")} c={colors.muted} /></If>
             <Each of={tasks()} key={(t) => t.id}>{(t) => (
               <Row testID={`recent-${t().id}`} title={t().title} trail={ago(t().finished)}
-                sub={t().state && t().state !== "done" ? STATE_OF()[t().state!]?.[0] ?? t().state : undefined}
+                sub={t().state && t().state !== "done" ? stateText(t().state) : undefined}
                 onPress={() => d.open({ name: "task", id: t().id })} />
             )}</Each>
           </Group>

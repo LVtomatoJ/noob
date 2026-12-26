@@ -532,7 +532,7 @@ describe("a document", () => {
       { status: { active: [{ id: "T-0011", title: "在做的" }], recent: [{ id: "T-0010", title: "修好了", state: "done" }] } });
     const app = await at(s);
     await app.waitFor("id:doc-used");
-    expect(["T-0009", "T-0010", "T-0011"].map((id) => app.shows(`id:used-${id} >> label:done`))).toEqual([false, true, false]);
+    expect(["T-0009", "T-0010", "T-0011"].map((id) => app.shows(`id:used-${id} >> label:完成`))).toEqual([false, true, false]);
   });
 
   test("a phone's card about you follows the file, and is asked for again when it could not be read", async () => {

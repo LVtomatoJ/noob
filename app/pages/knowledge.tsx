@@ -11,7 +11,7 @@ import {
   lastChangeHeadline, linesOnlyIn, nameOf, paperBlocks, parsePrecedent, placeOf, plainLine, readOnlyNote, setDraft,
   splitHeading, why,
 } from "../knowledge";
-import { giveUp, Problem } from "../parts";
+import { giveUp, Problem, stateText } from "../parts";
 import {
   alpha, Badge, BarButton, Button, colors, corner, dense, Diff, Dot, fieldFocus, float, focusRing, Group, H,
   Icon, type IconName, ListColumn, ListGroup, ListRow, mono, Nothing, Para, raise, Row, RowLine, Screen,
@@ -898,7 +898,7 @@ export function DocPage(props: { desk: Desk; path: string }) {
                   return (
                     <Row
                       testID={`used-${id()}`}
-                      lead={<If when={t()} else={<Icon name="layers" size={dense() ? 18 : 21} tint={colors.muted} />}>{(x) => <TaskMark state={x().state} />}</If>}
+                      lead={<If when={t()} else={<Icon name="layers" size={dense() ? 18 : 21} tint={colors.muted} />}>{(x) => <TaskMark state={x().state} label={stateText(x().state)} />}</If>}
                       title={t()?.title ?? id()}
                       sub={t() ? id() : undefined}
                       trail={t()?.updated ? ageLabel(t()!.updated) : undefined}

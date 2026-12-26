@@ -87,7 +87,7 @@ export function TrayPanel(props: { desk: Desk; frame: TrayFrame; says: (o: Outgo
                 <T t="subh" w={600} c={colors.muted} header style={{ paddingHorizontal: 14, paddingVertical: 2 }}>{L("Under way", "进行中")}</T>
                 <Each of={under().slice(0, ROWS)} key={(x) => x.t.id}>
                   {(x) => (
-                    <View role="button" testID={`tray-${x().t.id}`} accessibilityLabel={x().t.title} onPress={() => go({ name: "task", id: x().t.id })} hoverStyle={hovered()} activeStyle={{ backgroundColor: colors.press }} focusStyle={focusRing(-2)}
+                    <View role="button" testID={`tray-${x().t.id}`} onPress={() => go({ name: "task", id: x().t.id })} hoverStyle={hovered()} activeStyle={{ backgroundColor: colors.press }} focusStyle={focusRing(-2)}
                       style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 11, paddingHorizontal: 14, paddingVertical: 3, borderRadius: 12, borderCurve: "continuous", cursor: "default" }}>
                       <View style={{ width: 19, alignItems: "center", flexShrink: 0 }}>{x().runs ? <Ring size={17} /> : <Icon name="clock" size={17} weight={2} tint={colors.muted} />}</View>
                       <V style={{ flex: 1 }}>
@@ -122,7 +122,7 @@ function Lead(props: { w: Waiting; /** No connection: an answer would not leave.
   const proof = () => { const b = readBlocks(props.w.event?.blocks).blocks.find((b): b is Compare => b.type === "compare"); return b && { now: figure(b.rows[0].to, b.rows[0].unit), before: `${b.from} ${figure(b.rows[0].from).n}` }; };
   return (
     <V gap={12} testID={`tray-first-${props.w.id}`} style={{ padding: 14 }}>
-      <View role="button" testID="tray-first-open" accessibilityLabel={a().title} onPress={props.onOpen} activeStyle={{ opacity: 0.8 }} focusStyle={focusRing(2)} style={{ flexDirection: "row", gap: 14, cursor: "default" }}>
+      <View role="button" testID="tray-first-open" onPress={props.onOpen} activeStyle={{ opacity: 0.8 }} focusStyle={focusRing(2)} style={{ flexDirection: "row", gap: 14, cursor: "default" }}>
         <V gap={3} style={{ flex: 1 }}>
           <T c={colors.onYou} lines={4} style={{ fontSize: 17, lineHeight: 23, fontWeight: 700 }}>{a().title}</T>
           <If when={proof() ? claim() : a().sub}>{(sub) => <T t="subh" c={colors.onYou} lines={3}>{sub()}</T>}</If>
@@ -159,7 +159,7 @@ function Lead(props: { w: Waiting; /** No connection: an answer would not leave.
 
 function YouRow(props: { icon: IconName; title: string; sub?: string; onPress: () => void; testID: string }) {
   return (
-    <View role="button" testID={props.testID} accessibilityLabel={props.title} onPress={props.onPress} hoverStyle={{ backgroundColor: colors.youFill }} activeStyle={{ backgroundColor: colors.youFill }} focusStyle={focusRing(-3)}
+    <View role="button" testID={props.testID} onPress={props.onPress} hoverStyle={{ backgroundColor: colors.youFill }} activeStyle={{ backgroundColor: colors.youFill }} focusStyle={focusRing(-3)}
       style={{ minHeight: 50, flexDirection: "row", alignItems: "center", gap: 11, paddingHorizontal: 14, paddingVertical: 6, cursor: "default" }}>
       <RowLine inset={44} you />
       <Icon name={props.icon} size={19} tint={colors.onYou} />

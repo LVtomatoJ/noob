@@ -6,7 +6,7 @@ import type { Desk } from "../desk";
 import { activityLine, automationOf, cliName, dayLabel, isQueued, needsWords, type Row as TalkRow, rows, type TaskInfo } from "../hub";
 import { L } from "../i18n";
 import { Message, OwnerBubble, under } from "../message";
-import { ago, clock, since, STATE_OF } from "../parts";
+import { ago, clock, since, stateText } from "../parts";
 import { releaseKeyboard } from "../reader";
 import {
   BarButton, Big, Button, Card, Code, colors, dense, Frame, Group, GroupHead, H, Icon, Live, menuBox, menuEnter, MenuPanel, MenuRow,
@@ -18,7 +18,7 @@ import { type TaskModel, taskModel } from "./task-model";
 import { Details, host, Next, Products, Proof, Questions, runner, SkillsUsed, Updates } from "./task-result";
 
 type Tab = "progress" | "talk" | "log";
-const label = (state?: string) => state === "failed" ? L("Went wrong", "出了问题") : state === "done" ? L("Done", "已完成") : STATE_OF()[state ?? ""]?.[0] ?? state ?? L("Task", "任务");
+const label = (state?: string) => state === "failed" ? L("Went wrong", "出了问题") : state === "done" ? L("Done", "已完成") : stateText(state) || L("Task", "任务");
 const joined = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(" · ");
 const cancelLabel = () => L("Cancel task", "取消任务");
 const retryLabel = () => L("Try again", "再试一次");

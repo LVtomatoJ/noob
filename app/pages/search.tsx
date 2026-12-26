@@ -10,7 +10,7 @@ import { activityLine, automationTitle, cliName, commandItems, everyLabel, group
 import { L } from "../i18n";
 import { toggleTheme } from "../look";
 import { askLine } from "../message";
-import { ago, since, STATE_OF } from "../parts";
+import { ago, since, stateText } from "../parts";
 import { skillSummary } from "../skills";
 import { alpha, Button, colors, corner, dialogLayer, focusRing, Group, ground, H, hovered, Icon, IconButton, type IconName, isWide, Kbd, Live, Ring, Row, RowLine, SearchField, sheet, showAlert, Spinner, T, touch, type TypeName, V, words as uiWords } from "../ui";
 import { asks } from "./today";
@@ -54,7 +54,7 @@ export function near(text: string, words: string[]): string {
 const project = (d: Desk, slug?: string) => (slug ? d.projects.list().find((c) => c.slug === slug)?.name ?? slug : undefined);
 function taskHit(d: Desk, t: TaskInfo): Hit {
   const s = d.hub.status(), on = t.state === "active" || !!s?.active?.some((a) => a.id === t.id), a = on ? activityLine(t.activity) : null;
-  const state = on ? L("In progress", "进行中") : STATE_OF()[t.state ?? ""]?.[0], result = (t.summary || t.runs?.at(-1)?.summary || "").split("\n")[0];
+  const state = on ? L("In progress", "进行中") : stateText(t.state), result = (t.summary || t.runs?.at(-1)?.summary || "").split("\n")[0];
   return {
     id: t.id, kind: "task", to: { name: "task", id: t.id }, title: t.title, icon: on ? "ring" : t.state === "done" ? "check" : t.state === "failed" ? "warning" : t.state === "cancelled" ? "close" : "clock",
     sub: [t.id, t.state === "done" && result ? "" : state, on ? "" : result, on || !result ? project(d, t.channels?.[0]) : ""].filter(Boolean).join(" · "), when: on ? since(t.started) : isQueued(t.state) ? "" : ago(t.updated),

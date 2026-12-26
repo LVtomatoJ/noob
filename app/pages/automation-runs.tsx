@@ -3,7 +3,7 @@ import { computed, effect, signal, untracked, View } from "nsh";
 import { type Desk, keepsWriting } from "../desk";
 import { type Automation, automationOf, automationTitle, cliName, isQueued, type TaskInfo } from "../hub";
 import { L } from "../i18n";
-import { ago, failure, since, STATE_OF } from "../parts";
+import { ago, failure, since, stateText } from "../parts";
 import { Button, colors, dense, Group, H, IconButton, Live, Para, Ring, Row, T, TaskMark } from "../ui";
 import type { FleetClock } from "./automation-time";
 import { confirmEndTask } from "./task";
@@ -94,7 +94,7 @@ export function RunMessage(props: { desk: Desk; id: string }) {
 function RunRow(props: { desk: Desk; task: TaskInfo; clock: FleetClock; now: number }) {
   const d = props.desk, t = () => props.task;
   const active = () => t().state === "active", cancel = () => waiting(t()) || t().state === "parked";
-  const status = () => STATE_OF()[t().state ?? ""]?.[0] ?? "";
+  const status = () => stateText(t().state);
   const where = () => [t().host, t().cli && cliName(t().cli!)].filter(Boolean).join(" · ");
   const at = () => {
     const stamp = Date.parse(t().started || t().created || t().updated || "");
@@ -128,7 +128,7 @@ function RunRow(props: { desk: Desk; task: TaskInfo; clock: FleetClock; now: num
   return (
     <>
       <Row testID={t().quiet ? `quiet-${t().id}` : "task-row"} title={title()} lines={2} c={t().quiet ? colors.muted : colors.text}
-        lead={active() ? <Ring size={dense() ? 17 : 20} /> : <TaskMark state={t().state} />}
+        lead={active() ? <Ring size={dense() ? 17 : 20} /> : <TaskMark state={t().state} label={stateText(t().state)} />}
         sub={active() && step(t()) && dense() ? <Live mono={!!t().activity?.command}>{step(t())}</Live> : detail()} subLines={dense() ? 1 : 2}
         trail={cancel() ? undefined : active() ? (dense() ? [where(), since(t().started)].filter(Boolean).join(" · ") : L("Running", "还没做完")) : ago(t().updated)}
         beside={<If when={cancel() && !unavailable()}><Button variant="ghost" testID={`cancel-${t().id}`} label={L("Cancel", "取消")} disabled={busy()} onPress={() => void stop()} /></If>}

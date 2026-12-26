@@ -6,7 +6,7 @@ import type { Desk } from "../desk";
 import { type Attachment, isQueued, notifyPrefsOf, type TaskInfo, updateLine } from "../hub";
 import { L } from "../i18n";
 import { under } from "../message";
-import { ago, since, STATE_OF } from "../parts";
+import { ago, since, stateText } from "../parts";
 import { PastedDoc } from "../reader";
 import { Button, colors, corner, dense, focusRing, Group, H, hovered, Icon, type IconName, Live, MenuPanel, menuBox, menuEnter, MenuRow, MenuSep, Panel, Para, Ring, Row, soft, T, TaskMark, V } from "../ui";
 
@@ -172,8 +172,8 @@ export function AskPanel(props: { desk: Desk }) {
       <If when={tasks().length || (!failed() && (others().length || line2().length))}>
         <Group testID="ask-running" title={L("Under way", "进行中")} foot={!tasks().length ? undefined : notified() ? L("You get a notification when it is done or needs a decision.", "做完了，或者要你决定时，会通知你。") : L("It shows in Today when it is done or needs a decision.", "做完了，或者要你决定时，会出现在「今天」。")}>
           <Each of={tasks()} key={(t) => t.id}>
-            {(t) => <Row testID={`ask-task-${t().id}`} minHeight={64} lead={t().state === "active" ? <Ring size={dense() ? 17 : 20} /> : isQueued(t().state) ? <Icon name="clock" size={dense() ? 17 : 21} tint={colors.muted} /> : <TaskMark state={t().state} />} title={t().title} w={600}
-              sub={t().state === "active" ? <Live>{t().host ? L(`Started on ${t().host}`, `在 ${t().host} 开始了`) : L("Started", "开始了")}</Live> : isQueued(t().state) ? L("In line", "排队") : STATE_OF()[t().state ?? ""]?.[0] ?? t().state} {...task(t())} />}
+            {(t) => <Row testID={`ask-task-${t().id}`} minHeight={64} lead={t().state === "active" ? <Ring size={dense() ? 17 : 20} /> : isQueued(t().state) ? <Icon name="clock" size={dense() ? 17 : 21} tint={colors.muted} /> : <TaskMark state={t().state} label={stateText(t().state)} />} title={t().title} w={600}
+              sub={t().state === "active" ? <Live>{t().host ? L(`Started on ${t().host}`, `在 ${t().host} 开始了`) : L("Started", "开始了")}</Live> : isQueued(t().state) ? L("In line", "排队") : stateText(t().state)} {...task(t())} />}
           </Each>
           <Each of={others()} key={(t) => t.id}>
             {(t) => <Row lead={<Ring size={dense() ? 17 : 20} />} title={t().title} sub={t().activity?.command ? <Live mono>{t().activity!.command!}</Live> : t().activity?.step ? <Live>{t().activity!.step!}</Live> : t().host} trail={since(t().started)} {...task(t())} />}

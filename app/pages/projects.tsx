@@ -7,7 +7,7 @@ import { cardFor, Conversation } from "../conversation";
 import type { Desk, Route } from "../desk";
 import { activityLine, dayKey, isQueued, needsLabel, type TaskInfo } from "../hub";
 import { L } from "../i18n";
-import { ago, Empty, failure, Problem, since, STATE_OF } from "../parts";
+import { ago, Empty, failure, Problem, since, stateText } from "../parts";
 import { BarButton, Big, Button, Card, colors, corner, dense, Dot, Group, H, Icon, ListColumn, ListRow, Live, Nothing, Ring, Row, Screen, SearchField, Segmented, size, soft, T, touch, V, well } from "../ui";
 import { Details, type Form, newProject, ProjectForm, validDate } from "./project-about";
 
@@ -353,7 +353,7 @@ function TaskRow(props: { desk: Desk; slug: string; task: TaskInfo }) {
     if (state() === "nohost") return needsLabel(t().needs);
     if (state() === "inbox") return "";
     const summary = result()?.slice(0, 240);
-    return [done() ? "" : STATE_OF()[state()]?.[0], summary].filter(Boolean).join(" · ");
+    return [done() ? "" : stateText(state()), summary].filter(Boolean).join(" · ");
   };
   return (
     <If when={state() === "active"} else={

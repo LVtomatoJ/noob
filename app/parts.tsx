@@ -7,7 +7,7 @@ import { L } from "./i18n";
 import { autonomyLabel, cliKey, cliLabel, cliName, patches, type SettingsView } from "./hub";
 import {
   Badge, Button, colors, controlFont, corner, dense, fieldBox, fieldFocus, focusRing, Icon, type IndicatorStatus,
-  menuBox, menuEnter, MenuPanel, MenuRow, Panel, showAlert, size, soft, statusColor, T, touch,
+  menuBox, menuEnter, MenuPanel, MenuRow, Panel, showAlert, size, soft, T, touch,
 } from "./ui";
 export { clock } from "./hub";
 export { dialogLayer, layers, Meter, showAlert } from "./ui";
@@ -17,11 +17,11 @@ export const MONO = "monospace";
 /** Links use a quiet, underlined accent shared by the app's themes. */
 export const linkColor = () => token("link");
 
-/** A task's state: its label, color (its dot's) and mark. */
-export const STATE_OF = (): Record<string, [string, string, string]> => ({
-  active: [L("In progress", "进行中"), statusColor("running"), "●"], inbox: [L("Queued", "排队中"), statusColor("queued"), "○"], waiting: [L("Waiting on subtasks", "等子任务"), statusColor("waiting"), "○"], nohost: [L("Waiting for a machine", "等机器"), statusColor("waiting"), "○"], parked: [L("Waiting on external result", "等外部结果"), statusColor("waiting"), "○"],
-  blocked: [L("Needs your decision", "等你决定"), statusColor("waiting"), "!"], proposed: [L("Waiting for your approval", "等你批准"), statusColor("waiting"), "○"], failed: [L("Failed", "失败"), statusColor("error"), "✕"], done: [L("Done", "完成"), statusColor("done"), "✓"], cancelled: [L("Cancelled", "已取消"), statusColor("idle"), "✕"],
-});
+/** A task's state in words. */
+export const stateText = (state = ""): string => ({
+  active: L("In progress", "进行中"), inbox: L("Queued", "排队中"), waiting: L("Waiting on subtasks", "等子任务"), nohost: L("Waiting for a machine", "等机器"), parked: L("Waiting on external result", "等外部结果"),
+  blocked: L("Needs your decision", "等你决定"), proposed: L("Waiting for your approval", "等你批准"), failed: L("Failed", "失败"), done: L("Done", "完成"), cancelled: L("Cancelled", "已取消"),
+} as Record<string, string>)[state] ?? state;
 
 /** "3 分钟" since an ISO time (to now, or to `end`). */
 export function since(iso?: string, end?: string): string {

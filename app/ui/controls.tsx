@@ -198,12 +198,12 @@ export function Indicator(props: { status: IndicatorStatus; size?: number }) {
 }
 
 /** A task's state as an icon, told apart by shape: running a turning ring, waiting to run a clock, done a check, failed a warning, cancelled a cross; what waits for the owner is the logo. */
-export function TaskMark(props: { state?: string; size?: number }) {
+export function TaskMark(props: { state?: string; /** The state in words, for a screen reader. */ label: string; size?: number }) {
   const s = () => props.size ?? (dense() ? 18 : 21);
   const mark = (): [IconName, string] =>
     ({ failed: ["warning", colors.warn], done: ["check", colors.muted], cancelled: ["close", colors.faint], blocked: ["noob", colors.youText], proposed: ["noob", colors.youText] } as Record<string, [IconName, string]>)[props.state ?? ""] ?? ["clock", colors.muted];
   return (
-    <View accessibilityLabel={props.state || "idle"} style={{ width: s(), height: s(), alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+    <View accessibilityLabel={props.label} style={{ width: s(), height: s(), alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
       <If when={props.state === "active"} else={<Icon name={mark()[0]} size={s()} tint={mark()[1]} weight={2} />}><Spinner size={s() - 2} tint={colors.text} /></If>
     </View>
   );
