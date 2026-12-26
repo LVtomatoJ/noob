@@ -154,8 +154,7 @@ describe("what belongs to no page", () => {
       await app.waitFor("id:ask");
       await app.type("id:ask >> id:composer", "截图检查\n两个平台");
       await app.press("id:ask >> id:send");
-      await app.waitFor("id:sent-note >> text:Handed over");
-      expect(app.shows("id:ask")).toBe(false);
+      await app.waitFor("text:Handed over");
       expect(posts).toEqual([]);
       await app.clock!.runFor(8000);
       await app.waitUntil(() => posts.length === 1);

@@ -61,6 +61,8 @@ describe("keys", () => {
     await app.waitUntil(() => !app.shows("id:ask"));
     await app.keyboard.press("mod+n");
     await app.waitFor("id:ask");
+    await app.type("id:ask >> id:composer", "/"); // the saved commands are listed there too, though it is a dialog itself
+    await app.waitFor("id:ask >> id:commands");
   });
 
   test("mod+b folds the sidebar to its icons and back", async () => {

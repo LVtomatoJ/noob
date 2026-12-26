@@ -49,7 +49,7 @@ describe("a foldable", () => {
 });
 
 for (const platform of ["ios", "android"] as const) test(`${platform}: a tablet upright keeps the sidebar to its icons, each a finger wide, and unfolds it over the page`, async () => {
-  const app = await open("./App.tsx", { storage: STORAGE, width: 820, height: 1180, platform, idiom: "tablet", network: hub([]) } as Parameters<typeof open>[1]);
+  const app = await open("./App.tsx", { storage: STORAGE, width: 820, height: 1180, platform, network: hub([]) });
   await app.waitFor("id:page-card");
   for (const id of ["nav-unfold", "nav-today", "nav-projects", "nav-compose", "nav-settings"]) {
     const b = app.layout(`id:${id}`)!;
@@ -64,11 +64,11 @@ for (const platform of ["ios", "android"] as const) test(`${platform}: a tablet 
 });
 
 describe("a phone's browser", () => {
-  const web = { storage: STORAGE, width: 390, height: 844, platform: "web" as const, idiom: "phone" };
+  const web = { storage: STORAGE, width: 390, height: 844, platform: "web" as const };
 
   test("the tabs stand on the bottom edge, over the safe area of an installed page, and nothing is wider than the screen", async () => {
     for (const [width, bottom] of [[320, 0], [390, 34]]) {
-      const app = await open("./App.tsx", { ...web, width, safeArea: { top: bottom ? 47 : 0, bottom }, network: hub([]) } as Parameters<typeof open>[1]);
+      const app = await open("./App.tsx", { ...web, width, safeArea: { top: bottom ? 47 : 0, bottom }, network: hub([]) });
       await app.waitFor("id:today");
       const tab = app.layout("id:tab-today")!, action = app.layout("id:tab-action")!;
       expect(844 - (tab.y + tab.height)).toBe(bottom + 4);
@@ -80,7 +80,7 @@ describe("a phone's browser", () => {
   });
 
   test("the browser's back leaves one page at a time, and so does the button in the bar", async () => {
-    const app = await open("./App.tsx", { ...web, network: hub([]) } as Parameters<typeof open>[1]);
+    const app = await open("./App.tsx", { ...web, network: hub([]) });
     await app.press("id:tab-noob");
     await app.press("id:nav-chat");
     await app.press("id:task-chip-T-0005 >> nth=0");
