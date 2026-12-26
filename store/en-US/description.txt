@@ -8,7 +8,8 @@ It runs the AI command-line tools you already have, such as Claude Code and Code
 • Keep long-running goals as projects, and recurring work as automations.
 • See the skills it works by. When it finds a better way, it proposes a new version and you decide.
 • Read and edit your rules and what it remembers.
+• See which of your machines are online and what each one is doing.
 
-Noob has no shared service. It runs on your own machines and your own Cloudflare account (the free plan is enough), and this app connects to the Noob server you set up. The install guide is at github.com/LVtomatoJ/noob.
+Noob has no shared service. It runs on your own machines and your own Cloudflare account (the free plan is enough), and this app connects to the Noob server you set up. The install guide is at github.com/LVtomatoJ/noob. What you write goes to that server, and from there to the AI services you signed in to on your machines. The app has no ads, no tracking and no purchases.
 
 No server yet? Tap "Try the demo" on the sign-in screen. The demo runs entirely on your device.

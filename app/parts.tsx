@@ -1,6 +1,6 @@
 // The app's own building blocks, shared by App.tsx and the pages in app/pages/: rows, sections, dialogs and fields over
 // the UI layer (./ui).
-import { Text, token, View } from "nsh";
+import { openUrl, Text, token, View } from "nsh";
 import type { InputStyle, JSX, ViewStyle } from "nsh";
 import { Input, Menu } from "nsh/base";
 import { L } from "./i18n";
@@ -16,6 +16,9 @@ export const MONO = "monospace";
 
 /** Links use a quiet, underlined accent shared by the app's themes. */
 export const linkColor = () => token("link");
+
+/** The App Store wants it within reach inside the app, not only on its listing. */
+export const openPrivacy = () => void openUrl(L("https://lvtomatoj.github.io/noob/privacy/", "https://lvtomatoj.github.io/noob/zh-CN/privacy/")).catch(() => {});
 
 /** A task's state in words. */
 export const stateText = (state = ""): string => ({

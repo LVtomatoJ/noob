@@ -7,7 +7,7 @@ import { type Config, ipBlocked, KEYS, CODE_LEN } from "./connect";
 import { hubFetch, DEMO_EMAIL, DEMO_URL, DEMO_TOKEN, DEMO_CODE, DEMO_TOTP } from "./demo";
 import { normalizeUrl } from "./hub";
 import { L } from "./i18n";
-import { Field, FieldLabel } from "./parts";
+import { Field, FieldLabel, openPrivacy } from "./parts";
 import { BarButton, CodeField, colors, focusRing, ground, H, hovered, Icon, isDark, isWide, key, press, raise, RowLine, size, Spinner, T, tints, touch, V, well } from "./ui";
 
 // ---------------------------------------------------------------- connect
@@ -131,7 +131,7 @@ export function Login(props: { url: string; served: boolean; email: string; noti
 
   const blade = createBlade(busy);
   const ready = () => code().length === CODE_LEN && totp().length === 6;
-  const title = () => (step() === "email" ? L("Sign in to Noob", "登录 Noob") : L("Enter the codes", "输入验证码"));
+  const title = () => (step() === "email" ? L("Sign in", "登录") : L("Enter the codes", "输入验证码"));
   const says = () =>
     step() === "email" ? L("We’ll email you an 8-character code.", "我们会发一个 8 位验证码到你的邮箱。")
       : viaDemo() ? L(`Demo server: enter ${DEMO_CODE} and ${DEMO_TOTP}.`, `演示服务器：验证码填 ${DEMO_CODE}，两步验证码填 ${DEMO_TOTP}。`)
@@ -162,7 +162,7 @@ export function Login(props: { url: string; served: boolean; email: string; noti
       </View>
     </If>
   );
-  const Send = () => <Key testID="send-code" label={busy() ? L("Sending…", "发送中…") : L("Send code", "发送验证码")} busy={busy()} onPress={sendCode} />;
+  const Send = () => <Key testID="send-code" label={busy() ? L("Sending…", "发送中…") : props.served ? L("Send code", "发送验证码") : L("Agree and send code", "同意并发送验证码")} busy={busy()} onPress={sendCode} />;
   const Enter = () => <Key testID="verify" label={busy() ? L("Signing in…", "登录中…") : L("Sign in", "登录")} busy={busy()} disabled={!ready()} onPress={verify} />;
   const Resend = () => <Quiet testID="resend" name={L("Resend", "重新发送")} label={wait() ? L(`Resend (${wait()}s)`, `重新发送（${wait()}s）`) : L("Resend", "重新发送")} disabled={wait() > 0} onPress={again} />;
   const Demo = () => (
@@ -171,6 +171,17 @@ export function Login(props: { url: string; served: boolean; email: string; noti
         <T t={isWide() ? "body" : "subh"} c={colors.muted}>{L("No Noob server yet?", "还没有 Noob 服务器？")}</T>
         <Quiet testID="try-demo" strong go={isWide()} label={L("Try the demo", "试用演示")} onPress={enterDemo} />
       </H>
+    </If>
+  );
+  /** What agreeing means. The web page comes from the owner's own server, which they set up with these services. */
+  const Consent = () => (
+    <If when={!props.served && step() === "email"}>
+      <View role="link" testID="privacy" onPress={openPrivacy} focusStyle={focusRing()} activeStyle={{ opacity: 0.6 }} style={{ borderRadius: 8, cursor: "default" }}>
+        <T t="foot" c={colors.muted} align="center">
+          {L("What you write goes to your Noob server, and from there to the AI services you signed in to on your machines, such as Anthropic, OpenAI or Google. ", "你写的内容会发到你的 Noob 服务器，再由你的机器交给你在上面登录的 AI 服务，例如 Anthropic、OpenAI 或 Google。")}
+          <T t="foot" w={600} c={colors.text}>{L("Privacy policy", "隐私政策")}</T>
+        </T>
+      </View>
     </If>
   );
   const change = () => <Quiet strong name={L("Change server", "更改服务器")} label={L("Change", "更改")} onPress={() => editUrl.set(true)} />;
@@ -216,6 +227,7 @@ export function Login(props: { url: string; served: boolean; email: string; noti
           <Problem />
           <View style={{ marginTop: 4 }}><Send /></View>
           <View style={{ marginTop: -6 }}><Demo /></View>
+          <View style={{ marginTop: -8 }}><Consent /></View>
         </> })}
       </If>
     </View>
@@ -254,6 +266,7 @@ export function Login(props: { url: string; served: boolean; email: string; noti
               </V>
               <Problem />
               <Send />
+              <Consent />
             </If>
           </V></Rise>}</Each>
         </View>

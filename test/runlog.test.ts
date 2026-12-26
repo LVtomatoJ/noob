@@ -62,6 +62,10 @@ test("Claude keeps Bash's description and redacted command apart and only the ma
   expect(run.log.at(-1)?.item).toBe("Check");
   expect(run.plan?.[0].at).toBeDefined();
   expect(run.findings.map((x) => x.text)).toEqual(["token=[REDACTED]"]);
+  // what it said last answers the owner who asks in the middle of a run: never a subagent's words, a secret, or the result a run ends with
+  run.report("Two of three PRs\nare tested; api_key=hidden");
+  run.report('```json\n{"status":"done"}\n```');
+  expect(run.said).toBe("Two of three PRs are tested; api_key=[REDACTED]");
 });
 
 test("a finding quoting JSON cannot become the agent's result or a wait check", async () => {

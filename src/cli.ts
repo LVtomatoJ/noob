@@ -41,8 +41,8 @@ import { prMergeCmd, pushCmd } from "./merge";
 import { sharedSecrets } from "./secrets";
 import { doctor, visual } from "./visual";
 import { ackInbound, answerFromChat, appendEvent, cancelTask, feed, forwardEvent, handleOwnerMessage, mediaDays, wordsToAnsweredCard, pendingInbound, pruneMedia, recentChat, routineTitle, setApplyOp, setCancelTask, setRestoreTask, setRetryTask, setUpdateFleet, setRunRoutine, onSettingsSaved, startServer, status as hubStatus, uploadMedia } from "./server";
-import { addFollowUp, hasFollowUp, isAck, reopenTask, routeWithoutModel, type BrainOut, createChatModel, systemPrompt, dataActs, localStore, githubItem, logBrain, think } from "./brain";
-import { TASK_ID, isWrite, parseTaskBody, readRunLog, restoreTarget, runLogPath, runTool } from "../cloud/src/tools";
+import { addFollowUp, hasFollowUp, isAck, type Model, hearsWhileRunning, reopenTask, replyWhileRunning, routeWithoutModel, type BrainOut, createChatModel, systemPrompt, dataActs, localStore, githubItem, logBrain, think } from "./brain";
+import { TASK_ID, isWrite, parseTaskBody, readRunLog, restoreTarget, runLogPath, runTool, type ToolStore } from "../cloud/src/tools";
 import { cloudDeploy, lastDeployError, startCloudBridge } from "./cloud";
 import { adoptCloudUrl, clockSkewMs, readHubToml } from "./sync";
 import { isPick, judgeAccuracy, level, needsApproval, newerParkedCopy, newestParkedCopies, noteStuckRoutine, proposeBatch, resolveProposals, retireParkedCopy, retireUnrunnableCopy, retireUnrunnableProposed, routineParkedOnDecision, routineQueued, routinesAwaitingApproval, supersedeProposed } from "./autonomy";
@@ -1765,6 +1765,27 @@ export const appendFollowUp = (cfg: Cfg, tid: string, text: string,
   return "";
 });
 
+/** The owner's message to a task that runs: an answer within seconds, and the message goes on the task unless that settles it.
+ *  An agent that hears it in the middle of its run gets it first: "stop" must not wait for the answer.
+ *  False: the task does not run, so the message is the chat assistant's. */
+export async function messageToRunning(cfg: Cfg, tid: string, text: string, opts: { message?: string; running?: boolean; sentAt?: string; chat?: string[] },
+  store: ToolStore, model: Model, post: (reply: string, ref?: string) => void): Promise<boolean> {
+  const put = () => appendFollowUp(cfg, tid, text, { direct: true, message: opts.message, running: opts.running, sentAt: opts.sentAt });
+  if (!opts.running) return !!(await put());
+  const hears = hearsWhileRunning(store, tid), before = talking.get(tid);
+  if (hears && !(await put())) return true;
+  // One after another for each task: "no, blue" must not land before "make it red".
+  const turn = (async () => {
+    await before?.catch(() => {});
+    const said = await replyWhileRunning(store, model, { id: tid, text, chat: opts.chat });
+    if ((hears || said.question || await put()) && said.reply) post(said.reply, tid);
+  })();
+  talking.set(tid, turn);
+  try { await turn; } finally { if (talking.get(tid) === turn) talking.delete(tid); }
+  return true;
+}
+const talking = new Map<string, Promise<void>>();
+
 async function daemon(cfg: Cfg) {
   const host = hostName(cfg);
   const every = (cfg.host?.tick_seconds ?? 60) * 1000;
@@ -1844,11 +1865,11 @@ async function daemon(cfg: Cfg) {
   const model = chatBrain.model;
   if (isPrimary(cfg, host)) chatBrain.warm(systemPrompt());
   if (isPrimary(cfg, host)) startServer(cfg, async (text, { reply, answered, sentAt, thread, channel, message, running }) => {
-    if (reply && TASK_ID.test(reply) && (await appendFollowUp(cfg, reply, text, { direct: true, message, running, sentAt }) || running)) return;
     const got = Date.now();
     const room = channel ? channels().find((c) => c.slug === channel) : undefined;
     const m = { text, replyTo: reply, answered, chat: recentChat(text, { channel }), sentAt, ...(room ? { channel: { slug: room.slug, name: room.name, goal: room.goal, ...(room.due ? { due: room.due } : {}) } } : {}) };
     const post = (r: string, ref?: string) => appendEvent({ from: "hub", kind: "system", text: r.slice(0, 2000), ...(ref ? { ref } : {}), ...(thread ? { thread } : {}), ...(room ? { channel: room.slug } : {}) });
+    if (reply && TASK_ID.test(reply) && await track(messageToRunning(cfg, reply, text, { message, running, sentAt, chat: m.chat }, store, model, post))) return; // tracked: a stop waits until the words are on the task
     const here = { message, text, chat: m.chat, reply, thread, channel: room?.slug };
     let out: BrainOut;
     try {

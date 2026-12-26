@@ -431,7 +431,7 @@ export type HostBeat = { host: string; caps: string[]; seen: string; busy: numbe
   /** Its AI accounts: how each signs in, as whom, its state, and which one runs next (src/accounts.ts accountsInfo). */ accounts?: unknown[] };
 
 /** A running agent's latest sign of life and what it is doing. */
-export type Activity = { at: string; /** When the agent last read a message the owner sent into the run. */ heard?: string; step?: string; command?: string; steps: number;
+export type Activity = { at: string; /** When the agent last read a message the owner sent into the run. */ heard?: string; step?: string; command?: string; steps: number; /** What the agent said last, in its own words. */ said?: string;
   /** The model actually answering (Claude reports it in its stream; Codex: the one it was started with). */ model?: string;
   plan?: PlanItem[]; findings?: { at: string; text: string }[] };
 export type PlanItem = { text: string; state: "done" | "active" | "todo"; at?: string };

@@ -31,7 +31,7 @@ export function setBadge(count: number) {
   if (systemNotifications()) Notifications.setBadge(count).catch(() => {}); // iOS refuses it before the permission
   else hostCall("setBadge", { count });
 }
-export const DEVICES: Record<string, string> = { macos: "Mac", ios: "iPhone", android: "Android", windows: "Windows", linux: "Linux" };
+export const DEVICES: Record<string, string> = { macos: "Mac", ios: platform.idiom === "pad" ? "iPad" : "iPhone", android: "Android", windows: "Windows", linux: "Linux" };
 
 type PushInfo = { supported: boolean; ios: boolean; standalone: boolean; permission: string; subscribed: boolean; endpoint: string | null; device: string; /** A browser that shows buttons on a notification. */ answers?: boolean };
 

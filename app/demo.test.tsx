@@ -103,7 +103,7 @@ describe("demo server", () => {
 describe("demo in the app", () => {
   test("the test account opens the demo at once, without codes or any network", async () => {
     const app = await open("./App.tsx", { network: {} });
-    await app.waitFor("Sign in to Noob");
+    await app.waitFor("id:send-code");
     await app.type("id:email", "Demo@example.com");
     await app.press("id:send-code");
     await app.waitFor("id:today");
@@ -122,7 +122,7 @@ describe("demo in the app", () => {
 
   test("the address demo signs in with the codes it shows", async () => {
     const app = await open("./App.tsx", { network: {} });
-    await app.waitFor("Sign in to Noob");
+    await app.waitFor("id:send-code");
     await app.clear("id:url");
     await app.type("id:url", "demo");
     await app.type("id:email", "review@example.com");

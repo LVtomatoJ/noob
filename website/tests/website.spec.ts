@@ -85,7 +85,7 @@ for (const [width, count] of [[390, 3], [1280, 4]]) for (const colorScheme of ['
 
 test('every character has its glyph in the fonts of the site', async ({ page }) => {
   const have = new Set(readFileSync(new URL('../src/fonts/characters.txt', import.meta.url), 'utf8'));
-  for (const route of ['./', './zh-CN/', './privacy/']) {
+  for (const route of ['./', './zh-CN/', './privacy/', './zh-CN/privacy/']) {
     await page.goto(route);
     const shown = await page.evaluate(() => {
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, node =>
@@ -116,7 +116,7 @@ test('the site loads nothing from anywhere else, and English no Chinese font', a
 test('text has enough contrast in both appearances', async ({ page }) => {
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme });
-    for (const route of ['./', './zh-CN/', './privacy/']) {
+    for (const route of ['./', './zh-CN/', './privacy/', './zh-CN/privacy/']) {
       await page.goto(route);
       const poor = await page.evaluate(() => {
         const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;

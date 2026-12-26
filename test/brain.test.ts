@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { type Model, addFollowUp, context, createChatModel, dataActs, localStamp, localStore, reopenTask, parseTurn, think } from "../src/brain";
+import { type Model, addFollowUp, context, createChatModel, dataActs, localStamp, localStore, reopenTask, replyWhileRunning, parseTurn, think } from "../src/brain";
 import { type Cfg, DATA, HOME_DIR, readDoc } from "../src/core";
 import { claudeDisallowed } from "../src/gates";
 import { runTool, taskInfo, toolsFor, TOOLS, type WriteOp, listRoutines } from "../cloud/src/tools";
@@ -115,6 +115,21 @@ test("brain: reads, then answers; writes run after the reply is posted", async (
   expect(model.seen[1]).toContain("T-0184 tests pass"); // the tool result went back to the model
   expect(did).toEqual([{ tool: "amend_task", id: "T-0184", text: "顺便加上测试" }]);
   expect(out.rounds).toBe(2);
+});
+
+test("a message to a running task is answered from its heartbeat; only a question the answer settles stays off the task", async () => {
+  const st = { ...store().st, status: () => ({ active: [{ id: "T-0184", activity: { at: new Date().toISOString(), step: "box · exec", steps: 9, said: "两个 PR 已通过测试，正在核对第三个。" } }] }) } as ReturnType<typeof store>["st"];
+  const ask = (turn: string, text = "现在在做什么") => { const model = scripted([turn]); return replyWhileRunning(st, model, { id: "T-0184", text }).then((r) => ({ ...r, seen: model.seen[0]! })); };
+  const said = await ask('{"reply":"两个 PR 测完了，在核对第三个。","question":true}');
+  expect(said).toMatchObject({ reply: "两个 PR 测完了，在核对第三个。", question: true });
+  expect(said.seen).toContain("正在核对第三个"); // the agent's own words, not only the tool's name
+  expect((await ask('{"reply":"记下了，跑完再改。","question":false}', "顺便改下文档")).question).toBe(false);
+  // whatever goes wrong, the message is kept as work and the owner still hears something
+  for (const bad of ["", "no idea", '{"question":true}', '{"reply":"","question":false}']) expect(await ask(bad)).toMatchObject({ reply: expect.stringMatching(/./), question: false });
+  expect(await ask('{"reply":"","question":true}', "好的")).toMatchObject({ reply: "", question: true });
+  expect((await ask('{"reply":"x","question":true}', "看这张图\n\nAttached images from the owner (absolute paths …):\n- /a.png")).question).toBe(false);
+  const never: Model = { open: async () => ({ send: () => new Promise(() => {}), close() {} }) };
+  expect(await replyWhileRunning(st, never, { id: "T-0184", text: "在吗" }, 20)).toMatchObject({ reply: expect.stringMatching(/./), question: false });
 });
 
 test.skipIf(process.platform === "win32")("brain: Codex answers after Claude and Agy cool down", async () => {

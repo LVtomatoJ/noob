@@ -24,6 +24,10 @@ test("the Deploy to Cloudflare template deploys the same Worker as `noob cloud d
   expect(button.send_email).toEqual(cli.send_email);
 });
 
+test("the shared Worker config names nobody's domain: a deploy to another Cloudflare account would fail on it", () => {
+  expect([cli.route, cli.routes]).toEqual([undefined, undefined]);
+});
+
 test("the template asks for the secrets a fresh Worker needs", () => {
   const vars = readFileSync(join(root, "deploy", "cloudflare", ".dev.vars.example"), "utf8");
   expect(vars).toContain("HUB_TOKEN=");

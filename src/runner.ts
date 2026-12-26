@@ -381,6 +381,7 @@ export class RunProgress {
   log: Step[] = [];
   more = false;
   steps = 0;
+  said?: string;
   private activeTodo?: string;
 
   /** Match the zero-based indices in tasks/get. Only a new result bumps an old run out of its five summaries. */
@@ -413,6 +414,8 @@ export class RunProgress {
   }
 
   report(message: string) {
+    const words = plain(message);
+    if (words && !/^(?:```|\{)/.test(words)) this.said = short(words, 300); // not the result block a run ends with
     for (const line of message.split("\n")) {
       if (this.findings.length >= 6) break;
       const m = FINDING.exec(line.trimEnd());
@@ -585,7 +588,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   const touch = () => {
     act.at = Date.now();
     const last = progress.log.at(-1);
-    if (tid) agentActivity.set(tid, { heard: stream?.heard, at: new Date(act.at).toISOString(), step: last?.text, command: last?.command, steps: progress.steps, model: act.model,
+    if (tid) agentActivity.set(tid, { heard: stream?.heard, at: new Date(act.at).toISOString(), step: last?.text, command: last?.command, steps: progress.steps, said: progress.said, model: act.model,
       plan: progress.plan, findings: progress.findings.length ? progress.findings : undefined });
   };
   touch();
