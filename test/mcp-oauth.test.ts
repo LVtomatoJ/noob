@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type OAuthState, REFRESH_EARLY_MS, authorizeUrl, discover, freshTokens, pkceChallenge, register, resourceMetadataUrl, tokenRequest } from "../cloud/src/mcp-oauth";
+import { type OAuthState, REFRESH_EARLY_MS, authorizeUrl, discover, freshTokens, pkceChallenge, register, resourceMetadataUrl, revoke, tokenRequest } from "../cloud/src/mcp-oauth";
 import { type McpServer, claudeMcpConfig, oauthVar, usableMcp, withOAuth } from "../app/mcp-servers";
 
 /** A fake MCP server + authorization server. */
@@ -25,6 +25,21 @@ function fakeNet(opts: { resourceScopes?: unknown; serverScopes?: string[]; revo
 }
 
 describe("MCP OAuth", () => {
+  test("revocation authenticates confidential clients and cancels even an error response body", async () => {
+    let form: Record<string, string> = {}, cancelled = false;
+    const f = async (_url: string, init: RequestInit) => {
+      form = Object.fromEntries(new URLSearchParams(String(init.body)));
+      return new Response(new ReadableStream({ cancel() { cancelled = true; } }), { status: 503 });
+    };
+    await revoke(f, {
+      meta: { authorization_endpoint: "https://a/authorize", token_endpoint: "https://a/token", revocation_endpoint: "https://a/revoke" },
+      client: { client_id: "client", client_secret: "secret+&" }, resource: "https://r/mcp",
+      tokens: { access_token: "access", refresh_token: "refresh" },
+    });
+    expect(form).toEqual({ client_id: "client", client_secret: "secret+&", token: "refresh", token_type_hint: "refresh_token" });
+    expect(cancelled).toBe(true);
+  });
+
   test("requests only this resource's scopes when the issuer serves both desk and strategy", async () => {
     const revocation = "https://auth.example.com/revoke";
     const { f } = fakeNet({ resourceScopes: ["strategy"], serverScopes: ["desk", "strategy"], revocation });

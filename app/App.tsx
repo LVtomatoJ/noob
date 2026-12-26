@@ -240,7 +240,7 @@ import {
   type TaskInfo,
 } from "./hub";
 import { notificationFor, type NotifyRules } from "./notify";
-import { type McpServer, canSignIn, mcpServers, mcpProblem, mcpVars, formatPairs, parsePairs, splitCommand, joinCommand } from "./mcp-servers";
+import { type McpServer, canSignIn, invalidatedOAuthServers, mcpServers, mcpProblem, mcpVars, formatPairs, parsePairs, splitCommand, joinCommand } from "./mcp-servers";
 import { PrimaryBadge, 
   ago, AUTONOMY_DETAIL, type DropdownOption, cliDetail, clock, dialogStack, Dropdown, EDGE_FADE, fadeBottom, fadeTop, failure, Field, FieldHint, FieldLabel, fieldHover, fieldLook,
   FormDialog, linkColor, Meter, MONO, Problem, Section, SetRow, since, STATE_OF, TaskLine, TONE,
@@ -3635,7 +3635,12 @@ function createSettings(hub: Hub) {
     try {
       const request = writes.then(() => hub.settings(patch));
       writes = request.then(() => {}, () => {});
-      confirmed = await request;
+      const saved = await request;
+      if ("mcp_servers" in patch) {
+        const removed = invalidatedOAuthServers(confirmed?.current.mcp_servers, saved.current.mcp_servers);
+        if (removed.length) oauth.update((rows) => rows?.filter((r) => !removed.includes(r.name)) ?? null);
+      }
+      confirmed = saved;
     } catch (e) {
       error.set(e instanceof Error ? e.message : String(e));
     } finally {

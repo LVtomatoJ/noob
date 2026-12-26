@@ -106,6 +106,12 @@ export function mcpVars(s: McpServer): string[] {
 export const oauthVar = (server: string) => `NOOP_OAUTH_${server.replace(/\W/g, "_").toUpperCase()}`;
 export const canSignIn = (s: McpServer) => s.type === "http" && !Object.keys(s.headers ?? {}).some((k) => k.toLowerCase() === "authorization");
 
+/** A shared grant follows the same named endpoint across edits to ordinary headers or the enabled switch. */
+export function invalidatedOAuthServers(before: unknown, after: unknown): string[] {
+  const urls = new Map(mcpServers(after).filter(canSignIn).map((s) => [s.name, s.url]));
+  return mcpServers(before).filter((s) => canSignIn(s) && urls.get(s.name) !== s.url).map((s) => s.name);
+}
+
 /** Remote servers without their own Authorization header use the shared sign-in when there is one.
  *  The runner can substitute a per-run endpoint and bearer variable for the direct connection. */
 export type OAuthRoute = (url: string, key: string) => { url: string; key: string };

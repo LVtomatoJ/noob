@@ -11,6 +11,35 @@ const grant: OAuthState = {
   tokens: { access_token: "old-access", refresh_token: "old-refresh", expires_at: 1 },
 };
 
+const strategy = { name: "strategy", type: "http", url: grant.resource };
+const signOutPath = "/api/mcp-oauth?name=strategy";
+
+/** Run the real discovery and browser flow, with a controlled token and revocation endpoint. */
+function issuer(token: (params: URLSearchParams) => Response | Promise<Response>, revoke = async (_params: URLSearchParams) => new Response(null)) {
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    if (url === grant.resource) return new Response(null, { status: 401 });
+    if (url.includes("oauth-protected-resource")) return Response.json({ resource: grant.resource, authorization_servers: ["https://auth.example"] });
+    if (url.includes("oauth-authorization-server")) return Response.json({ ...grant.meta, registration_endpoint: "https://auth.example/register" });
+    if (url === "https://auth.example/register") return Response.json(grant.client);
+    const body = new URLSearchParams(String(init.body));
+    if (url === grant.meta.token_endpoint) return token(body);
+    if (url === grant.meta.revocation_endpoint) return revoke(body);
+    return new Response(null, { status: 404 });
+  }) as typeof fetch;
+}
+
+async function startSignIn({ owner, hub }: Awaited<ReturnType<typeof localHub>>) {
+  const start = await owner("/api/mcp-oauth/start", { body: { name: strategy.name } });
+  expect(start.status).toBe(200);
+  const auth = new URL(start.json.url);
+  const url = new URL(auth.searchParams.get("redirect_uri")!);
+  url.searchParams.set("state", auth.searchParams.get("state")!);
+  return (code: string): Promise<Response> => {
+    url.searchParams.set("code", code);
+    return hub.fetch(new Request(url.href));
+  };
+}
+
 test("concurrent machine reads exchange a rotating refresh token once and share the result", async () => {
   const { hub, machine } = await localHub();
   await hub.mcpOAuthWrite("tape-strategy", grant);
@@ -112,21 +141,175 @@ test("only the owner can sign out, and local sign-out succeeds even when revocat
   expect(requests).toHaveLength(1);
 });
 
-test("a late rotation cannot resurrect a server the owner signed out of", async () => {
+for (const status of [200, 400, 503]) test(`a refresh finishing with ${status} during revocation returns no token or notice`, async () => {
   const { hub, owner, machine } = await localHub();
-  await hub.mcpOAuthWrite("strategy", grant);
-  const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<Response>();
-  globalThis.fetch = (async (url: string) => {
-    if (url === grant.meta.revocation_endpoint) return new Response(null);
-    started.resolve();
-    return finish.promise;
-  }) as typeof fetch;
+  // The old access token still works, so a transient failure would normally fall back to it.
+  await hub.mcpOAuthWrite("strategy", { ...grant, tokens: { ...grant.tokens!, expires_at: Date.now() + 120_000 } });
+  const refreshing = Promise.withResolvers<void>(), finish = Promise.withResolvers<Response>();
+  const revoking = Promise.withResolvers<void>(), release = Promise.withResolvers<Response>();
+  const revoked: string[] = [];
+  issuer(() => { refreshing.resolve(); return finish.promise; }, (body) => {
+    revoked.push(body.get("token")!);
+    revoking.resolve();
+    return release.promise;
+  });
   const read = machine("/api/secrets/values");
-  await started.promise;
-  expect((await owner("/api/mcp-oauth?name=strategy", { method: "DELETE" })).json.servers).toEqual([]);
-  finish.resolve(Response.json({ access_token: "late", refresh_token: "rotated", expires_in: 600 }));
-  expect((await read).json.values).toEqual({});
-  expect((await owner("/api/mcp-oauth")).json.servers).toEqual([]);
+  await refreshing.promise;
+  const signOut = owner(signOutPath, { method: "DELETE" });
+  await revoking.promise;
+  try {
+    finish.resolve(Response.json(status === 200 ? { access_token: "late", refresh_token: "rotated", expires_in: 600 } : { error: "invalid_grant" }, { status }));
+    expect((await read).json.values).toEqual({});
+    expect(revoked).toEqual(status === 200 ? ["old-refresh", "rotated"] : ["old-refresh"]);
+    expect((await owner("/api/feed")).json.events).toHaveLength(0);
+    expect((await owner("/api/mcp-oauth")).json.servers).toEqual([]);
+  } finally {
+    release.resolve(new Response(null));
+    await signOut;
+  }
+});
+
+test("slow revocation cancels pending and in-flight callbacks and leaves a rapid new sign-in intact", async () => {
+  const ctx = await localHub();
+  const { hub, owner, machine } = ctx;
+  hub.set("settings", { current: { mcp_servers: [strategy] } });
+  await hub.mcpOAuthWrite("strategy", grant);
+  const exchanging = Promise.withResolvers<void>(), finish = Promise.withResolvers<Response>();
+  const revoking = Promise.withResolvers<void>(), release = Promise.withResolvers<Response>();
+  const codes: string[] = [], revoked: string[] = [];
+  issuer((body) => {
+    const code = body.get("code")!;
+    codes.push(code);
+    if (code === "old") { exchanging.resolve(); return finish.promise; }
+    return Response.json({ access_token: code, refresh_token: "new-refresh", expires_in: 600 });
+  }, (body) => { revoked.push(body.get("token")!); revoking.resolve(); return release.promise; });
+  const old = await startSignIn(ctx), pending = await startSignIn(ctx);
+  const callback = old("old");
+  await exchanging.promise;
+  const signOut = owner(signOutPath, { method: "DELETE" });
+  await revoking.promise;
+  try {
+    finish.resolve(Response.json({ access_token: "late", refresh_token: "late-refresh" }));
+    expect((await callback).status).toBe(400);
+    const current = await startSignIn(ctx);
+    expect((await pending("stale")).status).toBe(400);
+    expect((await current("new")).status).toBe(200);
+    expect(codes).toEqual(["old", "new"]);
+    expect(revoked).toEqual(["old-refresh", "late-refresh"]);
+  } finally {
+    release.resolve(new Response(null));
+    await signOut;
+  }
+  expect((await machine("/api/secrets/values")).json.values).toEqual({ NOOP_OAUTH_STRATEGY: "new" });
+});
+
+test("an old refresh finishing after a new sign-in cannot revoke it or release its refresh lock", async () => {
+  const ctx = await localHub();
+  const { hub, owner } = ctx;
+  hub.set("settings", { current: { mcp_servers: [strategy] } });
+  await hub.mcpOAuthWrite("strategy", grant);
+  const oldStarted = Promise.withResolvers<void>(), old = Promise.withResolvers<Response>();
+  const newStarted = Promise.withResolvers<void>(), current = Promise.withResolvers<Response>();
+  const refreshes: string[] = [], revoked: string[] = [];
+  issuer((body) => {
+    if (body.get("grant_type") === "authorization_code") return Response.json({ access_token: "new", refresh_token: "new-refresh", expires_in: 0 });
+    const token = body.get("refresh_token")!;
+    refreshes.push(token);
+    if (token === "old-refresh") { oldStarted.resolve(); return old.promise; }
+    newStarted.resolve();
+    return current.promise;
+  }, async (body) => { revoked.push(body.get("token")!); return new Response(null); });
+  const first = hub.mcpOAuthToken("strategy");
+  await oldStarted.promise;
+  await owner(signOutPath, { method: "DELETE" });
+  const callback = await startSignIn(ctx);
+  expect((await callback("new")).status).toBe(200);
+  const second = hub.mcpOAuthToken("strategy");
+  await newStarted.promise;
+  old.resolve(Response.json({ access_token: "late", refresh_token: "late-refresh" }));
+  expect(await first).toBeNull();
+  const third = hub.mcpOAuthToken("strategy");
+  current.resolve(Response.json({ access_token: "live", refresh_token: "rotated", expires_in: 600 }));
+  expect(await Promise.all([second, third])).toEqual(["live", "live"]);
+  expect(refreshes).toEqual(["old-refresh", "new-refresh"]);
+  expect(revoked).toEqual(["old-refresh"]);
+});
+
+test("starting sign-in during a rotation keeps the successor grant if the browser never finishes", async () => {
+  const ctx = await localHub();
+  const { hub, machine } = ctx;
+  hub.set("settings", { current: { mcp_servers: [strategy] } });
+  await hub.mcpOAuthWrite("strategy", grant);
+  const refreshing = Promise.withResolvers<void>(), finish = Promise.withResolvers<Response>();
+  const refreshes: string[] = [];
+  issuer((body) => {
+    refreshes.push(body.get("refresh_token")!);
+    refreshing.resolve();
+    return finish.promise;
+  });
+  const read = machine("/api/secrets/values");
+  await refreshing.promise;
+  const start = startSignIn(ctx);
+  // Give discovery a chance to finish while the old token is still at the issuer.
+  await Bun.sleep(10);
+  finish.resolve(Response.json({ access_token: "live", refresh_token: "rotated", expires_in: 600 }));
+  await start;
+  expect((await read).json.values).toEqual({ NOOP_OAUTH_STRATEGY: "live" });
+  expect((await hub.mcpOAuthRead("strategy")).tokens.refresh_token).toBe("rotated");
+  expect((await machine("/api/secrets/values")).json.values).toEqual({ NOOP_OAUTH_STRATEGY: "live" });
+  expect(refreshes).toEqual(["old-refresh"]);
+});
+
+for (const change of ["an address edit", "a rotation"]) test(`${change} during registration prevents a stale sign-in write`, async () => {
+  const { hub, owner, machine } = await localHub();
+  hub.set("settings", { current: { mcp_servers: [strategy] } });
+  const oldEndpoint = "https://auth.example/previous-token";
+  if (change === "a rotation") await hub.mcpOAuthWrite("strategy", { ...grant, meta: { ...grant.meta, token_endpoint: oldEndpoint } });
+  const registering = Promise.withResolvers<void>(), finish = Promise.withResolvers<Response>();
+  issuer(() => new Response(null, { status: 400 }));
+  const discover = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    if (url === "https://auth.example/register") { registering.resolve(); return finish.promise; }
+    if (url === oldEndpoint) return Response.json({ access_token: "live", refresh_token: "rotated", expires_in: 600 });
+    return discover(url, init);
+  }) as typeof fetch;
+  const start = owner("/api/mcp-oauth/start", { body: { name: "strategy" } });
+  await registering.promise;
+  if (change === "a rotation") expect((await machine("/api/secrets/values")).json.values).toEqual({ NOOP_OAUTH_STRATEGY: "live" });
+  else await owner("/api/settings", { method: "PUT", body: { mcp_servers: [{ ...strategy, url: "https://desk.example/mcp" }] } });
+  finish.resolve(Response.json(grant.client));
+  expect((await start).status).toBe(409);
+  if (change === "a rotation") expect((await hub.mcpOAuthRead("strategy")).tokens.refresh_token).toBe("rotated");
+  else expect((await owner("/api/mcp-oauth")).json.servers).toEqual([]);
+});
+
+test("settings invalidate only changed endpoints, removed servers and entries that switch authentication", async () => {
+  const keep = { ...strategy, name: "keep", url: "https://keep.example/mcp" };
+  for (const replacement of [
+    [{ ...strategy, url: "https://desk.example/mcp" }], [],
+    [{ ...strategy, headers: { aUthorization: "Bearer ${OWN}" } }],
+    [{ name: strategy.name, type: "stdio", command: "local" }],
+  ]) {
+    const ctx = await localHub();
+    const { hub, machine, owner } = ctx;
+    hub.set("settings", { current: { mcp_servers: [strategy, keep] } });
+    await hub.mcpOAuthWrite("strategy", grant);
+    await hub.mcpOAuthWrite("keep", { ...grant, resource: keep.url, tokens: { access_token: "keep-access", refresh_token: "keep-refresh" } });
+    const revoked: string[] = [];
+    issuer(() => Response.json({ access_token: "unexpected" }), async (body) => {
+      revoked.push(body.get("token")!);
+      throw new Error("offline");
+    });
+    const callback = await startSignIn(ctx);
+    const put = (body: object) => owner("/api/settings", { method: "PUT", body });
+    await put({ media_days: 14 });
+    expect(revoked).toEqual([]);
+    expect((await put({ mcp_servers: [...replacement, { ...keep, enabled: false, headers: { "X-Team": "a" } }] })).status).toBe(200);
+    expect(revoked).toEqual(["old-refresh"]);
+    expect((await callback("stale")).status).toBe(400);
+    expect((await machine("/api/secrets/values")).json.values).toEqual({ NOOP_OAUTH_KEEP: "keep-access" });
+    expect((await owner("/api/mcp-oauth")).json.servers).toEqual([expect.objectContaining({ name: "keep", signed_in: true })]);
+  }
 });
 
 test("a new resource on the same issuer never inherits the old grant, even during sign-in", async () => {

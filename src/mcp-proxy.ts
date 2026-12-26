@@ -18,6 +18,7 @@ export function startMcpProxy(url: string, accessToken: (force: boolean) => Prom
   const bearer = randomBytes(24).toString("hex"), expected = Buffer.from(`Bearer ${bearer}`);
   const server = Bun.serve({
     hostname: "127.0.0.1", port: 0, development: false,
+    maxRequestBodySize: 16 * 1024 * 1024, // buffer only bounded requests for the one possible retry
     async fetch(req, srv) {
       const auth = Buffer.from(req.headers.get("authorization") ?? "");
       if (srv.requestIP(req)?.address !== "127.0.0.1" || req.headers.get("host") !== `127.0.0.1:${srv.port}`

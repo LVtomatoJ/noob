@@ -158,9 +158,11 @@ export async function revoke(f: F, s: OAuthState) {
   const url = s.meta.revocation_endpoint, token = s.tokens?.refresh_token;
   if (!httpsOnly(url) || !token) return;
   const body = new URLSearchParams({ token, token_type_hint: "refresh_token", client_id: s.client.client_id });
+  if (s.client.client_secret) body.set("client_secret", s.client.client_secret);
   try {
-    await f(url, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    const r = await f(url, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body, redirect: "manual", signal: AbortSignal.timeout(3_000) });
+    await r.body?.cancel();
   } catch { /* best effort */ }
 }
 

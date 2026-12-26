@@ -303,6 +303,27 @@ describe("commands", () => {
     await app.waitFor("id:mcp-signin-linear");
   });
 
+  test("editing a signed-in MCP address offers sign-in again without reopening settings", async () => {
+    const puts: any[] = [];
+    const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 800, platform: "macos", network: {
+      ...server([], puts, { n: 0 }),
+      [`GET ${URL}/api/settings`]: () => ({ body: { ...view([]), current: { mcp_servers: [{ name: "tape", type: "http", url: "https://strategy.example/mcp" }] } } }),
+      [`GET ${URL}/api/mcp-oauth`]: () => ({ body: { servers: puts.length ? [] : [{ name: "tape", signed_in: true, renewable: true }] } }),
+    } });
+    await app.press("id:user-menu");
+    await app.press("id:settings");
+    await app.press("id:settings-tab-mcp");
+    await app.waitFor("id:mcp-signout-tape");
+    await app.press("text:tape");
+    await app.waitFor("id:mcp-editor");
+    await app.clear("id:mcp-url");
+    await app.type("id:mcp-url", "https://desk.example/mcp");
+    await app.press("id:mcp-save");
+    await app.waitUntil(() => puts.length === 1);
+    await app.waitFor("id:mcp-signin-tape");
+    expect(app.shows("id:mcp-signout-tape")).toBe(false);
+  });
+
   test("settings adds, replaces and deletes shared keys without ever showing a value", async () => {
     const posts: { text: string; reply_to?: string }[] = [], puts: any[] = [], updates = { n: 0 };
     const sent: any[] = [];

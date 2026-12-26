@@ -55,6 +55,19 @@ test("only this run's loopback bearer reaches the configured MCP endpoint", asyn
   await expect(fetch(proxy.url, { headers: { authorization } })).rejects.toThrow();
 });
 
+test("the proxy rejects bodies larger than 16 MiB before reading a token or contacting the upstream", async () => {
+  let reads = 0, calls = 0;
+  const remote = listen(() => { calls++; return new Response(null); });
+  const proxy = startMcpProxy(remote, async () => { reads++; return "current"; });
+  cleanup.push(proxy.close);
+  const response = await fetch(proxy.url, {
+    method: "POST", headers: { authorization: `Bearer ${proxy.bearer}` }, body: new Uint8Array(16 * 1024 * 1024 + 1),
+  });
+  expect(response.status).toBe(413);
+  expect(reads).toBe(0);
+  expect(calls).toBe(0);
+});
+
 test("the proxy never follows redirects or sends the client to a different origin", async () => {
   let followed = false;
   const other = listen(() => { followed = true; return new Response("unexpected"); });
