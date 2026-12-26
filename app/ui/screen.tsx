@@ -1,14 +1,15 @@
 // The frame of a page. A page gives its title, its actions, its words and its answers once; here they become a phone's
 // screen (a large title that scrolls away under a floating bar) or the last column of a desktop window.
 import type { JSX, ScrollEvent, ViewStyle } from "nsh";
-import { cleanup, context, createAnimatedValue, effect, keyboardFrame, platform, safeArea, Scroll, signal, View, windowSize } from "nsh";
+import { cleanup, context, createAnimatedValue, effect, keyboardFrame, platform, safeArea, Scroll, type ScrollRef, signal, untracked, View, windowSize } from "nsh";
 import { isAvailable as hasWindow, titleBar } from "nsh/desktop";
+import { Icon as TabIcon, TabBar as SystemTabBar } from "nsh/mobile";
 import { IconButton } from "./controls";
 import type { IconName } from "./icons";
-import { Icon } from "./icons";
+import { Icon, iconMarkup } from "./icons";
 import { Cap } from "./figures";
 import { T } from "./list";
-import { alpha, colors, float, focusRing, ground, isDark, key, soft } from "./theme";
+import { alpha, colors, float, focusRing, ground, iosGlass, isDark, key, soft } from "./theme";
 import { duration, isWide, press, size, touch } from "./tokens";
 
 /** The words of the frame itself, in the app's language (`i18n` is above this layer). */
@@ -30,9 +31,9 @@ export function BarButton(props: { icon?: IconName; text?: string; label: string
   const h = () => (isWide() && !touch ? 28 : 44), fg = () => (props.primary ? colors.onAccent : colors.text);
   return (
     <View role="button" testID={props.testID} accessibilityLabel={props.label} accessibilityState={props.disabled ? { disabled: true } : undefined} onPress={() => !props.disabled && props.onPress()}
-      hoverStyle={props.disabled ? undefined : { opacity: 0.86 }} activeStyle={{ opacity: 0.78, transform: [{ scale: press.control }] }} focusStyle={focusRing()}
+      hoverStyle={props.disabled ? undefined : { opacity: 0.86 }} activeStyle={iosGlass && !props.primary && !isWide() ? undefined : { opacity: 0.78, transform: [{ scale: press.control }] }} focusStyle={focusRing()}
       style={{ height: h(), flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: h() / 2 - 6 + 4, borderRadius: h() / 2, borderCurve: "continuous", flexShrink: 0, opacity: props.disabled ? 0.4 : 1, cursor: "default",
-        ...(props.primary ? key() : isWide() ? soft() : float()) }}>
+        ...(props.primary ? key() : isWide() ? soft() : float(false, true)) }}>
       <If when={props.icon}><Icon name={props.icon!} size={h() === 28 ? 15 : 19} weight={2} tint={fg()} /></If>
       <T t={h() === 28 ? "row" : "head"} w={600} c={fg()} lines={1}>{props.text}</T>
     </View>
@@ -147,8 +148,16 @@ function Column(props: ScreenProps) {
 /** From here to there (points of scroll) the bar takes its ground and the small title. */
 const TURN = { small: [0, 14], large: [34, 58], huge: [40, 66] } as const;
 
+/** The scrolled page under the tabs. */
+const rootScroll = signal<ScrollRef | null>(null);
+/** iOS softens a page's edge under what floats there, in the shape of its buttons: this names the page and the edge. */
+const under26 = (scrollView: ScrollRef | null, edge: "top" | "bottom") => (iosGlass && scrollView ? { scrollEdgeElement: { scrollView, edge } } : undefined);
+
 function Phone(props: ScreenProps) {
   const y = createAnimatedValue(0);
+  const scroll = signal<ScrollRef | null>(null);
+  const hold = (r: ScrollRef) => { scroll.set(r); if (props.root) rootScroll.set(r); };
+  cleanup(() => { if (untracked(rootScroll) === untracked(scroll)) rootScroll.set(null); });
   const frame = Frame(), foot = signal(0);
   standsBelow(() => (props.foot && frame.top() ? foot() : 0));
   const head = () => props.head ?? "large";
@@ -165,7 +174,7 @@ function Phone(props: ScreenProps) {
   return (
     <View testID={props.testID} style={{ flex: 1, ...ground() }}>
       {props.fill ? props.fill(under()) : (
-        <Scroll style={{ flex: 1 }} contentStyle={{ overflow: "hidden" }} scrollValue={y} keyboardShouldPersistTaps="handled" scrollEventThrottle={props.onScroll ? 100 : undefined} onScroll={props.onScroll && ((e) => props.onScroll!(e.offset.y, e))}>
+        <Scroll ref={hold} style={{ flex: 1 }} contentStyle={{ overflow: "hidden" }} scrollValue={y} keyboardShouldPersistTaps="handled" scrollEventThrottle={props.onScroll ? 100 : undefined} onScroll={props.onScroll && ((e) => props.onScroll!(e.offset.y, e))}>
           <View style={{ paddingTop: plain ? barEnd() : top() + barH, paddingHorizontal: 16, paddingBottom: under().bottom + lift() + 24 }}>
             <If when={head() !== "small"}>
               <View style={{ paddingTop: 6 }}>
@@ -177,8 +186,8 @@ function Phone(props: ScreenProps) {
           </View>
         </Scroll>
       )}
-      <View style={{ position: "absolute", top: 0, left: 0, right: 0, height: barEnd(), pointerEvents: "box-none" }}>
-        <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, opacity: props.fill || plain ? 1 : shown(), pointerEvents: "none", ...barGround() }} />
+      <View ios={under26(scroll(), "top")} style={{ position: "absolute", top: 0, left: 0, right: 0, height: barEnd(), pointerEvents: "box-none" }}>
+        <If when={!iosGlass || props.fill}><View style={{ position: "absolute", top: 0, bottom: iosGlass ? -18 : 0, left: 0, right: 0, opacity: props.fill || plain ? 1 : shown(), pointerEvents: "none", ...(iosGlass ? edge26() : barGround()) }} /></If>
         <If when={hasWindow}><View desktop={{ windowDrag: true }} style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0 }} /></If>
         <View style={{ marginTop: top(), height: barH, marginLeft: chrome("left"), marginRight: plain ? 6 : chrome("right"), flexDirection: "row", alignItems: "center", gap: 8, pointerEvents: "box-none" }}>
           <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: plain ? 9 : 8, pointerEvents: "box-none" }}>
@@ -197,6 +206,8 @@ function Phone(props: ScreenProps) {
   );
 }
 const barGround = (): ViewStyle => ({ backgroundColor: isDark() ? "rgba(14,14,16,0.88)" : "rgba(246,246,249,0.90)", backdropFilter: "blur(20px)", borderBottomWidth: 0.5, borderBottomColor: colors.line });
+/** Where the page scrolls by itself (a conversation), its top fades out by our hand. */
+const edge26 = (): ViewStyle => { const g = isDark() ? "#0e0e10" : "#f6f6f8"; return { backgroundImage: `linear-gradient(180deg, ${alpha(g, 0.98)} 0%, ${alpha(g, 0.9)} 55%, ${alpha(g, 0)} 100%)` }; };
 /** What a phone's page fades into at the bottom, so its words never run under what floats there. */
 export const Fade = (props: { height: number }) => {
   const g = () => (isDark() ? "#050506" : "#eeeef2");
@@ -214,8 +225,29 @@ export function Dock(props: { onHeight?: (height: number) => void; children?: JS
   );
 }
 
+type TabsProps<P extends string> = { items: { id: P; label: string; icon: IconName; count?: number; dot?: boolean; countLabel?: string }[]; on: P; onPick: (id: P) => void; action: { icon: IconName; label: string; onPress: () => void } };
 /** A phone's tab bar: its places in one capsule, and the button to hand over a job beside it. */
-export function TabBar<P extends string>(props: { items: { id: P; label: string; icon: IconName; count?: number; dot?: boolean; countLabel?: string }[]; on: P; onPick: (id: P) => void; action: { icon: IconName; label: string; onPress: () => void } }) {
+export const TabBar = <P extends string>(props: TabsProps<P>) => (iosGlass ? <SystemTabs {...props} /> : <DrawnTabs {...props} />);
+
+/** iOS's own bar: Liquid Glass over the page, a finger slides along it from tab to tab. The system places the capsule in it, 21 points from its sides, as high as the button beside it. */
+function SystemTabs<P extends string>(props: TabsProps<P>) {
+  const high = signal(83), tall = 62;
+  effect(() => tabRoom.set(high() + 8));
+  return (
+    <View ios={under26(rootScroll(), "bottom")} style={{ position: "absolute", left: 0, right: 0, bottom: 0, flexDirection: "row", pointerEvents: "box-none" }}>
+      <View onLayout={({ bounds }) => { if (bounds.size.height) high.set(bounds.size.height); }} style={{ flex: 1 }}>
+        <SystemTabBar testID="tabs" selectedIndex={props.items.findIndex((i) => i.id === props.on)} onChange={({ index }) => props.onPick(props.items[index].id)}
+          items={props.items.map((i) => ({ title: i.label, icon: <TabIcon svg={iconMarkup(i.icon)} />, selectedIcon: <TabIcon svg={iconMarkup(i.icon, true)} />, badge: i.count ? String(i.count) : i.dot ? "" : null }))} />
+      </View>
+      <View role="button" testID="tab-action" accessibilityLabel={props.action.label} onPress={props.action.onPress} focusStyle={focusRing()}
+        style={{ width: tall, height: tall, marginLeft: -11, marginRight: 21, borderRadius: tall / 2, alignItems: "center", justifyContent: "center", glassEffect: "regular interactive", glassTintColor: colors.accent }}>
+        <Icon name={props.action.icon} size={25} weight={2} tint={colors.onAccent} />
+      </View>
+    </View>
+  );
+}
+
+function DrawnTabs<P extends string>(props: TabsProps<P>) {
   const bottom = () => (docked ? safeArea().bottom : Math.max(14, safeArea().bottom - 9));
   effect(() => tabRoom.set(62 + bottom() + (docked ? 0 : 8)));
   const around = docked ? 48 : 62;

@@ -10,7 +10,7 @@ import { Text, View } from "nsh";
 import { Input as BaseInput, NumberInput as BaseNumberInput, OtpInput, type OtpInputRef, Switch as BaseSwitch } from "nsh/base";
 import { Icon, type IconName } from "./icons";
 import { follow, Spinner } from "./motion";
-import { alpha, colors, fieldFocus, float, focusRing, hovered, isDark, key, motion, raise, slab, soft, tints, well } from "./theme";
+import { alpha, colors, fieldFocus, float, focusRing, hovered, iosGlass, isDark, key, motion, raise, slab, soft, tints, well } from "./theme";
 import { controlFont, controlMetrics, type ControlSize, corner, dense, duration, font, leading, press as give, size, touch } from "./tokens";
 import { Tooltip } from "./tooltip";
 
@@ -130,7 +130,7 @@ export function IconButton(props: {
 }) {
   const round = () => props.variant === "float" || props.variant === "primary";
   const box = () => (touch ? (props.size === "sm" ? 36 : 44) : round() ? 32 : 28);
-  const look = (): ViewStyle => (props.variant === "primary" ? key() : props.variant === "float" ? float() : { backgroundColor: props.selected ? colors.selected : "transparent" });
+  const look = (): ViewStyle => (props.variant === "primary" ? key() : props.variant === "float" ? float(false, true) : { backgroundColor: props.selected ? colors.selected : "transparent" });
   return (
     <View
       role="button"
@@ -140,7 +140,7 @@ export function IconButton(props: {
       onPress={() => !props.disabled && props.onPress()}
       tooltip={!touch && props.tooltip !== false ? <Tooltip label={props.label} shortcut={props.shortcut} /> : undefined}
       hoverStyle={props.disabled ? undefined : round() ? { opacity: 0.86 } : hovered()}
-      activeStyle={props.disabled ? undefined : { ...(round() ? { opacity: 0.78 } : { backgroundColor: colors.press }), transform: [{ scale: give.control }] }}
+      activeStyle={props.disabled || (iosGlass && props.variant === "float") ? undefined : { ...(round() ? { opacity: 0.78 } : { backgroundColor: colors.press }), transform: [{ scale: give.control }] }}
       focusStyle={focusRing()}
       hitSlop={touch && box() < 44 ? 4 : undefined}
       style={{
