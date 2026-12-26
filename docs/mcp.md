@@ -15,7 +15,7 @@ in the Noob app, and receive live events.
 | `list_skills` / `read_skill` | The skills runs can use: version, purpose, use count, proposals that wait for you; one skill in full with its versions, their results and its history |
 | `list_routines` | Automations: schedule, on or off, what each does |
 | `read_memory` / `search_journal` | Memory files (`memory/*.md`, `memory/experience/<project>.md`), `knowledge/<project>.md` and, by name, `policies/<name>.md`; the fleet's daily journal |
-| `send_message` | A chat message, as you (the chat brain answers it and acts on it). With a running task in `reply_to` it goes to that task, and Claude Code takes it in while it works |
+| `send_message` | A chat message, as you (the chat brain answers it and acts on it). With a running task in `reply_to` it goes to that task, and the agent takes it in while it works |
 | `create_task` | Hands over a piece of work; optionally its repository, its projects (`channels`) and the task it continues (`follows`) |
 | `amend_task` | Adds your follow-up to a task: a waiting one is woken, a finished one reopens, a running one gets it after its current run, one that waits on a card takes it as the answer |
 | `cancel_task` (destructive) / `set_priority` | Stops a task and its sub-tasks; changes an open task's priority |

@@ -22,6 +22,8 @@ export function serverLaunch(cmd: string[]): ServerLaunch | undefined {
   return out;
 }
 
+/** A server that has no turn running by then is given up, and `codex exec` does the work. */
+const START_MS = 60_000;
 const KIND: Record<string, string> = { agentMessage: "agent_message", commandExecution: "command_execution", fileChange: "file_change", mcpToolCall: "mcp_tool_call", dynamicToolCall: "tool_call", collabAgentToolCall: "collab_tool_call", webSearch: "web_search", reasoning: "reasoning" };
 function item(i: any) {
   const base = { id: i.id, type: KIND[i.type] };
@@ -35,13 +37,16 @@ function item(i: any) {
   }
 }
 
-/** One turn on the server, with the owner's messages steered into it. `translate`: the exec event for what the server said, if there is one. */
-export function codexInput(stdin: import("bun").FileSink, prompt: string, launch: ServerLaunch, run: Steering): Input & { translate(m: any): any; readonly began: boolean } {
-  let heard: string | undefined, stop = () => {}, thread = "", began = false, calls = 0;
+/** One turn on the server, with the owner's messages steered into it. `translate`: the exec event for what the server said, if there is one.
+ * `over`: it was told to end here. Without that its end comes from outside, which it also reports with exit code 0. */
+export function codexInput(stdin: import("bun").FileSink, prompt: string, launch: ServerLaunch, run: Steering): Input & { translate(m: any): any; readonly began: boolean; readonly over: boolean } {
+  let heard: string | undefined, stop = () => {}, thread = "", began = false, over = false, calls = 0;
   const answers = new Map<number, (r: any) => void>(), sent = new Map<string, string>(), taken: string[] = [], replied = new Set<string>();
-  const out = lineWriter(stdin, () => stop());
+  const out = lineWriter(stdin, () => { clearTimeout(slow); stop(); });
+  const end = () => { over = true; out.close(); };
+  const slow = setTimeout(end, START_MS);
   const write = (m: object) => out.write(JSON.stringify(m) + "\n");
-  const call = (method: string, params: object, then: (result: any) => void) => { answers.set(++calls, (r) => (r.error ? !began && out.close() : then(r.result))); write({ id: calls, method, params }); };
+  const call = (method: string, params: object, then: (result: any) => void) => { answers.set(++calls, (r) => (r.error ? !began && end() : then(r.result))); write({ id: calls, method, params }); };
   const words = (text: string) => [{ type: "text", text, text_elements: [] }];
   call("initialize", { clientInfo: { name: "noob", title: null, version: "1" }, capabilities: null }, () => {
     write({ method: "initialized" });
@@ -50,6 +55,7 @@ export function codexInput(stdin: import("bun").FileSink, prompt: string, launch
       const box = r.sandbox;
       call("turn/start", { threadId: thread, input: words(prompt), ...(box?.type === "workspaceWrite" ? { sandboxPolicy: { ...box, writableRoots: [...new Set([...(box.writableRoots ?? []), ...launch.dirs])] } } : {}) }, ({ turn }) => {
         began = true;
+        clearTimeout(slow);
         // refused when the turn is over: the message stays on the task for the next run
         stop = followUps(run, (text, m) => { sent.set(m.id, m.quote); call("turn/steer", { threadId: thread, expectedTurnId: turn.id, clientUserMessageId: m.id, input: words(text) }, () => {}); });
       });
@@ -59,6 +65,7 @@ export function codexInput(stdin: import("bun").FileSink, prompt: string, launch
     close: out.close,
     get heard() { return heard; },
     get began() { return began; },
+    get over() { return over; },
     event: () => undefined,
     translate(m) {
       if (m.id !== undefined && !m.method) { answers.get(m.id)?.(m); answers.delete(m.id); return; }
@@ -77,7 +84,7 @@ export function codexInput(stdin: import("bun").FileSink, prompt: string, launch
           return KIND[p.item?.type] && { type: "item.completed", item: item(p.item) };
         }
         case "turn/completed":
-          out.close(); // the server ends with its input
+          end(); // the server ends with its input
           if (p.turn?.status !== "completed") return { type: "turn.failed", error: { message: p.turn?.error?.message ?? `turn ${p.turn?.status}` } };
           for (const id of replied) run.answered.add(sent.get(id)!);
           return { type: "turn.completed" };

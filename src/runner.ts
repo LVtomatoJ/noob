@@ -549,13 +549,15 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   while (leaseHeld()) await Bun.sleep(2000);
   const mcp: McpLaunch = await mcpLaunch(cli, cfg).catch(() => ({ args: [], env: {} }));
   const scope = `${logFile.split("/").pop()!.replace(/\.log$/, "")}-${Date.now()}`;
-  let cmd, agyJson, streamed, proc, input, server;
+  let cmd, agyJson, agyOpen, streamed, proc, input, server;
   try {
     cmd = cliCommand(cli, cfg, gateOverride, [...mcp.args, ...skillArgs(skills, cli, cfg)], extraEnv);
+    const open = cmd.includes("--input-format") && cmd[cmd.indexOf("--input-format") + 1] === "stream-json";
     agyJson = cli === "agy" && cmd.includes("stream-json");
-    streamed = cli === "claude" && cmd.includes("--input-format") && cmd[cmd.indexOf("--input-format") + 1] === "stream-json";
+    streamed = cli === "claude" && open;
+    agyOpen = agyJson && open && !!steering;
     server = cli === "codex" && steering ? serverLaunch(cmd) : undefined;
-    input = streamed || server || (agyJson && steering) ? undefined : promptStdin(agyJson ? agyUserMessage(prompt) : prompt);
+    input = streamed || server || agyOpen ? undefined : promptStdin(agyJson ? agyUserMessage(prompt) : prompt);
     proc = Bun.spawn(scoped(unshim(server?.cmd ?? cmd), scope), {
       cwd: existsSync(dir) ? dir : ROOT, stdin: input?.stdin ?? "pipe", stdout: "pipe", stderr: "pipe",
       // Claude -p stops background subagents 10 min after the last turn; our own run limit bounds the run instead
@@ -567,7 +569,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
     throw err;
   } finally { input?.done(); }
   const pipe = proc.stdin as import("bun").FileSink, turn = server && codexInput(pipe, prompt, server, steering!);
-  const stream: Input | undefined = streamed ? claudeInput(pipe, prompt, steering) : turn ?? (agyJson && steering ? agyInput(pipe, prompt, steering) : undefined);
+  const stream: Input | undefined = streamed ? claudeInput(pipe, prompt, steering) : turn ?? (agyOpen ? agyInput(pipe, prompt, steering!) : undefined);
   const exited = proc.exited.finally(mcp.close);
   const tid = extraEnv.NOOB_TASK || basename(logFile).match(/^([A-Z]-[\w-]*?\d{4})-\d{10,}/)?.[1];
   if (tid) { agentProcs.set(tid, proc); try { registerAgent(tid, proc.pid); } catch {} }
@@ -745,7 +747,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
     if (!slow && quiet) { stalled = true; proc.kill(); }
   }, 30_000);
   const [raw, err] = await Promise.all([read(proc.stdout, json, true), read(proc.stderr, false)]);
-  const code = await exited;
+  const status = await exited, code = turn && !turn.over && !status ? 143 : status;
   await swept;
   clearTimeout(timer);
   clearInterval(watch);
