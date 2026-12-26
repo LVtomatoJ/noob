@@ -1,5 +1,5 @@
 # The buttons on a card's push notification. Only the iPhone build links it (scripts/prepare-client-release.py), so CI is
-# where it is compiled. Its versions are NSH 0.10's own.
+# where it is compiled.
 [package]
 name = "noob-push-answers"
 version = "0.1.0"
@@ -7,7 +7,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-nsh-core = "0.10"
+nsh-core = "=0.10.0" # the NSH the app is packaged with: Cargo then takes the other nsh crates of that release too
 
 [target.'cfg(target_os = "ios")'.dependencies]
 block2 = "0.6"
