@@ -1,101 +1,303 @@
-// Reports: loading a document, its card in a message, the pane it is read in, and the list of all of them.
-import { signal, type Signal, untracked, View, Text, platform, Keyboard, computed, effect, cleanup, openUrl, Scroll } from "nsh";
+// Reports: loading a document, its row in a message, the reader pane, and the Reports page.
+import fs from "fs/promises";
+import {
+  cleanup, Clipboard, computed, effect, Keyboard, openUrl, platform, safeArea, Scroll, signal, type Signal,
+  untracked, View, windowSize,
+} from "nsh";
 import { Menu } from "nsh/base";
 import { isAvailable as hasWindow, titleBar } from "nsh/desktop";
+import * as nshDesktop from "nsh/desktop";
 import { hubFetch } from "./demo";
-import { docTitle } from "./files";
-import { stripFrontMatter } from "./hub";
+import type { Desk } from "./desk";
+import { attachmentName, docTitle, isDoc } from "./files";
+import {
+  type DataFile, dayKey, dayRangeLabel, dateTimeOf, groupByDay, type HubEvent, mediaUrl, stripFrontMatter, timeOf,
+} from "./hub";
 import { L } from "./i18n";
-import { surfaceEdge } from "./look";
+import type { Hub } from "./look";
 import { Rich } from "./rich";
 import {
-  radius, colors, Icon, alpha, type IconName, IconButton, size, touch, menuPopup, menuBox, menuEnter, MenuPanel,
-  MenuRow, Spinner, Button,
+  Button, colors, corner, dense, float, focusRing, Frame, Group, H, hovered, Icon, IconButton, type IconName,
+  isDark, menuBox, menuEnter, MenuPanel, menuPopup, MenuRow, Nothing, raise, Row, Screen, size, T, touch, V, well,
 } from "./ui";
 
-/** The report open in the chat's reader pane: one at a time, shared by every file card in the timeline. */
-export type DocRef = { src: string; name: string; at?: string };
+/** A report reference: either an uploaded `/media/*.md` URL or a hub `reports/*.md` file. */
+export type DocRef = {
+  src: string;
+  name: string;
+  at?: string;
+  ts?: string;
+  task?: string;
+  title?: string;
+  /** When set, loaded via GET /api/files/read instead of a /media/ URL. */
+  filePath?: string;
+};
+export type ReportEntry = DocRef & { ts: string };
+
+/** The report open in the shell's reader dialog/sheet: one at a time, scoped to the page it was opened from. */
 export const reading = signal<DocRef | null>(null);
-/** The page the reader belongs to (a channel or a task); a report opened on one page never shows on another. */
+/** The page the reader belongs to; a report opened on one page never shows on another. */
 export const readerAt = signal("");
-/** Report bodies already fetched, so reopening or switching back is instant. Bounded, newest kept; a failed one loads again when reopened or retried. */
+
 type DocBody = { text: string | null; error: string };
 const DOC_CACHE_MAX = 16;
 const docCache = new Map<string, Signal<DocBody>>();
+const docTitles = new Map<string, Signal<string | null>>();
+
 export function clearDocCache() {
   docCache.clear();
   docTitles.clear();
   reading.set(null);
 }
-function loadDoc(src: string, body: Signal<DocBody>) {
+
+function noteTitle(src: string, title: string | null) {
+  if (!title) return;
+  const hit = docTitles.get(src);
+  if (hit) hit.set(title);
+  else docTitles.set(src, signal<string | null>(title));
+}
+
+function loadDoc(doc: DocRef, body: Signal<DocBody>, hub?: Hub) {
   body.set({ text: null, error: "" });
-  void hubFetch(src)
+  if (doc.filePath && hub) {
+    void hub.api("GET", `/api/files/read?path=${encodeURIComponent(doc.filePath)}`).then((r) => {
+      if (!r.ok) {
+        body.set({
+          text: null,
+          error: r.status === 404 ? L("This file has expired.", "这个文件已过期。")
+            : r.status ? L(`Couldn’t load (${r.status})`, `读取失败（${r.status}）`)
+            : L("Can’t reach the server", "连不上服务器"),
+        });
+        return;
+      }
+      const text = stripFrontMatter(String(r.data.content ?? ""));
+      noteTitle(doc.src, docTitle(text) ?? doc.title ?? null);
+      body.set({ text, error: "" });
+    });
+    return;
+  }
+  void hubFetch(doc.src)
     .then(async (r) => {
       if (!r.ok) return body.set({ text: null, error: r.status === 404 ? L("This file has expired.", "这个文件已过期。") : L(`Couldn’t load (${r.status})`, `读取失败（${r.status}）`) });
       const text = stripFrontMatter(await r.text());
-      noteTitle(src, text);
+      noteTitle(doc.src, docTitle(text));
       body.set({ text, error: "" });
     })
     .catch(() => {
       body.set({ text: null, error: L("Can’t reach the server", "连不上服务器") });
     });
 }
-/** Report titles (first `# ` heading) for the reader's list, kept for the session: a string each, so never evicted. */
-const docTitles = new Map<string, Signal<string | null>>();
-function noteTitle(src: string, text: string) {
-  const t = docTitle(text);
-  const hit = docTitles.get(src);
-  if (hit) hit.set(t);
-  else docTitles.set(src, signal(t));
-}
+
 /** A report's title, fetched once when it is first listed; null until known or when it has no heading. */
-export function titleOf(src: string): string | null {
+export function titleOf(src: string, known?: string): string | null {
   let hit = docTitles.get(src);
   if (!hit) {
-    hit = signal<string | null>(null);
+    hit = signal<string | null>(known ?? null);
     docTitles.set(src, hit);
-    const cached = docCache.get(src);
-    const text = cached && untracked(cached).text;
-    if (text != null) hit.set(docTitle(text));
-    else void hubFetch(src).then(async (r) => { if (r.ok) noteTitle(src, stripFrontMatter(await r.text())); }).catch(() => {});
+    if (!known) {
+      const cached = docCache.get(src);
+      const text = cached && untracked(cached).text;
+      if (text != null) hit.set(docTitle(text));
+      else if (/^https?:\/\//i.test(src)) {
+        void hubFetch(src).then(async (r) => { if (r.ok) noteTitle(src, docTitle(stripFrontMatter(await r.text()))); }).catch(() => {});
+      }
+    }
+  } else if (known && !untracked(hit)) {
+    hit.set(known);
   }
   return hit();
 }
-function docBody(src: string) {
-  const hit = docCache.get(src);
+
+function docBody(doc: DocRef, hub?: Hub) {
+  const hit = docCache.get(doc.src);
   if (hit) {
-    docCache.delete(src);
-    docCache.set(src, hit);
-    if (untracked(hit).error) loadDoc(src, hit);
+    docCache.delete(doc.src);
+    docCache.set(doc.src, hit);
+    if (untracked(hit).error) loadDoc(doc, hit, hub);
     return hit;
   }
   const body = signal<DocBody>({ text: null, error: "" });
-  docCache.set(src, body);
+  docCache.set(doc.src, body);
   while (docCache.size > DOC_CACHE_MAX) docCache.delete(docCache.keys().next().value!);
-  loadDoc(src, body);
+  loadDoc(doc, body, hub);
   return body;
 }
-function retryDoc(src: string, body: Signal<DocBody>) {
-  if (!docCache.has(src)) {
-    docCache.set(src, body);
+
+function retryDoc(doc: DocRef, body: Signal<DocBody>, hub?: Hub) {
+  if (!docCache.has(doc.src)) {
+    docCache.set(doc.src, body);
     while (docCache.size > DOC_CACHE_MAX) docCache.delete(docCache.keys().next().value!);
   }
-  loadDoc(src, body);
+  loadDoc(doc, body, hub);
 }
 
-/** A Markdown report attached to a message: a file card that opens the report in the chat's reader pane. */
+// ---------------------------------------------------------------- pure report parsing & helpers
+
+const stem = (name: string) => name.replace(/\.(md|markdown)$/i, "");
+const TABLE_DELIM = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+const FIGURE = /^[+-]?[$€£¥]?\d[\d,._]*\s*(?:\/\s*\d[\d,._]*|%|‰|x|×|ms|s|m|h|d|min|sec|B|KB|MB|GB|TB|k|M|G|次|张|个|件|条|秒|分|分钟|小时|天|页)?(?:\s*(?:→|->|–|-|~)\s*[+-]?[$€£¥]?\d[\d,._]*\s*(?:\/\s*\d[\d,._]*|%|‰|x|×|ms|s|m|h|d|min|sec|B|KB|MB|GB|TB|k|M|G|次|张|个|件|条|秒|分|分钟|小时|天|页)?)?$/i;
+
+/** Minutes to read a report, counting CJK characters and Latin words at a calm reading pace. */
+export function readingMinutes(text: string): number {
+  const plain = text
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[#*_`>|~-]/g, " ");
+  const cjk = (plain.match(/[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]/g) ?? []).length;
+  const words = (plain.match(/[A-Za-z0-9]+/g) ?? []).length;
+  return Math.max(1, Math.round(cjk / 350 + words / 220));
+}
+
+export type NumericCell = { text: string; bold: boolean };
+export type ReportChunk =
+  | { kind: "md"; text: string }
+  | { kind: "table"; head: string[]; rows: NumericCell[][]; labelFirst: boolean };
+
+function parseTableRow(line: string): string[] {
+  let s = line.trim();
+  if (s.startsWith("|")) s = s.slice(1);
+  if (s.endsWith("|")) s = s.slice(0, -1);
+  return s.split("|").map((c) => c.trim());
+}
+
+function cleanCell(raw: string): NumericCell {
+  const bold = /^\*\*(.+)\*\*$/.test(raw) || /^__(.+)__$/.test(raw);
+  const text = raw.replace(/^(\*\*|__|[*_`])(.*)\1$/, "$2").trim();
+  return { text, bold };
+}
+
+const isFigureOrBlank = (s: string) => !s || /^[-—–]$/.test(s) || FIGURE.test(s);
+
+/**
+ * Splits a report into its leading `# ` heading (when it starts the document) and body chunks,
+ * pulling out GFM tables whose value cells are all numbers so they can be drawn large.
+ */
+export function splitReport(text: string): { heading: string | null; chunks: ReportChunk[] } {
+  const lines = text.split("\n");
+  let start = 0;
+  while (start < lines.length && !lines[start].trim()) start++;
+  let heading: string | null = null;
+  if (start < lines.length && /^ {0,3}#\s+/.test(lines[start])) {
+    heading = docTitle(lines[start]);
+    if (heading) start++;
+  }
+
+  const chunks: ReportChunk[] = [];
+  let buf: string[] = [];
+  const flush = () => {
+    const md = buf.join("\n").trim();
+    if (md) chunks.push({ kind: "md", text: md });
+    buf = [];
+  };
+
+  let fence = false;
+  for (let i = start; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^\s*(```|~~~)/.test(line)) {
+      fence = !fence;
+      buf.push(line);
+      continue;
+    }
+    if (!fence && i + 2 < lines.length && line.includes("|") && lines[i + 1].includes("|") && TABLE_DELIM.test(lines[i + 1])) {
+      let end = i + 1;
+      while (end + 1 < lines.length && lines[end + 1].trim() && lines[end + 1].includes("|")) end++;
+      const head = parseTableRow(line).map((c) => cleanCell(c).text);
+      const bodyRows = lines.slice(i + 2, end + 1).map((r) => parseTableRow(r).map(cleanCell));
+      const cols = head.length;
+      if (cols >= 2 && cols <= 6 && bodyRows.length >= 1 && bodyRows.every((r) => r.length === cols)) {
+        const hasDigit = bodyRows.some((r) => r.some((c) => /\d/.test(c.text)));
+        const allNumeric = hasDigit && bodyRows.every((r) => r.every((c) => isFigureOrBlank(c.text)));
+        const restNumeric = hasDigit && bodyRows.every((r) => r[0].text.length <= 36 && r.slice(1).every((c) => isFigureOrBlank(c.text)));
+        if (allNumeric || restNumeric) {
+          flush();
+          chunks.push({ kind: "table", head, rows: bodyRows, labelFirst: !allNumeric });
+          i = end;
+          continue;
+        }
+      }
+    }
+    buf.push(line);
+  }
+  flush();
+  return { heading, chunks };
+}
+
+/** Extracts Markdown reports from feed events (attachments and `/media/*.md` links), newest first, deduplicated. */
+export function collectEventReports(events: readonly HubEvent[], base: string, token: string): { docs: ReportEntry[]; taskByFile: Map<string, string> } {
+  const seen = new Set<string>();
+  const seenSrc = new Set<string>();
+  const docs: ReportEntry[] = [];
+  const taskByFile = new Map<string, string>();
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i];
+    const task = e.ref && /^T-/.test(e.ref) ? e.ref : undefined;
+    if (task && e.text) {
+      for (const m of e.text.matchAll(/\b(reports\/[\w./-]+\.(?:md|markdown))\b/gi)) {
+        if (!taskByFile.has(m[1])) taskByFile.set(m[1], task);
+      }
+    }
+    const paths: string[] = [];
+    for (const p of [...(e.attachments ?? [])].reverse()) if (isDoc(p)) paths.push(p);
+    if (e.text) {
+      for (const m of e.text.matchAll(/\]\((\/media\/[^)\s]+\.(?:md|markdown))\)/gi)) paths.push(m[1]);
+    }
+    for (const path of paths) {
+      const src = mediaUrl(base, token, path);
+      if (!src) continue;
+      const name = attachmentName(path);
+      const key = `${e.ref ?? ""}|${e.channel ?? ""}|${name}`;
+      if (seen.has(key) || seenSrc.has(src)) continue;
+      seen.add(key);
+      seenSrc.add(src);
+      docs.push({ src, name, ts: e.ts, ...(task ? { task } : {}) });
+    }
+  }
+  return { docs, taskByFile };
+}
+
+/** A report's timestamp in words: "Today 08:47", "Yesterday 07:27", or "Dec 5 16:02". */
+function whenOf(iso?: string): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const now = new Date();
+  const k = dayKey(iso);
+  if (k === dayKey(now.toISOString())) return `${L("Today", "今天")} ${timeOf(iso)}`;
+  const y = new Date(now.getTime() - 86_400_000);
+  if (k === dayKey(y.toISOString())) return `${L("Yesterday", "昨天")} ${timeOf(iso)}`;
+  return dateTimeOf(iso, now);
+}
+
+/** Short list date: "12-01 14:05". */
+const docDay = (ts: string) => {
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return "";
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+
+// ---------------------------------------------------------------- composer & message attachment rows
+
 /** A long paste waiting in the composer: a Markdown file tile the size of an image thumbnail. */
 export function PastedDoc(props: { name: string; size: number }) {
   return (
-    <View testID="pasted-doc" accessibilityLabel={props.name} style={{ width: props.size, height: props.size, borderRadius: radius.inset, borderCurve: "continuous", borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center", gap: 3 }}>
+    <View
+      testID="pasted-doc"
+      accessibilityLabel={props.name}
+      style={{
+        width: props.size, height: props.size, borderRadius: corner.field, borderCurve: "continuous",
+        borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface,
+        alignItems: "center", justifyContent: "center", gap: 3,
+      }}
+    >
       <Icon name="document" size={18} tint={colors.muted} />
     </View>
   );
 }
 
+/** A Markdown report attached to a message: opens the report in the reader dialog or sheet. */
 export function DocAttachment(props: { src: string; name: string; testID?: string }) {
   const active = () => reading()?.src === props.src && reading()?.at === readerAt();
-  const stem = () => props.name.replace(/\.(md|markdown)$/i, "");
   return (
     <View
       testID={props.testID ?? "doc-attachment"}
@@ -103,80 +305,500 @@ export function DocAttachment(props: { src: string; name: string; testID?: strin
       accessibilityLabel={L(`Open ${props.name}`, `打开 ${props.name}`)}
       accessibilityState={{ selected: active() }}
       onPress={() => reading.set(active() ? null : { src: props.src, name: props.name, at: readerAt() })}
-      hoverStyle={active() ? undefined : { backgroundColor: alpha(colors.text, 0.07) }}
+      hoverStyle={active() ? undefined : hovered()}
+      activeStyle={{ opacity: 0.8 }}
+      focusStyle={focusRing()}
       style={{
-        flexDirection: "row", alignItems: "center", gap: 10, width: 480, maxWidth: "100%", paddingVertical: 8, paddingHorizontal: 10,
-        borderRadius: radius.inset, borderCurve: "continuous", cursor: "pointer",
-        backgroundColor: active() ? alpha(colors.info, 0.08) : alpha(colors.text, 0.04),
+        flexDirection: "row", alignItems: "center", gap: 10, width: 480, maxWidth: "100%",
+        paddingVertical: 10, paddingHorizontal: 12, borderRadius: corner.field, borderCurve: "continuous",
+        cursor: "pointer", ...(active() ? { backgroundColor: colors.selected } : raise()),
       }}
     >
-      <Icon name="document" size={18} tint={active() ? colors.info : colors.muted} />
-      <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-        <Text style={{ fontSize: 14, lineHeight: 19, fontWeight: "600", color: colors.text, numberOfLines: 2 }}>{stem()}</Text>
-        <Text style={{ fontSize: 12, lineHeight: 16, color: active() ? colors.info : colors.faint }}>
+      <Icon name="document" size={18} tint={colors.text} />
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <T t="row" w={600} lines={2}>{stem(props.name)}</T>
+        <T t="cap" w={400} c={colors.muted} lines={1}>
           {active() ? L("Markdown · Reading", "Markdown · 正在阅读") : L("Markdown · Report", "Markdown · 报告")}
-        </Text>
+        </T>
       </View>
-      <Icon name="chevron" size={14} tint={active() ? colors.info : colors.faint} />
+      <Icon name="chevron" size={14} weight={2.2} tint={colors.faint} />
     </View>
   );
 }
 
 /**
  * macOS sends Copy to the input that has the keyboard, so with a box still focused, text selected on the page above it
- * cannot be copied (NSH before #1410). A press on a page with no input of its own (a task's conversation, the reader)
- * gives the keyboard back to the window, as the main timeline does for its composer.
+ * cannot be copied (NSH before #1410). A press on a page with no input of its own gives the keyboard back to the window.
  */
 export const releaseKeyboard = () => { if (platform.os === "macos") Keyboard.dismiss(); };
 
+// ---------------------------------------------------------------- numeric table
+
+function NumericTable(props: { head: string[]; rows: NumericCell[][]; labelFirst: boolean; scale: number; wide: boolean }) {
+  const k = () => props.scale;
+  const numCols = () => props.head.length - (props.labelFirst ? 1 : 0);
+  return (
+    <View
+      testID="doc-num-table"
+      style={{
+        borderTopWidth: 1.5, borderTopColor: colors.text,
+        borderBottomWidth: 0.75, borderBottomColor: colors.line,
+        marginVertical: 8 * k(),
+      }}
+    >
+      <View style={{ flexDirection: "row", paddingVertical: 10 * k(), borderBottomWidth: 0.75, borderBottomColor: colors.line, gap: 8 }}>
+        {props.head.map((h, col) => (
+          <T
+            w={600}
+            c={colors.muted}
+            align={props.labelFirst && col === 0 ? undefined : "right"}
+            style={{ flex: 1, fontSize: (props.wide ? 12.5 : 15) * k(), lineHeight: (props.wide ? 18 : 21) * k() }}
+          >
+            {h}
+          </T>
+        ))}
+      </View>
+      {props.rows.map((r, ri) => (
+        <View
+          style={{
+            flexDirection: "row", alignItems: "baseline", paddingVertical: 11 * k(), gap: 8,
+            ...(ri < props.rows.length - 1 ? { borderBottomWidth: 0.75, borderBottomColor: colors.line } : {}),
+          }}
+        >
+          {r.map((cell, col) => {
+            const isLabel = props.labelFirst && col === 0;
+            const strong = !isLabel && (cell.bold || col === r.length - 1 || numCols() === 1);
+            return (
+              <T
+                select
+                num={!isLabel}
+                align={isLabel ? undefined : "right"}
+                w={isLabel ? 500 : strong ? 700 : 600}
+                c={isLabel || strong ? colors.text : colors.muted}
+                style={{
+                  flex: 1,
+                  fontSize: (isLabel ? (props.wide ? 15 : 19) : (props.wide ? 22 : 25)) * k(),
+                  lineHeight: (isLabel ? (props.wide ? 22 : 28) : (props.wide ? 30 : 34)) * k(),
+                  letterSpacing: isLabel ? 0 : -0.3,
+                }}
+              >
+                {cell.text}
+              </T>
+            );
+          })}
+        </View>
+      ))}
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------- reader pane (DocPane)
+
 const DOC_SCALES = [0.875, 1, 1.125, 1.25, 1.4];
-/** The narrowest reader that also lists recent reports: a 220pt list plus room for the text. */
-const DOC_LIST_MIN_PANE = 600;
-/** The reader's report list is folded away to give the text the whole pane; kept for the session. */
+/** The narrowest pane that also shows the report list beside the text. */
+const DOC_LIST_MIN_PANE = 560;
+/** Whether the reader's report list is folded away for wider text; kept for the session. */
 const docListShut = signal(false);
-/** A report's day in the switcher: "12-01 14:05". */
-const docDay = (ts: string) => { const d = new Date(ts); const p = (n: number) => String(n).padStart(2, "0"); return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
+
+async function saveTextFile(name: string, text: string): Promise<boolean> {
+  const pick = (nshDesktop as { pickSavePath?: (o: { fileName?: string }) => Promise<string | null> }).pickSavePath;
+  if (!pick) return false;
+  try {
+    const path = await pick({ fileName: name });
+    if (!path) return true; // cancelled by owner
+    await fs.writeFile(path, text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export type DocPaneProps = {
+  doc: DocRef;
+  wide: boolean;
+  desk?: Desk;
+  mode?: "dialog" | "page";
+  expanded?: boolean;
+  onExpand?: () => void;
+  onClose?: () => void;
+  onBack?: () => void;
+  /** Reports to switch between, newest first. */
+  docs?: ReportEntry[];
+  onPick?: (d: DocRef) => void;
+  /** The pane's width when known from the caller. */
+  width?: number;
+};
+
 /**
- * The report reader, with its own text zoom. A report in a message opens it in a dialog over the window (`dialog`, a
- * sheet on phones) that closes with Escape, a press beside it or its close button; the Reports page (`page`) shows it
- * inline beside the list of every report, with no close or maximize button.
+ * The report reader: hero title, reading minutes, Markdown through `desk.rich(…, true)`, large numeric tables,
+ * copy full text, download, zoom, full window, close, and a Try again state when loading fails.
  */
-export function DocPane(props: { doc: DocRef; wide: boolean; mode?: "dialog" | "page"; expanded?: boolean; onExpand?: () => void; onClose?: () => void; /** Reports to switch between, newest first. */ docs?: (DocRef & { ts: string })[]; onPick?: (d: DocRef) => void; /** The pane's width. */ width?: number }) {
+export function DocPane(props: DocPaneProps) {
   const others = () => props.docs ?? [];
-  // the list beside the text only while the text keeps a reading width; narrower, the title switches reports
-  const listable = () => props.wide && others().length > 1 && (props.width ?? Infinity) >= DOC_LIST_MIN_PANE;
+  const measured = signal(0);
+  const paneWidth = () => props.width || measured() || (props.wide ? Math.max(0, windowSize().width - 544) : windowSize().width);
+  const listable = () => props.wide && (props.mode === "page" ? others().length >= 1 : others().length > 1) && paneWidth() >= DOC_LIST_MIN_PANE;
   const listed = () => listable() && !docListShut();
   const at = () => others().findIndex((d) => d.src === props.doc.src);
-  // older is further down the list; the buttons wrap at neither end
   const go = (by: number) => { const i = at() + by; const d = others()[i]; if (i >= 0 && d) props.onPick?.(d); };
-  // maximized, the dialog fills the window and its bar shares the row with the window controls (traffic lights on the
-  // left on macOS, caption buttons on the right on Windows and Linux): keep the buttons clear of them
   const edge = () => hasWindow && props.mode === "dialog" && !!props.expanded;
+
   const step = signal(1);
-  // looked up once per report, so a re-render never fetches again by itself
-  const cell = computed(() => { const src = props.doc.src; return untracked(() => docBody(src)); });
+  const scale = () => DOC_SCALES[step()];
+  const sizeOpen = signal(false);
+  const copied = signal("");
+  let copyTimer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => clearTimeout(copyTimer));
+
+  const note = (msg: string) => {
+    clearTimeout(copyTimer);
+    copied.set(msg);
+    copyTimer = setTimeout(() => copied.set(""), 3500);
+  };
+
+  // Look up cached or newly fetched body once per report.
+  const cell = computed(() => { const d = props.doc; return untracked(() => docBody(d, props.desk?.hub)); });
   const body = () => cell()();
-  // a switch shows the new title and a loading line at once; the report's text renders on the next frame, so a long
-  // report never holds up the click
+
+  // Defer rendering a newly switched report by one frame so switching feels instant.
   const shown = signal("");
   effect(() => {
     const src = props.doc.src;
+    sizeOpen.set(false);
     const t = setTimeout(() => shown.set(src), 16);
     cleanup(() => clearTimeout(t));
   });
   const ready = () => shown() === props.doc.src && body().text !== null;
-  const btn = (p: { id: string; icon: IconName; label: string; on?: boolean; disabled?: boolean; pop?: boolean; onPress: () => void }) => (
+
+  // Match the open doc back to an event when ts/task were not passed (e.g. opened from a message attachment).
+  const inferred = computed(() => {
+    const d = props.doc;
+    if ((d.ts && d.task) || !props.desk) return { ts: d.ts, task: d.task };
+    const clean = d.src.split("?")[0];
+    for (const e of [...props.desk.hub.events()].reverse()) {
+      const hit = (e.attachments ?? []).some((p) => clean.endsWith(p))
+        || (e.text && e.text.includes(clean.slice(clean.indexOf("/media/"))));
+      if (hit) return { ts: d.ts ?? e.ts, task: d.task ?? (e.ref && /^T-/.test(e.ref) ? e.ref : undefined) };
+    }
+    return { ts: d.ts, task: d.task };
+  });
+
+  const taskInfo = computed(() => {
+    const id = inferred().task;
+    if (!id || !props.desk) return null;
+    const s = props.desk.hub.status();
+    const t = [...(s?.active ?? []), ...(s?.recent ?? [])].find((x) => x.id === id);
+    return { id, title: t?.title ?? id, when: t?.finished ? timeOf(t.finished) : t?.updated ? timeOf(t.updated) : "" };
+  });
+
+  const parsed = computed(() => (body().text !== null ? splitReport(body().text!) : { heading: null, chunks: [] as ReportChunk[] }));
+  const headingText = () => parsed().heading ?? titleOf(props.doc.src, props.doc.title) ?? stem(props.doc.name);
+  const metaLine = computed(() => {
+    const text = body().text;
+    const mins = text !== null ? readingMinutes(text) : null;
+    return [whenOf(inferred().ts), mins !== null ? L(`${mins} min read`, `${mins} 分钟读完`) : ""].filter(Boolean).join(" · ");
+  });
+
+  const adjacent = computed(() => {
+    if (listed() || others().length < 2) return null;
+    const i = at();
+    if (i < 0) return null;
+    if (i + 1 < others().length) return { doc: others()[i + 1], older: true };
+    return { doc: others()[i - 1], older: false };
+  });
+
+  const copyAll = async () => {
+    const text = untracked(() => body().text);
+    if (!text) return;
+    await Clipboard.writeText(text).catch(() => {});
+    note(L("Copied full text", "已拷贝全文"));
+  };
+
+  const downloadDoc = async () => {
+    const d = props.doc;
+    if (/^https?:\/\//i.test(d.src)) {
+      void openUrl(d.src).catch(() => {});
+      return;
+    }
+    const text = untracked(() => body().text) ?? "";
+    if (text && (await saveTextFile(d.name, text))) {
+      note(L(`Saved ${d.name}`, `已保存 ${d.name}`));
+      return;
+    }
+    if (text) {
+      await Clipboard.writeText(text).catch(() => {});
+      note(L("Copied full text", "已拷贝全文"));
+    }
+  };
+
+  const renderMarkdown = (md: string) => (props.desk ? props.desk.rich(md, true, scale()) : <Rich text={md} scale={scale()} report />);
+
+  const taskLabelOf = (tid?: string) => {
+    if (!tid) return "";
+    const s = props.desk?.hub.status();
+    const found = [...(s?.active ?? []), ...(s?.recent ?? [])].find((x) => x.id === tid);
+    return found ? found.title : tid;
+  };
+
+  const listGroups = computed(() => groupByDay(others(), (d) => d.ts, 1));
+
+  const btn = (p: { id: string; icon: IconName; label: string; on?: boolean; disabled?: boolean; onPress: () => void }) => (
     <IconButton testID={p.id} icon={p.icon} label={p.label} size="sm" selected={p.on} disabled={p.disabled} onPress={p.onPress} />
   );
-  return (
-    <View testID="doc-reader" style={{ flex: 1, minWidth: 0, backgroundColor: colors.background }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 2, height: size.bar, paddingLeft: 14 + (edge() ? titleBar().left : 0), paddingRight: 8 + (edge() ? titleBar().right : 0), borderBottomWidth: 0.5, borderColor: surfaceEdge(), backgroundColor: colors.background }}>
-        <If when={listable()} else={<Icon name="document" size={16} tint={colors.muted} />}>
-          {btn({ id: "doc-list-toggle", icon: "contents", label: docListShut() ? L("Show report list", "显示报告列表") : L("Hide report list", "隐藏报告列表"), pop: false, onPress: () => docListShut.set(!docListShut()) })}
+
+  // Article body shared by phone and window layouts.
+  const articleBody = () => (
+    <If
+      when={ready()}
+      else={
+        <V gap={12} style={{ alignItems: "flex-start", paddingVertical: 8 }}>
+          <H gap={8}>
+            <If when={!!body().error}><Icon name="warning" size={18} tint={colors.warn} /></If>
+            <T testID="doc-status" t="subh" c={body().error ? colors.warn : colors.muted}>{body().error || L("Loading…", "读取中…")}</T>
+          </H>
+          <If when={!!body().error}>
+            <Button testID="doc-retry" size="sm" label={L("Try again", "重试")} onPress={() => retryDoc(props.doc, cell(), props.desk?.hub)} />
+          </If>
+        </V>
+      }
+    >
+      <V gap={0}>
+        <T
+          testID="doc-heading"
+          select
+          header
+          style={{
+            fontSize: (props.wide ? 27 : 34) * scale(),
+            lineHeight: (props.wide ? 34 : 42) * scale(),
+            fontWeight: "700",
+            letterSpacing: props.wide ? -0.4 : -0.5,
+          }}
+        >
+          {headingText()}
+        </T>
+        <If when={metaLine()}>
+          <T testID="doc-meta" t="subh" c={colors.muted} num style={{ marginTop: 6 }}>{metaLine()}</T>
         </If>
-        <If when={!listed() && others().length > 1} else={
-          <Text testID="doc-title" style={{ flex: 1, minWidth: 0, marginLeft: 8, marginRight: 6, fontSize: 13.5, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{props.doc.name}</Text>
-        }>
+        <View style={{ width: 34, height: 4, borderRadius: 2, marginTop: 18, marginBottom: 18, ...well() }} />
+        <V gap={12}>
+          <Each of={parsed().chunks}>
+            {(c) => (
+              <If
+                when={c().kind === "table"}
+                else={renderMarkdown((c() as { kind: "md"; text: string }).text)}
+              >
+                <NumericTable
+                  head={(c() as Extract<ReportChunk, { kind: "table" }>).head}
+                  rows={(c() as Extract<ReportChunk, { kind: "table" }>).rows}
+                  labelFirst={(c() as Extract<ReportChunk, { kind: "table" }>).labelFirst}
+                  scale={scale()}
+                  wide={props.wide}
+                />
+              </If>
+            )}
+          </Each>
+        </V>
+      </V>
+    </If>
+  );
+
+  const relatedFooter = () => (
+    <If when={ready() && (!!taskInfo() || !!adjacent())}>
+      <Group testID="doc-related">
+        <If when={taskInfo()}>
+          {(t) => (
+            <Row
+              testID="doc-task"
+              icon="check"
+              title={t().title}
+              sub={t().when ? L(`Task that wrote this report · ${t().when}`, `写这份报告的任务，${t().when} 完成`) : L("Task that wrote this report", "写这份报告的任务")}
+              go
+              onPress={() => { props.onClose?.(); props.desk?.open({ name: "task", id: t().id }); }}
+            />
+          )}
+        </If>
+        <If when={adjacent()}>
+          {(a) => (
+            <Row
+              testID="doc-adjacent"
+              icon="document"
+              title={titleOf(a().doc.src, a().doc.title) ?? stem(a().doc.name)}
+              sub={a().older ? L("Older report", "较早的报告") : L("Newer report", "较新的报告")}
+              go
+              onPress={() => props.onPick?.(a().doc)}
+            />
+          )}
+        </If>
+      </Group>
+    </If>
+  );
+
+  // ---------------- phone layout (P-Report) ----------------
+  if (!props.wide) {
+    const phoneBg = () => (isDark() ? colors.window : colors.surface);
+    return (
+      <View testID="doc-reader" style={{ flex: 1, minWidth: 0, backgroundColor: phoneBg() }}>
+        <View
+          style={{
+            height: 56, flexShrink: 0, flexDirection: "row", alignItems: "center", justifyContent: "space-between",
+            paddingHorizontal: 16, borderBottomWidth: 0.5, borderBottomColor: colors.line,
+          }}
+        >
+          <View style={{ flex: 1, flexDirection: "row", alignItems: "center" }}>
+            <If when={props.onBack}>
+              <IconButton testID="back" icon="back" label={L("Back", "返回")} variant="float" onPress={props.onBack!} />
+            </If>
+            <If when={!props.onBack && props.mode !== "page" && props.onClose}>
+              <IconButton testID="doc-close" icon="close" label={L("Close reader", "关闭阅读栏")} variant="float" onPress={props.onClose!} />
+            </If>
+          </View>
+          <T t="head" lines={1} testID={props.mode === "page" ? "page-title" : "doc-title"}>{L("Report", "报告")}</T>
+          <View style={{ flex: 1, flexDirection: "row", justifyContent: "flex-end" }}>
+            <View style={{ flexDirection: "row", borderRadius: 22, borderCurve: "continuous", ...float() }}>
+              <View
+                role="button"
+                testID="doc-text-size"
+                accessibilityLabel={L("Text size", "文字大小")}
+                accessibilityState={{ expanded: sizeOpen() }}
+                onPress={() => sizeOpen.set(!sizeOpen())}
+                activeStyle={{ opacity: 0.7 }}
+                focusStyle={focusRing()}
+                style={{ width: 46, height: 44, flexDirection: "row", alignItems: "baseline", justifyContent: "center", paddingTop: 10 }}
+              >
+                <T w={600} style={{ fontSize: 14, lineHeight: 22 }}>A</T>
+                <T w={600} style={{ fontSize: 20, lineHeight: 22 }}>A</T>
+              </View>
+              <Menu
+                align="end"
+                offset={6}
+                margin={12}
+                popupStyle={menuBox(menuPopup())}
+                popupStartingStyle={menuEnter("bottom")}
+                trigger={
+                  <View
+                    role="button"
+                    testID="doc-share"
+                    accessibilityLabel={L("Share", "分享")}
+                    activeStyle={{ opacity: 0.7 }}
+                    focusStyle={focusRing()}
+                    style={{ width: 46, height: 44, alignItems: "center", justifyContent: "center" }}
+                  >
+                    <Icon name="share" size={20} weight={2} tint={colors.text} />
+                  </View>
+                }
+              >
+                <MenuPanel>
+                  <MenuRow testID="doc-copy" icon="copy" label={L("Copy full text", "拷贝全文")} disabled={!body().text} onSelect={() => void copyAll()} />
+                  <MenuRow testID="doc-download" icon="download" label={L("Download", "下载")} onSelect={() => void downloadDoc()} />
+                </MenuPanel>
+              </Menu>
+            </View>
+          </View>
+        </View>
+
+        <Scroll style={{ flex: 1 }} onTouchStartCapture={releaseKeyboard}>
+          <View selectable style={{ paddingHorizontal: 16, paddingTop: 22, paddingBottom: 64, gap: 28 }}>
+            {articleBody()}
+            {relatedFooter()}
+          </View>
+        </Scroll>
+
+        <If when={sizeOpen()}>
+          <View
+            role="button"
+            accessibilityLabel={L("Close text size", "关上文字大小")}
+            onPress={() => sizeOpen.set(false)}
+            style={{ position: "absolute", top: 56, left: 0, right: 0, bottom: 0 }}
+          />
+          <View
+            role="group"
+            testID="doc-size-bar"
+            accessibilityLabel={L("Text size", "文字大小")}
+            style={{
+              position: "absolute", top: 62, right: 16, width: 264, height: 56, borderRadius: 28,
+              borderCurve: "continuous", paddingHorizontal: 8, flexDirection: "row", alignItems: "center", gap: 6,
+              ...float(true),
+            }}
+          >
+            <View
+              role="button"
+              testID="doc-zoom-out"
+              accessibilityLabel={L("Smaller text", "缩小文字")}
+              accessibilityState={{ disabled: step() === 0 }}
+              onPress={() => step.set(Math.max(0, step() - 1))}
+              style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", opacity: step() === 0 ? 0.35 : 1 }}
+            >
+              <T w={600} style={{ fontSize: 15, lineHeight: 22 }}>A</T>
+            </View>
+            <View style={{ flex: 1, alignItems: "center", gap: 4 }}>
+              <View style={{ width: "100%", height: 5, borderRadius: 3, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 4, ...well() }}>
+                {DOC_SCALES.map((_, i) => (
+                  <View style={{ width: i === step() ? 14 : 4, height: i === step() ? 14 : 4, borderRadius: 7, backgroundColor: i === step() ? colors.text : colors.faint }} />
+                ))}
+              </View>
+              <T testID="doc-scale" t="cap" c={colors.muted} num>{`${Math.round(scale() * 100)}%`}</T>
+            </View>
+            <View
+              role="button"
+              testID="doc-zoom-in"
+              accessibilityLabel={L("Larger text", "放大文字")}
+              accessibilityState={{ disabled: step() === DOC_SCALES.length - 1 }}
+              onPress={() => step.set(Math.min(DOC_SCALES.length - 1, step() + 1))}
+              style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", opacity: step() === DOC_SCALES.length - 1 ? 0.35 : 1 }}
+            >
+              <T w={600} style={{ fontSize: 23, lineHeight: 24 }}>A</T>
+            </View>
+          </View>
+        </If>
+
+        <If when={copied()}>
+          <View style={{ position: "absolute", left: 20, right: 20, bottom: 20, alignItems: "center", pointerEvents: "none" }}>
+            <View testID="doc-copied" role="status" style={{ height: 44, paddingHorizontal: 18, borderRadius: 22, flexDirection: "row", alignItems: "center", gap: 8, ...float(true) }}>
+              <Icon name="check" size={16} weight={2.4} tint={colors.text} />
+              <T t="subh" w={500}>{copied()}</T>
+            </View>
+          </View>
+        </If>
+      </View>
+    );
+  }
+
+  // ---------------- window layout (M-Done / Reports split view) ----------------
+  const listW = () => (paneWidth() < 720 ? 228 : 248);
+  return (
+    <View
+      testID="doc-reader"
+      onLayout={({ bounds }) => { if (bounds.size.width > 0) measured.set(bounds.size.width); }}
+      style={{ flex: 1, minWidth: 0, backgroundColor: colors.list }}
+    >
+      <View
+        desktop={props.mode === "page" ? { windowDrag: true } : undefined}
+        style={{
+          flexDirection: "row", alignItems: "center", gap: 2, height: size.bar, flexShrink: 0,
+          paddingLeft: 12 + (edge() ? titleBar().left : 0),
+          paddingRight: 10 + (edge() || (hasWindow && props.mode === "page") ? titleBar().right : 0),
+          borderBottomWidth: 1, borderBottomColor: colors.line, backgroundColor: colors.window,
+        }}
+      >
+        <If when={props.onBack}>
+          {btn({ id: "back", icon: "back", label: L("Back", "返回"), onPress: props.onBack! })}
+        </If>
+        <If when={listable()} else={<Icon name="document" size={16} tint={colors.muted} />}>
+          {btn({ id: "doc-list-toggle", icon: "contents", label: docListShut() ? L("Show report list", "显示报告列表") : L("Hide report list", "隐藏报告列表"), onPress: () => docListShut.set(!docListShut()) })}
+        </If>
+        <If
+          when={!listed() && others().length > 1}
+          else={
+            <T
+              testID={props.mode === "page" ? "page-title" : "doc-title"}
+              t="head"
+              lines={1}
+              style={{ flex: 1, minWidth: 0, marginLeft: 8, marginRight: 6 }}
+            >
+              {props.mode === "page" && listed() ? L("Reports", "报告") : (titleOf(props.doc.src, props.doc.title) ?? stem(props.doc.name))}
+            </T>
+          }
+        >
           <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", marginLeft: 4, marginRight: 6 }}>
             <Menu
               align="start"
@@ -185,20 +807,31 @@ export function DocPane(props: { doc: DocRef; wide: boolean; mode?: "dialog" | "
               popupStyle={touch ? menuPopup() : { ...menuBox(), maxWidth: 420, maxHeight: 420 }}
               popupStartingStyle={touch ? undefined : menuEnter("bottom")}
               trigger={
-                <View role="button" testID="doc-switch" accessibilityLabel={L("Recent reports", "最近的报告")} hoverStyle={{ backgroundColor: alpha(colors.text, 0.05) }}
-                  style={{ flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4, height: 28, paddingHorizontal: 6, borderRadius: radius.control, cursor: "pointer" }}>
-                  <Text testID="doc-title" style={{ flexShrink: 1, minWidth: 0, fontSize: 13.5, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{props.doc.name}</Text>
+                <View
+                  role="button"
+                  testID="doc-switch"
+                  accessibilityLabel={L("Recent reports", "最近的报告")}
+                  hoverStyle={hovered()}
+                  style={{ flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4, height: 28, paddingHorizontal: 6, borderRadius: corner.icon, cursor: "default" }}
+                >
+                  <T testID={props.mode === "page" ? "page-title" : "doc-title"} t="head" lines={1} style={{ flexShrink: 1 }}>
+                    {titleOf(props.doc.src, props.doc.title) ?? stem(props.doc.name)}
+                  </T>
                   <Icon name="chevron-down" size={13} tint={colors.faint} />
                 </View>
               }
             >
               <MenuPanel>
-                {others().map((r) => { const d = () => r; return (
+                {others().map((r) => {
+                  const d = () => r;
+                  const label = () => titleOf(d().src, d().title) ?? stem(d().name);
+                  return (
                     <MenuRow testID="doc-switch-item" icon={d().src === props.doc.src ? "check" : "document"} onSelect={() => props.onPick?.(d())}>
-                      <Text style={{ flex: 1, minWidth: 0, numberOfLines: 1, fontSize: 13.5, color: colors.text, fontWeight: d().src === props.doc.src ? "600" : "400" }}>{titleOf(d().src) ?? d().name}</Text>
-                      <Text style={{ fontSize: 12, color: colors.faint, fontVariant: ["tabular-nums"] }}>{docDay(d().ts)}</Text>
+                      <T t="row" w={d().src === props.doc.src ? 600 : 400} lines={1} style={{ flex: 1 }}>{label()}</T>
+                      <T t="cap" c={colors.faint} num>{docDay(d().ts)}</T>
                     </MenuRow>
-                ); })}
+                  );
+                })}
               </MenuPanel>
             </Menu>
           </View>
@@ -208,93 +841,211 @@ export function DocPane(props: { doc: DocRef; wide: boolean; mode?: "dialog" | "
           {btn({ id: "doc-older", icon: "chevron-down", label: L("Older report", "较早的报告"), disabled: at() < 0 || at() >= others().length - 1, onPress: () => go(1) })}
         </If>
         {btn({ id: "doc-zoom-out", icon: "zoom-out", label: L("Smaller text", "缩小文字"), disabled: step() === 0, onPress: () => step.set(Math.max(0, step() - 1)) })}
-        <Text testID="doc-scale" style={{ width: 36, textAlign: "center", fontSize: 11.5, fontVariant: ["tabular-nums"], color: colors.faint }}>{`${Math.round(DOC_SCALES[step()] * 100)}%`}</Text>
+        <T testID="doc-scale" t="cap" c={colors.muted} num align="center" style={{ width: 38 }}>{`${Math.round(scale() * 100)}%`}</T>
         {btn({ id: "doc-zoom-in", icon: "zoom-in", label: L("Larger text", "放大文字"), disabled: step() === DOC_SCALES.length - 1, onPress: () => step.set(Math.min(DOC_SCALES.length - 1, step() + 1)) })}
-        {/* the hub serves Markdown as an attachment (cloud/src/uploads.ts), so opening the file saves it */}
-        {btn({ id: "doc-download", icon: "download", label: L("Download", "下载"), onPress: () => void openUrl(props.doc.src).catch(() => {}) })}
-        <If when={props.wide && props.mode !== "page" && props.onExpand}>
-          {btn({ id: "doc-expand", icon: props.expanded ? "minimize" : "maximize", label: props.expanded ? L("Restore reader", "还原阅读栏") : L("Maximize reader", "放大阅读栏"), on: props.expanded, pop: false, onPress: () => props.onExpand?.() })}
+        {btn({ id: "doc-copy", icon: "copy", label: L("Copy full text", "拷贝全文"), disabled: !body().text, onPress: () => void copyAll() })}
+        {btn({ id: "doc-download", icon: "download", label: L("Download", "下载"), onPress: () => void downloadDoc() })}
+        <If when={props.mode !== "page" && props.onExpand}>
+          {btn({ id: "doc-expand", icon: props.expanded ? "minimize" : "maximize", label: props.expanded ? L("Restore reader", "还原阅读栏") : L("Maximize reader", "放大阅读栏"), on: props.expanded, onPress: () => props.onExpand?.() })}
         </If>
         <If when={props.mode !== "page"}>
           {btn({ id: "doc-close", icon: "close", label: L("Close reader", "关闭阅读栏"), onPress: () => props.onClose?.() })}
         </If>
       </View>
+
       <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }}>
-      <If when={listed()}>
-        {/* every recent report stays listed beside the text, so switching is one click */}
-        <Scroll testID="doc-list" style={{ width: 220, flexShrink: 0, borderRightWidth: 0.5, borderColor: surfaceEdge() }}>
-          <View style={{ padding: 6, gap: 1 }}>
-            {others().map((r) => { const d = () => r; const on = () => d().src === props.doc.src; return (
-              <View role="button" testID="doc-list-item" accessibilityLabel={titleOf(d().src) ?? d().name} onPress={() => { if (!on()) props.onPick?.(d()); }}
-                hoverStyle={{ backgroundColor: alpha(colors.text, 0.05) }}
-                style={{ gap: 2, paddingHorizontal: 8, paddingVertical: 6, borderRadius: radius.control, cursor: "default", backgroundColor: on() ? alpha(colors.text, 0.08) : "transparent" }}>
-                <Text style={{ fontSize: 13, color: colors.text, fontWeight: on() ? "600" : "400", numberOfLines: 2 }}>{titleOf(d().src) ?? d().name}</Text>
-                <Text style={{ fontSize: 11.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{docDay(d().ts)}</Text>
-              </View>
-            ); })}
+        <If when={listed()}>
+          <Scroll
+            testID="doc-list"
+            style={{ width: listW(), flexShrink: 0, backgroundColor: colors.list, borderRightWidth: 1, borderRightColor: colors.line }}
+          >
+            <View style={{ padding: 10, gap: 14 }}>
+              <Each of={listGroups()} key={(g) => g.key}>
+                {(g) => (
+                  <V gap={4}>
+                    <T t="cap" w={600} c={colors.muted} header style={{ paddingHorizontal: 10 }}>
+                      {dayRangeLabel(g().newest, g().oldest)}
+                    </T>
+                    <V gap={1}>
+                      <Each of={g().items} key={(d) => d.src}>
+                        {(d) => {
+                          const on = () => d().src === props.doc.src;
+                          const label = () => titleOf(d().src, d().title) ?? stem(d().name);
+                          const taskText = () => taskLabelOf(d().task);
+                          return (
+                            <View
+                              role="button"
+                              testID="doc-list-item"
+                              accessibilityLabel={label()}
+                              accessibilityState={{ selected: on() }}
+                              onPress={() => { if (!on()) props.onPick?.(d()); }}
+                              hoverStyle={on() ? undefined : hovered()}
+                              focusStyle={focusRing(-2)}
+                              style={{
+                                gap: 2, paddingHorizontal: 10, paddingVertical: 7, borderRadius: corner.item,
+                                borderCurve: "continuous", cursor: "default",
+                                backgroundColor: on() ? colors.selected : "transparent",
+                              }}
+                            >
+                              <T t="row" w={on() ? 600 : 400} lines={2}>{label()}</T>
+                              <H gap={6}>
+                                <If when={taskText()}><T t="cap" w={400} c={colors.muted} lines={1} style={{ flex: 1 }}>{taskText()}</T></If>
+                                <T t="cap" w={400} c={colors.faint} num style={{ flexShrink: 0 }}>{g().newest === g().oldest ? timeOf(d().ts) : docDay(d().ts)}</T>
+                              </H>
+                            </View>
+                          );
+                        }}
+                      </Each>
+                    </V>
+                  </V>
+                )}
+              </Each>
+            </View>
+          </Scroll>
+        </If>
+
+        <Scroll style={{ flex: 1 }} onTouchStartCapture={releaseKeyboard}>
+          <View selectable style={{ width: "100%", maxWidth: 760, alignSelf: "center", padding: 20, paddingBottom: 40, gap: 16 }}>
+            <View style={{ ...raise(), borderRadius: 16, borderCurve: "continuous", paddingHorizontal: 32, paddingTop: 28, paddingBottom: 34 }}>
+              {articleBody()}
+            </View>
+            {relatedFooter()}
           </View>
         </Scroll>
-      </If>
-      <Scroll style={{ flex: 1 }} onTouchStartCapture={releaseKeyboard}>
-        <View selectable style={{ width: "100%", maxWidth: 760, alignSelf: "center", gap: 12, paddingHorizontal: props.wide ? 28 : 20, paddingTop: 28, paddingBottom: 48 }}>
-          <If when={ready()} else={
-            <View style={{ gap: 10, alignItems: "flex-start" }}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                <If when={!body().error}><Spinner size={12} tint={colors.faint} /></If>
-                <Text testID="doc-status" style={{ fontSize: 14, color: body().error ? colors.danger : colors.faint }}>{body().error || L("Loading…", "读取中…")}</Text>
-              </View>
-              <If when={body().error}>
-                <Button label={L("Retry", "重试")} onPress={() => retryDoc(props.doc.src, cell())} testID="doc-retry" />
-              </If>
-            </View>
-          }>
-            <Rich text={body().text ?? ""} scale={DOC_SCALES[step()]} report />
-          </If>
-        </View>
-      </Scroll>
       </View>
+
+      <If when={copied()}>
+        <View style={{ position: "absolute", left: 0, right: 0, bottom: 20, alignItems: "center", pointerEvents: "none" }}>
+          <View testID="doc-copied" role="status" style={{ height: 38, paddingHorizontal: 16, borderRadius: 19, flexDirection: "row", alignItems: "center", gap: 8, ...float(true) }}>
+            <Icon name="check" size={16} weight={2.4} tint={colors.text} />
+            <T t="body" w={500}>{copied()}</T>
+          </View>
+        </View>
+      </If>
     </View>
   );
 }
 
+// ---------------------------------------------------------------- Reports page
+
 /**
- * The Reports page, under the main chat in the sidebar: every Markdown report the team attached to a message, newest
- * first. Wide, the list sits beside the open report (the newest until another is picked); narrow, it is the whole page
- * and a report opens in the reader dialog or sheet.
+ * The Reports page: every Markdown report from messages and `reports/`, grouped by day with title and task.
+ * In a window the list sits beside the open report; on a phone the list opens the report full screen.
  */
-export function ReportsPage(props: { docs: (DocRef & { ts: string })[]; wide: boolean; width: number; onOpen: (d: DocRef) => void }) {
+export function ReportsPage(props: { desk: Desk }) {
+  const d = props.desk;
+  const frame = Frame();
   const picked = signal<string | null>(null);
-  const current = () => props.docs.find((d) => d.src === picked()) ?? props.docs[0];
+  const fileReports = signal<DataFile[]>([]);
+  const filesLoaded = signal(false);
+
+  // One lightweight list call for reports saved under `reports/`; ignored on older servers that lack it.
+  let alive = true;
+  cleanup(() => { alive = false; });
+  void d.hub.api("GET", "/api/files/list?prefix=reports/").then((r) => {
+    if (!alive) return;
+    if (r.ok && Array.isArray(r.data.files)) {
+      const md = (r.data.files as DataFile[]).filter((f) => isDoc(f.path));
+      for (const f of md) if (f.title) noteTitle(`file:${f.path}`, f.title);
+      fileReports.set(md);
+    }
+    filesLoaded.set(true);
+  });
+
+  const docs = computed((): ReportEntry[] => {
+    const { docs: evDocs, taskByFile } = collectEventReports(d.hub.events(), d.hub.cfg.url, d.hub.cfg.token);
+    const seen = new Set(evDocs.map((x) => x.src));
+    const merged: ReportEntry[] = [...evDocs];
+    for (const f of fileReports()) {
+      const src = `file:${f.path}`;
+      if (seen.has(src)) continue;
+      seen.add(src);
+      const task = taskByFile.get(f.path) ?? f.used?.[0];
+      merged.push({
+        src,
+        name: attachmentName(f.path),
+        ts: f.updated ?? "",
+        filePath: f.path,
+        ...(f.title ? { title: f.title } : {}),
+        ...(task ? { task } : {}),
+      });
+    }
+    return merged.sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
+  });
+
+  const current = () => docs().find((x) => x.src === picked()) ?? docs()[0] ?? null;
+  const dayGroups = computed(() => groupByDay(docs(), (x) => x.ts, 1));
+  const taskLabelOf = (tid?: string) => {
+    if (!tid) return "";
+    const s = d.hub.status();
+    const found = [...(s?.active ?? []), ...(s?.recent ?? [])].find((x) => x.id === tid);
+    return found ? found.title : tid;
+  };
+
   return (
-    <View testID="reports" style={{ flex: 1, minWidth: 0 }}>
-      <If when={props.docs.length} else={
-        <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 6 }}>
-          <Icon name="document" size={22} tint={colors.faint} />
-          <Text testID="reports-empty" style={{ fontSize: 14, color: colors.muted, textAlign: "center" }}>{L("No reports yet", "还没有报告")}</Text>
-          <Text style={{ fontSize: 12.5, color: colors.faint, textAlign: "center" }}>{L("Markdown reports attached to messages are listed here.", "附在消息里的 Markdown 报告会列在这里。")}</Text>
-        </View>
-      }>
-        <If when={props.wide} else={
-          <Scroll testID="reports-list" style={{ flex: 1 }}>
-            <View style={{ padding: 8, gap: 1 }}>
-              {props.docs.map((r) => { const d = () => r; return (
-                <View role="button" testID="reports-item" accessibilityLabel={titleOf(d().src) ?? d().name} onPress={() => props.onOpen(d())}
-                  hoverStyle={{ backgroundColor: alpha(colors.text, 0.05) }}
-                  style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 10, paddingVertical: 10, borderRadius: radius.control }}>
-                  <Icon name="document" size={17} tint={colors.muted} />
-                  <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                    <Text style={{ fontSize: 14.5, color: colors.text, numberOfLines: 2 }}>{titleOf(d().src) ?? d().name}</Text>
-                    <Text style={{ fontSize: 12, color: colors.faint, fontVariant: ["tabular-nums"] }}>{docDay(d().ts)}</Text>
-                  </View>
-                  <Icon name="chevron" size={14} tint={colors.faint} />
-                </View>
-              ); })}
+    <If
+      when={docs().length > 0}
+      else={
+        <Screen testID="reports" title={L("Reports", "报告")} head="large">
+          <If when={filesLoaded()} else={<T t="subh" c={colors.muted}>{L("Loading…", "读取中…")}</T>}>
+            <Nothing
+              testID="reports-empty"
+              icon="document"
+              title={L("No reports yet", "还没有报告")}
+              text={L("Reports attached to messages and saved by tasks appear here.", "附在消息里的报告和任务生成的报告都会列在这里。")}
+            />
+          </If>
+        </Screen>
+      }
+    >
+      <If
+        when={d.wide()}
+        else={
+          <If
+            when={picked() && current()}
+            else={
+              <Screen
+                testID="reports"
+                title={L("Reports", "报告")}
+                head="large"
+                sub={L(`${docs().length} ${docs().length === 1 ? "report" : "reports"}`, `共 ${docs().length} 份`)}
+              >
+                <Each of={dayGroups()} key={(g) => g.key}>
+                  {(g) => (
+                    <Group title={dayRangeLabel(g().newest, g().oldest)}>
+                      <Each of={g().items} key={(r) => r.src}>
+                        {(r) => {
+                          const label = () => titleOf(r().src, r().title) ?? stem(r().name);
+                          return (
+                            <Row
+                              testID="reports-item"
+                              label={label()}
+                              icon="document"
+                              title={label()}
+                              sub={taskLabelOf(r().task) || undefined}
+                              trail={g().newest === g().oldest ? timeOf(r().ts) : docDay(r().ts)}
+                              go
+                              onPress={() => picked.set(r().src)}
+                            />
+                          );
+                        }}
+                      </Each>
+                    </Group>
+                  )}
+                </Each>
+              </Screen>
+            }
+          >
+            <View testID="reports" style={{ flex: 1, paddingTop: safeArea().top, paddingBottom: safeArea().bottom, backgroundColor: isDark() ? colors.window : colors.surface }}>
+              <DocPane desk={d} mode="page" wide={false} doc={current()!} docs={docs()} onPick={(x) => picked.set(x.src)} onBack={() => picked.set(null)} />
             </View>
-          </Scroll>
-        }>
-          <DocPane mode="page" doc={current()!} wide docs={props.docs} width={props.width} onPick={(d) => picked.set(d.src)} />
-        </If>
+          </If>
+        }
+      >
+        <View testID="reports" style={{ flex: 1, minWidth: 0 }}>
+          <DocPane desk={d} mode="page" wide doc={current()!} docs={docs()} onPick={(x) => picked.set(x.src)} onBack={frame.back()} />
+        </View>
       </If>
-    </View>
+    </If>
   );
 }

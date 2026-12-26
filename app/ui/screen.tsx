@@ -1,6 +1,6 @@
 // The frame of a page. A page gives its title, its actions, its words and its answers once; here they become a phone's
 // screen (a large title that scrolls away under a floating bar) or the last column of a desktop window.
-import type { JSX, ViewStyle } from "nsh";
+import type { JSX, ScrollEvent, ViewStyle } from "nsh";
 import { context, createAnimatedValue, keyboardFrame, safeArea, Scroll, signal, View, windowSize } from "nsh";
 import { isAvailable as hasWindow, titleBar } from "nsh/desktop";
 import { IconButton } from "./controls";
@@ -98,7 +98,7 @@ export type ScreenProps = {
   /** The content is a list of its own that scrolls (a long log): no scroll around it. `under` is what covers its top and bottom. */
   fill?: (under: { top: number; bottom: number }) => JSX.Element;
   /** Told how far the page is scrolled. */
-  onScroll?: (y: number) => void;
+  onScroll?: (y: number, e: ScrollEvent) => void;
   children?: JSX.Element;
 };
 
@@ -114,7 +114,7 @@ function Column(props: ScreenProps) {
     <View testID={props.testID} style={{ flex: 1, minWidth: 0, backgroundColor: colors.window }}>
       <ColumnBar title={props.title} sub={props.sub} back={props.back}>{props.actions}</ColumnBar>
       {props.fill ? <View style={{ flex: 1, minHeight: 0 }}>{props.fill({ top: 0, bottom: 0 })}</View> : (
-        <Scroll style={{ flex: 1 }} contentStyle={{ overflow: "hidden" }} keyboardShouldPersistTaps="handled" onScroll={props.onScroll && ((e) => props.onScroll!(e.offset.y))}>
+        <Scroll style={{ flex: 1 }} contentStyle={{ overflow: "hidden" }} keyboardShouldPersistTaps="handled" scrollEventThrottle={props.onScroll ? 100 : undefined} onScroll={props.onScroll && ((e) => props.onScroll!(e.offset.y, e))}>
           <View style={{ width: "100%", maxWidth: w() + 64, alignSelf: "center", paddingHorizontal: 32, paddingTop: 24, paddingBottom: 32, gap: props.gap ?? 22 }}>{props.children}</View>
         </Scroll>
       )}
@@ -143,7 +143,7 @@ function Phone(props: ScreenProps) {
   return (
     <View testID={props.testID} style={{ flex: 1, ...ground() }}>
       {props.fill ? props.fill(under()) : (
-        <Scroll style={{ flex: 1 }} contentStyle={{ overflow: "hidden" }} scrollValue={y} keyboardShouldPersistTaps="handled" onScroll={props.onScroll && ((e) => props.onScroll!(e.offset.y))}>
+        <Scroll style={{ flex: 1 }} contentStyle={{ overflow: "hidden" }} scrollValue={y} keyboardShouldPersistTaps="handled" scrollEventThrottle={props.onScroll ? 100 : undefined} onScroll={props.onScroll && ((e) => props.onScroll!(e.offset.y, e))}>
           <View style={{ paddingTop: top() + barH, paddingHorizontal: 16, paddingBottom: under().bottom + lift() + 24 }}>
             <If when={head() !== "small"}>
               <View style={{ paddingTop: 6 }}>

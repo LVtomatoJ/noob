@@ -1,94 +1,123 @@
-// Every task, with a search and a filter.
-import { View, Text, signal, untracked, Scroll } from "nsh";
+// 全部任务: every task, with live counts per status as filters, debounced search and infinite scroll.
+import { cleanup, computed, signal, untracked, View } from "nsh";
 import { Menu } from "nsh/base";
-import { type Row, type TaskInfo, groupByDay, dayRangeLabel } from "../hub";
-import { L } from "../i18n";
-import { type Hub } from "../look";
-import { TaskLine } from "../parts";
-import { type Channels, HISTORY_PAGE } from "../reads";
+import type { Desk, Waiting } from "../desk";
 import {
-  colors, Badge, type IndicatorStatus, menuBox, menuEnter, hovered, size, radius, alpha, Icon, MenuPanel, MenuLabel,
-  MenuRow, TaskMark, menuRow, MenuSep, SearchField, Button,
+  activityLine, dayKey, dayRangeLabel, groupByDay, needsLabel, type Row, type TaskInfo, timeOf,
+} from "../hub";
+import { L } from "../i18n";
+import { clock, since, STATE_OF } from "../parts";
+import { HISTORY_PAGE } from "../reads";
+import { firstLine } from "../rich";
+import {
+  Button, colors, dense, float, focusRing, Group, H, hovered, Icon, Live, menuBox, menuEnter, MenuLabel, MenuPanel,
+  MenuRow, Nothing, Ring, Row as ListItemRow, Screen, SearchField, T, thumb, touch, V, well,
 } from "../ui";
+import { asks } from "./today";
 
 export type TaskRow = Row | { key: string; head: true } | { key: string; section: true } | { key: string; activity: true };
 
-/** A project's head above its conversation: what it is for. Everything else about it is under its other tabs. */
-export function ChannelHeader(props: { channels: Channels; slug: string }) {
-  const ch = () => props.channels.list().find((c) => c.slug === props.slug);
-  return (
-    <View testID="channel-page" style={{ paddingTop: 8, paddingBottom: 12 }}>
-      <If when={ch()} else={<Text style={{ fontSize: 14, color: colors.faint }}>{L("Loading…", "读取中…")}</Text>}>
-        {(c) => (
-          <View testID="channel-header" style={{ gap: 4, paddingBottom: 8 }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <Text style={{ flexShrink: 1, fontSize: 20, fontWeight: "700", color: colors.text, numberOfLines: 1 }}>{c().name}</Text>
-              <If when={c().status === "archived"}><View testID="channel-archived"><Badge label={L("Archived", "已归档")} variant="warn" /></View></If>
-              <If when={c().status === "active" && c().stale}><View testID="channel-stale"><Badge label={L("Quiet 7 days", "7 天无动静")} /></View></If>
-            </View>
-            <Text testID="channel-goal" style={{ fontSize: 14.5, lineHeight: 21, color: c().goal ? colors.muted : colors.faint, userSelect: "text" }}>{c().goal || L("No goal yet", "还没有目标")}</Text>
-          </View>
-        )}
-      </If>
-    </View>
-  );
-}
+export type FilterId = "" | "active" | "waiting" | "blocked" | "done" | "failed";
+type SortId = "" | "created";
 
-/** The history's status filter: id, label and the dot it shows (cloud/src/tools.ts HISTORY_FILTERS holds the states). */
-const HISTORY_FILTER = (): [string, string, IndicatorStatus][] => [
-  ["", L("All tasks", "全部任务"), "idle"],
-  ["active", L("In progress", "进行中"), "running"],
-  ["blocked", L("Needs your decision", "等你决定"), "waiting"],
-  ["waiting", L("Queued or waiting", "排队或等待"), "queued"],
-  ["done", L("Done", "完成"), "done"],
-  ["failed", L("Failed or cancelled", "失败或取消"), "error"],
+const WAITING_STATES = new Set(["inbox", "waiting", "nohost", "parked", "proposed"]);
+const FAILED_STATES = new Set(["failed", "cancelled"]);
+const FILTER_IDS: readonly FilterId[] = ["", "active", "waiting", "blocked", "done", "failed"];
+const SEARCH_DEBOUNCE_MS = 220;
+
+const normalizeState = (s?: string): FilterId => (FILTER_IDS.includes((s ?? "") as FilterId) ? (s as FilterId) : "");
+
+type FilterDef = { id: FilterId; label: string; a11y: string };
+const FILTERS = (): FilterDef[] => [
+  { id: "", label: L("All", "全部"), a11y: L("All tasks", "全部") },
+  { id: "active", label: L("Active", "在做"), a11y: L("Running", "在做") },
+  { id: "waiting", label: L("Queued", "排队"), a11y: L("Queued", "排队") },
+  { id: "blocked", label: L("For you", "等你"), a11y: L("Waiting for you", "等你") },
+  { id: "done", label: L("Done", "完成"), a11y: L("Done", "完成") },
+  { id: "failed", label: L("Failed", "失败"), a11y: L("Failed", "失败") },
 ];
-/** The history's order: id and label (cloud/src/tools.ts taskHistory sorts). */
-const HISTORY_SORT = (): [string, string][] => [
+
+const SORTS = (): [SortId, string][] => [
   ["", L("Recently updated", "最近更新")],
   ["created", L("Recently created", "最近创建")],
 ];
-const historyFilterLabel = (id: string) => HISTORY_FILTER().find((f) => f[0] === id)?.[1] ?? "";
 
-/** The filter button beside the history's search: a menu of states, each marked with its dot; tinted while a filter is on. */
-function StatusFilter(props: { value: string; onPick: (id: string) => void; sort: string; onSort: (id: string) => void }) {
-  const on = () => !!props.value;
+/** Matches a task against every word of `q`, in any order, across id, title, summary and open question. */
+export function taskMatchesQuery(t: TaskInfo, q: string, openQuestion?: string): boolean {
+  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const hay = `${t.id} ${t.title} ${t.agent ?? ""} ${t.summary ?? t.runs?.at(-1)?.summary ?? ""} ${openQuestion ?? ""}`.toLowerCase();
+  return words.every((w) => hay.includes(w));
+}
+
+/** Counts every status bucket across `list`. A finished task with an open question counts in both "done" and "blocked". */
+export function countTasksByFilter(list: readonly TaskInfo[], openTaskIds: ReadonlySet<string>): Record<FilterId, number> {
+  const out: Record<FilterId, number> = { "": list.length, active: 0, waiting: 0, blocked: 0, done: 0, failed: 0 };
+  for (const t of list) {
+    const s = t.state ?? "";
+    if (s === "active") out.active++;
+    if (WAITING_STATES.has(s)) out.waiting++;
+    if (s === "blocked" || openTaskIds.has(t.id)) out.blocked++;
+    if (s === "done") out.done++;
+    if (FAILED_STATES.has(s)) out.failed++;
+  }
+  return out;
+}
+
+const headingFor = (state: FilterId, n: number | null): string => {
+  if (n === null) return L("All tasks", "全部任务");
+  switch (state) {
+    case "active": return L(`${n} running`, `${n} 件在做`);
+    case "waiting": return L(`${n} in line`, `${n} 件排队`);
+    case "blocked": return L(`${n} waiting for you`, `${n} 件等你`);
+    case "done": return L(`${n} done`, `${n} 件完成`);
+    case "failed": return L(`${n} failed`, `${n} 件失败`);
+    default: return L(`${n} ${n === 1 ? "task" : "tasks"}`, `${n} 件任务`);
+  }
+};
+
+const stateWord = (t: TaskInfo): string =>
+  t.state === "nohost" ? L(`Waiting for ${needsLabel(t.needs)}`, `等 ${needsLabel(t.needs)}`) : STATE_OF()[t.state ?? ""]?.[0] ?? t.state ?? "";
+
+/** Sort order button in the page bar: keeps recently updated vs recently created without adding clutter. */
+function SortButton(props: { value: SortId; onPick: (v: SortId) => void; wide: boolean }) {
+  const round = () => !props.wide;
+  const box = () => (round() ? 44 : touch ? 36 : 28);
   return (
     <Menu
       align="end"
       offset={6}
       margin={8}
-      popupStyle={menuBox()} popupStartingStyle={menuEnter()}
+      popupStyle={menuBox()}
+      popupStartingStyle={menuEnter()}
       trigger={
         <View
           role="button"
-          testID="task-filter"
-          accessibilityLabel={on() ? L(`Filter: ${historyFilterLabel(props.value)}`, `筛选：${historyFilterLabel(props.value)}`) : L("Filter by status", "按状态筛选")}
-          hoverStyle={hovered()}
-          style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, height: size.control, minWidth: size.control, paddingHorizontal: on() ? 10 : 0, borderRadius: radius.control, borderCurve: "continuous", borderWidth: 0.5,
-            borderColor: on() ? alpha(colors.accent, 0.4) : alpha(colors.text, 0.14), backgroundColor: on() ? alpha(colors.accent, 0.1) : "transparent" }}
+          testID="task-sort"
+          accessibilityLabel={L("Sort tasks", "排序")}
+          hoverStyle={round() ? { opacity: 0.86 } : hovered()}
+          activeStyle={{ opacity: 0.78 }}
+          focusStyle={focusRing()}
+          style={{
+            width: box(), height: box(), alignItems: "center", justifyContent: "center",
+            borderRadius: round() ? box() / 2 : 9, borderCurve: "continuous", cursor: "default",
+            ...(round() ? float() : { backgroundColor: props.value ? colors.selected : "transparent" }),
+          }}
         >
-          <Icon name="filter" size={15} tint={on() ? colors.accent : colors.muted} />
-          <If when={on()}><Text style={{ fontSize: 13, fontWeight: "500", color: colors.accent }}>{historyFilterLabel(props.value)}</Text></If>
+          <Icon name="updown" size={round() ? 20 : 16} weight={round() ? 2 : 1.8} tint={colors.text} />
         </View>
       }
     >
-      <MenuPanel style={{ minWidth: 200 }}>
-        <MenuLabel label={L("Status", "状态")} />
-        <Each of={HISTORY_FILTER()}>
-          {(f) => (
-            <MenuRow testID={`task-filter-${f()[0] || "all"}`} label={f()[1]} checked={f()[0] === props.value}
-              lead={f()[0] ? <TaskMark state={f()[0]} /> : <Icon name="layers" size={menuRow.icon} tint={colors.muted} />}
-              onSelect={() => f()[0] !== props.value && props.onPick(f()[0])} />
-          )}
-        </Each>
-        <MenuSep />
+      <MenuPanel style={{ minWidth: 190 }}>
         <MenuLabel label={L("Sort by", "排序")} />
-        <Each of={HISTORY_SORT()}>
+        <Each of={SORTS()}>
           {(o) => (
-            <MenuRow testID={`task-sort-${o()[0] || "updated"}`} label={o()[1]} checked={o()[0] === props.sort}
-              icon={o()[0] ? "plus" : "pencil"}
-              onSelect={() => o()[0] !== props.sort && props.onSort(o()[0])} />
+            <MenuRow
+              testID={`task-sort-${o()[0] || "updated"}`}
+              label={o()[1]}
+              checked={o()[0] === props.value}
+              onSelect={() => o()[0] !== props.value && props.onPick(o()[0])}
+            />
           )}
         </Each>
       </MenuPanel>
@@ -96,87 +125,497 @@ function StatusFilter(props: { value: string; onPick: (id: string) => void; sort
   );
 }
 
-/** 全部任务: every task the team has, newest first, a page at a time. */
-export function TaskHistory(props: { hub: Hub; wide: boolean; state?: string; onTask: (id: string) => void }) {
+/** 全部任务: every task, newest first, filtered by status counts or live debounced search. */
+export function TaskHistory(props: { desk: Desk; state?: string }) {
+  const d = props.desk;
   const tasks = signal<TaskInfo[]>([]);
   const total = signal<number | null>(null);
+  // Complete unfiltered catalog when all tasks fit in one response (exact counts across filters and searches).
+  const fullCatalog = signal<TaskInfo[] | null>(null);
+  // Complete query catalog when a search returned all matches in one response.
+  const queryCatalog = signal<{ q: string; tasks: TaskInfo[] } | null>(null);
+  const serverCounts = signal<Partial<Record<FilterId, number>> | null>(null);
   const error = signal("");
   const loading = signal(false);
+  const loadingMore = signal(false);
   const query = signal("");
-  const searched = signal(""); // the query the shown results are for
-  const searching = signal(false); // a first page is on its way (the field's spinner), not a "Load more"
-  const state = signal(untracked(() => props.state) ?? ""); // the status filter: "" for every task, else a HISTORY_FILTER id
-  const sort = signal(""); // the order: "" newest change first, "created" newest task first
-  let asked = 0; // the newest request; an older answer that lands late is dropped
-  async function load(reset: boolean) {
-    const mine = ++asked;
-    loading.set(true);
-    const offset = reset ? 0 : untracked(tasks).length;
+  const searched = signal("");
+  const state = signal<FilterId>(normalizeState(untracked(() => props.state)));
+  const sort = signal<SortId>("");
+
+  // Strictly one request in flight at a time; newer intents increment `want` so any late answer is dropped.
+  let want = 0;
+  let inflight = false;
+  let queued: boolean | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let alive = true;
+  cleanup(() => { alive = false; clearTimeout(timer); want++; });
+
+  async function run(reset: boolean) {
+    if (inflight) {
+      queued = queued === true || reset;
+      if (reset) want++;
+      return;
+    }
+    inflight = true;
+    const mine = reset ? ++want : want;
     const q = reset ? untracked(query).trim() : untracked(searched);
-    if (reset) { searched.set(q); searching.set(true); }
-    const r = await props.hub.api("GET", `/api/tasks?limit=${HISTORY_PAGE}&offset=${offset}&q=${encodeURIComponent(q)}&state=${untracked(state)}&sort=${untracked(sort)}`);
-    if (mine !== asked) return;
-    loading.set(false);
-    searching.set(false);
-    if (!r.ok) { error.set(r.status ? L(`Couldn’t load (${r.status})`, `读取失败（${r.status}）`) : L("Can’t reach the server", "连不上服务器")); return; }
+    const st = untracked(state);
+    const so = untracked(sort);
+    const offset = reset ? 0 : untracked(tasks).length;
+    loading.set(true);
+    loadingMore.set(!reset);
+    if (reset) { searched.set(q); error.set(""); }
+    const r = await d.hub.api("GET", `/api/tasks?limit=${HISTORY_PAGE}&offset=${offset}&q=${encodeURIComponent(q)}&state=${encodeURIComponent(st)}&sort=${encodeURIComponent(so)}`);
+    inflight = false;
+    if (!alive) return;
+    if (mine !== want) {
+      const next = queued;
+      queued = null;
+      if (next !== null) void run(next);
+      else { loading.set(false); loadingMore.set(false); }
+      return;
+    }
+    if (!r.ok) {
+      loading.set(false);
+      loadingMore.set(false);
+      error.set(r.status ? L(`Couldn’t load (${r.status})`, `读取失败（${r.status}）`) : L("Can’t reach the server", "连不上服务器"));
+      const next = queued;
+      queued = null;
+      if (next !== null) void run(next);
+      return;
+    }
     error.set("");
     const page = (r.data.tasks as TaskInfo[] | undefined) ?? [];
-    tasks.set(reset ? page : [...untracked(tasks), ...page]);
-    total.set(Number(r.data.total ?? 0));
+    const n = Number(r.data.total ?? page.length);
+    const prev = untracked(tasks);
+    const seen = new Set(prev.map((x) => x.id));
+    const merged = reset ? page : [...prev, ...page.filter((t) => !seen.has(t.id))];
+    tasks.set(merged);
+    total.set(n);
+    if (r.data.counts && typeof r.data.counts === "object") {
+      const c = r.data.counts as Record<string, unknown>;
+      const parsed: Partial<Record<FilterId, number>> = {};
+      if (typeof c.all === "number") parsed[""] = c.all;
+      for (const id of FILTER_IDS) if (id && typeof c[id] === "number") parsed[id] = c[id] as number;
+      serverCounts.set(parsed);
+    } else {
+      serverCounts.set(null);
+    }
+    if (st === "" && merged.length >= n) {
+      if (!q) fullCatalog.set(merged);
+      else queryCatalog.set({ q, tasks: merged });
+    }
+    loading.set(false);
+    loadingMore.set(false);
+    const next = queued;
+    queued = null;
+    if (next !== null) void run(next);
   }
-  void load(true);
+
+  void run(true);
+
+  const scheduleSearch = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (untracked(query).trim() === untracked(searched) && !inflight) return;
+      void run(true);
+    }, SEARCH_DEBOUNCE_MS);
+  };
+  const submitNow = () => { clearTimeout(timer); void run(true); };
+  const clearQuery = () => {
+    clearTimeout(timer);
+    query.set("");
+    if (untracked(searched) || inflight) void run(true);
+  };
+  const pickState = (next: FilterId) => {
+    if (untracked(state) === next) return;
+    clearTimeout(timer);
+    state.set(next);
+    void run(true);
+  };
+  const pickSort = (next: SortId) => {
+    clearTimeout(timer);
+    sort.set(next);
+    void run(true);
+  };
+  const clearAll = () => {
+    clearTimeout(timer);
+    query.set("");
+    state.set("");
+    void run(true);
+  };
+  const loadMore = () => {
+    if (untracked(loading) || untracked(error)) return;
+    const t = untracked(total);
+    if (t === null || untracked(tasks).length >= t) return;
+    void run(false);
+  };
+
+  // Open questions keyed by task id: a finished task with an open decision still waits for the owner.
+  const openByTask = computed(() => {
+    const m = new Map<string, Waiting>();
+    for (const w of d.waiting()) if (w.task && !m.has(w.task)) m.set(w.task, w);
+    return m;
+  });
+  const liveById = computed(() => {
+    const m = new Map<string, TaskInfo>();
+    for (const t of d.hub.status()?.active ?? []) m.set(t.id, t);
+    return m;
+  });
+  const knownById = computed(() => {
+    const m = new Map<string, TaskInfo>();
+    for (const t of d.hub.status()?.recent ?? []) m.set(t.id, t);
+    for (const t of d.hub.status()?.active ?? []) m.set(t.id, t);
+    for (const t of fullCatalog() ?? []) m.set(t.id, { ...m.get(t.id), ...t });
+    for (const t of tasks()) m.set(t.id, { ...m.get(t.id), ...t });
+    return m;
+  });
+  const projectName = (slug?: string) => (slug ? d.projects.list().find((c) => c.slug === slug)?.name : undefined);
+
+  // Extra tasks that have an open question (e.g. a done task waiting on PR merge) not already in the server's `blocked` list.
+  const extraWaiting = computed((): TaskInfo[] => {
+    const open = openByTask();
+    if (!open.size) return [];
+    const have = new Set(tasks().map((t) => t.id));
+    const known = knownById();
+    const q = searched();
+    const out: TaskInfo[] = [];
+    for (const [tid, w] of open) {
+      if (have.has(tid)) continue;
+      const base = known.get(tid) ?? { id: tid, title: asks(w).title, agent: "noob", state: "done", updated: w.event?.ts ?? "" };
+      if (taskMatchesQuery(base, q, asks(w).title)) out.push(base);
+    }
+    return out;
+  });
+
+  const shownTasks = computed((): TaskInfo[] => {
+    const live = liveById();
+    const enrich = (t: TaskInfo): TaskInfo => {
+      const a = live.get(t.id);
+      return a?.activity ? { ...t, activity: a.activity, started: t.started ?? a.started } : t;
+    };
+    const base = tasks().map(enrich);
+    if (state() !== "blocked") return base;
+    const extras = extraWaiting().map(enrich);
+    if (!extras.length) return base;
+    const key = sort() === "created" ? "created" : "updated";
+    return [...base, ...extras].sort((a, b) => String(b[key] ?? b.updated ?? "").localeCompare(String(a[key] ?? a.updated ?? "")));
+  });
+
+  const shownTotal = computed((): number | null => {
+    const n = total();
+    if (n === null) return null;
+    return state() === "blocked" ? n + extraWaiting().length : n;
+  });
+
+  // Counts for each of the 6 status filters, always truthful (never stale across a search).
+  const counts = computed((): Record<FilterId, number | null> => {
+    const q = searched();
+    const open = openByTask();
+    const openIds = new Set(open.keys());
+    const qc = queryCatalog();
+    const fc = fullCatalog();
+    const curState = state();
+    const curTotal = shownTotal();
+
+    // 1. Complete catalog for this query (or complete unfiltered catalog filtered by `q`): exact for every bucket.
+    if (q && qc && qc.q === q) return countTasksByFilter(qc.tasks, openIds);
+    if (fc) {
+      const matched = q ? fc.filter((t) => taskMatchesQuery(t, q, open.get(t.id) ? asks(open.get(t.id)!).title : undefined)) : fc;
+      return countTasksByFilter(matched, openIds);
+    }
+
+    // 2. Newer server sent counts directly.
+    const sc = serverCounts();
+    if (sc) {
+      const known = knownById();
+      const extraOpen = [...open].filter(([tid, w]) => known.get(tid)?.state !== "blocked" && taskMatchesQuery(known.get(tid) ?? { id: tid, title: asks(w).title, agent: "noob" }, q, asks(w).title)).length;
+      const out: Record<FilterId, number | null> = {
+        "": sc[""] ?? null,
+        active: sc.active ?? null,
+        waiting: sc.waiting ?? null,
+        blocked: sc.blocked !== undefined ? sc.blocked + extraOpen : null,
+        done: sc.done ?? null,
+        failed: sc.failed ?? null,
+      };
+      if (curTotal !== null) out[curState] = curTotal;
+      return out;
+    }
+
+    // 3. Large hub without a full catalog: when unfiltered, derive from pushed status + current exact total; when searching, show only known counts.
+    if (!q) {
+      const st = d.hub.status();
+      if (st?.tasks) {
+        const known = knownById();
+        const extraOpen = [...openIds].filter((tid) => known.get(tid)?.state !== "blocked").length;
+        const waitingExtra = (st.recent ?? []).filter((t) => t.state === "waiting" || t.state === "nohost" || t.state === "parked").length;
+        const active = st.tasks.active ?? st.active.length;
+        const waiting = (st.tasks.inbox ?? 0) + (st.tasks.proposed ?? 0) + waitingExtra;
+        const blockedOnly = st.tasks.blocked ?? 0;
+        const done = st.tasks.done ?? 0;
+        const failed = st.tasks.failed ?? 0;
+        const out: Record<FilterId, number | null> = {
+          "": curState === "" && curTotal !== null ? curTotal : active + waiting + blockedOnly + done + failed,
+          active,
+          waiting,
+          blocked: blockedOnly + extraOpen,
+          done,
+          failed,
+        };
+        if (curTotal !== null) out[curState] = curTotal;
+        return out;
+      }
+    }
+
+    const out: Record<FilterId, number | null> = { "": null, active: null, waiting: null, blocked: null, done: null, failed: null };
+    if (curTotal !== null) out[curState] = curTotal;
+    return out;
+  });
+
+  const dateOf = (t: TaskInfo) => (sort() === "created" ? t.created ?? t.updated ?? "" : t.updated ?? "");
+  const groups = computed(() => groupByDay(shownTasks(), dateOf, 1));
+
+  const subLine = computed(() => {
+    const n = shownTotal();
+    if (n === null) return loading() ? L("Loading…", "读取中…") : "";
+    if (n === 0) return searched() || state() ? L("No matches", "没有匹配的") : L("No tasks yet", "还没有任务");
+    const list = shownTasks();
+    const now = new Date();
+    const todayKey = dayKey(now.toISOString());
+    const yestKey = dayKey(new Date(now.getTime() - 86_400_000).toISOString());
+    let today = 0, yesterday = 0;
+    for (const t of list) {
+      const k = dateOf(t) ? dayKey(dateOf(t)) : "";
+      if (k === todayKey) today++;
+      else if (k === yestKey) yesterday++;
+    }
+    const dayParts = [
+      today ? L(`${today} today`, `今天 ${today} 件`) : "",
+      yesterday ? L(`${yesterday} yesterday`, `昨天 ${yesterday} 件`) : "",
+    ].filter(Boolean);
+    if (searched()) {
+      return L(`${n} ${n === 1 ? "task matches" : "tasks match"} “${searched()}”`, `与「${searched()}」匹配`);
+    }
+    if (dayParts.length) return dayParts.join(L(", ", "，"));
+    const gs = groups();
+    return gs.length ? dayRangeLabel(gs[0].newest, gs[gs.length - 1].oldest, now) : "";
+  });
+
+  const heading = () => headingFor(state(), shownTotal());
+  const kindLabel = (id: FilterId) => FILTERS().find((f) => f.id === id)?.label ?? "";
+  const left = () => (total() !== null ? Math.max(0, total()! - tasks().length) : 0);
+
+  const taskLead = (t: TaskInfo) => {
+    const s = dense() ? 17 : 20;
+    switch (t.state) {
+      case "active": return <Ring size={s} />;
+      case "done": return <Icon name="check" size={s} weight={2.2} tint={colors.muted} />;
+      case "failed": return <Icon name="warning" size={dense() ? 18 : 21} weight={2} tint={colors.warn} />;
+      case "cancelled": return <Icon name="close" size={s} weight={2} tint={colors.faint} />;
+      case "blocked": return <Icon name="noob" size={s} tint={colors.youText} />;
+      default: return <Icon name="clock" size={dense() ? 17 : 21} weight={1.8} tint={colors.muted} />;
+    }
+  };
+
+  const taskTrail = (t: TaskInfo, singleDay: boolean): string => {
+    if (t.state === "active" && t.started) return since(t.started);
+    if (t.state === "inbox" || t.state === "proposed") return L("Queued", "排队");
+    const iso = dateOf(t);
+    if (!iso) return "";
+    return singleDay ? timeOf(iso) : clock(iso);
+  };
+
+  const taskSub = (t: TaskInfo) => {
+    const open = openByTask().get(t.id);
+    if (open) {
+      return (
+        <T t="subh" w={600} c={colors.youText} lines={1}>
+          {`${asks(open).title}${L(" · Waiting for you", " 等你决定")}`}
+        </T>
+      );
+    }
+    if (t.state === "active") {
+      const a = t.activity;
+      const line = activityLine(a);
+      const step = a?.command ? { text: a.command, mono: true } : a?.step ? { text: a.step, mono: false } : line ? { text: line.text, mono: false } : null;
+      if (step) {
+        return (
+          <H gap={6}>
+            <T t="subh" c={colors.muted} style={{ flexShrink: 0 }}>{stateWord(t)}</T>
+            <T t="subh" c={colors.faint} style={{ flexShrink: 0 }}>·</T>
+            <Live mono={step.mono}>{step.text}</Live>
+          </H>
+        );
+      }
+      return <T t="subh" c={colors.muted} lines={1}>{[stateWord(t), t.host].filter(Boolean).join(" · ")}</T>;
+    }
+    const summary = t.summary ? firstLine(t.summary) : "";
+    const proj = projectName(t.channels?.[0]);
+    if (t.state === "blocked") {
+      return (
+        <H gap={6}>
+          <T t="subh" w={600} c={colors.youText} style={{ flexShrink: 0 }}>{stateWord(t)}</T>
+          <If when={summary}><T t="subh" c={colors.muted} lines={1} style={{ flex: 1 }}>{`· ${summary}`}</T></If>
+        </H>
+      );
+    }
+    if (t.state === "failed") {
+      return (
+        <H gap={6}>
+          <T t="subh" w={500} c={colors.warn} style={{ flexShrink: 0 }}>{stateWord(t)}</T>
+          <If when={summary}><T t="subh" c={colors.muted} lines={1} style={{ flex: 1 }}>{`· ${summary}`}</T></If>
+        </H>
+      );
+    }
+    const detail = summary || proj;
+    return (
+      <H gap={6}>
+        <T t="subh" c={colors.muted} style={{ flexShrink: 0 }}>{stateWord(t)}</T>
+        <If when={detail}><T t="subh" c={colors.muted} lines={1} style={{ flex: 1 }}>{`· ${detail}`}</T></If>
+      </H>
+    );
+  };
+
+  const emptyText = () => {
+    const k = state(), q = searched();
+    if (k && q) return L(`No ${kindLabel(k).toLowerCase()} tasks match “${q}”.`, `「${kindLabel(k)}」里没有与「${q}」匹配的任务。`);
+    if (q) return L(`No tasks match “${q}”.`, `没有与「${q}」匹配的任务。`);
+    return L(`No ${kindLabel(k).toLowerCase()} tasks.`, `没有${kindLabel(k)}的任务。`);
+  };
+
   return (
-    <Scroll testID="task-history" style={{ flex: 1 }}>
-      <View style={{ width: "100%", maxWidth: size.column, alignSelf: "center", gap: 12, paddingHorizontal: props.wide ? 32 : 16, paddingVertical: 20 }}>
-        {/* searched on Return, not on every keystroke: each search reads every task on the server */}
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+    <Screen
+      testID="task-history"
+      head="huge"
+      title={L("All tasks", "全部任务")}
+      heading={heading()}
+      sub={subLine()}
+      actions={<SortButton value={sort()} onPick={pickSort} wide={d.wide()} />}
+      onScroll={(y, e) => { if (e.contentSize.height - y - e.size.height < 240) loadMore(); }}
+    >
+      <If when={d.wide()}>
+        <V gap={2}>
+          <T t="huge" header testID="task-heading">{heading()}</T>
+          <If when={subLine()}><T t="subh" c={colors.muted} num testID="task-sub">{subLine()}</T></If>
+        </V>
+      </If>
+
+      <V gap={12}>
         <SearchField
-          style={{ flex: 1 }}
           testID="task-search"
           value={query()}
-          onChange={query.set}
-          onSubmit={() => void load(true)}
-          onClear={() => { query.set(""); if (searched()) void load(true); }}
-          placeholder={L("Search by ID or title", "搜索编号或标题")}
-          clearLabel={L("Clear search", "清除搜索")}
-          loading={searching()}
-          hint={query().trim() !== searched()}
+          onChange={(v) => { query.set(v); scheduleSearch(); }}
+          onSubmit={submitNow}
+          onClear={clearQuery}
+          placeholder={L("Search by ID, title, or result", "搜索编号、标题或结果")}
+          clearLabel={L("Clear search", "清空")}
+          loading={loading() && !loadingMore() && (!!query().trim() || !!searched())}
         />
-          <StatusFilter value={state()} onPick={(v) => { state.set(v); void load(true); }} sort={sort()} onSort={(v) => { sort.set(v); void load(true); }} />
-        </View>
-        <If when={error()}><Text style={{ fontSize: 14, color: colors.danger }}>{error()}</Text></If>
-        <If when={state() && !searched() && total() !== null && !error()}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <Text testID="task-filter-count" style={{ fontSize: 13, color: colors.faint }}>
-              {total() === 0 ? L(`No ${historyFilterLabel(state()).toLowerCase()} tasks`, `没有${historyFilterLabel(state())}的任务`) : L(`${total()} ${historyFilterLabel(state()).toLowerCase()}`, `${total()} 个${historyFilterLabel(state())}`)}
-            </Text>
-            <Text role="button" testID="task-filter-clear" onPress={() => { state.set(""); void load(true); }} hoverStyle={{ color: colors.text }} style={{ fontSize: 13, color: colors.muted, cursor: "pointer" }}>{L("Show all", "显示全部")}</Text>
-          </View>
-        </If>
-        <If when={searched() && total() !== null && !error()}>
-          <Text style={{ fontSize: 13, color: colors.faint }}>
-            {total() === 0
-              ? L(`No tasks match “${searched()}”`, `没有与“${searched()}”匹配的任务`)
-              : L(`${total()} ${total() === 1 ? "task matches" : "tasks match"} “${searched()}”`, `${total()} 个任务与“${searched()}”匹配`)}
-          </Text>
-        </If>
-        <If when={!searched() && total() === 0 && !loading()}><Text style={{ fontSize: 14, color: colors.faint }}>{L("No tasks yet", "还没有任务")}</Text></If>
-        <Each of={groupByDay(tasks(), (t) => t.updated ?? "")} key={(g) => g.key}>
-          {(g) => (
-        <View>
-          <Text style={{ fontSize: 13, fontWeight: "500", color: colors.faint, marginTop: 8, marginBottom: 4 }}>{dayRangeLabel(g().newest, g().oldest)}</Text>
-          <Each of={g().items} key={(t) => t.id}>
-            {(t) => <TaskLine task={t()} onPress={props.onTask} />}
+
+        <View
+          role="group"
+          testID="task-filters"
+          accessibilityLabel={L("Filter by status", "按状态看")}
+          style={{ flexDirection: "row", gap: 2, padding: 3, borderRadius: dense() ? 14 : 22, borderCurve: "continuous", ...well() }}
+        >
+          <Each of={FILTERS()} key={(f) => f.id || "all"}>
+            {(f) => {
+              const on = () => state() === f().id;
+              const n = () => counts()[f().id];
+              const you = () => f().id === "blocked" && (n() ?? 0) > 0;
+              const numColor = () => (you() ? colors.youText : n() === null ? colors.faint : colors.text);
+              const labelColor = () => (you() ? colors.youText : on() ? colors.text : colors.muted);
+              return (
+                <View
+                  role="button"
+                  testID={`task-filter-${f().id || "all"}`}
+                  accessibilityLabel={n() === null ? f().a11y : `${f().a11y} ${n()}`}
+                  accessibilityState={{ selected: on() }}
+                  onPress={() => pickState(f().id)}
+                  hoverStyle={on() ? undefined : { backgroundColor: colors.wash }}
+                  activeStyle={{ opacity: 0.78 }}
+                  focusStyle={focusRing(-2)}
+                  style={{
+                    flex: 1, minWidth: 0, height: dense() ? 52 : 62, borderRadius: dense() ? 11 : 19,
+                    borderCurve: "continuous", alignItems: "center", justifyContent: "center", gap: dense() ? 0 : 1,
+                    cursor: "default", ...(on() ? thumb() : {}),
+                  }}
+                >
+                  <T w={700} num c={numColor()} lines={1} style={{ fontSize: dense() ? 20 : 25, lineHeight: dense() ? 24 : 29, letterSpacing: -0.5 }}>
+                    {n() === null ? "–" : String(n())}
+                  </T>
+                  <T t="foot" w={on() ? 600 : 500} c={labelColor()} lines={1}>{f().label}</T>
+                </View>
+              );
+            }}
           </Each>
         </View>
-          )}
-        </Each>
-        <If when={total() !== null && tasks().length < total()!}>
-          <View style={{ alignSelf: "flex-start" }}>
-            <Button testID="task-more" label={loading() ? L("Loading…", "读取中…") : L(`Load more (${total()! - tasks().length} left)`, `加载更多（还有 ${total()! - tasks().length} 个）`)} variant="secondary" disabled={loading()} onPress={() => void load(false)} />
+      </V>
+
+      <If when={error()}>
+        <Group testID="task-error">
+          <View style={{ padding: 16, gap: 12, alignItems: "flex-start" }}>
+            <H gap={8}>
+              <Icon name="warning" size={18} tint={colors.warn} />
+              <T c={colors.warn} style={{ flex: 1 }}>{error()}</T>
+            </H>
+            <Button testID="task-retry" size="sm" label={L("Try again", "重试")} onPress={() => void run(true)} />
           </View>
+        </Group>
+      </If>
+
+      <If when={!error() && total() === null && loading()}>
+        <T t="subh" c={colors.muted} testID="task-loading">{L("Loading…", "读取中…")}</T>
+      </If>
+
+      <If when={!error() && total() !== null && shownTasks().length === 0 && !loading()}>
+        <If
+          when={!!searched() || !!state()}
+          else={<Nothing testID="task-empty" icon="layers" title={L("No tasks yet", "还没有任务")} />}
+        >
+          <Nothing testID="task-empty" title={L("Nothing found", "没有找到")} text={emptyText()}>
+            <Button testID="task-filter-clear" label={L("Show all", "显示全部")} onPress={clearAll} />
+          </Nothing>
         </If>
-      </View>
-    </Scroll>
+      </If>
+
+      <Each of={groups()} key={(g) => g.key}>
+        {(g) => {
+          const singleDay = () => g().newest === g().oldest;
+          return (
+            <Group title={dayRangeLabel(g().newest, g().oldest)}>
+              <Each of={g().items} key={(t) => t.id}>
+                {(t) => (
+                  <ListItemRow
+                    testID="task-row"
+                    label={`${t().id} ${t().title}`}
+                    lead={taskLead(t())}
+                    title={t().title}
+                    w={t().state === "active" ? 600 : undefined}
+                    sub={taskSub(t())}
+                    trail={taskTrail(t(), singleDay())}
+                    go={!dense()}
+                    onPress={() => d.open({ name: "task", id: t().id })}
+                  />
+                )}
+              </Each>
+            </Group>
+          );
+        }}
+      </Each>
+
+      <If when={!error() && left() > 0}>
+        <View style={{ alignItems: "center", paddingTop: 2 }}>
+          <Button
+            testID="task-more"
+            size="sm"
+            label={loadingMore() ? L("Loading…", "读取中…") : L(`Load more (${left()} left)`, `加载更多（还有 ${left()} 件）`)}
+            disabled={loading()}
+            onPress={loadMore}
+          />
+        </View>
+      </If>
+    </Screen>
   );
 }
