@@ -6,7 +6,7 @@ import { afterAll, beforeAll, expect, jest, test } from "bun:test";
 import { socketInbox } from "./socket";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { P } from "../src/core";
-import { readState, replyCmd, sendCmd, slackStatus, superviseSlack } from "../src/slack";
+import { readState, writeState, replyCmd, sendCmd, slackStatus, superviseSlack } from "../src/slack";
 
 const OWNER = "U1", PEER = "U2";
 const threads: Record<string, { ts: string; user: string; text: string }[]> = {};
@@ -17,6 +17,7 @@ const acks = socketInbox<string>();
 let server: ReturnType<typeof Bun.serve>;
 let stop: () => void;
 const realFetch = globalThis.fetch;
+let previousSettings: string | undefined;
 let n = 100, failSend = false;
 
 // Slack acknowledges an envelope after handling it. Only then let the batch timer fire.
@@ -56,6 +57,10 @@ beforeAll(async () => {
     if (method === "conversations.replies") return ok({ messages: threads[`${p.channel}:${p.ts}`] ?? [] });
     if (method === "chat.postMessage") {
       if (failSend) return Response.json({ ok: false, error: "ratelimited" });
+      if (p.channel === "U0PIGGY1") {
+        const now = readState();
+        writeState({ ...now, cards: [...(now.cards ?? []), "D-9876"] });
+      }
       const ts = `${++n}.0`;
       posted.push({ channel: p.channel, thread: p.thread_ts, text: p.text, ts, unfurl_links: p.unfurl_links, unfurl_media: p.unfurl_media });
       (threads[`${p.channel}:${p.thread_ts}`] ??= []).push({ ts, user: OWNER, text: p.text });
@@ -68,6 +73,7 @@ beforeAll(async () => {
   process.env.NOOB_SLACK_APP_TOKEN = "xapp-test";
   process.env.NOOB_SLACK_USER_TOKEN = "xoxp-test";
   mkdirSync(P("journal"), { recursive: true });
+  if (existsSync(P("settings.json"))) previousSettings = readFileSync(P("settings.json"), "utf8");
   writeFileSync(P("settings.json"), JSON.stringify({ slack: { enabled: true, channels: ["C1"], daily_limit: 5 } }));
   // a minute tick, as in the daemon: messages must still reach the task within seconds (T-12884)
   jest.useFakeTimers();
@@ -80,6 +86,8 @@ afterAll(() => {
   jest.useRealTimers();
   server?.stop(true);
   globalThis.fetch = realFetch;
+  if (previousSettings === undefined) rmSync(P("settings.json"), { force: true });
+  else writeFileSync(P("settings.json"), previousSettings);
   delete process.env.NOOB_SLACK_APP_TOKEN;
   delete process.env.NOOB_SLACK_USER_TOKEN;
 });
@@ -187,6 +195,7 @@ test("noob slack send opens a DM with a listed contact and posts once, signed; a
   expect(posted).toHaveLength(before + 1);
   const p = posted.at(-1)!;
   expect(p).toMatchObject({ channel: "U0PIGGY1", ts, unfurl_links: "false", unfurl_media: "false" }); // Slack posts it in the owner's DM with that person
+  expect(readState().cards).toContain("D-9876"); // written while the send was in flight
   expect(p.thread).toBeUndefined(); // a new message, not a thread reply
   expect(p.text).toContain("NSH 0.9.0 is being packaged");
   expect(p.text).toContain("acting for <@U1>");
