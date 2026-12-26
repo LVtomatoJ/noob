@@ -61,7 +61,7 @@ export function TrayPanel(props: { desk: Desk; frame: TrayFrame; says: (o: Outgo
                   <If when={lead()}>{(w) => <Each of={[w()]} key={(x) => x.id}>{(x) => <Lead w={x()} onOpen={() => go({ name: "card", id: x().id })} onAnswer={give} />}</Each>}</If>
                   <Each of={rest().slice(0, ROWS)} key={(w) => w.id}>{(w) => <YouRow testID={`tray-${w().id}`} icon={asks(w()).icon} title={asks(w()).title} sub={asks(w()).sub} onPress={() => go({ name: "card", id: w().id })} />}</Each>
                   <If when={rest().length > ROWS}><YouRow testID="tray-more" icon="today" title={L(`${rest().length - ROWS} more`, `还有 ${rest().length - ROWS} 件`)} onPress={() => go({ name: "today" })} /></If>
-                  <If when={d.skills.pending()}><YouRow testID="tray-skills" icon="skill" title={skillLine(d)} sub={change(d)?.sub} onPress={() => go(change(d)?.route ?? { name: "skills" })} /></If>
+                  <If when={d.skills.pending()}><YouRow testID="tray-skills" icon="skill" title={skillLine(d.skills.pending())} sub={change(d)?.sub} onPress={() => go(change(d)?.route ?? { name: "skills" })} /></If>
                 </View>
               </View>
             </If>

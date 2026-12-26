@@ -34,7 +34,7 @@ const model = (d: Desk) => {
   const sub = () => [day(), running().length ? L(`${running().length} running`, `${running().length} 件在做`) : "", queued().length ? L(`${queued().length} in line`, `${queued().length} 件排队`) : ""].filter(Boolean).join(L(" · ", " · "));
   return { s, wrong, queued, running, done, today, title: () => (s() ? top() : L("Loading…", "读取中…")), sub };
 };
-export const skillLine = (d: Desk) => { const n = d.skills.pending(); return L(`${n} skill ${n === 1 ? "change waits" : "changes wait"} for your word`, `${n} 条 Skill 改动等你确认`); };
+export const skillLine = (n: number) => L(`${n} skill ${n === 1 ? "change waits" : "changes wait"} for your word`, `${n} 条 Skill 改动等你确认`);
 /** The change to a skill that has waited longest, and what it says. */
 export const change = (d: Desk) => { const s = d.skills.list()?.find((x) => x.pending); return s && { route: { name: "change", id: s.id, version: s.pending } as Route, sub: `${s.name}${L(": ", "：")}${skillSummary(s)}` }; };
 export const step = (t: TaskInfo) => { const a = activityLine(t.activity); return t.activity?.command ? { text: t.activity.command, mono: true } : a ? { text: a.text, mono: false } : null; };
@@ -97,7 +97,7 @@ export function TodayPage(props: { desk: Desk }) {
           <Each of={rest()} key={(w) => w.id}>
             {(w) => <Row you testID={`waits-${w().id}`} icon={asks(w()).icon} title={asks(w()).title} w={600} sub={asks(w()).sub} minHeight={64} onPress={() => d.pick({ name: "card", id: w().id })} />}
           </Each>
-          <If when={d.skills.pending()}><Row you testID="skill-changes" icon="skill" title={skillLine(d)} w={600} sub={change(d)?.sub} minHeight={64} onPress={() => d.pick(change(d)?.route ?? { name: "skills" })} /></If>
+          <If when={d.skills.pending()}><Row you testID="skill-changes" icon="skill" title={skillLine(d.skills.pending())} w={600} sub={change(d)?.sub} minHeight={64} onPress={() => d.pick(change(d)?.route ?? { name: "skills" })} /></If>
         </Group>
       </If>
       <If when={m.wrong().length}>
@@ -134,7 +134,7 @@ export function TodayList(props: { desk: Desk }) {
       <If when={d.waits()}>
         <ListGroup you testID="needs-you">
           <Each of={d.waiting()} key={(w) => w.id}>{(w) => <ListRow you testID={`waits-${w().id}`} icon={asks(w()).icon} title={asks(w()).title} sub={asks(w()).sub} {...row({ name: "card", id: w().id })} />}</Each>
-          <If when={d.skills.pending()}><ListRow you testID="skill-changes" icon="skill" title={skillLine(d)} sub={change(d)?.sub} {...row(change(d)?.route ?? { name: "skills" })} /></If>
+          <If when={d.skills.pending()}><ListRow you testID="skill-changes" icon="skill" title={skillLine(d.skills.pending())} sub={change(d)?.sub} {...row(change(d)?.route ?? { name: "skills" })} /></If>
         </ListGroup>
       </If>
       <If when={m.wrong().length}>
