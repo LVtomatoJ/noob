@@ -97,7 +97,7 @@ export function Products(props: { m: TaskModel }) {
           const name = attachmentName(p()), src = mediaUrl(d.hub.cfg.url, d.hub.cfg.token, p());
           return <Row testID="task-output" icon={isDoc(name) ? "document" : "download"} title={name.replace(/\.(md|markdown)$/i, "")} lines={2}
             sub={isDoc(name) ? L("Report", "报告") : undefined} go label={L(`Open ${name}`, `打开 ${name}`)}
-            onPress={() => isDoc(name) ? d.read({ src, name }) : void openUrl(src).catch(() => d.settings.toast.show(L("Couldn’t open the file", "文件没能打开")))} />;
+            onPress={() => isDoc(name) ? d.read({ src, name, beside: true }) : void openUrl(src).catch(() => d.settings.toast.show(L("Couldn’t open the file", "文件没能打开")))} />;
         }}</Each>
         <If when={!all() && m.outputs().length > 3}>
           <Row testID="task-outputs-more" icon="chevron-down" title={L(`Show all ${m.outputs().length} files`, `显示全部 ${m.outputs().length} 个文件`)} onPress={() => all.set(true)} />

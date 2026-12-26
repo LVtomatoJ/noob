@@ -166,6 +166,14 @@ test("a task page lists its reports and files under Outputs, newest first, and o
   expect(app.count("id:task-output")).toBe(4);
   await app.press("id:task-output >> nth=0");
   await app.waitFor("All checks pass.");
+  expect(app.layout("id:task-reader")!.x).toBeGreaterThanOrEqual(app.layout("id:task-title")!.x + app.layout("id:task-title")!.width);
+  await app.press("id:doc-expand");
+  await app.waitFor("id:doc-dialog >> id:doc-reader");
+  await app.press("id:doc-expand");
+  await app.waitFor("id:task-reader >> id:doc-reader");
+  await app.keyboard.press("Escape");
+  await app.waitUntil(() => !app.shows("id:doc-reader"));
+  expect(app.shows("id:done-T-0005")).toBe(true);
 });
 
 test("a report on a task page opens in a dialog that belongs to that page", async () => {

@@ -72,8 +72,8 @@ export type Desk = {
   search: () => void;
   /** The keyboard shortcuts. */
   help: () => void;
-  /** Reads a report, over the page. */
-  read: (doc: { src: string; name: string }) => void;
+  /** Reads a report over the page, or beside it if there is room. */
+  read: (doc: { src: string; name: string; beside?: boolean }) => void;
   /** Markdown, as messages show it; `report`: as a document does, where a single line break is only a wrapped line. */
   rich: (text: string, report?: boolean) => JSX.Element;
 

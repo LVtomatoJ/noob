@@ -14,7 +14,7 @@ import {
 } from "./ui";
 
 /** The report open in the chat's reader pane: one at a time, shared by every file card in the timeline. */
-export type DocRef = { src: string; name: string; at?: string };
+export type DocRef = { src: string; name: string; at?: string; beside?: boolean };
 export const reading = signal<DocRef | null>(null);
 /** The page the reader belongs to (a channel or a task); a report opened on one page never shows on another. */
 export const readerAt = signal("");
