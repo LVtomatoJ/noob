@@ -152,7 +152,7 @@ export function notifyModel(push: Push, view: () => SettingsView | null, save: (
   const setPrefs = (change: Partial<NotifyPrefs>) => save(notifyPatch({ ...prefs(), ...change }));
   const state = () => {
     const i = push.info();
-    if (!i) return systemNotifications() ? L("System notifications aren’t available here (open the hub’s web page in a phone browser to get push)", "这个环境还不能发系统通知（可以在手机浏览器打开 hub 的网页接收推送）") : L("Web push isn’t supported here (open the hub’s web page in a phone browser)", "这个环境不支持网页推送（请用手机浏览器打开 hub 的网页）");
+    if (!i) return systemNotifications() ? L("System notifications aren’t available here (open Noob’s web page in a phone browser to get push)", "这个环境还不能发系统通知（可以在手机浏览器打开 Noob 的网页接收推送）") : L("Web push isn’t supported here (open Noob’s web page in a phone browser)", "这个环境不支持网页推送（请用手机浏览器打开 Noob 的网页）");
     if (push.needsHomeScreen()) return L("On iPhone, add Noob to the Home Screen first", "iPhone 需要先把 Noob 添加到主屏幕");
     if (!i.supported) return L("This browser doesn’t support web push", "这个浏览器不支持网页推送");
     if (i.permission === "denied") return systemNotifications() ? L("Blocked by the system", "通知被系统拦截了") : L("Blocked by the browser", "通知被浏览器拦截了");
@@ -294,7 +294,7 @@ export function NotifySettings(props: { desk: Desk }) {
         <V gap={2} style={{ flexGrow: 1, flexShrink: 1, flexBasis: 210 }}>
           <T t="subh" c={colors.muted}>{device()}</T>
           <T testID="push-state" t="huge" header style={dense() ? { fontSize: 34, lineHeight: 42 } : undefined}>{!on() ? (blocked() ? L("Blocked", "通知被拦截了") : L("Nothing is sent here", "不会收到通知")) : !view() ? L("On", "已开启") : count() === 5 ? L("All five kinds are sent", "五种都会推送") : count() ? L(`${count()} of 5 kinds are sent`, `推送其中 ${count()} 种`) : L("No kind is sent", "哪种都不推送")}</T>
-          <If when={!on()}><T c={colors.muted}>{blocked() || push.canAsk() ? "" : state()}</T></If>
+          <If when={!on() && !blocked() && !push.canAsk()}><T c={colors.muted}>{state()}</T></If>
         </V>
         <If when={on()} else={enable()}><Arrives answers={web} /></If>
       </H>

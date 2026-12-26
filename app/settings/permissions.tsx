@@ -111,7 +111,7 @@ function Cards(props: Pick) {
           const on = () => l() === props.level;
           return (
             <Radio testID={`autonomy-${l()}`} checked={on()} onChange={() => props.pick(l())} accessibilityLabel={[autonomyLabel(l()), AUTONOMY_DETAIL()[l()]].filter(Boolean).join(L(", ", "，"))} hoverStyle={on() ? undefined : { backgroundColor: colors.codeFill }} activeStyle={{ opacity: 0.8 }} focusStyle={focusRing()}
-              style={{ flex: 1, minWidth: 0, gap: 8, paddingTop: 14, paddingBottom: 16, paddingHorizontal: 14, borderRadius: 18, borderCurve: "continuous", ...(on() ? raise() : {}), borderWidth: on() ? 2 : 1, borderColor: on() ? colors.text : colors.line }}>
+              style={{ flex: 1, minWidth: 0, gap: 8, paddingTop: on() ? 13 : 14, paddingBottom: on() ? 15 : 16, paddingHorizontal: on() ? 13 : 14, borderRadius: 18, borderCurve: "continuous", ...(on() ? raise() : {}), borderWidth: on() ? 2 : 1, borderColor: on() ? colors.text : colors.line }}>
               <H gap={8} style={{ minHeight: 26 }}><T t="title3" lines={1} c={on() ? colors.text : colors.muted} style={{ flex: 1 }}>{autonomyLabel(l())}</T><If when={on()}>{check(l(), colors.text)}</If></H>
               <T t="subh" c={on() ? colors.text : colors.muted}>{AUTONOMY_DETAIL()[l()]}</T>
             </Radio>

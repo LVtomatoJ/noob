@@ -87,7 +87,7 @@ export function VersionSettings(props: { desk: Desk }) {
           <If when={summary() && summary()!.tone !== "bad"}><T c={colors.muted} testID="update-fleet-line">{summary()!.text}</T></If>
           <If when={summary()?.tone === "bad"}><T testID="update-fleet-error" c={colors.warn}>{summary()!.text}</T></If>
         </V>
-        <Button testID="update-fleet" icon="refresh" grow={!d.wide()} label={summary()?.busy ? L("Updating…", "正在更新…") : L("Update all machines", "更新所有机器")} loading={summary()?.busy} disabled={!!summary()?.busy} onPress={() => void updateAllMachines(d.hub)} />
+        <View style={{ flexGrow: d.wide() ? 0 : 1, flexShrink: 0 }}><Button testID="update-fleet" icon="refresh" size={d.wide() ? "md" : "lg"} label={summary()?.busy ? L("Updating…", "正在更新…") : L("Update all machines", "更新所有机器")} loading={summary()?.busy} disabled={!!summary()?.busy} onPress={() => void updateAllMachines(d.hub)} /></View>
       </H>
       <If when={hosts().length || away().length}>
         <Group title={L("Machines", "机器")} foot={UPDATE_HINT()}>
@@ -156,7 +156,7 @@ function ThisApp(props: { desk: Desk }) {
           ? <Button testID="restart-update" size="sm" label={appUpdate().kind === "failed" ? L("Try again", "重试") : L("Restart", "重启")} onPress={() => void props.desk.restart()} />
           : <Button testID="check-update" size="sm" label={checking() ? L("Checking…", "检查中…") : L("Check for updates", "检查更新")} loading={checking()} disabled={checking()} onPress={() => void checkNow()} />} />
       <If when={shell}>
-        <Row testID="version-shell" title={L("App shell", "外壳")} trail={shell?.tone === "ok" ? shellText : undefined} sub={shell?.tone === "bad" ? <T t="subh" c={colors.warn}>{shellText}</T> : undefined}
+        <Row testID="version-shell" icon="layers" title={L("App shell", "外壳")} trail={shell?.tone === "ok" ? shellText : undefined} sub={shell?.tone === "bad" ? <T t="subh" c={colors.warn}>{shellText}</T> : undefined}
           below={<ShellUpdate state={shellUpdate()} onUpdate={() => void (promptForUpdate ? askForUpdate(false) : updates.installShell())} />} />
       </If>
     </Group>

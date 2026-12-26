@@ -78,6 +78,7 @@ export function AllowIps(props: { hub: Hub }) {
   const wrong = () => <If when={entryNote()}><T testID="allow-entry-note" t="subh" c={colors.warn}>{entryNote()}</T></If>;
   return (
     <If when={view()} else={<If when={failed()}><Group title={L("IP allow-list", "IP 白名单")}><Row testID="allow-failed" title={L("Couldn’t load the list", "名单读取失败")} end={<Button size="sm" label={L("Try again", "重试")} onPress={() => void load()} />} /></Group></If>}>
+      <View>{/* one child for the page's gaps: the closed dialog would take a second */}
       <Group testID="allow-ips" title={L("IP allow-list", "IP 白名单")} foot={ALLOW_HINT()}>
         <If when={!list().length}>
           <Row testID="allow-off" icon="globe" iconTint={colors.muted} title={L("Off", "未开启")} sub={L("Any network can open the sign-in page", "任何网络都能打开登录页")} />
@@ -132,6 +133,7 @@ export function AllowIps(props: { hub: Hub }) {
           hint={L("It goes on the list. Nothing changes until you save.", "先加到名单里，点保存后才生效。")} />
         {wrong()}
       </FormDialog>
+      </View>
     </If>
   );
 }
