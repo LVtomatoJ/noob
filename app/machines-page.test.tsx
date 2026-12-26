@@ -348,6 +348,19 @@ describe("machines", () => {
     expect(app.shows("id:slots-studio >> text:1 / 4")).toBe(true);
   });
 
+  test("an update confirmed from a machine reaches the whole demo fleet", async () => {
+    const app = await demo(390, 844);
+    await go(app, "machines");
+    await app.press("id:machine-open-studio");
+    await app.waitFor("id:page-host");
+    await app.waitFor("noob update");
+    app.onDialog((d) => d.title === "更新所有机器？" ? "更新" : null);
+    await app.press("id:page-host >> id:machines-update");
+    await app.waitFor("更新结束 · 2/2 完成");
+    await app.press("id:back");
+    await app.waitFor("id:machine-linux-box >> text:已是最新");
+  });
+
   test("the same runners line up even when one machine does not report capacity", async () => {
     const app = await page({}, { hosts: [machine("box", { slots: 2, free: 2 }), machine("tower")] });
     await app.waitFor("id:machine-claude-tower");
