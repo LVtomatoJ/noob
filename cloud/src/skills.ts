@@ -316,8 +316,9 @@ export async function handleSkills(sql: FilesSql, req: Request, url: URL, who: {
     const want = Number(url.searchParams.get("version")) || s.version || Number(versions[0]?.version ?? 0);
     const v = versionOf(sql, id, want);
     if (!v) return json({ error: "no such version" }, 404);
+    // The active version and a reopened proposal can both predate the 100 displayed versions.
     const stats = outcomes(sql, id);
-    const active = s.version ? (versions.find((x) => Number(x.version) === Number(s.version)) ?? (versions.length < 100 ? undefined : versionOf(sql, id, s.version))) : undefined;
+    const active = s.version ? (s.version === want ? v : versions.find((x) => Number(x.version) === Number(s.version)) ?? (versions.length < 100 ? undefined : versionOf(sql, id, s.version))) : undefined;
     const pend = versions.find((x) => x.state === "proposed")
       ?? (versions.length < 100 ? undefined : sql.exec("SELECT version, description, origin FROM skill_versions WHERE skill = ? AND state = 'proposed' LIMIT 1", id).toArray()[0]);
     const head = active ?? pend;

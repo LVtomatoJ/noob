@@ -22,12 +22,14 @@ test.skipIf(process.platform !== "darwin")("a piped child under the macOS plan i
   expect(out).toContain("ABCD-12345");
 });
 
-test("claude setup-token login is never given --settings (it rejects the flag and exits 1)", async () => {
-  const { loginArgv } = await import("../src/accounts");
+test("login commands never receive Claude prompt settings", async () => {
+  const { loginArgv, accountEnv } = await import("../src/accounts");
   for (const auth of ["oauth", "api", undefined] as const) {
     expect(loginArgv({ cli: "claude", name: "default", dir: "", default: true, auth })).toEqual(["claude", "setup-token"]);
+    const codex = { cli: "codex", name: "default", dir: "", default: true, auth } as const;
+    expect(loginArgv(codex)).toEqual(["codex", "login", "--device-auth"]);
+    expect(accountEnv(codex)).toEqual({});
   }
-  expect(loginArgv({ cli: "codex", name: "default", dir: "", default: true })).toEqual(["codex", "login", "--device-auth"]);
 });
 
 test("a login code is typed first and Enter is pressed in a separate later write", async () => {
