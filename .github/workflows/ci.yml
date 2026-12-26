@@ -1,16 +1,32 @@
 name: ci
 on: [push, pull_request]
+
+# A same-repo PR into main tests the merge of a commit that push just queued.
+# Let only the PR replace that push. Keep standalone pushes, tags, main and forks independent.
+concurrency:
+  group: >-
+    ci-${{ github.head_ref || github.ref_name }}-${{
+      github.event_name == 'pull_request' && github.base_ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha ||
+      github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name != 'main' && github.sha ||
+      github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
-    strategy: { matrix: { os: [ubuntu-latest, macos-latest] } }
+    # Apple silicon jobs regularly time out in the queue. Use the Intel pool that runs the iOS build.
+    strategy: { matrix: { os: [ubuntu-latest, macos-26-intel] } }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - run: bunx tsc --noEmit
-      - run: bun test
-      - run: git config --global user.name ci && git config --global user.email ci@ci && ./test/e2e.sh && ./test/skills-e2e.sh
+      # Each worker gets its own test/preload.ts sandbox. Keep the normal module lifetime within it.
+      - run: bun test --parallel=4 --no-isolate
+      - run: git config --global user.name ci && git config --global user.email ci@ci
+      - run: ./test/e2e.sh
+      - run: ./test/skills-e2e.sh
   # The client's `nsh test` on the NSH that `release.yml` packages with (repository variable NSH_VERSION), so
   # an nsh change that breaks the app shows up here instead of at release time. Same image as the release
   # Linux job, so the runtime it builds and caches links the same glibc. Pull requests from forks do not get
