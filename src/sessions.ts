@@ -5,7 +5,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { type Cfg, P, list, readDoc, HOME_DIR } from "./core";
+import { type Cfg, L, P, list, readDoc, HOME_DIR } from "./core";
 import { feed } from "./server";
 import { areaOf } from "./work";
 
@@ -130,7 +130,8 @@ export function collect(cfg: Cfg, opts: { full?: boolean; maxChars?: number } = 
   const roots = cfg.learn ?? {};
   const claudeDir = (roots.claude_dir ?? join(homedir(), ".claude", "projects")).replace(/^~/, homedir());
   const codexDir = (roots.codex_dir ?? join(homedir(), ".codex", "sessions")).replace(/^~/, homedir());
-  const files = [...walk(claudeDir, /\.jsonl$/).map((f) => ["claude", f] as const), ...walk(codexDir, /\.jsonl$/).map((f) => ["codex", f] as const)];
+  // without their yes, only what they wrote and answered in Noob
+  const files = !mayRead(cfg) ? [] : [...walk(claudeDir, /\.jsonl$/).map((f) => ["claude", f] as const), ...walk(codexDir, /\.jsonl$/).map((f) => ["codex", f] as const)];
   const turns: Turn[] = [];
   let sessions = 0;
   for (const [tool, f] of files) {
@@ -167,6 +168,13 @@ export function collect(cfg: Cfg, opts: { full?: boolean; maxChars?: number } = 
   writeFileSync(file, `# Owner's own words from ${sessions} sessions (${turns.length} turns, redacted)\n${hubPart}${body}\n`, { mode: 0o600 });
   return { file, turns: turns.length, sessions };
 }
+
+/** May the owner's Claude Code and Codex conversations on this machine be read? `noob init` asks when it writes this machine's
+ *  config.local.toml. Without that file the install stopped before it could ask; a file that says nothing is from a machine set up
+ *  before there was a question, which goes on as it was. */
+export const mayRead = (cfg: Cfg): boolean => cfg.learn?.history !== false && existsSync(P("config.local.toml"));
+export const HISTORY_OFF = () => L("Your Claude Code and Codex conversations on this machine are left alone. To let Noob learn from them: noob edit config.local.toml, and set history = true under [learn].",
+  "Noob 不读你在这台机器上和 Claude Code、Codex 的对话。以后想让它从中学习：运行 noob edit config.local.toml，把 [learn] 下的 history 改成 true。");
 
 export const LEARN_PROMPT = (digest: string) => `Learn the owner. Read the redacted digest of the owner's own messages to AI coding agents at:
 ${digest}

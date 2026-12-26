@@ -63,8 +63,9 @@ step "gh"; if command -v gh >/dev/null; then ok; else warn "install the GitHub C
 echo
 
 export NOOB_HOME="$HOME_DIR"
-# interactive: email code (joining) or Cloudflare login (--primary); the questions read the terminal, not the piped script
-if [ -r /dev/tty ]; then "$APP/bin/noob" init "$@" </dev/tty; else "$APP/bin/noob" init "$@"; fi
+# interactive: email code (joining) or Cloudflare login (--primary); the questions read the terminal, not the piped script;
+# without one (cloud-init, CI) /dev/tty looks readable and still cannot be opened
+if { : </dev/tty; } 2>/dev/null; then "$APP/bin/noob" init "$@" </dev/tty; else "$APP/bin/noob" init "$@"; fi
 step "background service"; run "$APP/bin/noob" install; ok
 echo
 "$APP/bin/noob" status --brief || true

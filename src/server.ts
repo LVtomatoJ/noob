@@ -18,7 +18,8 @@ import { basename, dirname, join } from "node:path";
 import type { ServerWebSocket } from "bun";
 import { type AccountInfo, type AuthMode, AUTH_FILE, accountsInfo, validMode } from "./accounts";
 import { cliCommand, startModel } from "./runner";
-import { type Cfg, DATA, JOURNAL_DAY, L, P, _commitPush, _pull, hm, isAgentCli, isEnglish, allowedClis, hostName, hostPriority, ownerTags, TAG_GLOSSARY, locked, list, loadConfig, onlineHosts, readDoc, UPDATE_REQUEST, watchCli } from "./core";
+import { TITLES } from "./builtin-routines";
+import { type Cfg, DATA, JOURNAL_DAY, L, P, _commitPush, _pull, hm, isAgentCli, allowedClis, hostName, hostPriority, ownerTags, TAG_GLOSSARY, locked, list, loadConfig, onlineHosts, readDoc, UPDATE_REQUEST, watchCli } from "./core";
 import { mediaResponse, ownerAttachments, sniffImage, uploadId, uploadProblem } from "../cloud/src/uploads";
 import { timingSafeEqual } from "node:crypto";
 import { SEARCHED, editProblem, readable, searchFiles, validPath } from "../cloud/src/files";
@@ -304,8 +305,8 @@ export function status() {
 // ---------------------------------------------------------------- settings (UI-adjustable, shared via data repo)
 const SETTABLE = ["clis", "router", "autonomy", "routines", "host", "idle", "judge", "resources", "notify_prefs", "commands", "media_days", "mcp_servers", "fleet", "slack", "discord", "claude_accounts"]; // claude_accounts: { <account>: { label, priority, enabled } }; whitelisted (fleet: only host_priority and host_tags; slack: only its rules, never a token) top-level keys
 
-const routineDesc = (r: any) =>
-  String((isEnglish() ? (r.builtin ? undefined : r.desc) : r.desc) ?? String(r.prompt ?? "").split(/(?<=[.。])\s/)[0].slice(0, 120)).trim() || undefined;
+/** An automation's name in the fleet's language: the owner's own, else what the shipped ones are called. */
+export const routineTitle = (r: any): string => String(r.desc || L(TITLES[r.name]?.en ?? "", TITLES[r.name]?.zh ?? "")).trim();
 
 /** The Slack rules the app may set: tokens are shared keys (Settings → Slack), never settings that sync. `full` fills
  *  in the defaults for the view. */
@@ -341,7 +342,9 @@ export function settingsView() {
       routines: (cfg.routine ?? []).map((r: any) => {
         const meta = { source: `routine:${r.name}`, channels: r.project ? String(r.project) : "" };
         return {
-          name: r.name, desc: routineDesc(r), every: r.every, enabled: r.enabled !== false, builtin: !!r.builtin, custom: !!r.custom, readonly: !!r.readonly,
+          name: r.name, desc: routineTitle(r) || String(r.prompt ?? "").split(/(?<=[.。])\s/)[0].slice(0, 120).trim() || undefined,
+          titles: r.desc ? undefined : TITLES[r.name], // the app has a language of its own
+          every: r.every, enabled: r.enabled !== false, builtin: !!r.builtin, custom: !!r.custom, readonly: !!r.readonly,
           prompt: r.prompt, project: r.project, requires: r.requires, only_if: r.only_if, on_change: !!r.signal, each: (r.scheduler ?? (r.kind === "learn" ? "each" : "")) === "each", task: !r.kind || r.kind === "learn",
           last: last[r.name], next: r.enabled === false ? undefined : nextRun(r.every, last[r.name]),
           clis: r.cli ? [r.cli] : allowedClis(meta, cfg), clis_own: own(cfg.clis, r.name), autonomy: level(cfg, meta), autonomy_own: own(cfg.autonomy, r.name),

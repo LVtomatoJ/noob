@@ -342,6 +342,8 @@ test("read-only routines skip approval at onboarding; others and followups stay 
   expect(A.needsApproval(cfg, "routine:daily-report")).toBe(false); // housekeeping unchanged
   expect(A.needsApproval(cfg, "routine:evolve-deep")).toBe(false); // weekly deep evolution is housekeeping too
   expect(A.needsApproval(cfg, "routine:learn")).toBe(false);
+  expect(A.needsApproval(cfg, "routine:workflow-coach")).toBe(false); // it offers on a card; asking to be allowed to ask helped nobody
+  expect(A.needsApproval(cfg, "routine:workflow-coach-2")).toBe(true);
   expect(A.needsApproval(cfg, "routine:evolve-x")).toBe(true); // a prefix alone must not bypass approval
   expect(A.needsApproval(cfg, "routine:daily-report-drafts")).toBe(true);
   // the owner's level for one automation or project decides over the general one, both ways; a former role's does not
@@ -416,11 +418,11 @@ test("a routine whose copies wait for approval is reported, not silently dead", 
 });
 
 test("a copy whose routine was removed from config.toml is a leftover, not a routine waiting on the owner", () => {
-  // the owner deleted workflow-coach from config.toml; its old copy stays in tasks/proposed and nothing can approve it
-  task("proposed", "T-0051", "routine:workflow-coach", ago(2880));
+  // the owner deleted weekly-report from config.toml; its old copy stays in tasks/proposed and nothing can approve it
+  task("proposed", "T-0051", "routine:weekly-report", ago(2880));
   expect(A.routinesAwaitingApproval(cfg)).toEqual([]);
   // the same copy under a config that still declares the routine is reported again
-  const kept = { ...cfg, routine: [...cfg.routine, { name: "workflow-coach" }] };
+  const kept = { ...cfg, routine: [...cfg.routine, { name: "weekly-report" }] };
   expect(A.routinesAwaitingApproval(kept).map((r) => r.copies)).toEqual([["T-0051"]]);
 });
 

@@ -1,6 +1,9 @@
 import { describe, expect, open, test } from "nsh/test";
 import { fileChanges, folded, lineDiff } from "./diff";
+import { lang } from "./i18n";
 import { editSkill, skillParts } from "./pages/skills";
+import { SHIPPED_SKILLS_ZH } from "./shipped-skills";
+import { type Skill, skillSummary } from "./skills";
 
 const demo = (width = 1280, height = 820) => open("./App.tsx", { storage: { "hub.url": "http://demo", "hub.token": "demo", "hub.notifyAsked": "1", "hub.lang": "zh" }, width, height, colorScheme: "light" });
 async function library() {
@@ -111,6 +114,14 @@ describe("skills in the demo", () => {
     expect(app.texts().some((t) => t.includes("随 Noob 提供"))).toBe(false); // what an install brings is no news
     await app.press("id:recent-changes >> label:deliver-change · 提出改动");
     await app.waitFor("id:skill-page");
+  });
+
+  test("in Chinese a skill Noob ships says in Chinese what it is for, whatever its version; one described anew says what was written", () => {
+    const [en, zh] = Object.entries(SHIPPED_SKILLS_ZH)[0], skill = (description: string) => ({ name: "x", origin: "learned", description }) as Skill;
+    lang.set("zh");
+    expect([en, "Use when shipping."].map((d) => skillSummary(skill(d)))).toEqual([zh, "Use when shipping."]);
+    lang.set("en");
+    expect(skillSummary(skill(en))).toBe(en);
   });
 
   test("the learning mode says what it means, and the search finds by description", async () => {

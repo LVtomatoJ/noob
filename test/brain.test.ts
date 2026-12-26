@@ -276,11 +276,11 @@ test("a task's detail names the cards it asked", () => {
 test("list_routines: a change made in settings wins over config.toml, as it does for the scheduler", () => {
   const files: Record<string, string> = {
     "config.toml": `[[routine]]\nname = "macos-check"\nevery = "1d"\nagent = "lead"\nprompt = "x"\n\n[[routine]]\nname = "nightly"\nevery = "1d"\nagent = "lead"\nenabled = false\nprompt = "y"\n`,
-    "settings.json": JSON.stringify({ routines: { "macos-check": { enabled: false }, nightly: { enabled: true, every: "2h" }, mine: { every: "1w", prompt: "Made in the app\nmore" }, gone: { every: "1d", prompt: "z", removed: true }, reset: null } }),
+    "settings.json": JSON.stringify({ routines: { "macos-check": { enabled: false }, nightly: { enabled: true, every: "2h", desc: "Nightly tidy" }, mine: { every: "1w", prompt: "Made in the app\nmore" }, gone: { every: "1d", prompt: "z", removed: true }, reset: null } }),
   };
   const rows = listRoutines({ read: (p: string) => (files[p] === undefined ? undefined : { text: files[p] }) } as any);
   expect(rows.map((r) => [r.name, r.enabled, r.every])).toEqual([["macos-check", false, "1d"], ["nightly", true, "2h"], ["mine", true, "1w"]]);
-  expect(rows[2].about).toBe("Made in the app");
+  expect(rows.map((r) => r.about)).toEqual(["x", "Nightly tidy", "Made in the app"]); // called what the owner calls it
 });
 
 test("a reply on an answered card tells the brain it is new work, not a second answer (T-12417)", () => {

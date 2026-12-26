@@ -18,10 +18,10 @@ export function needsApproval(cfg: Cfg, source: string, channels?: string, filed
   // want changed comes back as followups, which are still gated
   const rn = source.match(/^routine:(.+)$/)?.[1];
   if (rn && ((cfg.autonomy?.auto_routines ?? []).includes(rn) || (cfg.routine ?? []).some((r: any) => r.name === rn && (r.readonly === true || r.kind === "learn")))) return false;
-  // onboarding: everything self-generated, except the hub's own housekeeping. Match the exact source, not a prefix:
+  // onboarding: everything self-generated, except the hub's own housekeeping and the coach, whose runs end in a card. Match the exact source, not a prefix:
   // `routine:evolve` used to pass `routine:evolve-deep` (and `learn` would pass any `learn-*` routine), so a new
   // routine could bypass the owner's approval just by starting with one of these words.
-  return !/^(?:idle|routine:(?:evolve|evolve-deep|triage-inbound|daily-report|learn))$/.test(source);
+  return !/^(?:idle|routine:(?:evolve|evolve-deep|triage-inbound|daily-report|learn|workflow-coach))$/.test(source);
 }
 
 const QUEUED = ["inbox", "active", "waiting", "blocked"];
@@ -86,7 +86,7 @@ export function noteStuckRoutine(cfg: Cfg, name: string, id: string, state: Reco
 /** Routines that fire on schedule but can only start once the owner approves a batch: their copies wait in
  *  tasks/proposed. In config.toml such a routine looks healthy and the scheduler really does mint a copy every
  *  period, so nothing anywhere says it never produced anything — an owner who does not answer cards gets a dead
- *  routine that reads as a working one (`weekly-report` / `workflow-coach` under onboarding, 2026-11-20). */
+ *  routine that reads as a working one (`weekly-report` under onboarding, 2026-11-20). */
 export function routinesAwaitingApproval(cfg: Cfg): { name: string; copies: string[]; since: string }[] {
   const out = new Map<string, { name: string; copies: string[]; since: number }>();
   for (const p of list(P("tasks", "proposed"), /^T-.*\.md$/)) {

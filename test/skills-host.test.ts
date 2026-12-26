@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HOME_DIR, P, writeDoc } from "../src/core";
 import { buildPrompt, cliCommand, runAgent } from "../src/runner";
+import { SHIPPED_SKILLS_ZH } from "../app/shipped-skills";
 import { catalogue, forgetCatalogue, noteSkillUse, offerShipped, shippedSkills, skillArgs, skillCmd, skillNote, skillSet, skillStore, skillsUsed } from "../src/skills";
 import { shellBash } from "../src/shell";
 import { hashed, validateSkill } from "../cloud/src/skills";
@@ -170,6 +171,7 @@ test("every skill a release ships is valid", async () => {
   const shipped = await shippedSkills(), names = readdirSync(join(import.meta.dir, "..", "skills")).sort();
   expect(shipped.map((s) => s.name)).toEqual(names);
   for (const s of shipped) expect([s.name, validateSkill(s.name, s.files)]).toEqual([s.name, []]);
+  expect(Object.keys(SHIPPED_SKILLS_ZH)).toEqual(shipped.map((s) => s.description)); // the app says in Chinese what each is for
 });
 
 test("the primary fills an empty store once, then only proposes what a release changed", async () => {

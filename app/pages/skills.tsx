@@ -7,7 +7,7 @@ import { type FileChange, fileChanges, type Part } from "../diff";
 import { cliName } from "../hub";
 import { L } from "../i18n";
 import { ago, Block, clock, Dropdown, Empty, failure, Field, FieldHint, giveUp, Head, Line, MONO, Page, Problem, TextArea } from "../parts";
-import type { Skill, SkillDetail, SkillFile, SkillLog, SkillVersion } from "../skills";
+import { type Skill, type SkillDetail, type SkillFile, type SkillLog, skillSummary, type SkillVersion } from "../skills";
 import { alpha, Badge, Button, colors, hovered, Icon, Indicator, type IndicatorStatus, radius, SearchField, Segmented, touch } from "../ui";
 
 // ---------------------------------------------------------------- SKILL.md
@@ -232,7 +232,7 @@ function Change(props: { desk: Desk; skill: Skill; version: number; read: Read; 
         <Text style={{ fontSize: 13, color: colors.muted }}>{[props.here ? "" : projectName(d, props.skill.scope), v() ? who(v()!.by) : "", ago(v()?.ts)].filter(Boolean).join(" · ")}</Text>
       </View>
       <If when={typeof about() === "string"}><Problem text={String(about())} again={() => void load()} /></If>
-      <If when={kind() === "new" && props.skill.description}><Text style={{ fontSize: 13.5, lineHeight: 19, color: colors.muted }}>{props.skill.description}</Text></If>
+      <If when={kind() === "new" && props.skill.description}><Text style={{ fontSize: 13.5, lineHeight: 19, color: colors.muted }}>{skillSummary(props.skill)}</Text></If>
       <If when={v()?.note}><Text style={{ fontSize: 14.5, lineHeight: 21, color: colors.text, userSelect: "text" }}>{noteWords(v()!.note)}</Text></If>
       <Evidence desk={d} items={v()?.evidence ?? []} />
       <If when={props.skill.status === "archived" && kind() === "change"}><Text style={{ fontSize: 13.5, lineHeight: 19, color: colors.muted }}>{L("This skill is archived. Publishing puts it back to use.", "这个 Skill 已经归档，发布后会重新启用。")}</Text></If>
@@ -310,7 +310,7 @@ export function SkillsPage(props: { desk: Desk }) {
   const wanted = signal<"review" | "auto" | null>(null), modeError = signal("");
   const all = () => d.skills.list() ?? [];
   const waiting = () => all().filter((s) => s.pending);
-  const hit = (s: Skill) => `${s.name} ${s.description} ${s.scope && projectName(d, s.scope)}`.toLowerCase().includes(q().trim().toLowerCase());
+  const hit = (s: Skill) => `${s.name} ${s.description} ${skillSummary(s)} ${s.scope && projectName(d, s.scope)}`.toLowerCase().includes(q().trim().toLowerCase());
   const live = () => all().filter((s) => s.status === "active" && hit(s));
   const archived = () => all().filter((s) => s.status === "archived" && hit(s));
   const scopes = () => { const order = d.projects.list().map((c) => c.slug), at = (x: string) => (x ? (order.indexOf(x) + 1 || order.length + 1) : 0); return [...new Set(live().map((s) => s.scope))].sort((a, b) => at(a) - at(b)); };
@@ -325,7 +325,7 @@ export function SkillsPage(props: { desk: Desk }) {
   /** At a line's end: what is out of the ordinary, then its use. A phone has room for three of them. */
   const facts = (s: Skill, all = false) => [s.pending && L("change waits", "有改动"), s.locked && L("locked", "已锁定"), s.origin === "owner" ? L("yours", "你写的") : s.origin === "learned" && L("learned", "学来的"), times(s.uses), ago(s.last_used)].filter(Boolean).slice(0, all || d.wide() ? 5 : 3).join(" · ");
   const line = (s: () => Skill) => (
-    <Line testID={`skill-${s().id}`} title={s().name} detail={s().description || L("Never published", "没有发布过")} end={s().version ? facts(s()) : ""} dim={s().status === "archived"}
+    <Line testID={`skill-${s().id}`} title={s().name} detail={skillSummary(s()) || L("Never published", "没有发布过")} end={s().version ? facts(s()) : ""} dim={s().status === "archived"}
       label={[s().name, facts(s(), true)].join(L(", ", "，"))} onPress={() => d.open({ name: "skill", id: s().id })} />
   );
   return (
@@ -674,7 +674,7 @@ function OneSkill(props: { desk: Desk; id: string }) {
         {(s) => (
           <>
             <View style={{ gap: 10 }}>
-              <Head title={s().name} detail={s().description} badge={s().status === "archived" ? <Badge label={L("Archived", "已归档")} /> : s().version ? undefined : <Badge label={L("Not published", "未发布")} />}
+              <Head title={s().name} detail={skillSummary(s())} badge={s().status === "archived" ? <Badge label={L("Archived", "已归档")} /> : s().version ? undefined : <Badge label={L("Not published", "未发布")} />}
                 aside={!s().version || editing() ? undefined : s().status === "archived" ? <Button testID="skill-restore" variant="primary" loading={busy() === "restore"} label={L("Restore", "恢复")} onPress={() => void restore()} />
                   : <Button testID="skill-edit-open" icon="pencil" label={L("Edit", "编辑")} onPress={() => editing.set(true)} />} />
               <View style={{ gap: 4 }}>

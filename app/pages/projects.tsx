@@ -4,9 +4,10 @@ import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
 import { AlertDialog } from "nsh/base";
 import { type Channel, slugify } from "../channels";
 import { type Desk, keepsWriting } from "../desk";
-import { activityLine, areaAutonomy, areaClis, dayKey, dayLabel, everyLabel, needsLabel, type TaskInfo } from "../hub";
+import { activityLine, areaAutonomy, areaClis, automationTitle, dayKey, dayLabel, everyLabel, needsLabel, type TaskInfo } from "../hub";
 import { L } from "../i18n";
 import { ago, AutonomyPick, Block, Empty, failure, Field, FieldHint, FormDialog, giveUp, Head, Line, MONO, Page, Problem, RunnerPick, TaskLine, TextArea } from "../parts";
+import { skillSummary } from "../skills";
 import { Badge, Button, colors, Indicator, SearchField } from "../ui";
 
 /** What stands in a block's place while it has nothing to list: why it could not be read, that it is on its way, or what will appear. */
@@ -353,7 +354,7 @@ function Details(props: { desk: Desk; project: Channel }) {
       <Block testID="project-skills" title="Skills" count={skills()?.length}>
         <If when={skills()?.length} else={<Nothing loaded={!!skills()} error={skillsError()} none={L("None of its own. What is learned from this project’s work shows here; the general ones are under Skills.", "还没有专属的。从这个项目的工作里学到的做法会出现在这里，通用的在「Skills」里。")} />}>
           <View><Each of={skills() ?? []} key={(k) => k.id}>{(k) => (
-            <Line title={k().name} detail={k().description}
+            <Line title={k().name} detail={skillSummary(k())}
               aside={<If when={k().pending}><Badge label={L("Change to review", "有改动待确认")} variant="info" /></If>} onPress={() => d.open({ name: "skill", id: k().id })} />
           )}</Each></View>
         </If>
@@ -362,7 +363,7 @@ function Details(props: { desk: Desk; project: Channel }) {
       <Block testID="project-automations" title={L("Automations", "自动化")} count={automations()?.length}>
         <If when={automations()?.length} else={<Nothing loaded={!!automations()} error={d.settings.error()} none={L("None. One made under Automations for this project shows here.", "还没有。在「自动化」里为这个项目新建的会出现在这里。")} />}>
           <View><Each of={automations() ?? []} key={(r) => r.name}>{(r) => (
-            <Line title={r().desc || r().name} detail={(r().enabled ? "" : L("Off · ", "已关闭 · ")) + everyLabel(r().every)} dim={!r().enabled} onPress={() => d.open({ name: "automation", id: r().name })} />
+            <Line title={automationTitle(r())} detail={(r().enabled ? "" : L("Off · ", "已关闭 · ")) + everyLabel(r().every)} dim={!r().enabled} onPress={() => d.open({ name: "automation", id: r().name })} />
           )}</Each></View>
         </If>
       </Block>

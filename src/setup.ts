@@ -3,9 +3,11 @@ import { $ } from "bun";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, win32 } from "node:path";
-import { type Cfg, CODE, DATA, HOME_DIR, P, isCloudDeployHost } from "./core";
+import { type Cfg, CODE, DATA, HOME_DIR, L, P, isCloudDeployHost } from "./core";
+import { acceptRule } from "./guard";
 import { machineName } from "./machine";
 import { sample } from "./resources";
+import { HISTORY_OFF } from "./sessions";
 
 const STATE_DIRS = [
   "tasks/proposed", "tasks/rejected", "tasks/waiting", "tasks/inbox", "tasks/active", "tasks/blocked", "tasks/failed", "tasks/done",
@@ -24,6 +26,9 @@ function seedTemplates() {
   walk("");
   for (const d of STATE_DIRS) { mkdirSync(P(d), { recursive: true }); if (!readdirSync(P(d)).length) writeFileSync(P(d, ".gitkeep"), ""); }
 }
+
+/** A question only a person at the terminal can answer; "" from a script, or with the output going elsewhere. */
+const ask = (q: string) => (process.stdin.isTTY && process.stdout.isTTY ? (prompt(q) ?? "").trim() : "");
 
 /** Worker host: owner email login → POST /api/host/join → this machine's token. */
 async function joinViaLogin(url: string, host: string): Promise<string | null> {
@@ -96,6 +101,7 @@ export async function init(opts: { worker?: string; token?: string; primary?: bo
   if (cfg.includes('primary = "__PRIMARY__"')) {
     cfg = cfg.replace('primary = "__PRIMARY__"', `primary = "${me}"`)
       .replace('# url = "__URL__"', `url = "http://${me}:8787"`);
+    if (/^(?:2|en)/i.test(ask("Language for Noob's messages to you / Noob 用什么语言和你说话: 1 = 简体中文, 2 = English [1]"))) cfg = cfg.replace(/^# (?=language = "en")/m, "");
     writeFileSync(cfgPath, cfg);
     console.log(`this host (${me}) is the fleet primary`);
   }
@@ -122,9 +128,22 @@ export function adoptedWorker(worker: string, token?: string): { cloud: { url: s
   return { cloud: { url, name }, token: token.trim() };
 }
 
+/** This machine's first install: also the moment to ask whether Noob may read the owner's conversations here. A machine set
+ *  up before it asked has no answer and goes on as it was. */
 function writeLocalConfig(me: string) {
-  if (!existsSync(P("config.local.toml")))
-    writeFileSync(P("config.local.toml"), `# per-machine overrides & secrets (never synced)\n[host]\n# name = "${me}"\n# caps = []\n# max_parallel = 3\n\n[notify]\n# slack_bot_token = ""\n# discord_bot_token = ""\n`);
+  if (existsSync(P("config.local.toml"))) return;
+  if (process.stdin.isTTY && process.stdout.isTTY) console.log(L(`
+Noob can learn your preferences from your own conversations with Claude Code and Codex on this machine.
+Every night it takes what you wrote there since the last time, with a piece of the reply before it; the first time, what is there already.
+It removes the keys and passwords it recognises. The AI you use on this machine sums up the rest into Noob's memory, which all your
+machines share. The text itself goes nowhere else.`, `
+Noob 可以从你在这台机器上和 Claude Code、Codex 的对话里学习你的偏好。
+它每天夜里读你新说的话，加上前一条 AI 回复的片段；第一次会读已有的对话。
+认得出的密钥和密码会先去掉，其余交给你在这台机器上用的 AI 总结，结论记进 Noob 的记忆，你的所有机器共用。原文不会发到别处。`));
+  const history = /^(?:y|是|好|可以)/i.test(ask(L("May it read them? [y/N]", "允许它读吗？[y/N]")));
+  if (!history) console.log(HISTORY_OFF());
+  writeFileSync(P("config.local.toml"), `# per-machine overrides & secrets (never synced)\n[host]\n# name = "${me}"\n# caps = []\n# max_parallel = 3\n\n[notify]\n# slack_bot_token = ""\n# discord_bot_token = ""\n\n[learn]\nhistory = ${history}   # may Noob learn from your Claude Code and Codex conversations on this machine\n`);
+  acceptRule("config.local.toml"); // the answer is the owner's, also while a run goes on here
 }
 
 // ------------------------------------------------------------------ self-update

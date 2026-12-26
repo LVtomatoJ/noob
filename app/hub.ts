@@ -368,6 +368,8 @@ export type Autonomy = "onboarding" | "assisted" | "autonomous" | (string & {});
  *  from a primary older than skills. */
 export type Automation = {
   name: string; desc?: string; every: string; enabled: boolean;
+  /** What Noob calls one it ships, while the owner has not named it: `desc` is in the fleet's language, the app has its own. */
+  titles?: { en: string; zh: string };
   /** Shipped with Noob / made in the app / looks but changes nothing. */
   builtin?: boolean; custom?: boolean; readonly?: boolean;
   prompt?: string; project?: string; requires?: string;
@@ -377,6 +379,8 @@ export type Automation = {
   last?: string; next?: string;
   clis?: string[]; clis_own?: string[] | null; autonomy?: Autonomy; autonomy_own?: Autonomy | null;
 };
+
+export const automationTitle = (a: Automation): string => (a.titles ? L(a.titles.en, a.titles.zh) : a.desc) || a.name;
 
 export type SettingsView = {
   current: Record<string, unknown>;

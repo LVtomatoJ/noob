@@ -132,7 +132,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
             prompt: L("Read issues opened since the last run. Label them and say which ones need me.", "读上次运行之后新开的 issue，打标签，并说明哪些需要我处理。") }),
           automation({ name: "links", desc: L("Check the website for broken links", "检查网站死链"), every: "daily 08:00", project: "website", autonomy_own: "autonomous", autonomy: "autonomous", enabled: false, custom: true,
             prompt: L("Check every page of the website for broken links and fix them in one pull request.", "检查网站每个页面的死链，并在一个 PR 里修好。") }),
-          automation({ name: "learn", desc: L("Learn from finished work", "从完成的工作里学习"), every: "daily 03:00", ...clock(3), each: true }), // the primary writes its prompt
+          automation({ name: "learn", desc: L("Learn your preferences from your AI conversations", "从你和 AI 的对话里学习你的偏好"), every: "daily 03:00", ...clock(3), each: true }), // the primary writes its prompt
           automation({ name: "usage-report", desc: L("Last week in numbers", "上周的使用数据"), every: "weekly MON 09:00", ...clock(9, true), builtin: true, task: false }),
         ],
         hosts: [
