@@ -389,6 +389,11 @@ test("task history: every task in pages, newest first, and any one of them on it
   files["tasks/proposed/T-0205.md"] = doc("T-0205", "created: 2026-05-01T00:00:00Z\nchannels: shop", "> tidy up");
   expect(taskHistory(st, { channel: "shop" }).tasks).toMatchObject([{ id: "T-0205", state: "proposed" }]);
   expect(taskHistory(st, { state: "waiting" }).tasks.map((t) => t.id)).toEqual(["T-0205"]);
+  // how many each filter would find, whichever is on; a search narrows them all
+  const counts = { all: 124, active: 1, waiting: 1, blocked: 0, done: 121, failed: 1 };
+  expect(taskHistory(st).counts).toEqual(counts);
+  expect(taskHistory(st, { state: "waiting", limit: 1 }).counts).toEqual(counts);
+  expect(taskHistory(st, { query: "T-0205" }).counts).toEqual({ all: 1, active: 0, waiting: 1, blocked: 0, done: 0, failed: 0 });
   expect(taskInfo(st, "T-0205")).toMatchObject({ state: "proposed", request: "tidy up" });
   delete files["tasks/proposed/T-0205.md"];
   // sort=created puts the newest task first, whatever changed last
