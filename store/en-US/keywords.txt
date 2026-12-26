@@ -1,1 +1,1 @@
-AI,agent,skills,Claude,Codex,automation,assistant,tasks,self-hosted,workflow,developer,remote
+AI,agent,skills,automation,assistant,tasks,self-hosted,workflow,developer,remote,coding,projects
