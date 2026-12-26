@@ -222,6 +222,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
     ] });
     emit({ ...at(5), from: "hub", kind: "notice", ref: "T-0117", channel: "website", text: L("Started T-0117: drafting the launch blog post.", "开始 T-0117：起草发布博客。") });
   }
+  let fleetAt = "", fleetWaits = false; // "update all machines": the busy ones wait a while
   let seeded = false;
   const ensure = () => { if (!seeded) { seeded = true; seed(); } };
 
@@ -240,6 +241,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       running: active.filter((t) => t.host === name).map((t) => ({ id: t.id, title: t.title, agent: t.agent, started: t.started, activity: t.activity })),
       recent: tasks.filter((t) => t.host === name && t.state === "done").slice(0, 3).map((t) => ({ id: t.id, title: t.title, state: "done", finished: t.finished })),
       slots: 3, free: Math.max(0, 3 - active.filter((t) => t.host === name).length),
+      ...(fleetAt ? { update: { at: fleetAt, ts: iso(), state: fleetWaits && active.some((t) => t.host === name) ? "waiting" : "current" } } : {}),
       rev: "e2ddc14b7f0c3d9a8e6f5b4c3d2e1f0a9b8c7d6e", rev_url: "https://github.com/LVtomatoJ/noob",
     });
     return {
@@ -249,6 +251,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       decisions: cards.filter((c) => c.open).map(({ id, kind, question, held, task }) => ({ id, kind, question, held, ...(task ? { task } : {}) })),
       hosts: [host("studio", "macos", "arm64", ["claude", "codex", "agy"], true), host("linux-box", "linux", "x64", ["claude", "codex"], false)],
       skills: skills.status(),
+      ...(fleetAt ? { update: { at: fleetAt } } : {}),
       hub: { online: true, seen: iso(0) },
     };
   }
@@ -479,7 +482,9 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         return ok({ ok: true, queued: busy });
       }
       case "POST /api/fleet/update":
-        later(800, () => say({ from: "hub", kind: "system", text: L("Every machine is already on the latest version.", "所有机器都已经是最新版本。") }));
+        fleetAt = iso(); fleetWaits = true;
+        later(800, pushStatus);
+        later(20_000, () => { fleetWaits = false; pushStatus(); say({ from: "hub", kind: "system", text: L("Every machine is on the latest version.", "所有机器都已经是最新版本。") }); });
         return ok();
       case "GET /api/files/list": {
         const prefix = q("prefix");
