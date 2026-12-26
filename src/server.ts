@@ -38,7 +38,7 @@ import { localSkills, skillStore } from "./skills";
 import { isPick } from "./autonomy";
 import { IGNORE } from "./decisions";
 import { level, routineOf } from "./work";
-import { ensureWebClient } from "./webclient";
+import { ensureWebClient, webHeaders } from "./webclient";
 import { localSecretList, localSecretPut, localSecretReveal } from "./secrets";
 import { checkSlack, OLD_MARK, SLACK_MANIFEST, slackOn, slackStatus } from "./slack";
 import { DISCORD_PERMISSIONS, discordRules, discordStatus } from "./discord";
@@ -872,7 +872,7 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
       if (existsSync(join(NSH_WEB, "index.html")) && !url.pathname.startsWith("/api/") && !url.pathname.startsWith("/media/")) {
         const rel = url.pathname === "/" ? "index.html" : decodeURIComponent(url.pathname).replace(/^\/+/, "");
         const f = join(NSH_WEB, rel);
-        if (!rel.includes("..") && existsSync(f) && statSync(f).isFile()) return new Response(Bun.file(f));
+        if (!rel.includes("..") && existsSync(f) && statSync(f).isFile()) return new Response(Bun.file(f), { headers: webHeaders(rel) });
       }
       if (url.pathname === "/" || url.pathname === "/index.html")
         return new Response(Bun.file(join(import.meta.dir, "..", "web", "index.html")));
