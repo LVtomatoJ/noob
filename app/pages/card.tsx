@@ -12,7 +12,7 @@ import { L } from "../i18n";
 import { MediaRow } from "../media";
 import { answerText, askLine, type Option, optionName, optionOf, optionWords, pressable, roomOf, shortGitHubRefs } from "../message";
 import { ago } from "../parts";
-import { BarButton, Button, Card, colors, dense, focusRing, footRoom, Group, H, Icon, Kbd, key, Para, Row, RowLine, Screen, Story, T, touch, V, well } from "../ui";
+import { BarButton, Button, Card, colors, dense, focusRing, footRoom, Group, H, Icon, Kbd, key, Para, Row, RowLine, Screen, Story, T, touch, V } from "../ui";
 import { Approved, Offers, offersOf } from "./offers";
 import { asks, firstWords, nextToday, WaitingGroup } from "./today";
 
@@ -149,7 +149,7 @@ function Choices(props: { id: string; options: Option[]; picked: string | null; 
               ref={(r) => { if (!i()) top = r; }} onLayout={() => { if (!i() && top) props.first(top); }}
               style={{ flexDirection: "row", gap: dense() ? 11 : 13, paddingHorizontal: dense() ? 14 : 16, paddingVertical: dense() ? 12 : 15 }}>
               <RowLine inset={dense() ? 45 : 53} />
-              <View style={{ width: dense() ? 20 : 24, height: dense() ? 20 : 24, borderRadius: 12, flexShrink: 0, alignItems: "center", justifyContent: "center", ...(on() ? key() : well()) }}>
+              <View style={{ width: dense() ? 20 : 24, height: dense() ? 20 : 24, borderRadius: 12, flexShrink: 0, alignItems: "center", justifyContent: "center", ...(on() ? key() : { borderWidth: 1.5, borderColor: colors.faint }) }}>
                 <If when={on()}><Icon name="check" size={dense() ? 13 : 16} weight={2.6} tint={colors.onAccent} /></If>
               </View>
               <V gap={3} style={{ flex: 1 }}>
