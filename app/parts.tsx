@@ -66,7 +66,7 @@ export const cliDetail = (c: string[]) => {
 export type DropdownOption = { id: string; label: string; detail?: string; testID?: string };
 
 /** A labelled value that opens a menu of its choices (each with a line saying what it means). */
-export function Dropdown(props: { label: string; value: string; options: DropdownOption[]; selected: string; onPick: (id: string) => void; testID?: string }) {
+export function Dropdown(props: { hideLabel?: boolean; label: string; value: string; options: DropdownOption[]; selected: string; onPick: (id: string) => void; testID?: string }) {
   return (
     <Menu
       align="end"
@@ -82,7 +82,7 @@ export function Dropdown(props: { label: string; value: string; options: Dropdow
           hoverStyle={{ backgroundColor: colors.field, borderColor: alpha(colors.text, edge.hover) }}
           style={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%", height: size.control, paddingLeft: 12, paddingRight: 10, borderRadius: corner.control, borderCurve: "continuous", borderWidth: 1, borderColor: alpha(colors.text, edge.rest), backgroundColor: colors.field, cursor: "default" }}
         >
-          <Text style={{ fontSize: font.xs, color: colors.muted }}>{props.label}</Text>
+          <If when={!props.hideLabel}><Text style={{ fontSize: font.xs, color: colors.muted }}>{props.label}</Text></If>
           <Text style={{ flexShrink: 1, minWidth: 0, fontSize: font.sm, fontWeight: "500", color: colors.text, numberOfLines: 1 }}>{props.value}</Text>
           <Icon name="chevron-down" size={12} tint={colors.muted} />
         </View>
@@ -102,12 +102,12 @@ export function Dropdown(props: { label: string; value: string; options: Dropdow
 
 const FOLLOW = "default";
 /** The runners of one area of work, in the order they are tried. Without its own it follows all other work's. */
-export function RunnerPick(props: { view: SettingsView; area: string; own: string[] | null; save: (patch: Record<string, unknown>) => unknown; testID?: string }) {
+export function RunnerPick(props: { hideLabel?: boolean; view: SettingsView; area: string; own: string[] | null; save: (patch: Record<string, unknown>) => unknown; testID?: string }) {
   const general = () => props.view.effective.clis ?? ["claude", "codex"];
   const top = () => props.area === "general"; // the default itself has nothing to follow
   const id = () => props.testID ?? `runners-${props.area}`;
   return (
-    <Dropdown testID={id()} label={L("Runners", "运行器")} value={props.own ? cliLabel(props.own) : top() ? cliLabel(general()) : L(`Default (${cliLabel(general())})`, `默认（${cliLabel(general())}）`)}
+    <Dropdown hideLabel={props.hideLabel} testID={id()} label={L("Runners", "运行器")} value={props.own ? cliLabel(props.own) : top() ? cliLabel(general()) : L(`Default (${cliLabel(general())})`, `默认（${cliLabel(general())}）`)}
       options={[...(top() ? [] : [{ id: FOLLOW, label: L("Same as other work", "跟随默认"), detail: cliDetail(general()), testID: `${id()}-default` }]),
         ...props.view.options.clis.map((c) => ({ id: cliKey(c), label: cliLabel(c), detail: cliDetail(c), testID: `${id()}-${cliKey(c)}` }))]}
       selected={props.own ? cliKey(props.own) : top() ? cliKey(general()) : FOLLOW}
@@ -115,11 +115,11 @@ export function RunnerPick(props: { view: SettingsView; area: string; own: strin
   );
 }
 /** How far Noob goes by itself in one area of work. */
-export function AutonomyPick(props: { view: SettingsView; area: string; own: string | null; save: (patch: Record<string, unknown>) => unknown; testID?: string }) {
+export function AutonomyPick(props: { hideLabel?: boolean; view: SettingsView; area: string; own: string | null; save: (patch: Record<string, unknown>) => unknown; testID?: string }) {
   const level = () => props.view.effective.autonomy;
   const id = () => props.testID ?? `level-${props.area}`;
   return (
-    <Dropdown testID={id()} label={L("Autonomy", "自主程度")} value={props.own ? autonomyLabel(props.own) : L(`Default (${autonomyLabel(level())})`, `默认（${autonomyLabel(level())}）`)}
+    <Dropdown hideLabel={props.hideLabel} testID={id()} label={L("Autonomy", "自主程度")} value={props.own ? autonomyLabel(props.own) : L(`Default (${autonomyLabel(level())})`, `默认（${autonomyLabel(level())}）`)}
       options={[{ id: FOLLOW, label: L("Same as other work", "跟随默认"), detail: AUTONOMY_DETAIL()[level()], testID: `${id()}-default` },
         ...props.view.options.autonomy.map((l) => ({ id: l, label: autonomyLabel(l), detail: AUTONOMY_DETAIL()[l], testID: `${id()}-${l}` }))]}
       selected={props.own ?? FOLLOW}

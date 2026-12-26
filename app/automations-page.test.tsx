@@ -3,7 +3,10 @@ import { settingsShown, type Automation, type SettingsView } from "./hub";
 import { automationName } from "./pages/automations";
 import { clockOf, everyOf, fleetClock, planOf } from "./pages/automation-time";
 
-const URL = "http://hub.test:8787";
+import { go, hub, STORAGE, URL } from "./testing";
+
+const wide = { width: 1280, height: 860, platform: "macos" } as const;
+const phone = { width: 390, height: 844, platform: "ios" } as const;
 type Req = { url: string; body?: string | null };
 type Row = Record<string, unknown> & { id: string };
 const iso = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
@@ -11,14 +14,15 @@ const run = (id: string, name: string, min: number, extra: Record<string, unknow
 const routine = (a: Partial<Automation> & { name: string }): Automation => ({ every: "daily 09:00", enabled: true, task: true, prompt: `Do ${a.name}`, clis: ["claude"], clis_own: null, autonomy: "assisted", autonomy_own: null, ...a });
 
 /** The Worker and a primary that has not reported back: a save changes `current` only, a run waits for `runs` or `said`. */
-function server(o: { routines?: Automation[]; current?: Record<string, unknown>; tasks?: Row[]; effective?: Record<string, unknown> } = {}) {
-  const s = { puts: [] as any[], asked: [] as string[], limits: [] as number[], tasks: o.tasks ?? [], said: [] as unknown[], fail: false, runFails: 0 };
+function server(o: { routines?: Automation[]; current?: Record<string, unknown>; tasks?: Row[]; active?: Row[]; recent?: Row[]; effective?: Record<string, unknown> } = {}) {
+  const s = { puts: [] as any[], asked: [] as string[], limits: [] as number[], tasks: o.tasks ?? [], said: [] as unknown[], fail: false, runFails: 0, historyFails: 0, cancelled: [] as string[], queued: false };
   let view = { current: o.current ?? {}, effective: { autonomy: "assisted", clis: ["claude"], max_parallel: 2, routines: o.routines ?? [], ...o.effective }, options: { clis: [["claude"], ["codex"]], autonomy: ["onboarding", "assisted", "autonomous"] } };
   const deep = (a: any, b: any): any => { const n = { ...a }; for (const [k, v] of Object.entries(b)) n[k] = v && typeof v === "object" && !Array.isArray(v) ? deep(n[k] ?? {}, v) : v; return n; };
   const network = {
+    ...hub([]),
     [`GET ${URL}/api/feed`]: { body: { events: [{ id: "e0", ts: iso(60), from: "hub", kind: "notice", text: "hello" }] } },
     [`GET ${URL}/api/feed?*`]: () => ({ body: { events: s.said } }),
-    [`GET ${URL}/api/status`]: { body: { tasks: {}, active: [], recent: [], decisions: [], hosts: [], hub: { online: true } } },
+    [`GET ${URL}/api/status`]: { body: { tasks: {}, active: o.active ?? [], recent: o.recent ?? [], decisions: [], hosts: [], hub: { online: true } } },
     [`GET ${URL}/api/channels`]: { body: { channels: [{ slug: "website", name: "Website", goal: "Launch", status: "active", created: iso(9), last_activity: iso(9), stale: false, count: 0, items: [] }] } },
     [`GET ${URL}/api/settings`]: () => ({ body: view }),
     [`PUT ${URL}/api/settings`]: (r: Req) => {
@@ -30,17 +34,21 @@ function server(o: { routines?: Automation[]; current?: Record<string, unknown>;
     },
     [`GET ${URL}/api/tasks?*`]: (r: Req) => {
       const name = decodeURIComponent(r.url.match(/routine=([^&]*)/)?.[1] ?? ""), limit = Number(r.url.match(/limit=(\d+)/)?.[1]);
-      const all = s.tasks.filter((t) => String(t.source).endsWith(`routine:${name}`));
+      if (s.historyFails) return { status: s.historyFails, body: {} };
+      const all = s.tasks.filter((t) => String(t.source).endsWith(`routine:${name}`) || (!!t.parent && r.url.includes("followups=1")));
       s.limits.push(limit);
       return { body: { tasks: all.slice(0, limit), total: all.length } };
     },
-    [`POST ${URL}/api/routines/run`]: (r: Req) => { if (s.runFails) return { status: s.runFails, body: {} }; s.asked.push(JSON.parse(r.body!).name); return { body: { ok: true } }; },
+    [`POST ${URL}/api/tasks/cancel`]: (r: Req) => { s.cancelled.push(JSON.parse(r.body!).id); return { body: { ok: true } }; },
+    [`GET ${URL}/api/tasks/get?*`]: (r: Req) => ({ body: { ...[...s.tasks, ...o.active ?? [], ...o.recent ?? []].find((t) => r.url.includes(t.id)), runs: [] } }),
+    [`POST ${URL}/api/routines/run`]: (r: Req) => { if (s.runFails) return { status: s.runFails, body: {} }; s.asked.push(JSON.parse(r.body!).name); return { body: { ok: true, queued: s.queued } }; },
   };
   return { s, network };
 }
-const start = async (network: ReturnType<typeof server>["network"], ...presses: string[]) => {
-  const app = await open("./App.tsx", { storage: { "hub.url": URL, "hub.token": "tok", "hub.notifyAsked": "1" }, network, width: 1280, height: 820 });
-  for (const p of ["id:nav-automations", ...presses]) { await app.waitFor(p); await app.press(p); }
+const visit = async (size: typeof wide | typeof phone, network: ReturnType<typeof server>["network"], ...presses: string[]) => {
+  const app = await open("./App.tsx", { storage: STORAGE, network, ...size });
+  await go(app, "automations");
+  for (const p of presses) { await app.waitFor(p); await app.press(p); }
   return app;
 };
 
@@ -86,7 +94,7 @@ describe("the list", () => {
   test("what is on comes first, what is off below; the switch saves and moves it, and says when it could not", async () => {
     const { s, network } = server({ routines: [routine({ name: "links", desc: "Broken links" }), routine({ name: "old", desc: "Old one", enabled: false }), routine({ name: "usage", desc: "Usage numbers", task: false, prompt: undefined })],
       effective: { slack: { state: "off", received: 0, replied: 0, waiting: 0, rules: { enabled: false, channels: [], daily_limit: 10, signature: "" } } } });
-    const app = await start(network);
+    const app = await visit(wide, network);
     await app.waitFor("id:automations-off");
     expect(app.count("id:automations-own")).toBe(1);
     await app.press("id:switch-links");
@@ -105,13 +113,13 @@ describe("the list", () => {
 describe("one automation", () => {
   test("a new one is saved under a free name and opens", async () => {
     const { s, network } = server({ routines: [routine({ name: "links" })], current: { routines: { "links-2": { removed: true } } } });
-    const app = await start(network, "id:new-automation");
+    const app = await visit(wide, network, "id:new-automation");
     await app.waitFor("id:automation-create");
     expect(app.enabled("id:automation-create")).toBe(false);
     await app.type("id:automation-desc", "Links");
     await app.type("id:automation-prompt", "Check every page.");
-    await app.press("id:schedule-kind"); await app.press("id:kind-weekly");
-    await app.press("id:schedule-day"); await app.press("id:day-FRI");
+    await app.press("id:kind-weekly");
+    await app.press("id:day-FRI");
     await app.clear("id:schedule-time");
     expect(app.enabled("id:automation-create")).toBe(false);
     await app.type("id:schedule-time", "1730");
@@ -121,13 +129,12 @@ describe("one automation", () => {
     expect(s.puts[0]).toEqual({ routines: { "links-3": { desc: "Links", prompt: "Check every page.", every: "weekly FRI 17:30", enabled: true, project: "website" } } });
     await app.waitFor("id:runs");
     expect(app.shows("text:/Every Fri 17:30/")).toBe(true);
-    await app.back();
     await app.waitFor("id:automation-links-3");
   });
 
   test("a new schedule and text wait for Save; what could not be saved is not lost", async () => {
     const { s, network } = server({ routines: [routine({ name: "links" })] });
-    const app = await start(network, "id:automation-links");
+    const app = await visit(wide, network, "id:automation-links");
     await app.waitFor("id:schedule-kind");
     await app.press("id:schedule-kind"); await app.press("id:kind-every");
     await app.press("id:schedule-n-inc");
@@ -154,20 +161,19 @@ describe("one automation", () => {
 
   test("what is being written outlasts leaving the page, in a new one too", async () => {
     const { s, network } = server({ routines: [routine({ name: "links" })] });
-    const app = await start(network, "id:automation-links");
+    const app = await visit(wide, network, "id:automation-links");
     await app.waitFor("id:automation-prompt");
     await app.type("id:automation-prompt", " And images.");
-    await app.back();
-    await app.press("id:automation-links");
+    await go(app, "projects");
+    await go(app, "automations");
     await app.waitFor("id:save-content");
     expect(app.value("id:automation-prompt")).toBe("Do links And images.");
     await app.press("id:discard-content");
     await app.waitUntil(() => app.value("id:automation-prompt") === "Do links");
-    await app.back();
     await app.press("id:new-automation");
     await app.type("id:automation-desc", "Prices");
     await app.type("id:automation-prompt", "Compare them.");
-    await app.back();
+    await app.press("id:automation-new-close");
     await app.press("id:new-automation");
     expect([app.value("id:automation-desc"), app.value("id:automation-prompt")]).toEqual(["Prices", "Compare them."]);
     app.onDialog((d) => (d.title === "Discard what you typed?" ? "Discard" : null));
@@ -180,7 +186,7 @@ describe("one automation", () => {
 
   test("one Noob ships is called what the app's language calls it, until the owner names it", async () => {
     const { s, network } = server({ routines: [routine({ name: "evolve", desc: "从近 7 天的工作里学习改进", titles: { en: "Learn from the last 7 days", zh: "从近 7 天的工作里学习改进" } }), routine({ name: "focus-check", desc: "我的重点" })] });
-    const app = await start(network, "id:automation-evolve");
+    const app = await visit(wide, network, "id:automation-evolve");
     await app.waitFor("id:automation-desc");
     expect(app.value("id:automation-desc")).toBe("Learn from the last 7 days");
     expect(app.shows("id:save-content")).toBe(false);
@@ -198,7 +204,6 @@ describe("one automation", () => {
     // named: also while the primary has not reported it yet
     await app.waitUntil(() => !app.shows("id:save-content"));
     expect(app.value("id:automation-desc")).toBe("Learn from the last 7 days of work");
-    await app.back();
     await app.press("id:automation-focus-check");
     await app.waitUntil(() => app.value("id:automation-desc") === "我的重点");
   });
@@ -207,21 +212,20 @@ describe("one automation", () => {
     // needsApproval in src/autonomy.ts: its own level, else its project's, else that of all work; housekeeping never waits
     const { network } = server({ effective: { autonomy: "onboarding" }, current: { autonomy: { areas: { website: "assisted" } } },
       routines: [routine({ name: "links", project: "" }), routine({ name: "site", project: "website" }), routine({ name: "own", autonomy_own: "assisted" }), routine({ name: "looks", readonly: true }), routine({ name: "evolve" }), routine({ name: "workflow-coach" }), routine({ name: "learn-me", each: true, prompt: undefined })] });
-    const app = await start(network);
+    const app = await visit(wide, network);
     const waits: Record<string, boolean> = {};
     for (const name of ["links", "site", "own", "looks", "evolve", "workflow-coach", "learn-me"]) {
       await app.press(`id:automation-${name}`);
       await app.waitFor("id:limits");
       waits[name] = app.shows("text:/waits for your approval/");
-      await app.back();
-      await app.waitFor("id:automations-on");
+
     }
     expect(waits).toEqual({ links: true, site: false, own: false, looks: false, evolve: false, "workflow-coach": false, "learn-me": false });
   });
 
   test("runs: those with nothing to do can be hidden, earlier ones load", async () => {
     const { s, network } = server({ routines: [routine({ name: "links" })], tasks: [...Array(8)].map((_, i) => run(`T-000${i}`, "links", i * 60, i % 2 ? { quiet: true, summary: "Nothing new." } : {})) });
-    const app = await start(network, "id:automation-links");
+    const app = await visit(wide, network, "id:automation-links");
     await app.waitFor("id:more-runs");
     expect([app.count("id:task-row"), app.count("Nothing new.")]).toEqual([3, 2]);
     await app.press("id:toggle-quiet");
@@ -234,7 +238,7 @@ describe("one automation", () => {
 
   test("run now: the primary’s reason shows, and so does a call that failed", async () => {
     const { s, network } = server({ routines: [routine({ name: "links" })] });
-    const app = await start(network, "id:automation-links", "id:run-now");
+    const app = await visit(wide, network, "id:automation-links", "id:run-now");
     await app.waitUntil(() => s.asked.length === 1);
     expect(s.asked).toEqual(["links"]);
     await app.waitFor("text:/Asked the primary/");
@@ -246,17 +250,21 @@ describe("one automation", () => {
   });
 
   test("run now in the demo: the run appears by itself", async () => {
-    const app = await open("./App.tsx", { storage: { "hub.url": "http://demo", "hub.token": "demo", "hub.notifyAsked": "1" }, width: 1280, height: 820 });
+    const app = await open("./App.tsx", { storage: { "hub.url": "http://demo", "hub.token": "demo", "hub.notifyAsked": "1" }, ...wide });
     for (const p of ["id:nav-automations", "id:automation-links"]) { await app.waitFor(p); await app.press(p); }
     await app.waitFor("text:/It has not run yet/");
     await app.press("id:run-now");
     await app.waitFor("id:task-row");
+    await app.waitFor("Queue another run");
+    await app.press("id:run-now");
+    await app.waitFor("Queued");
     expect(app.enabled("id:run-now")).toBe(false);
+    await app.waitUntil(() => app.count("id:task-row") === 2);
   });
 
   test("a shipped one goes back to its original and stays off; only an own one can be deleted, after asking", async () => {
     const { s, network } = server({ routines: [routine({ name: "triage", builtin: true, enabled: false, prompt: "My words" }), routine({ name: "mine", custom: true })], current: { routines: { triage: { prompt: "My words", enabled: false } } } });
-    const app = await start(network, "id:automation-triage");
+    const app = await visit(wide, network, "id:automation-triage");
     await app.waitFor("id:reset");
     expect(app.count("id:remove")).toBe(0);
     app.onDialog((d) => (d.title === "Go back to the original?" ? "Go back" : null));
@@ -265,7 +273,6 @@ describe("one automation", () => {
     expect(s.puts).toEqual([{ routines: { triage: null } }, { routines: { triage: { enabled: false } } }]);
     await app.waitUntil(() => !app.shows("id:reset"));
     await app.waitFor("text:/The original shows here once/"); // the primary has not reported it yet
-    await app.back();
     await app.press("id:automation-mine");
     await app.waitFor("id:remove");
     app.onDialog(() => "Cancel");

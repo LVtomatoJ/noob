@@ -1,25 +1,19 @@
 // 自动化: the prompts Noob runs on a schedule or when something changes, and one of them with its runs.
 import { cleanup, computed, effect, signal, untracked, View } from "nsh";
+import { Menu } from "nsh/base";
 import { type Desk, keepsWriting, type Route } from "../desk";
-import { areaAutonomy, type Automation, automationOf, automationTitle, autonomyLabel, cliKey, cliLabel, dayKey, dayLabel, everyLabel, needsLabel, patches, type TaskInfo, timeOf } from "../hub";
+import { areaAutonomy, type Automation, automationOf, automationTitle, autonomyLabel, cliKey, cliLabel, everyLabel, needsLabel, patches, type TaskInfo } from "../hub";
 import { L } from "../i18n";
-import { ago, AutonomyPick, Block, clock, Dropdown, Empty, failure, Field, FieldHint, giveUp, Head, Line, Page, Problem as OldProblem, RunnerPick, showAlert, TaskLine, TextArea } from "../parts";
-import { BarButton, Button, colors, Dot, dense, focusRing, Group, H, hovered, Icon, ListColumn, ListGroup, ListRow, Live, Nothing, Para, Ring, Row, RowLine, Screen, T, V, Input as TextField, NumberField, size, Switch, TaskMark } from "../ui";
-
+import { ago, AutonomyPick, Dropdown, Field, giveUp, RunnerPick, since, TextArea } from "../parts";
+import { BarButton, Button, colors, dense, Dot, focusRing, Group, H, hovered, Icon, IconButton, ListColumn, ListGroup, ListRow, Live, menuBox, menuEnter, MenuPanel, MenuRow, Note, Nothing, Panel, Para, Ring, Row, RowLine, Screen, showAlert, Switch, T, V, well } from "../ui";
 import { canRun, manual, RunButton, RunMessage, running, Runs, step } from "./automation-runs";
-import { fleetClock, type FleetClock, clockOf, DAYS, everyOf, KINDS, type Plan, planOf, UNITS } from "./automation-time";
-export { clockOf, everyOf, planOf } from "./automation-time";
+import { byPrimary, Days, reads, Schedule, zoneNote } from "./automation-schedule";
+import { fleetClock, everyOf, type Plan, planOf } from "./automation-time";
 
 // ---------------------------------------------------------------- one automation in words
 
 /** What stands in its name field. */
 const named = (a?: Automation) => (a?.titles || a?.desc ? automationTitle(a) : "");
-const nextOf = (a: Automation) => {
-  if (!a.enabled || !a.next) return "";
-  const day = dayKey(a.next);
-  return Date.parse(a.next) <= Date.now() ? L("Runs any moment", "即将运行")
-    : L("Next: ", "下次：") + `${day === dayKey(new Date(Date.now() + 86_400_000).toISOString()) ? L("Tomorrow", "明天") : dayLabel(day)} ${timeOf(a.next)}`;
-};
 const lastOf = (a: Automation) => a.last ? (a.on_change ? L(`Last looked ${ago(a.last)}`, `上次查看 ${ago(a.last)}`) : L(`Last run ${ago(a.last)}`, `上次运行 ${ago(a.last)}`)) : "";
 const whenOf = (a: Automation) => {
   const plan = planOf(a.every);
@@ -37,9 +31,6 @@ export function automationName(desc: string, used: (name: string) => boolean): s
 }
 /** Runs that never wait for approval, whatever the level (src/autonomy.ts needsApproval). One that works without a prompt learns from the machine’s own history. */
 const neverWaits = (a: Automation) => !!a.readonly || /^(?:evolve|evolve-deep|triage-inbound|daily-report|learn|workflow-coach)$/.test(a.name) || (!!a.task && !a.prompt);
-/** Why the primary did not start a run it was asked for: it answers in the chat (src/server.ts `runRoutineNow`). */
-const refusal = (text: string, name: string) => [`Automation ${name} was not started: `, `自动化 ${name} 没有启动：`].filter((s) => text.startsWith(s)).map((s) => text.slice(s.length))[0];
-
 // ---------------------------------------------------------------- shared by both pages
 
 /** Reads the settings when the page opens and saves changes. The primary works out what a change means (the next run, an
@@ -49,6 +40,7 @@ function useSettings(d: Desk, refresh = false) {
   effect(() => { d.hub.status(); untracked(() => { if (look > 0) { look--; void d.settings.load(); } }); });
   if (refresh || !d.settings.view()) d.settings.load();
   return async (patch: Record<string, unknown>) => {
+    undo.set(null);
     await d.settings.save(patch);
     if (d.settings.error()) return false;
     look = 3;
@@ -68,7 +60,6 @@ const written = <K extends keyof Written>(id: string, key: K) => Object.assign((
 
 const route = (id: string): Route => ({ name: "automation", id });
 const projectName = (d: Desk, slug?: string) => slug && (d.projects.list().find((p) => p.slug === slug)?.name ?? slug);
-const zoneNote = (c: FleetClock) => c.zone ? L(`Times in ${c.zone}`, `按 ${c.zone} 时间`) : "";
 const title = () => L("Automations", "自动化");
 const newTitle = () => L("New automation", "新建自动化");
 const onTitle = () => L("On", "已开启");
@@ -237,6 +228,7 @@ export function AutomationsPage(props: { desk: Desk }) {
   const d = props.desk, b = board(d);
   return (
     <Screen testID="automations" title={title()} head="huge" heading={b.headline()} sub={b.sub()} actions={<NewButton desk={d} />} root gap={20}>
+      <UndoNote desk={d} />
       <Problem desk={d} />
       <If when={d.settings.view()}>
         <If when={b.first() || b.active().length}><Timeline board={b} /></If>
@@ -260,6 +252,7 @@ export function AutomationsList(props: { desk: Desk }) {
   const d = props.desk, b = board(d);
   return (
     <ListColumn testID="automations-list" title={title()} big={b.headline()} sub={b.sub()} bar={<NewButton desk={d} />}>
+      <UndoNote desk={d} />
       <Problem desk={d} />
       <If when={d.settings.view()}>
         <ListGroup title={L("On a schedule", "到了时间自己做")} testID="automations-on">
@@ -283,149 +276,161 @@ export function AutomationPage(props: { desk: Desk; id: string }) {
   return <If when={props.id} else={<NewAutomation desk={props.desk} />}><OneAutomation desk={props.desk} id={props.id} /></If>;
 }
 
-function Schedule(props: { plan: Plan; onChange: (p: Plan) => void; note?: string }) {
-  const p = () => props.plan;
-  const set = (change: Partial<Plan>) => props.onChange({ ...p(), ...change });
-  const name = (list: [string, string][], id: string) => list.find((x) => x[0] === id)?.[1] ?? id;
-  const pick = (list: [string, string][], prefix: string) => list.map(([id, label]) => ({ id, label, testID: `${prefix}-${id}` }));
-  return (
-    <View style={{ gap: 8 }}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-        <Dropdown testID="schedule-kind" label={L("Runs", "运行")} value={p().kind === "other" ? p().raw : name(KINDS(), p().kind)} options={pick(KINDS(), "kind")} selected={p().kind} onPick={(kind) => set({ kind: kind as Plan["kind"] })} />
-        <If when={p().kind === "every"}>
-          <NumberField testID="schedule-n" accessibilityLabel={L("How many", "间隔多少")} value={p().n} min={1} max={999} onChange={(n) => set({ n: Math.round(n) })} />
-          <Dropdown testID="schedule-unit" label={L("Unit", "单位")} value={name(UNITS(), p().unit)} options={pick(UNITS(), "unit")} selected={p().unit} onPick={(unit) => set({ unit: unit as Plan["unit"] })} />
-        </If>
-        <If when={p().kind === "weekly"}>
-          <Dropdown testID="schedule-day" label={L("Day", "哪天")} value={name(DAYS(), p().day)} options={pick(DAYS(), "day")} selected={p().day} onPick={(day) => set({ day })} />
-        </If>
-        <If when={p().kind !== "every" && p().kind !== "other"}>
-          <TextField testID="schedule-time" accessibilityLabel={L("Time", "几点")} placeholder="09:00" value={p().time} onChange={(time) => set({ time })} style={{ width: 84 }} />
-        </If>
-      </View>
-      <FieldHint text={(p().kind === "other" ? L("The primary does not know this schedule, so it will not run. Pick one here.", "主控机看不懂这个时间，所以它不会运行。在这里重新选一个。")
-        : !everyOf(p()) ? L("Write the time like 09:00.", "时间请写成 09:00 这样。")
-        : p().kind === "every" ? L("Counted from the last run.", "从上次运行算起。")
-        : L("By the primary machine’s clock.", "按主控机的时间。")) + (props.note ? L(" ", "") + props.note : "")} />
-    </View>
-  );
-}
-
 /** The project whose notes and repositories every run is given; its results show there. */
-function ProjectPick(props: { desk: Desk; slug: string; onPick: (slug: string) => void }) {
+function ProjectPick(props: { desk: Desk; slug: string; onPick: (slug: string) => void; hideLabel?: boolean }) {
   const projects = () => props.desk.projects.list().filter((p) => p.status !== "archived" || p.slug === props.slug);
   const none = () => L("None", "无");
-  return <Dropdown testID="automation-project" label={L("Project", "项目")} value={props.slug ? projects().find((p) => p.slug === props.slug)?.name ?? props.slug : none()} selected={props.slug} onPick={props.onPick}
+  return <Dropdown hideLabel={props.hideLabel} testID="automation-project" label={L("Project", "项目")} value={props.slug ? projects().find((p) => p.slug === props.slug)?.name ?? props.slug : none()} selected={props.slug} onPick={props.onPick}
     options={[{ id: "", label: none(), testID: "project-none" }, ...projects().map((p) => ({ id: p.slug, label: p.name, detail: p.goal || undefined, testID: `project-${p.slug}` }))]} />;
 }
 
 const NAME_LABEL = () => L("Name", "名称"), PROMPT_LABEL = () => L("What Noob does each time", "每次运行时要做什么");
 
-function NewAutomation(props: { desk: Desk }) {
+// A change can be undone from the list or the open automation. The next save retires the offer.
+type Undo = { id: string; text: string; created?: Written; first?: number };
+const undo = signal<Undo | null>(null);
+keepsWriting(() => undo.set(null));
+const offer = (d: Desk, change: Undo) => {
+  d.settings.toast.dismiss();
+  undo.set(change);
+  setTimeout(() => { if (undo() === change) undo.set(null); }, 5000);
+};
+function UndoNote(props: { desk: Desk; id?: string }) {
   const d = props.desk;
-  const save = useSettings(d);
+  const here = () => {
+    const top = d.top();
+    return top.name === "automation" ? props.id === top.id : top.name === "automations" && !props.id;
+  };
+  const takeBack = async () => {
+    const change = undo();
+    if (!change) return;
+    undo.set(null);
+    await d.settings.save(patches.routine(change.id, { removed: !!change.created }));
+    if (d.settings.error()) return;
+    if (change.created) {
+      drafts.update((all) => ({ ...all, "": change.created! }));
+      if (here()) { if (props.id) d.back(); d.open(route("")); }
+    } else if (here() && props.id !== change.id) d.pick(route(change.id));
+  };
+  return <If when={here() ? undo() : null}>{(u) => <Note testID="automation-undo" text={u().text} action={{ label: L("Undo", "撤回"), onPress: () => void takeBack() }} />}</If>;
+}
+
+function NewAutomation(props: { desk: Desk }) {
+  const d = props.desk, save = useSettings(d), c = useClock(d);
   const draft = { desc: written("", "desc"), prompt: written("", "prompt"), plan: written("", "plan"), project: written("", "project") }, busy = signal(false);
   const desc = () => draft.desc() ?? "", prompt = () => draft.prompt() ?? "", plan = () => draft.plan() ?? planOf("daily 09:00"), project = () => draft.project() ?? "";
-  const ready = () => !!d.settings.view() && !!desc().trim() && !!prompt().trim() && !!everyOf(plan()) && !busy();
+  const name = () => desc().trim() || [...prompt().trim().split(/\n|(?<=[。！？])|(?<=[.!?])\s/)[0]].slice(0, 80).join("");
+  const ready = () => !!d.settings.view() && !!prompt().trim() && !!everyOf(plan()) && !busy();
+  const first = computed(() => d.settings.view()?.effective.tz && c.clock().following(everyOf(plan()), c.now()));
+  const when = () => {
+    const ms = first();
+    return ms ? c.clock().at(ms, c.now()).label : "";
+  };
+  const sub = () => [when() ? L(`First run ${when()}`, `第一次：${when()}`) : "", zoneNote(c.clock()) || (!d.settings.view()?.effective.tz ? byPrimary() : ""),
+    project() ? L(`Results go to ${projectName(d, project())}`, `结果出现在「${projectName(d, project())}」里`) : ""].filter(Boolean).join(" · ");
+  const here = () => { const r = d.top(); return r.name === "automation" && r.id === ""; };
   const create = async () => {
     if (!ready()) return;
-    // runners, autonomy and projects share one set of names, and a removed automation's settings stay under its own
+    // A removed automation's settings stay under its own name. Projects use these names for their permissions, too.
     const view = d.settings.view()!, set = view.current as { routines?: object; clis?: { areas?: object }; autonomy?: { areas?: object } };
     const names = new Set([...view.effective.routines.map((a) => a.name), ...d.projects.list().map((p) => p.slug), ...[set.routines, set.clis?.areas, set.autonomy?.areas].flatMap((t) => Object.keys(t ?? {}))]);
-    const id = automationName(desc(), (n) => names.has(n));
+    const id = automationName(name(), (n) => names.has(n)), created = drafts()[""];
+    const slot = first() || undefined;
+    const text = when() ? L(`Created · ${when()}`, `已新建，${when()} 开始`) : L("Automation created", "已新建自动化");
     busy.set(true);
-    const saved = await save(patches.routine(id, { desc: desc().trim(), prompt: prompt().trim(), every: everyOf(plan()), enabled: true, ...(project() ? { project: project() } : {}) }));
+    const saved = await save(patches.routine(id, { desc: name(), prompt: prompt().trim(), every: everyOf(plan()), enabled: true, ...(project() ? { project: project() } : {}) }));
     busy.set(false);
-    if (saved) { drop(""); d.back(); d.open({ name: "automation", id }); }
+    if (!saved) return;
+    if (drafts()[""] === created) drop("");
+    offer(d, { id, created, text, first: slot });
+    if (here()) { d.back(); d.pick(route(id)); }
   };
   const cancel = async () => {
-    if ((desc().trim() || prompt().trim()) && !(await giveUp())) return;
+    if (busy() || ((desc().trim() || prompt().trim()) && !(await giveUp()))) return;
     drop("");
-    d.back();
+    if (here()) d.back();
   };
+  const submit = () => <Button testID="automation-create" variant="primary" label={L("Create", "新建")} disabled={!ready()} loading={busy()} onPress={() => void create()} />;
+  const instructions = () => <TextArea testID="automation-prompt" label={PROMPT_LABEL()} minHeight={dense() ? 82 : 136} value={prompt()} onChange={draft.prompt.set} disabled={busy()}
+    placeholder={L("What to check, what to do and when to ask you.", "像在对话里交代一样写：看什么、做什么、什么情况要来问你。")} />;
   return (
-    <Page testID="automation-new" wide={d.wide()}>
-      <Head detail={L("Noob does this by itself at the time you set, and tells you when there is something to know.", "到了设定的时间 Noob 自己去做，有值得知道的结果会告诉你。")} />
-      <View style={{ gap: 18 }}>
-        <Field testID="automation-desc" label={NAME_LABEL()} placeholder={L("e.g. Check the website for broken links", "例如：检查网站死链")} value={desc()} onChange={draft.desc.set} maxLength={80} />
-        <TextArea testID="automation-prompt" label={PROMPT_LABEL()} minHeight={140} value={prompt()} onChange={draft.prompt.set}
-          placeholder={L("Write it as you would ask in the chat: what to look at, what to do, and when to ask you.", "像在对话里交代一样写：看什么、做什么、什么情况要来问你。")} />
-        <Schedule plan={plan()} onChange={draft.plan.set} />
-        <View style={{ gap: 8, alignItems: "flex-start" }}>
-          <ProjectPick desk={d} slug={project()} onPick={draft.project.set} />
-          <FieldHint text={L("With a project, every run knows its repositories and notes, and results show in it.", "选了项目，每次运行都会带上它的仓库和说明，结果也出现在项目里。")} />
+    <Panel testID="automation-new" title={newTitle()} open={here()} fields tall width={640} gap={18} onClose={() => { if (!busy() && here()) d.back(); }}
+      action={<If when={!d.wide()}>{submit()}</If>}
+      foot={d.wide() ? <H gap={8}>
+        <T t="subh" c={colors.muted} style={{ flex: 1 }}>{L("Noob will tell you when there’s news.", "有值得知道的结果会告诉你")}</T>
+        <Button testID="automation-discard" label={L("Cancel", "取消")} disabled={busy()} onPress={() => void cancel()} />
+        {submit()}
+      </H> : undefined}>
+      <Problem desk={d} />
+      <If when={!d.wide()}>{instructions()}</If>
+      <V gap={4}>
+        <T testID="schedule-reads" t="large" num header lines={3}>{d.wide() && name() ? L(`${name()} · ${reads(plan())}`, `${everyLabel(everyOf(plan()))}，Noob 自己做：${name()}`) : reads(plan())}</T>
+        <T testID="schedule-first" t={dense() ? "body" : "subh"} num c={colors.muted}>{sub()}</T>
+      </V>
+      <Schedule plan={plan()} onChange={draft.plan.set} creating />
+      <If when={d.wide()}>{instructions()}</If>
+      <View style={{ flexDirection: d.wide() ? "row" : "column", alignItems: d.wide() ? "flex-end" : "stretch", gap: 14 }}>
+        <View style={{ flex: d.wide() ? 1 : undefined, minWidth: 0 }}>
+          <Field testID="automation-desc" label={NAME_LABEL()} placeholder={L("Leave blank to use the instructions", "不填就由 Noob 起")} value={desc()} onChange={draft.desc.set} maxLength={80} />
         </View>
-        <OldProblem testID="problem" text={d.settings.error()} />
-        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-          <Button testID="automation-discard" variant="ghost" label={L("Cancel", "取消")} disabled={busy()} onPress={() => void cancel()} />
-          <Button testID="automation-create" variant="primary" label={L("Create", "新建")} disabled={!ready()} loading={busy()} onPress={() => void create()} />
-        </View>
+        <View style={{ maxWidth: d.wide() ? "45%" : "100%" }}><ProjectPick desk={d} slug={project()} onPick={draft.project.set} /></View>
       </View>
-    </Page>
+      <If when={!d.wide()}><Button testID="automation-discard" variant="ghost" label={L("Discard draft", "放弃草稿")} onPress={() => void cancel()} disabled={busy()} /></If>
+    </Panel>
   );
 }
 
-const FIRST = 5;
-
 function OneAutomation(props: { desk: Desk; id: string }) {
-  const d = props.desk, id = props.id;
-  const save = useSettings(d);
-  const a = () => d.settings.view()?.effective.routines.find((x) => x.name === id);
+  const d = props.desk, id = props.id, c = useClock(d);
+  const save = useSettings(d), busy = () => !!d.settings.saving();
+  const a = () => routines(d).find((x) => x.name === id);
   const works = (x: Automation) => x.task !== false;
-
-  // the runs: read again when the pushed status shows one of them starting or ending
-  const runs = signal<TaskInfo[] | null>(null), total = signal(0), runsError = signal(""), hide = signal(false);
-  let turn = 0;
-  const load = async (limit = Math.max(FIRST, untracked(runs)?.length ?? 0)) => {
-    const mine = ++turn;
-    const r = await d.hub.api("GET", `/api/tasks?routine=${encodeURIComponent(id)}&limit=${limit}`);
-    if (mine !== turn) return;
-    const rows = r.ok && Array.isArray(r.data.tasks) ? (r.data.tasks as TaskInfo[]) : [], ours = rows.filter((t) => automationOf(t) === id);
-    // an older server does not know `routine` and answers with every task
-    runsError.set(!r.ok ? failure(r) : rows.length && !ours.length ? failure({ status: 404 }) : "");
-    if (r.ok) { runs.set(ours); total.set(ours.length ? Number(r.data.total) || ours.length : 0); }
-  };
-  const live = () => [...(d.hub.status()?.active ?? []), ...(d.hub.status()?.recent ?? [])].filter((t) => automationOf(t) === id);
-  const moves = computed(() => live().map((t) => `${t.id}:${t.state}`).join());
-  effect(() => { moves(); untracked(() => void load()); });
-  const quiet = () => (runs() ?? []).filter((t) => t.quiet).length;
-
-  // "run now": the primary answers with a run in the history, or in the chat with why not
-  const asked = signal<{ runs: Set<string>; events: Set<string> } | null>(null), posting = signal(false), refused = signal("");
-  const queued = () => live().find((t) => t.state === "active" || t.state === "inbox" || t.state === "nohost");
-  const whyNot = () => refused() || (asked() ? d.hub.events().filter((e) => e.kind === "system" && !asked()!.events.has(e.id)).map((e) => refusal(e.text, id)).find(Boolean) ?? "" : "");
-  const starting = () => !!asked() && !whyNot() && !(runs() ?? []).some((t) => !asked()!.runs.has(t.id));
-  const run = async () => {
-    const before = { runs: new Set((runs() ?? []).map((t) => t.id)), events: new Set(d.hub.events().map((e) => e.id)) };
-    asked.set(null); refused.set(""); posting.set(true);
-    const r = await d.hub.api("POST", "/api/routines/run", { name: id });
-    posting.set(false);
-    if (r.ok) asked.set(before); else refused.set(failure(r));
+  const current = () => running(d, id)[0];
+  const first = undo()?.id === id ? undo() : null;
+  const slot = () => a()?.enabled && c.clock().known ? next(a()!) ?? (first?.created && everyOf(first.created.plan ?? planOf("daily 09:00")) === a()?.every ? first.first : undefined) : undefined;
+  const upcoming = () => {
+    const ms = slot();
+    if (!ms) return a()?.enabled ? L("Not set yet", "暂未确定") : L("None", "没有");
+    return ms <= c.now() ? until(0) : c.clock().at(ms, c.now()).label;
   };
 
-  // edits stay a draft until Save; one that failed to save stays too
   const desc = written(id, "desc"), prompt = written(id, "prompt"), plan = written(id, "plan");
+  const editing = signal(prompt() !== undefined || desc() !== undefined), timing = signal(false);
   const planNow = () => plan() ?? planOf(a()?.every ?? "");
   const planned = () => !!plan() && everyOf(plan()!) !== everyOf(planOf(a()?.every ?? ""));
-  const edited = () => (prompt() !== undefined && prompt() !== a()?.prompt) || (desc() !== undefined && desc() !== named(a()));
-  const savePlan = async () => { const p = plan()!; if (await save(patches.routine(id, { every: everyOf(p) })) && plan() === p) plan.set(undefined); };
+  const content = () => {
+    const said = prompt()?.trim(), called = desc()?.trim();
+    return { ...(said === undefined || said === a()?.prompt?.trim() ? {} : { prompt: said }),
+      ...(a()?.builtin || called === undefined || called === named(a()).trim() ? {} : { desc: called }) };
+  };
+  const edited = () => Object.keys(content()).length > 0;
+  const savePlan = async () => {
+    const p = plan();
+    if (busy() || !p || !planned() || !everyOf(p)) return;
+    if (await save(patches.routine(id, { every: everyOf(p) })) && plan() === p) { plan.set(undefined); timing.set(false); }
+  };
   const saveText = async () => {
+    if (busy() || !edited() || !(prompt() ?? a()?.prompt)?.trim()) return;
     const said = prompt(), called = desc();
-    if (!(await save(patches.routine(id, { ...(said === undefined ? {} : { prompt: said.trim() }), ...(called === undefined || called.trim() === named(a()) ? {} : { desc: called.trim() }) })))) return;
+    if (!(await save(patches.routine(id, content())))) return;
     if (prompt() === said) prompt.set(undefined);
     if (desc() === called) desc.set(undefined);
+    if (!edited()) editing.set(false);
   };
-  const Draft = (p: { what: string; ok: boolean; save: () => unknown; discard: () => void }) => (
-    <View style={{ gap: 8 }}>
-      <OldProblem testID="problem" text={d.settings.error()} />
-      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-        <Button testID={`discard-${p.what}`} variant="ghost" label={L("Discard", "放弃")} onPress={p.discard} />
-        <Button testID={`save-${p.what}`} variant="primary" label={L("Save", "保存")} disabled={!p.ok} onPress={() => void p.save()} />
-      </View>
-    </View>
-  );
-
-  const changed = () => !a()?.custom && Object.keys((d.settings.view()?.current as { routines?: Record<string, object | null> } | undefined)?.routines?.[id] ?? {}).some((k) => k !== "enabled");
+  const discardText = () => { prompt.set(undefined); desc.set(undefined); editing.set(false); };
+  const discardPlan = () => { plan.set(undefined); timing.set(false); };
+  const draft = (schedule: boolean) => {
+    const what = schedule ? "schedule" : "content";
+    const valid = () => schedule ? planned() && !!everyOf(planNow()) : edited() && !!(prompt() ?? a()?.prompt)?.trim();
+    return (
+      <H gap={8} style={{ justifyContent: "flex-end" }}>
+        <Button testID={`discard-${what}`} variant="ghost" label={L("Discard", "放弃")} disabled={busy()} onPress={schedule ? discardPlan : discardText} />
+        <Button testID={`save-${what}`} label={L("Save", "保存")} disabled={!valid() || busy()} onPress={() => void (schedule ? savePlan() : saveText())} />
+      </H>
+    );
+  };
+  const removable = () => a()?.custom && !a()?.builtin;
+  const changed = () => !!a() && !a()?.custom && Object.keys((d.settings.view()?.current as { routines?: Record<string, object | null> } | undefined)?.routines?.[id] ?? {}).some((k) => k !== "enabled");
   const asIs = () => JSON.stringify([a()?.desc, a()?.prompt, a()?.every, a()?.project]);
   /** What it said when it was reset: only the primary knows the original, so this stays on screen until it reports. */
   const left = signal("");
@@ -434,21 +439,24 @@ function OneAutomation(props: { desk: Desk; id: string }) {
       title: L("Go back to the original?", "恢复成原来的样子？"), description: L("Your changes to its text, time and project are dropped.", "你对内容、时间和项目的改动都会丢掉。"),
       actions: [{ id: "cancel", label: L("Cancel", "取消"), role: "cancel" }, { id: "reset", label: L("Go back", "恢复"), role: "destructive" }],
     });
-    if (r.action !== "reset") return;
+    if (r.action !== "reset" || !changed() || busy()) return;
     const enabled = a()?.enabled !== false, was = asIs();
-    drop(id);
     // null drops everything set here, the switch too: put that back, so nothing starts that was off
-    if (await save({ routines: { [id]: null } })) { left.set(was); await save(patches.routine(id, { enabled })); }
+    if (await save({ routines: { [id]: null } })) { left.set(was); if (await save(patches.routine(id, { enabled }))) drop(id); }
   };
   const remove = async () => {
+    if (!removable() || busy()) return;
+    const name = automationTitle(a()!);
     const r = await showAlert({
-      title: L(`Delete “${automationTitle(a()!)}”?`, `删除「${automationTitle(a()!)}」？`), description: L("It will not run again. What its runs did and their records stay.", "它不会再运行。以前运行的结果和记录都还在。"),
+      title: L(`Delete “${name}”?`, `删除「${name}」？`), description: L("It will not run again. What its runs did and their records stay.", "它不会再运行。以前运行的结果和记录都还在。"),
       actions: [{ id: "cancel", label: L("Cancel", "取消"), role: "cancel" }, { id: "delete", label: L("Delete", "删除"), role: "destructive" }],
     });
-    if (r.action !== "delete") return;
+    if (r.action !== "delete" || !removable() || busy()) return;
+    if (!await save(patches.routine(id, { removed: true }))) return;
     drop(id);
-    void save(patches.routine(id, { removed: true }));
-    d.back(); // the list shows it gone, or back again with why
+    offer(d, { id, text: L(`Deleted “${name}”`, `已删除「${name}」`) });
+    const top = d.top();
+    if (top.name === "automation" && top.id === id) d.openPlace("automations");
   };
 
   /** What applies when it is not what the pickers show: a project's own choice, or one in the primary's files. */
@@ -462,81 +470,121 @@ function OneAutomation(props: { desk: Desk; id: string }) {
     // as the primary decides it (src/autonomy.ts needsApproval): its own level, else its project's, else that of all work
     (x.autonomy_own ?? (x.project ? areaAutonomy(d.settings.view()!, x.project) : null) ?? d.settings.view()!.effective.autonomy) === "onboarding" && !neverWaits(x) ? L("While it is onboarding, each scheduled run waits for your approval. “Run now” does not.", "还在学习期：按时间开始的每次运行要你先批准，「现在运行」不用。") : "",
   ].filter(Boolean).join(L(" ", ""));
-  const limits = (x: Automation) => [
-    x.each ? L("Every machine runs its own copy, on schedule only.", "每台机器各运行一份，只按时间运行。") : "",
-    x.requires ? L(`Runs on: ${needsLabel(x.requires)}.`, `运行它的机器：${needsLabel(x.requires)}。`) : "",
-  ].filter(Boolean).join(L(" ", ""));
-
-  return (
-    <Page testID="automation" wide={d.wide()}>
-      <If when={a()} else={<If when={!d.settings.error()} else={<OldProblem testID="problem" text={d.settings.error()} again={d.settings.load} />}><Empty text={d.settings.view() ? L("There is no such automation. It may have been deleted.", "没有这个自动化，可能已经删除了。") : L("Loading…", "读取中…")} /></If>}>
-        {(x) => (
-          <>
-            <View style={{ gap: 10 }}>
-              <Head title={automationTitle(x())} detail={[x().enabled ? "" : L("Off", "已关闭"), whenOf(x()), nextOf(x()), lastOf(x())].filter(Boolean).join(" · ")}
-                aside={<>
-                  <View style={{ height: size.control, justifyContent: "center" }}><OnOff a={x()} save={save} detail /></View>
-                  {/* the primary refuses to run these by hand */}
-                  <If when={works(x()) && !x().each && x().prompt}>
-                    <Button testID="run-now" variant="primary" icon="play" label={queued() ? (queued()!.state === "active" ? L("Running", "正在运行") : L("Queued", "排队中")) : L("Run now", "现在运行")} loading={posting() || starting()} disabled={!!queued()} onPress={() => void run()} />
-                  </If>
-                </>} />
-              <If when={starting()}><FieldHint text={d.hub.status()?.hub?.online === false ? L("The primary is offline. It starts when the primary is back.", "主控机离线，等它回来就开始。") : L("Asked the primary to start it. The run shows below.", "已经交给主控机，开始后会出现在下面。")} /></If>
-              <OldProblem testID="problem" text={whyNot() && L(`Not started: ${whyNot()}`, `没有启动：${whyNot()}`)} />
-              <OldProblem testID="problem" text={planned() || edited() ? "" : d.settings.error()} />
-            </View>
-
-            <If when={works(x())}>
-              <Block testID="runs" title={L("Runs", "运行记录")} count={total() || undefined}
-                aside={<If when={quiet()}><Button size="sm" variant="ghost" testID="toggle-quiet" label={hide() ? L(`Show ${quiet()} with nothing to do`, `显示 ${quiet()} 次没事可做的`) : L("Hide runs with nothing to do", "隐藏没事可做的")} onPress={() => hide.set(!hide())} /></If>}>
-                <OldProblem testID="problem" text={runsError()} />
-                <View>
-                  <Each of={(runs() ?? []).filter((t) => !hide() || !t.quiet)} key={(t) => t.id}>
-                    {(t) => (
-                      // every run carries the automation's name: what came out of it tells them apart
-                      <If when={t().quiet} else={<TaskLine task={{ ...t(), title: t().summary || t().title, summary: undefined }} onPress={(task) => d.open({ name: "task", id: task })} />}>
-                        <Line dim testID={`quiet-${t().id}`} title={t().summary || L("Nothing to do", "没有要做的事")} end={clock(t().updated ?? "")} mark={<View style={{ opacity: 0.4 }}><TaskMark state={t().state} /></View>} onPress={() => d.open({ name: "task", id: t().id })} />
-                      </If>
-                    )}
-                  </Each>
-                  <If when={runs() && !runsError() && !runs()!.length}><Empty text={L("It has not run yet. Each run and what came out of it shows here.", "还没有运行过。以后每次运行和结果都会出现在这里。")} /></If>
-                </View>
-                <If when={runs() && runs()!.length < Math.min(200, total())}><View style={{ flexDirection: "row" }}><Button testID="more-runs" label={L("Earlier runs", "更早的运行")} onPress={() => void load(Math.min(200, runs()!.length + 20))} /></View></If>
-              </Block>
-            </If>
-
-            <Block testID="schedule" title={L("Schedule", "运行时间")}>
-              <Schedule plan={planNow()} onChange={plan.set} note={limits(x())} />
-              <If when={planned()}><Draft what="schedule" ok={!!everyOf(plan()!)} save={savePlan} discard={() => plan.set(undefined)} /></If>
-            </Block>
-
-            <Block testID="content" title={L("Instructions", "内容")} aside={<If when={changed()}><Button size="sm" variant="ghost" testID="reset" label={L("Go back to the original", "恢复原来的")} onPress={() => void reset()} /></If>}>
-              <If when={left() === asIs()}><FieldHint text={L("Reset. The original shows here once the primary has reported it.", "已恢复。主控机报告后，这里会换成原来的内容。")} /></If>
-              <If when={x().prompt !== undefined} else={<Empty text={x().task === undefined ? L("The primary does not say what this one does. Update Noob there to see and change it.", "主控机没有报告它的内容。更新主控机上的 Noob 后就能查看和修改。")
-                : works(x()) ? L("Each machine reads what you wrote to Claude Code and Codex there, removes the keys and passwords it recognises, and has the AI on that machine sum up your preferences into the knowledge. A machine where you said no at the install leaves your conversations out. To change that, run “noob edit config.local.toml” there and set history under [learn]. This text cannot be changed here.",
-                  "每台机器读你在那里写给 Claude Code 和 Codex 的话，去掉认得出的密钥和密码，让那台机器上的 AI 把你的偏好总结进知识库。安装时你没同意的机器不读这些对话。想改的话，在那台机器上运行「noob edit config.local.toml」，改 [learn] 下的 history。这段内容不能在这里改。") : L("A program does this, no AI runs. There is nothing to write here.", "由程序完成，不用 AI，这里没有要写的内容。")} />}>
-                <View style={{ gap: 14 }}>
-                  <If when={!x().builtin}><Field testID="automation-desc" label={NAME_LABEL()} value={desc() ?? named(x())} onChange={desc.set} maxLength={200} /></If>
-                  <TextArea testID="automation-prompt" label={PROMPT_LABEL()} minHeight={140} value={prompt() ?? x().prompt!} onChange={prompt.set} />
-                  <If when={edited()}><Draft what="content" ok={!!(prompt() ?? x().prompt!).trim()} save={saveText} discard={() => { prompt.set(undefined); desc.set(undefined); }} /></If>
-                </View>
-              </If>
-            </Block>
-
-            <If when={works(x())}>
-              <Block testID="limits" title={L("Project and permissions", "项目和权限")} hint={rules(x()) || undefined}>
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                  <ProjectPick desk={d} slug={x().project ?? ""} onPick={(project) => void save(patches.routine(id, { project }))} />
-                  <RunnerPick view={d.settings.view()!} area={id} own={x().clis_own ?? null} save={save} />
-                  <AutonomyPick view={d.settings.view()!} area={id} own={x().autonomy_own ?? null} save={save} />
-                </View>
-              </Block>
-            </If>
-
-            <If when={x().custom}><View style={{ flexDirection: "row" }}><Button testID="remove" label={L("Delete automation", "删除自动化")} onPress={() => void remove()} /></View></If>
-          </>
-        )}
+  const noPrompt = (x: Automation) => x.task === undefined ? L("Update Noob on the primary to see and change the instructions.", "更新主控机上的 Noob 后就能查看和修改内容。")
+    : x.each ? L("Each machine reads what you wrote to Claude Code and Codex, removes the keys and passwords it recognises and summarises your preferences locally. Machines where you declined skip this. To change it, run “noob edit config.local.toml” there and set history under [learn].", "每台机器读你在那里写给 Claude Code 和 Codex 的话，去掉认得出的密钥和密码，在本机把偏好总结进知识库。安装时你没同意的机器不读这些对话。想改的话，在那台机器上运行「noob edit config.local.toml」，改 [learn] 下的 history。")
+    : works(x) ? L("The primary supplies the instructions.", "运行内容由主控机提供。") : L("A program does this. There are no instructions to edit.", "由程序完成，这里没有要写的内容。");
+  const scheduleTitle = () => L("Schedule", "时间");
+  const scheduleEditor = () => <Schedule plan={planNow()} onChange={plan.set} zone={zoneNote(c.clock())} />;
+  const discardLabel = () => L("Delete automation", "删除自动化");
+  const resetLabel = () => L("Go back to the original", "恢复原来的");
+  const machine = (x: Automation) => x.each ? L("Every machine", "每台机器") : x.requires ? needsLabel(x.requires) : L("Any available machine", "空闲的执行节点");
+  const sub = (x: Automation) => [x.enabled && !d.wide() && planOf(x.every).kind !== "other" ? L(`Runs automatically · ${whenOf(x)}`, `${whenOf(x)}，自己开始`) : whenOf(x), x.enabled ? "" : offTitle(), zoneNote(c.clock())].filter(Boolean).join(" · ");
+  const upcomingCard = (x: () => Automation) => (
+    <V gap={dense() ? 16 : 10} style={{ padding: d.wide() ? 0 : 12 }}>
+      <H gap={12} style={{ paddingHorizontal: d.wide() ? 0 : 4, alignItems: dense() ? "flex-end" : "center", flexWrap: "wrap" }}>
+        <V style={{ flex: 1, minWidth: dense() ? 190 : 150 }}>
+          <T t="subh" c={colors.muted}>{L("Next run", d.wide() ? "下一次运行" : "下次")}</T>
+          <T t="large" testID="automation-next" num style={dense() ? { fontSize: 40, lineHeight: 50, letterSpacing: -1 } : undefined}>{upcoming()}</T>
+          <If when={d.wide() && slot() && slot()! > c.now()}><T t="body" c={colors.muted} num>{until(slot()! - c.now())}</T></If>
+        </V>
+        <If when={d.wide()} else={<OnOff detail a={x()} save={save} />}><RunButton desk={d} a={x()} /></If>
+      </H>
+      <If when={c.clock().known && planOf(x().every).kind !== "other"}><Days clock={c.clock()} every={x().every} next={slot()} now={c.now()} running={!!current()} /></If>
+      <If when={!d.wide()}>
+        <If when={current()}>{(t) =>
+          <View testID="running-step" role="button" accessibilityLabel={`${L("Running", "正在运行")} · ${step(t())}`} onPress={() => d.open({ name: "task", id: t().id })} activeStyle={{ opacity: 0.75 }} focusStyle={focusRing(-2)}
+            style={{ flexDirection: "row", paddingHorizontal: 14, alignItems: "center", minHeight: 52, gap: 10, borderRadius: 18, ...well() }}>
+            <Ring size={18} /><T t="head">{L("Running", "正在运行")}</T><V style={{ flex: 1 }}><Live mono={!!t().activity?.command} t="foot">{step(t()) || t().host || ""}</Live></V>
+            <T t="subh" c={colors.muted} num>{since(t().started)}</T><Icon name="chevron" size={16} tint={colors.muted} />
+          </View>}
+        </If>
+        <RunButton desk={d} a={x()} />
       </If>
-    </Page>
+      <RunMessage desk={d} id={id} />
+    </V>
+  );
+  return (
+    <>
+      <Screen testID="automation" head="huge" title={a() ? automationTitle(a()!) : title()} sub={a() ? sub(a()!) : undefined} gap={d.wide() ? 24 : 20}
+        actions={<If when={!d.wide() && (removable() || changed())}>
+          <Menu margin={8} align="end" popupStyle={menuBox()} popupStartingStyle={menuEnter()} trigger={<View><BarButton testID="automation-more" icon="more" label={L("More", "更多")} onPress={() => {}} /></View>}>
+            <MenuPanel>
+              <If when={changed()}><MenuRow testID="reset" icon="refresh" label={resetLabel()} disabled={busy()} onSelect={() => void reset()} /></If>
+              <If when={removable()}><MenuRow testID="remove" icon="trash" label={discardLabel()} disabled={busy()} onSelect={() => void remove()} /></If>
+            </MenuPanel>
+          </Menu>
+        </If>}>
+        <Problem desk={d} />
+        <If when={a()} else={<If when={!d.settings.error()}><Nothing title={!d.settings.view() || busy() ? loading() : undo()?.id === id ? L("Automation deleted", "已删除自动化") : L("There is no such automation. It may have been deleted.", "没有这个自动化，可能已经删除了。")} /></If>}>
+          {(x) => (
+            <>
+              <If when={d.wide()} else={<Group>{upcomingCard(x)}</Group>}>{upcomingCard(x)}</If>
+              <If when={works(x())}><Runs desk={d} id={id} now={c.now()} clock={c.clock()} /></If>
+              <If when={d.wide()}>
+                <Group testID="schedule" title={scheduleTitle()}>
+                  <V gap={10} style={{ padding: 14 }}>
+                    {scheduleEditor()}
+                    <If when={planned()}><H gap={8} style={{ flexWrap: "wrap" }}><T t="subh" style={{ flex: 1 }}>{reads(planNow())}</T>{draft(true)}</H></If>
+                  </V>
+                </Group>
+              </If>
+              <Group testID="content" title={PROMPT_LABEL()} trailing={<If when={!d.wide() && x().prompt !== undefined && !editing()}>
+                <IconButton testID="edit-content" icon="pencil" label={L("Edit instructions", "编辑运行内容")} onPress={() => editing.set(true)} />
+              </If>}>
+                <If when={left() === asIs()}><Para><T t="subh" c={colors.muted}>{L("Reset. The original shows here once the primary has reported it.", "已恢复。主控机报告后，这里会换成原来的内容。")}</T></Para></If>
+                <If when={x().prompt !== undefined} else={<Para><T c={colors.muted}>{noPrompt(x())}</T></Para>}>
+                  <If when={d.wide() || editing()} else={<Para><T t="title3" w={500} style={{ lineHeight: 30 }} select>{x().prompt!}</T></Para>}>
+                    <V gap={10} style={{ padding: 14 }}>
+                      <TextArea testID="automation-prompt" name={PROMPT_LABEL()} minHeight={dense() ? 42 : 132} value={prompt() ?? x().prompt!} onChange={prompt.set} />
+                      <If when={!x().builtin}><Field testID="automation-desc" label={NAME_LABEL()} value={desc() ?? named(x())} onChange={desc.set} maxLength={200} /></If>
+                      <If when={edited() || editing()}>{draft(false)}</If>
+                    </V>
+                  </If>
+                </If>
+              </Group>
+              <If when={!d.wide() || works(x())}>
+                <Group testID="limits" title={d.wide() ? L("Project and permissions", "项目和权限") : L("How it runs", "怎么运行")} foot={works(x()) ? rules(x()) : undefined}>
+                  <If when={!d.wide()}>
+                    <Row testID="schedule" icon="clock" title={scheduleTitle()} end={<H gap={4} style={{ maxWidth: "68%" }}><T t="subh" num c={colors.muted} lines={2}>{planned() ? reads(planNow()) : everyLabel(x().every)}</T><Icon name="updown" size={16} tint={colors.muted} /></H>} onPress={() => timing.set(true)} />
+                  </If>
+                  <If when={works(x())}>
+                    <Options desk={d} a={x()} save={save} />
+                    <If when={x().task !== undefined}><Row title={L("Machine", "执行节点")} icon={d.wide() ? undefined : "machine"} end={<T t="subh" c={colors.muted} lines={3} style={{ maxWidth: "65%" }}>{machine(x())}</T>} /></If>
+                  </If>
+                </Group>
+              </If>
+              <If when={lastOf(x())}><T t="subh" c={colors.muted}>{lastOf(x())}</T></If>
+              <If when={d.wide() && (removable() || changed())}><H gap={8}>
+                <If when={changed()}><Button testID="reset" icon="refresh" label={resetLabel()} disabled={busy()} onPress={() => void reset()} /></If>
+                <If when={removable()}><Button testID="remove" icon="trash" label={discardLabel()} disabled={busy()} onPress={() => void remove()} /></If>
+              </H></If>
+            </>
+          )}
+        </If>
+      </Screen>
+      <If when={timing() && !d.wide()}>
+        <Panel testID="time-sheet" title={scheduleTitle()} open={timing()} onClose={() => timing.set(false)} fields
+          action={<Button testID="save-schedule" variant="primary" label={L("Save", "保存")} disabled={busy() || !planned() || !everyOf(planNow())} onPress={() => void savePlan()} />}>
+          <T t="title" num>{reads(planNow())}</T>
+          {scheduleEditor()}
+          <Problem desk={d} />
+          <If when={planned()}><Button testID="discard-schedule" label={L("Discard changes", "放弃改动")} variant="ghost" onPress={discardPlan} /></If>
+        </Panel>
+      </If>
+      <UndoNote desk={d} id={id} />
+    </>
+  );
+}
+
+function Options(props: { desk: Desk; a: Automation; save: Save }) {
+  const d = props.desk, id = props.a.name;
+  return (
+    <>
+      <Row title={L("Project", "项目")} icon={d.wide() ? undefined : "project"} end={<View style={{ maxWidth: "62%" }}><ProjectPick hideLabel desk={d} slug={props.a.project ?? ""} onPick={(project) => void props.save(patches.routine(id, { project }))} /></View>} />
+      <If when={d.settings.view()?.options.clis.length}><Row title={L("Runners", "运行器")} icon={d.wide() ? undefined : "terminal"}
+        end={<View style={{ maxWidth: "62%" }}><RunnerPick hideLabel view={d.settings.view()!} area={id} own={props.a.clis_own ?? null} save={props.save} /></View>} /></If>
+      <If when={d.settings.view()?.options.autonomy.length}><Row title={L("Autonomy", "自主程度")} icon={d.wide() ? undefined : "gauge"}
+        end={<View style={{ maxWidth: "62%" }}><AutonomyPick hideLabel view={d.settings.view()!} area={id} own={props.a.autonomy_own ?? null} save={props.save} /></View>} /></If>
+    </>
   );
 }
