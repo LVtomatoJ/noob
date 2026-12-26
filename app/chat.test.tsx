@@ -604,6 +604,25 @@ describe("channel", () => {
     expect(overview.shows("id:needs-you")).toBe(false);
   });
 
+  test("a card asked again: only the newest one can be answered, in the chat and on the overview", async () => {
+    const again = [
+      { id: "r1", ts: ts(10), from: "hub", kind: "decision", ref: "D-0801", text: "发布 1.4.0 吗？", options: ["A: 发布 1.4.0", "B: 再等等"] },
+      { id: "r2", ts: ts(20), from: "hub", kind: "decision", ref: "D-0801", text: "发布 1.4.1 吗？", options: ["A: 发布 1.4.1", "B: 再等等"] },
+    ];
+    const posts: { text: string; reply_to?: string }[] = [];
+    const app = await open("./App.tsx", { storage: STORAGE, network: hub(posts, again), width: 1200, height: 1100, platform: "macos" });
+    await app.waitFor("id:replaced-r1");
+    expect(app.shows("id:replaced-r2")).toBe(false);
+    await app.press("id:msg-r1 >> id:opt-D-0801-A").catch(() => {}); // disabled
+    await app.press("id:msg-r2 >> id:opt-D-0801-A");
+    await app.waitUntil(() => posts.length === 1);
+    expect(posts.map((p) => p.text)).toEqual(["D-0801 A"]);
+
+    const overview = await open("./App.tsx", { storage: { ...STORAGE, "hub.home": "overview" }, network: { ...hub([], again), [`GET ${URL}/api/status`]: { body: { ...status, decisions: [{ id: "D-0801", kind: "decision", question: "发布 1.4.1 吗？", held: true }] } } }, width: 1200, height: 1100, platform: "macos" });
+    await overview.waitFor("id:needs-you >> text:/发布 1.4.1/");
+    expect(overview.shows("id:needs-you >> text:/发布 1.4.0/")).toBe(false);
+  });
+
   test("an answer given in a project counts everywhere at once, not only in that project", async () => {
     const card = { id: "c1", ts: ts(7), from: "dev@linux-box", kind: "decision", ref: "D-0001", text: "要不要升级依赖？", options: ["A: 不升级", "B: 升级"], channel: "shop" };
     const chans = [{ slug: "shop", name: "Shop", goal: "", status: "active", created: ts(-900), last_activity: ts(7), stale: false, count: 1, refs: ["D-0001"], items: [] }];

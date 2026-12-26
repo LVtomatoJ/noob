@@ -17,6 +17,7 @@ import { mergePrompt } from "./merge";
 import { projectPrompt } from "./channels";
 import { recall } from "./recall";
 import { AGENT } from "./work";
+import { type Block, readBlocks } from "../app/blocks";
 import { type OAuthRoute, canSignIn, claudeMcpConfig, codexMcpLaunch, mcpServers, usableMcp, withOAuth } from "../app/mcp-servers";
 import { startMcpProxy } from "./mcp-proxy";
 import { accountEnv, claudeAuthArgs, claudeAuthSettings, onAccounts } from "./accounts";
@@ -37,6 +38,9 @@ export type Result = {
   recommendation?: string;
   lessons?: string[];
   attachments?: string[];
+  /** What the app draws under the summary (app/blocks.ts), null for what could not be read, and how many those were. */
+  blocks?: (Block | null)[];
+  blocks_dropped?: number;
   /** Ask for a place in the owner's Briefing (src/briefing.ts); rationed per area of work. */
   attention?: { reason: "risk" | "milestone" | "blocker"; why: string };
   channels?: unknown[];
@@ -92,6 +96,12 @@ End your final reply with EXACTLY one fenced \`\`\`json block; leave out what do
   "attention": {"reason": "risk" | "milestone" | "blocker", "why": "one sentence"},   // rare, see below
   "channels": ["existing-slug"]   // see # Projects
 }
+The owner's app can draw a few things under the summary. When one reads faster than a sentence, put a \`\`\`blocks fence right before the json block, a JSON array of at most 3 (one over its limit is left out whole):
+[{"type": "compare", "title": "...", "from": "Before", "to": "After", "rows": [{"label": "Images", "from": 14.2, "to": 3.1, "unit": "MB"}]},   // 1-8 rows, text or numbers; the app works out the difference
+ {"type": "bars", "title": "...", "unit": "s", "items": [{"label": "...", "value": 12}]},   // 2-8 amounts of one kind
+ {"type": "sources", "items": [{"title": "...", "url": "https://...", "note": "what it shows"}]},   // 1-6; or "ref": "D-0001" for an earlier task or decision
+ {"type": "next", "items": ["what the owner may want to say next, in their words"]}]   // 1-4 lines of at most 80 characters that name no D-, P- or L- id; not with needs_decision; pressing one only fills their message box
+Only figures you measured or read. Notifications, chat apps and the judge get the text alone: the summary stays complete without them, and what a yes approves stands in the option.
 Write summary, question and options in the owner's language (${L("English", "Simplified Chinese")} unless the owner writes otherwise), plain text, no emoji; keep identifiers, links and code as they are.
 needs_decision: only after all preparation that does not depend on the answer. delegated: the followups are pieces of this task and you are woken with their results. A check only another machine can do is a followup with \`requires\`; say in the summary that it is open.
 waiting: never sit idle for something slow (CI, a review, a release, a deploy). First do every part that does not depend on it, then return waiting; other work runs and you are woken with your notes.
@@ -609,21 +619,35 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   return out + (code === 137 ? KILLED : "") + (code ? `\n[exit ${code}] ${err.slice(-2000)}` : "");
 }
 
+const BLOCKS = /```blocks[^\S\n]*\n([\s\S]*?)\s*```/g;
+/** The fence right before a result, closed or not. One further up belongs to an earlier turn, whose figures are out of date. */
+const BLOCKS_LAST = /```blocks[^\S\n]*\n((?:(?!```)[\s\S])*?)\s*(?:```\s*)?$/;
+
+/** The agent's result. Its blocks are read apart: a broken one costs that block, never the result. */
 export function parseResult(out: string): Result {
-  const blocks = [...out.matchAll(/```json\s*(\{[\s\S]*?\})\s*```/g)].map((m) => m[1]).reverse();
-  for (const b of blocks) {
-    for (const text of [b, repairJson(b)]) {
+  const [{ blocks: inside, blocks_dropped: _, ...r }, fence] = resultOf(out);
+  let given: unknown = inside;
+  if (fence !== undefined) try { given = JSON.parse(fence); } catch { try { given = JSON.parse(repairJson(fence)); } catch { given = [fence]; } }
+  const { blocks, dropped } = readBlocks(given, r.status === "needs_decision");
+  // null stands for what was left out: the app counts it as something it cannot show, and says so
+  return { ...r, ...(blocks.length || dropped ? { blocks: dropped ? [...blocks, null] : blocks } : {}), ...(dropped ? { blocks_dropped: dropped } : {}) };
+}
+
+/** The last usable result of a reply, and the blocks fence that stands right before it. */
+function resultOf(out: string): [Result, string?] {
+  for (const m of [...out.matchAll(/```json\s*(\{[\s\S]*?\})\s*```/g)].reverse()) {
+    for (const text of [m[1], repairJson(m[1])]) {
       const r = parsed(text);
-      if (r) return r;
+      if (r) return [r, out.slice(0, m.index).match(BLOCKS_LAST)?.[1]];
     }
   }
   // codex (and others) sometimes end the reply with a bare JSON object instead of a fenced block
-  const bare = out.match(/\{[\s\S]*\}/);
+  const bare = out.replace(BLOCKS, "").match(/\{[\s\S]*\}/);
   if (bare) {
     const r = parsed(bare[0]) ?? parsed(repairJson(bare[0]));
-    if (r) return r;
+    if (r) return [r, [...out.matchAll(BLOCKS)].at(-1)?.[1]];
   }
-  return { status: "failed", summary: `agent returned no result block. tail: ${out.slice(-300)}` };
+  return [{ status: "failed", summary: `agent returned no result block. tail: ${out.slice(-300)}` }];
 }
 
 const RESULT_STATUSES = new Set<string>(["done", "needs_decision", "failed", "delegated", "waiting"]);

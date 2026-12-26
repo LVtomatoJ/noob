@@ -2,6 +2,7 @@
 // in-memory hub instead of a Worker: a small simulated fleet with tasks, cards, projects, automations, skills and files. Nothing leaves
 // the device, so it serves App Store review, screenshots and UI work without anyone's real server.
 // `scripts/demo-server.ts` serves the same hub over HTTP and WebSocket for local development of the real network path.
+import type { Block } from "./blocks";
 import { L } from "./i18n";
 import type { Automation, HubEvent, Status, TaskInfo, SettingsView } from "./hub";
 import { type Channel, channelDigest, slugify } from "./channels";
@@ -157,12 +158,25 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
     emit({ ...at(60 * 26 - 1), from: "hub", kind: "notice", ref: "T-0114", text: L("On it: T-0114 Summarise this week's issues.", "收到，已建任务 T-0114：汇总本周 issue。") });
     emit({ ...at(60 * 25), from: "noob@studio", kind: "notice", ref: "T-0114", text: L("Done: 23 new issues, 4 are bugs (2 urgent), the rest are feature ideas. Full list in reports/2026-weekly.md.", "完成：本周新增 23 个 issue，4 个是 bug（2 个紧急），其余是功能建议。详见 reports/2026-weekly.md。") });
     emit({ ...at(190), from: "owner", kind: "owner", channel: "website", text: L("The homepage feels slow on phones", "首页在手机上有点慢") });
-    emit({ ...at(180), from: "noob@studio", kind: "notice", ref: "T-0115", text: L("Compressed 38 images (14.2 MB → 3.1 MB). The homepage now loads in 1.1 s on 4G.", "压缩了 38 张图片（14.2 MB → 3.1 MB），首页在 4G 下 1.1 秒打开。") });
+    emit({ ...at(180), from: "noob@studio", kind: "notice", ref: "T-0115", text: L("Compressed 38 images (14.2 MB → 3.1 MB). The homepage now loads in 1.1 s on 4G. It took 3.4 s before. The three largest pictures left are on the About page.", "压缩了 38 张图片（14.2 MB → 3.1 MB），首页在 4G 下 1.1 秒打开。之前要 3.4 秒。剩下最大的三张都在「关于」页。"), blocks: [
+      { type: "compare", from: L("Before", "之前"), to: L("After", "之后"), rows: [
+        { label: L("Images", "图片大小"), from: 14.2, to: 3.1, unit: "MB" },
+        { label: L("Homepage on 4G", "首页（4G）"), from: 3.4, to: 1.1, unit: L("s", "秒") },
+      ] },
+      { type: "bars", title: L("Largest pictures left", "剩下最大的图片"), unit: "KB", items: [{ label: "about/team.jpg", value: 412 }, { label: "about/office.jpg", value: 286 }, { label: "about/map.png", value: 154 }] },
+      { type: "next", items: [L("Compress the About page too", "把「关于」页的图也压一下"), L("Check every week and tell me above 300 KB", "每周查一次，超过 300 KB 的告诉我")] },
+    ] satisfies Block[] });
     emit({ ...at(75), from: "owner", kind: "owner", text: L("The login test keeps failing on CI, please look into it", "CI 上登录测试老是挂，帮我看看") });
     emit({ ...at(74), from: "hub", kind: "notice", ref: "T-0116", text: L("On it: T-0116 Fix the flaky login test.", "收到，已建任务 T-0116：修复不稳定的登录测试。") });
     emit({ ...at(40), from: "noob@linux-box", kind: "notice", ref: "T-0116", text: L("Fixed: the test raced the session cookie. PR #42 waits for it; 50 CI runs passed. [Report](/media/demo-report.md)", "修好了：测试和 session cookie 有竞争。PR #42 改为等待 cookie，CI 连跑 50 次全过。[报告](/media/demo-report.md)") });
     const d = cards[0];
-    emit({ ...at(39), from: "hub", kind: "decision", ref: d.id, text: L(`${d.question}\n\nThe fix is small and CI is green. Recommended: A`, `${d.question}\n\n改动很小，CI 全绿。建议：A`), options: d.options });
+    emit({ ...at(39), from: "hub", kind: "decision", ref: d.id, text: L(`${d.question}\n\nThe fix is small and CI is green: 50 of 50 runs passed, 45 of 50 before.\n\nRecommended: *A*`, `${d.question}\n\n改动很小，CI 全绿：连跑 50 次都过，之前 50 次里过 45 次。\n\n建议：*A*`), options: d.options, blocks: [
+      { type: "compare", from: L("Before", "修复前"), to: L("After", "修复后"), rows: [{ label: L("CI runs passed", "CI 通过次数"), from: "45 / 50", to: "50 / 50" }] },
+      { type: "sources", items: [
+        { title: "PR #42", url: "https://github.com/acme/website/pull/42", note: L("Waits for the session cookie before navigating", "跳转前先等 session cookie 写好") },
+        { title: L("The task that found the cause", "查出原因的任务"), ref: "T-0116" },
+      ] },
+    ] satisfies Block[] });
     emit({ ...at(20), from: "hub", kind: "proposals", ref: "P-0007", text: L("Routines I could take over. Pick the ones to approve:\n1. Check broken links on the website every day\n2. Post a Friday summary of finished work", "这些例行工作我可以接手，选你要批准的：\n1. 每天检查网站死链\n2. 每周五总结完成的工作"), options: cards[1].options });
     emit({ ...at(5), from: "hub", kind: "notice", ref: "T-0117", channel: "website", text: L("Started T-0117: drafting the launch blog post.", "开始 T-0117：起草发布博客。") });
   }

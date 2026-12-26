@@ -2,6 +2,7 @@
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { type Cfg, P, fileId, hostName, isPrimary, list } from "./core";
+import type { Block } from "../app/blocks";
 import type { Brief } from "./briefing";
 import { appendEvent, type Event, forwardEvent, storeMedia, uploadMedia } from "./server";
 import { NO_UNFURL } from "./slack";
@@ -9,7 +10,8 @@ import { SUPPRESS_EMBEDS } from "./discord";
 
 export type NotifyOpts = { kind?: Event["kind"]; ref?: string; options?: string[]; attachments?: string[]; from?: string;
   /** Said inside this project, not in the main chat. */ channel?: string;
-  /** Team channel only: no ntfy / Slack / Discord (agents' routine results). */ quiet?: boolean; brief?: Brief };
+  /** Team channel only: no ntfy / Slack / Discord (agents' routine results). */ quiet?: boolean; brief?: Brief;
+  /** Drawn under the text in the app; the other channels get the text alone. */ blocks?: (Block | null)[] };
 
 
 async function slackUpload(n: Cfg, file: string, thread?: string) {
@@ -39,7 +41,7 @@ export async function notify(text: string, cfg: Cfg, o: NotifyOpts = {}): Promis
   const ids: string[] = [];
   const files = (o.attachments ?? []).filter((f) => existsSync(f)), hosted = (o.attachments ?? []).filter((f) => f.startsWith("/media/") && !existsSync(f));
   // 1) the hub's own chat timeline (primary-local; workers forward to the primary server)
-  const ev = { from: o.from ?? `hub@${hostName(cfg)}`, kind: o.kind ?? "notice", text, ref: o.ref, options: o.options, ...(o.channel ? { channel: o.channel } : {}), ...(o.brief ? { brief: o.brief } : {}) } as Omit<Event, "id" | "ts">;
+  const ev = { from: o.from ?? `hub@${hostName(cfg)}`, kind: o.kind ?? "notice", text, ref: o.ref, options: o.options, ...(o.channel ? { channel: o.channel } : {}), ...(o.brief ? { brief: o.brief } : {}), ...(o.blocks?.length ? { blocks: o.blocks } : {}) } as Omit<Event, "id" | "ts">;
   if (isPrimary(cfg)) { appendEvent({ ...ev, attachments: [...hosted, ...files.map(storeMedia)] }); ids.push("hub"); }
   else {
     const urls = (await Promise.all(files.map((f) => uploadMedia(f, cfg)))).filter(Boolean) as string[];
