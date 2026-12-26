@@ -87,7 +87,8 @@ export function startCloudBridge(cfg: Cfg) {
   const pushStatus = async (force = false) => {
     const s = status();
     const st = JSON.stringify(s);
-    const shape = JSON.stringify({ ...s, active: s.active.map(({ activity: _, ...t }) => t) });
+    // The host's running list repeats each activity. Neither copy nor a finding should trigger an extra write.
+    const shape = JSON.stringify(s, (key, value) => key === "activity" || key === "findings" ? undefined : value);
     const due = shape !== lastShape || (watchers > 0 && st !== lastStatus && Date.now() - lastPush > 60_000) || force;
     if (!due) return;
     const r = await call(cfg, "/api/host/state", { method: "PUT", body: JSON.stringify({ status: s, settings: settingsView() }) });

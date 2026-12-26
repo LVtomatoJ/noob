@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
-import { P } from "../src/core";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { agentActivity, P, writeDoc } from "../src/core";
+import { finishRun } from "../src/cli";
+import { startServer, status } from "../src/server";
+import { readRunLog, runLogPath, type RunLog } from "../cloud/src/tools";
+import { localHub } from "./hub-local";
 import { RunProgress, liveRuns, runAgent } from "../src/runner";
 
 const id = "T-9100";
@@ -66,4 +71,83 @@ test("Antigravity joins findings across text deltas and fills in a tool's parame
   expect(run.steps).toBe(1);
   expect(run.findings.map((x) => x.text)).toEqual(["Tests passed"]);
   expect(run.plan).toBeUndefined();
+});
+
+test("only task detail gets the log, live on this machine and saved once for both servers", async () => {
+  const { machine, owner } = await localHub();
+  const server = startServer({ server: { host: "127.0.0.1", port: 0, token: "test" } }, async () => {})!;
+  const get = async (p: string) => await (await fetch(`http://127.0.0.1:${server.port}${p}`, { headers: { authorization: "Bearer test" } })).json() as any;
+  const active = `tasks/active/${id}.md`, failed = `tasks/failed/${id}.md`, path = runLogPath(id);
+  const file = (path: string) => ({ path, base_version: 0, content: readFileSync(P(path)).toString("base64") });
+  const detail = `/api/tasks/get?id=${id}`, at = new Date().toISOString();
+  const meta = { id, title: "Check tests", claimed_by: "studio", started: at, finished: at };
+  const run = new RunProgress();
+  run.updatePlan({ items: [{ text: "Read", completed: true }, { text: "Check", completed: false }] });
+  run.report("FINDING: One failure");
+  const { text, command } = run.tool("Bash", { command: "bun test login", description: "Run login checks" });
+  const findings = run.findings, plan = run.plan;
+  try {
+    liveRuns.set(id, run);
+    agentActivity.set(id, { at, step: text, steps: 1, command, plan, findings });
+    writeDoc(P(active), meta, "work");
+    const snapshot = status();
+    expect(snapshot.active.find((t) => t.id === id)).toMatchObject({ activity: { step: text, command, plan }, findings });
+    expect(JSON.stringify(snapshot)).not.toContain('"log":');
+    expect(existsSync(P(path))).toBe(false);
+    expect(await get(detail)).toMatchObject({ findings, log: [{ text, command, run: 0, item: "Check" }] });
+    await machine("/api/files/commit", { body: { changes: [file(active)] } });
+    await machine("/api/host/state", { method: "PUT", body: { status: snapshot } });
+    const during = (await owner(detail)).json;
+    expect(during).toMatchObject({ activity: { step: text, command, plan }, findings });
+    expect(during.log).toBeUndefined();
+    agentActivity.delete(id);
+    finishRun(meta, "work", true);
+    rmSync(P(active));
+    writeDoc(P(failed), meta, "work\n\n## Run 2026-12-12 · studio · claude\n**failed** — check failed");
+    expect(readFileSync(P(failed), "utf8")).not.toContain(command!);
+    expect(status().recent.find((t) => t.id === id)?.plan).toEqual(plan);
+    const changes = [{ path: active, base_version: 1, deleted: true }, file(failed), file(path)];
+    expect((await machine("/api/files/commit", { body: { changes } })).status).toBe(200);
+    for (const t of [await get(detail), (await owner(detail)).json]) {
+      expect(t).toMatchObject({ state: "failed", findings, plan, log: [{ text, command, run: 0, item: "Check" }] });
+      expect(t.activity).toBeUndefined();
+    }
+    for (const list of [await get("/api/tasks"), (await owner("/api/tasks")).json]) {
+      const row = list.tasks.find((t: any) => t.id === id);
+      for (const k of ["log", "findings", "plan"]) expect(row[k]).toBeUndefined();
+    }
+    rmSync(P(path));
+    expect((await get(detail)).log_more).toBe(true);
+    liveRuns.set(id, new RunProgress());
+    finishRun(meta, "work", true);
+    expect(meta).not.toHaveProperty("plan");
+    expect(meta).not.toHaveProperty("findings");
+  } finally {
+    agentActivity.delete(id); liveRuns.delete(id); server.stop(true);
+    for (const f of [active, failed, path]) rmSync(P(f), { force: true });
+  }
+});
+
+test("the log keeps the newest steps of the five visible runs and bounds each claim", () => {
+  let prior: RunLog = {};
+  for (let i = 0; i < 6; i++) {
+    const r = new RunProgress();
+    r.tool("Read", { path: String(i) });
+    prior = r.withLog(prior, i, true);
+  }
+  expect(prior.log?.map((l) => [l.text, l.run])).toEqual(Array.from({ length: 5 }, (_, i) => [`Read · ${i + 1}`, i]));
+  expect(prior.log_more).toBe(true);
+  const r = new RunProgress();
+  for (let i = 0; i < 150; i++) {
+    r.report(`FINDING: ${i} ${"A ".repeat(150)}`);
+    r.tool("Read", { path: String(i) });
+  }
+  expect(r.log).toHaveLength(120);
+  expect(r.findings).toHaveLength(6);
+  expect(r.findings[0].text).toHaveLength(180);
+  r.tool("Bash", { command: "echo " + "x ".repeat(300) });
+  expect(r.log.at(-1)?.command).toHaveLength(400);
+  const saved = readRunLog(JSON.stringify(r.withLog({}, 0)));
+  expect(saved.log?.[0].text).toBe("Read · 31");
+  expect(saved.log_more).toBe(true);
 });

@@ -990,7 +990,8 @@ export class Hub extends DurableObject<Env> {
       // its whole conversation, however far back: the feed the app holds only has the newest events
       const refs = [t.id, ...t.decisions];
       const rows = this.sql.exec(`SELECT json FROM events WHERE ref IN (${refs.map(() => "?").join(",")}) ORDER BY seq`, ...refs).toArray();
-      return json({ ...t, events: rows.map((r) => JSON.parse(r.json as string)) });
+      const live = t.state === "active" ? this.get("status")?.active?.find((a: any) => a.id === t.id && a.started === t.started) : undefined;
+      return json({ ...t, ...(live ? { activity: live.activity, findings: live.findings } : {}), events: rows.map((r) => JSON.parse(r.json as string)) });
     }
     if (p === "/api/tasks/cancel" && m === "POST") { // owner: cancel a task; the primary host acts on it
       if (who === "machine") return json({ error: "forbidden" }, 403);

@@ -17,7 +17,7 @@ import { notify, openDecisionIds, pollReplies } from "./notify";
 import { type Brief, briefFor } from "./briefing";
 import { startScopes, stopScopes } from "./scope";
 import { reapTaskTmp, taskTmpEnv } from "./tasktmp";
-import { KILLED, RUN_LIMIT, STALLED, type Result, agentProcs, ask, atFollowupLimit, buildPrompt, parseResult, quickAsk, runAgent, runLimits } from "./runner";
+import { KILLED, RUN_LIMIT, STALLED, type Result, RunProgress, agentProcs, liveRuns, ask, atFollowupLimit, buildPrompt, parseResult, quickAsk, runAgent, runLimits } from "./runner";
 import { maybeCompactMemory, writeRules } from "./rules";
 import { backoffMinutes, CHECKED_FALLBACK_MIN, isLocalCheck, isNoChangeRoutine, LOCAL_CHECK_MS, MAX_WAKES, sameWaitAgain, tooManyWakes, VERIFY_CAP, waitMeta } from "./waits";
 import { benchCmd, leaseHeld, recoverLease, resetAgents } from "./bench";
@@ -37,7 +37,7 @@ import { sharedSecrets } from "./secrets";
 import { doctor, visual } from "./visual";
 import { ackInbound, answerFromChat, appendEvent, cancelTask, feed, forwardEvent, handleOwnerMessage, mediaDays, wordsToAnsweredCard, pendingInbound, pruneMedia, recentChat, routineTitle, setApplyOp, setCancelTask, setUpdateFleet, setRunRoutine, onSettingsSaved, startServer, status as hubStatus, uploadMedia } from "./server";
 import { addFollowUp, isAck, reopenTask, routeWithoutModel, type BrainOut, createChatModel, systemPrompt, dataActs, localStore, githubItem, logBrain, think } from "./brain";
-import { isWrite, runTool } from "../cloud/src/tools";
+import { TASK_ID, isWrite, parseTaskBody, readRunLog, runLogPath, runTool } from "../cloud/src/tools";
 import { cloudDeploy, startCloudBridge } from "./cloud";
 import { adoptCloudUrl, clockSkewMs, readHubToml } from "./sync";
 import { judgeAccuracy, level, needsApproval, newerParkedCopy, newestParkedCopies, noteStuckRoutine, proposeBatch, resolveProposals, retireParkedCopy, retireUnrunnableCopy, retireUnrunnableProposed, routineParkedOnDecision, routineQueued, routinesAwaitingApproval, supersedeProposed } from "./autonomy";
@@ -193,6 +193,25 @@ function runRoutines(cfg: Cfg, host: string, primary: boolean) {
 }
 
 // ------------------------------------------------------------------ task processing
+/** Save with the task's own write, once its claim is settled. Requeues and owner stops add no Run heading. */
+export function finishRun(meta: Record<string, string>, body: string, result = false) {
+  const run = liveRuns.get(meta.id);
+  if (!run || !TASK_ID.test(meta.id)) return;
+  liveRuns.delete(meta.id);
+  if (run.plan) meta.plan = JSON.stringify(run.plan); else delete meta.plan;
+  if (run.findings.length) meta.findings = JSON.stringify(run.findings); else delete meta.findings;
+  if (!run.steps && !meta.has_log) return;
+  const file = P(runLogPath(meta.id));
+  try {
+    const previous = meta.has_log ? readRunLog(existsSync(file) ? readFileSync(file, "utf8") : undefined) : {};
+    const log = run.withLog(previous, parseTaskBody(meta.title, body).runs.length, result);
+    meta.has_log = "yes";
+    if (!log.log?.length) { if (existsSync(file)) unlinkSync(file); return; }
+    mkdirSync(P("fleet", "runlogs"), { recursive: true });
+    writeFileSync(file, JSON.stringify(log));
+  } catch (e) { console.error(`run log ${meta.id}: ${e}`); } // never lose the result over a log
+}
+
 const pendingRoute: string[] = [];
 const cancelled = new Set<string>(); // tasks the owner cancelled while their agent ran // decisions opened by workers, routed by the next tick
 async function processTask(path: string, cfg: Cfg, host: string) {
@@ -210,6 +229,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   /** Puts the task back in the queue. A push from another machine that this one has not pulled yet brings the claim back
    *  beside the queued copy, with what the owner added: take that in and queue it once more. */
   const requeue = async (message: string, extra: Record<string, string | undefined> = {}, text = () => body) => {
+    finishRun(meta, body);
     for (let i = 0; i < 3; i++) {
       body += ownerAdded();
       writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, claimed_by: undefined, ...extra }, text());
@@ -240,6 +260,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   const metrics = await locked(async () => evolutionMetrics(meta.source));
   const metricsNote = metrics ? `\n\nFleet metrics for this run, computed at task start. Use this snapshot for the current analysis:\n\`\`\`json\n${JSON.stringify(metrics, null, 2)}\n\`\`\`\n\n${await learningDigest(metrics.window_days).catch((e) => `(the records could not be read: ${e})`)}` : "";
   const skills = await skillSet(meta);
+  liveRuns.set(meta.id, new RunProgress());
   for (let hop = 0; ; hop++) { // quota / login trouble: switch account or CLI on this host instead of waiting it out
     cli = acct.cli;
     const model = cfg.clis?.[cli]?.model ?? (cli === "claude" ? "claude-opus-5-6" : cli === "agy" ? AGY_DEFAULT_MODEL : "default");
@@ -362,6 +383,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   await _pull();
 
   if (!holdsClaim(meta, host)) return void await _commitPush(`[${host}] ${meta.id}: result dropped`);
+  finishRun(meta, body, true);
   const depth = Number(meta.depth ?? 0) + 1;
   const capped = atFollowupLimit(meta, cfg);
   const ownerWork = meta.origin === "owner" || /^owner/.test(meta.source ?? "") || ownerPickedMenu(meta);
@@ -1106,13 +1128,14 @@ Offer the owner up to 7 numbered next actions, each ready to start and worth the
   journal(host, `💤 fleet idle ${Math.round(idleMin)}m → ${id} drafting a next-steps menu`);
 }
 
-/** This machine's copies of images (served media, downloaded attachments) go after `media_days`, checked hourly. */
+/** This machine's media go after `media_days`. Only the primary expires shared step logs. */
 let mediaPruned = 0;
 function pruneMediaHourly(cfg: Cfg) {
   if (Date.now() - mediaPruned < 3_600_000) return;
   mediaPruned = Date.now();
   try {
     const n = pruneMedia(mediaDays(cfg));
+    if (isPrimary(cfg)) pruneMedia(14, [P("fleet", "runlogs")]);
     if (n) console.log(`media: removed ${n} older than ${mediaDays(cfg)} days`);
   } catch (e) { console.error(`media prune: ${e}`); }
 }
@@ -1231,7 +1254,7 @@ export async function tick(cfg: Cfg, background = false) {
     runningIds.add(tid);
     const job = processTask(active, cfg, host)
       .catch((e) => { console.error(e); journal(host, `💥 worker crashed on ${active}: ${e}`); })
-      .finally(() => { running--; runningIds.delete(tid); runStarted.delete(tid); cancelled.delete(tid); });
+      .finally(() => { running--; runningIds.delete(tid); runStarted.delete(tid); cancelled.delete(tid); liveRuns.delete(tid); });
     jobs.push(job);
   }
   // A fleet that holds work and starts none must leave a trace: on 2026-11-24 four tasks waited 10 h while every tick
@@ -1405,6 +1428,7 @@ export const closeTask = (host: string, tid: string, done = false) => locked(asy
   if (where === "active" && meta.claimed_by && meta.claimed_by !== host) return `running on ${meta.claimed_by}`;
   if (runningIds.has(tid)) cancelled.add(tid); // with no run alive the mark would drop the next one after a reopen
   agentProcs.get(tid)?.kill("SIGTERM");
+  if (where === "active") finishRun(meta, body);
   if (done) writeDoc(P("tasks", "done", `${tid}.md`), { ...meta, claimed_by: undefined, finished: now(), wake_at: undefined },
     `${body}\n\n## Done ${now()}\nThe owner marked this task done (finished it himself).\n`);
   else writeDoc(P("tasks", "rejected", `${tid}.md`), { ...meta, claimed_by: undefined, cancelled: now(), wake_at: undefined },

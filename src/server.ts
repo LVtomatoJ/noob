@@ -17,13 +17,13 @@ import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { ServerWebSocket } from "bun";
 import { type AccountInfo, type AuthMode, AUTH_FILE, accountsInfo, validMode } from "./accounts";
-import { cliCommand, startModel } from "./runner";
+import { cliCommand, liveRuns, startModel } from "./runner";
 import { TITLES } from "./builtin-routines";
-import { type Cfg, DATA, JOURNAL_DAY, L, P, _commitPush, _pull, hm, isAgentCli, allowedClis, hostName, hostPriority, ownerTags, TAG_GLOSSARY, locked, list, loadConfig, onlineHosts, readDoc, UPDATE_REQUEST, watchCli } from "./core";
+import { type Cfg, type HostBeat, DATA, JOURNAL_DAY, L, P, _commitPush, _pull, agentActivity, hm, isAgentCli, allowedClis, hostName, hostPriority, ownerTags, TAG_GLOSSARY, locked, list, loadConfig, onlineHosts, readDoc, UPDATE_REQUEST, watchCli } from "./core";
 import { mediaResponse, ownerAttachments, sniffImage, uploadId, uploadProblem } from "../cloud/src/uploads";
 import { timingSafeEqual } from "node:crypto";
 import { SEARCHED, editProblem, readable, searchFiles, validPath } from "../cloud/src/files";
-import { channelDigest, channelEdit, channelFeed, channelsView, feedLimit, historyQuery, parseTaskBody, TASK_ID, taskHistory, taskInfo, taskOrigin } from "../cloud/src/tools";
+import { channelDigest, channelEdit, channelFeed, channelsView, feedLimit, historyQuery, parseTaskBody, TASK_ID, taskHistory, taskInfo, taskOrigin, taskPlan } from "../cloud/src/tools";
 import { channels, updateChannel } from "./channels";
 import { localStore } from "./brain";
 import { AREA, type Brief, briefFeedback } from "./briefing";
@@ -240,6 +240,7 @@ export function taskView(path: string, state: string, log = new Map<string, stri
   const needs = state === "inbox" && m.parked && m.requires ? String(m.requires) : undefined;
   if (needs) state = "nohost";
   return { id: m.id, title: m.title, agent: m.agent, host: m.claimed_by, state, needs, waiting_on: m.waiting_on, wake_at: m.wake_at, started: m.started, created: m.created, cli: m.cli_used, model: m.model,
+    plan: state === "failed" || state === "blocked" ? taskPlan(m) : undefined,
     finished: m.finished, updated: m.finished ?? m.started ?? m.created, attempt: m.attempt, decision: m.decision, ...taskOrigin(m, state, runs.at(-1)?.summary), request, runs, steps };
 }
 
@@ -251,13 +252,21 @@ const taskStore = () => localStore({ acts: {}, status: () => ({}), feed: () => [
 /** The fleet's primary: the one [fleet] primary names, else this machine (only the primary serves the API). */
 const primaryHost = (cfg: Cfg | null) => String(cfg?.fleet?.primary ?? "") || (cfg ? hostName(cfg) : "");
 
-function hostViews(active: TaskView[], finished: TaskView[]) {
+function beats() { try { return onlineHosts(loadConfig()); } catch { return []; } }
+function activeProgress(t: { id: string; host?: string }, hosts: HostBeat[]) {
+  const a = agentActivity.get(t.id) ?? hosts.find((h) => h.host === t.host)?.activity?.[t.id];
+  if (!a) return {};
+  const { findings, ...activity } = a;
+  return { activity, findings };
+}
+
+function hostViews(active: (TaskView & ReturnType<typeof activeProgress>)[], finished: TaskView[]) {
   let cfg: Cfg | null = null;
   try { cfg = loadConfig(); } catch {}
   const me = cfg ? hostName(cfg) : "";
   const primary = primaryHost(cfg);
   const ran = (t: TaskView, h: string) => t.host === h || t.runs.some((r) => r.host === h);
-  return onlineHosts(cfg ?? {}).map((h) => ({
+  return onlineHosts(cfg ?? {}).map(({ activity: _, ...h }) => ({
     ...h,
     primary: h.host === primary,
     os: h.caps.find((c) => c.startsWith("os:"))?.slice(3),
@@ -268,7 +277,7 @@ function hostViews(active: TaskView[], finished: TaskView[]) {
       const list = (cfg && h.host === me ? accountsInfo(cfg) : (h.accounts ?? [])) as AccountInfo[];
       return cfg ? list.map((a) => ({ ...a, model: startModel(a.cli, cliCommand(a.cli, cfg!)) })) : list;
     } catch { return undefined; } })(),
-    running: active.filter((t) => t.host === h.host).map((t) => ({ id: t.id, title: t.title, agent: t.agent, started: t.started, activity: h.activity?.[t.id] })),
+    running: active.filter((t) => t.host === h.host).map((t) => ({ id: t.id, title: t.title, agent: t.agent, started: t.started, activity: t.activity })),
     recent: finished.filter((t) => ran(t, h.host)).slice(0, 8).map((t) => ({ id: t.id, title: t.title, state: t.state, finished: t.finished ?? t.updated })),
   }));
 }
@@ -277,9 +286,9 @@ export function status() {
   const log = journalLines();
   const count = (f: string) => list(P("tasks", f), /^T-.*\.md$/).length;
   // a running task carries its agent's latest sign of life (from the heartbeat of the machine running it)
-  const beats = (() => { try { return onlineHosts(loadConfig()); } catch { return []; } })();
+  const hosts = beats();
   const active = list(P("tasks", "active"), /^T-.*\.md$/).map((p) => taskView(p, "active", log))
-    .map((t) => ({ ...t, activity: beats.find((h) => h.host === t.host)?.activity?.[t.id] }));
+    .map((t) => ({ ...t, ...activeProgress(t, hosts) }));
   const others = ["done", "failed", "blocked", "waiting", "inbox"].flatMap((f) => list(P("tasks", f), /^T-.*\.md$/).map((p) => taskView(p, f, log)))
     .sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? ""));
   const good = new Map<string, string>(); // automation → when it last went well: a failure before that is over
@@ -696,7 +705,9 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
         const t = taskInfo(taskStore(), url.searchParams.get("id") ?? "");
         if (!t) return json({ error: "not found" }, 404);
         const refs = new Set([t.id, ...t.decisions]);
-        return json({ ...t, events: feed("", 2000).filter((e) => e.ref && refs.has(e.ref)) });
+        const active = t.state === "active" ? activeProgress(t, beats()) : {};
+        const log = t.state === "active" ? liveRuns.get(t.id)?.withLog(t, t.runs.length) : undefined;
+        return json({ ...t, ...active, ...log, events: feed("", 2000).filter((e) => e.ref && refs.has(e.ref)) });
       }
       if (url.pathname === "/api/tasks/cancel" && req.method === "POST") {
         const { id, done } = (await req.json().catch(() => ({}))) as { id?: string; done?: boolean };

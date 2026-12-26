@@ -109,6 +109,7 @@ export function similarOpenTasks(st: ToolStore, title: string, repo?: string): T
     return [...mine].some((e) => theirs.has(e));
   }).slice(0, 5);
 }
+export const RUNS_KEPT = 5;
 export function parseTaskBody(title: string | undefined, body: string) {
   // the owner's words (a quote) or the task's own first paragraph; daemon notes ("Requeued after ...") are not the request
   // (new requeues keep their note in meta.requeue_note; older bodies still carry "> Requeued ..." / "> Attempt N failed" quotes)
@@ -117,7 +118,7 @@ export function parseTaskBody(title: string | undefined, body: string) {
   const quote = own.join("\n\n").match(/(^|\n)> [\s\S]*?(?=\n\n[^>]|$)/)?.[0];
   const request = (quote ?? (own.join("\n\n") || title || "")).replace(/^> ?/gm, "").trim().slice(0, 1200);
   const runs = [...body.matchAll(/## Run (\S+) · (\S+) · (\S+)\n\*\*(\w+)\*\* — ([^\n]*)/g)]
-    .map((r) => ({ ts: r[1], host: r[2], cli: r[3], status: r[4], summary: r[5] })).slice(-5);
+    .map((r) => ({ ts: r[1], host: r[2], cli: r[3], status: r[4], summary: r[5] })).slice(-RUNS_KEPT);
   return { request, runs };
 }
 
@@ -195,15 +196,42 @@ export function taskHistory(st: ToolStore, opts: { query?: string; offset?: numb
   return { tasks: all.slice(offset, offset + limit).map(({ path: _, reports: _r, repo: _o, priority: _p, ...t }) => t), total: all.length };
 }
 
+/** Only short summaries stay in the task file. The step log has its own lifetime and no version history. */
+export const runLogPath = (id: string) => `fleet/runlogs/${id}.json`;
+export type RunLog = { log?: { at: string; text: string; item?: string; command?: string; run: number }[]; log_more?: boolean };
+export function readRunLog(text?: string): RunLog {
+  if (text) try {
+    const { log, log_more } = JSON.parse(text);
+    if (Array.isArray(log) && log.every((l) => typeof l?.text === "string" && typeof l.at === "string" && Number.isSafeInteger(l.run)))
+      return { log, log_more: log_more || undefined };
+  } catch {}
+  return { log_more: true }; // expired or unreadable
+}
+export function taskPlan(meta: Record<string, string>) {
+  if (meta.plan) try {
+    const p = JSON.parse(meta.plan);
+    if (Array.isArray(p) && p.every((t) => typeof t?.text === "string" && ["todo", "active", "done"].includes(t.state))) return p;
+  } catch {}
+}
+function taskFindings(meta: Record<string, string>) {
+  if (meta.findings) try {
+    const f = JSON.parse(meta.findings);
+    if (Array.isArray(f) && f.every((t) => typeof t?.text === "string" && typeof t.at === "string")) return f;
+  } catch {}
+}
+
 /** One task for the app's task page, wherever it is. */
 export function taskInfo(st: ToolStore, id: string) {
+  if (!TASK_ID.test(id)) return null;
   for (const s of HISTORY_STATES) {
     const f = st.read(`tasks/${s}/${id}.md`);
     if (!f) continue;
     // the cards it asked: they belong to its conversation
     const decisions = st.lines("decisions/").filter((d) => d.task === id).map((d) => d.id);
     const { meta, body } = parseDoc(f.text);
-    return { ...historyRow(f, s), ...parseTaskBody(meta.title, body), decisions };
+    const details = s === "active" ? {} : { plan: taskPlan(meta), findings: taskFindings(meta) };
+    const log = meta.has_log ? readRunLog(st.read(runLogPath(id))?.text) : {};
+    return { ...historyRow(f, s), ...parseTaskBody(meta.title, body), decisions, ...details, ...log };
   }
   return null;
 }

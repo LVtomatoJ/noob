@@ -23,6 +23,7 @@ import { accountEnv, claudeAuthArgs, claudeAuthSettings, onAccounts } from "./ac
 import { type SkillSet, noteSkillUse, skillArgs, skillNote } from "./skills";
 import { sharedSecrets } from "./secrets";
 import { redact } from "./sessions";
+import { RUNS_KEPT, type RunLog } from "../cloud/src/tools";
 
 export type Result = {
   status: "done" | "needs_decision" | "failed" | "delegated" | "waiting";
@@ -349,6 +350,22 @@ export class RunProgress {
   log: Step[] = [];
   more = false;
   steps = 0;
+
+  /** Match the zero-based indices in tasks/get. Only a new result bumps an old run out of its five summaries. */
+  withLog(previous: RunLog, run: number, finished = false): RunLog {
+    const shift = finished && run === RUNS_KEPT ? 1 : 0;
+    const lines = [...(previous.log ?? []), ...this.log.map((s) => ({ ...s, run }))];
+    let bytes = 0, keep = 0;
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const l = lines[i];
+      if (l.run < shift || (l.run === run && keep >= MAX_STEPS)) break;
+      bytes += Buffer.byteLength(JSON.stringify(l)) + 1;
+      if (bytes > 32_000) break;
+      keep++;
+    }
+    return { log: lines.slice(lines.length - keep).map((l) => ({ ...l, run: l.run - shift })),
+      log_more: this.more || keep < lines.length || previous.log_more || undefined };
+  }
 
   updatePlan(input: any) {
     const next = planOf(input);
