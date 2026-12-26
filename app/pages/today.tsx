@@ -50,6 +50,11 @@ const warn = (p: Problem) => <Icon name="warning" size={dense() ? 18 : 23} weigh
 const ring = () => <Ring size={dense() ? 17 : 20} />;
 const mark = (name: IconName) => <Icon name={name} size={dense() ? 17 : 20} weight={2} tint={colors.muted} />;
 
+/** So many jobs in line are rows of their own. A longer line is one row that says how long it is. */
+const LINE = 3;
+const line = (n: number) => ({ testID: "queue", lead: mark("clock"), title: L(`${n} in line`, `${n} 件排队`) });
+const WAITING: Route = { name: "tasks", state: "waiting" };
+
 // ---------------------------------------------------------------- a phone
 
 export type Compare = Extract<Block, { type: "compare" }>;
@@ -129,7 +134,7 @@ export function WaitingGroup(props: { desk: Desk; more?: boolean }) {
 export function TodayPage(props: { desk: Desk }) {
   const d = props.desk, m = model(d);
   effect(() => { if (d.skills.pending()) d.skills.open(); });
-  const queued = () => <Each of={m.queued()} key={(t) => t.id}>{(t) => <Row testID={`queued-${t().id}`} lead={mark("clock")} title={t().title} trail={L("in line", "排队")} go onPress={() => d.pick({ name: "task", id: t().id })} />}</Each>;
+  const queued = () => <If when={m.queued().length > LINE} else={<Each of={m.queued()} key={(t) => t.id}>{(t) => <Row testID={`queued-${t().id}`} lead={mark("clock")} title={t().title} lines={2} trail={L("in line", "排队")} go onPress={() => d.pick({ name: "task", id: t().id })} />}</Each>}><Row {...line(m.queued().length)} go onPress={() => d.open(WAITING)} /></If>;
   return (
     <Screen testID="today" root head="huge" title={L("Today", "今天")} heading={m.title()} sub={m.sub()} actions={<><BarButton testID="search" icon="search" label={L("Search", "搜索")} onPress={d.search} /><If when={platform.os === "web"}><BarButton testID="settings" icon="settings" label={L("Settings", "设置")} onPress={() => d.openSettings()} /></If></>}>
       <WaitingGroup desk={d} />
@@ -141,7 +146,7 @@ export function TodayPage(props: { desk: Desk }) {
       <If when={!d.waits() && m.running().length} else={<If when={m.running().length || m.queued().length}>
         <Group title={L("Under way", "进行中")} testID="under-way">
           <Each of={m.running()} key={(t) => t.id}>
-            {(t) => <Row testID={`running-${t().id}`} lead={ring()} title={t().title} sub={doing(t().activity) ? <Live>{doing(t().activity)}</Live> : t().host} trail={since(t().started)} go onPress={() => d.pick({ name: "task", id: t().id })} />}
+            {(t) => <Row testID={`running-${t().id}`} lead={ring()} title={t().title} lines={2} sub={doing(t().activity) ? <Live>{doing(t().activity)}</Live> : t().host} trail={since(t().started)} go onPress={() => d.pick({ name: "task", id: t().id })} />}
           </Each>
           {queued()}
         </Group>
@@ -157,7 +162,7 @@ export function TodayPage(props: { desk: Desk }) {
       </If>
       <If when={m.s()}>
         <Group title={L("Done", "已完成")} trailing={m.today() ? L(`${m.today()} today`, `今天 ${m.today()}`) : undefined} testID="results">
-          <Each of={m.done().slice(0, 3)} key={(t) => t.id}>{(t) => <Row testID={`done-${t().id}`} lead={mark("check")} title={t().title} sub={!d.waits() ? t().summary || t().runs?.at(-1)?.summary : undefined} trail={ago(t().updated)} go onPress={() => d.pick({ name: "task", id: t().id })} />}</Each>
+          <Each of={m.done().slice(0, 3)} key={(t) => t.id}>{(t) => <Row testID={`done-${t().id}`} lead={mark("check")} title={t().title} lines={2} sub={!d.waits() ? t().summary || t().runs?.at(-1)?.summary : undefined} trail={ago(t().updated)} go onPress={() => d.pick({ name: "task", id: t().id })} />}</Each>
           <Row testID="open-tasks" icon="layers" title={L("All tasks", "全部任务")} go onPress={() => d.open({ name: "tasks" })} />
           <Row testID="open-reports" icon="document" title={L("Reports", "报告")} go onPress={() => d.open({ name: "reports" })} />
         </Group>
@@ -188,7 +193,7 @@ export function TodayList(props: { desk: Desk }) {
       <If when={m.running().length || m.queued().length}>
         <ListGroup title={L("Under way", "进行中")} testID="under-way">
           <Each of={m.running()} key={(t) => t.id}>{(t) => <ListRow testID={`running-${t().id}`} lead={ring()} title={t().title} sub={doing(t().activity) ? <Live>{doing(t().activity)}</Live> : t().host} trail={since(t().started)} {...row({ name: "task", id: t().id })} />}</Each>
-          <Each of={m.queued()} key={(t) => t.id}>{(t) => <ListRow testID={`queued-${t().id}`} lead={mark("clock")} title={t().title} trail={L("in line", "排队")} {...row({ name: "task", id: t().id })} />}</Each>
+          <If when={m.queued().length > LINE} else={<Each of={m.queued()} key={(t) => t.id}>{(t) => <ListRow testID={`queued-${t().id}`} lead={mark("clock")} title={t().title} trail={L("in line", "排队")} {...row({ name: "task", id: t().id })} />}</Each>}><ListRow {...line(m.queued().length)} {...row(WAITING)} /></If>
         </ListGroup>
       </If>
       <If when={m.s()}>
@@ -235,7 +240,7 @@ function Running(props: { d: Desk; tasks: TaskInfo[] }) {
               <V gap={dense() ? 12 : 8} style={{ padding: 16 }}>
                 <H gap={8}>{ring()}
                   <If when={d.wide()} else={<T t="foot" c={colors.muted} align="right" lines={1} style={{ flex: 1 }}>{t().host}</T>}>
-                    <T t="row" w={600} lines={1} style={{ flex: 1 }}>{t().title}</T>
+                    <T t="row" w={600} lines={2} style={{ flex: 1 }}>{t().title}</T>
                     <T t="subh" c={colors.muted} num>{since(t().started)}</T>
                   </If>
                 </H>
@@ -244,7 +249,7 @@ function Running(props: { d: Desk; tasks: TaskInfo[] }) {
                     <T t={/^\d+$/.test(time()[0]) ? "huge" : "title2"} num>{time()[0]}</T>
                     <T t="subh" c={colors.muted}>{time().slice(1).join(" ")}</T>
                   </H></If>
-                  <T t="head" lines={1}>{t().title}</T>
+                  <T t="head" lines={2}>{t().title}</T>
                 </If>
                 <If when={live()}><Live t={dense() ? "title3" : "subh"}>{live()}</Live></If>
                 <If when={d.wide()}><T t="subh" c={colors.muted} lines={1}>{host()}</T></If>

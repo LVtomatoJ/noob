@@ -1,5 +1,5 @@
 // The owner answers here. A replacement event starts afresh, including its picks.
-import { cleanup, computed, effect, keymap, openUrl, signal, untracked, View, windowSize } from "nsh";
+import { cleanup, computed, effect, keymap, openUrl, safeArea, signal, untracked, View, type ViewRef, windowSize } from "nsh";
 import { Radio, RadioGroup } from "nsh/base";
 import { readBlocks, siteOf } from "../blocks";
 import { Blocks } from "../blocks-view";
@@ -11,7 +11,7 @@ import { L } from "../i18n";
 import { MediaRow } from "../media";
 import { answerText, askLine, type Option, optionName, optionOf, optionWords, pressable, roomOf, shortGitHubRefs } from "../message";
 import { ago } from "../parts";
-import { BarButton, Button, Card, colors, dense, focusRing, Group, H, Icon, Kbd, key, Para, Row, RowLine, Screen, Story, T, touch, V, well } from "../ui";
+import { BarButton, Button, Card, colors, dense, focusRing, footRoom, Group, H, Icon, Kbd, key, Para, Row, RowLine, Screen, Story, T, touch, V, well } from "../ui";
 import { Approved, Offers, offersOf } from "./offers";
 import { asks, firstWords, nextToday, WaitingGroup } from "./today";
 
@@ -134,8 +134,9 @@ const Ignore = (props: { d: Desk; id: string }) => <Button testID={`ignore-${pro
 const onPage: ((c: string) => void)[] = [];
 export const optionsNow = () => onPage.at(-1);
 
-/** Options in full, one picked. */
-function Choices(props: { id: string; options: Option[]; picked: string | null; onPick: (c: string) => void }) {
+/** Options in full, one picked. `first` is where the first of them stands, told again whenever that may have changed. */
+function Choices(props: { id: string; options: Option[]; picked: string | null; onPick: (c: string) => void; first: (r: ViewRef) => void }) {
+  let top: ViewRef | undefined;
   return (
     <RadioGroup accessibilityLabel={L("Options", "选项")}>
       <Card>
@@ -144,6 +145,7 @@ function Choices(props: { id: string; options: Option[]; picked: string | null; 
           return (
             <Radio testID={`opt-${props.id}-${o().id}`} checked={on()} onChange={() => props.onPick(o().id)} accessibilityLabel={[o().whole, o().best ? best : ""].filter(Boolean).join(L(", ", "，"))}
               hoverStyle={{ backgroundColor: colors.codeFill }} activeStyle={{ backgroundColor: colors.wash }} focusStyle={focusRing(-3)}
+              ref={(r) => { if (!i()) top = r; }} onLayout={() => { if (!i() && top) props.first(top); }}
               style={{ flexDirection: "row", gap: dense() ? 11 : 13, paddingHorizontal: dense() ? 14 : 16, paddingVertical: dense() ? 12 : 15 }}>
               <RowLine inset={dense() ? 45 : 53} />
               <View style={{ width: dense() ? 20 : 24, height: dense() ? 20 : 24, borderRadius: 12, flexShrink: 0, alignItems: "center", justifyContent: "center", ...(on() ? key() : well()) }}>
@@ -210,17 +212,25 @@ function Question(props: { d: Desk; e: HubEvent }) {
   /** Options that are whole instructions: a list to read and pick from, with one button that sends the pick. */
   const list = e.kind === "decision" && !pressable(e) ? ordered.map((c) => optionOf(e, c)) : null;
   const choice = signal(list?.find((o) => o.best)?.id ?? null);
-  const go = () => { const c = untracked(choice); if (c && untracked(open) && !untracked(d.hub.offline)) choose(c); };
+  /** The button sends an option only once the first one has stood on the screen to its end. Until then it leads there. */
+  const seen = signal(false);
+  let first: ViewRef | undefined;
+  const look = () => { if (first && !untracked(seen)) void first.measure().then((m) => { if (m && m.bounds.size.height && m.pagePosition.y + m.bounds.size.height <= windowSize().height - Math.max(footRoom(), safeArea().bottom)) seen.set(true); }); };
+  const go = () => {
+    if (!untracked(seen)) return first?.reveal({ vertical: "center" });
+    const c = untracked(choice);
+    if (c && untracked(open) && !untracked(d.hub.offline)) choose(c);
+  };
   if (list) {
-    const pick = (c: string) => choice.set(c);
+    const pick = (c: string) => { choice.set(c); if (!untracked(seen)) first?.reveal({ vertical: "center" }); };
     onPage.push(pick);
     cleanup(() => onPage.splice(onPage.indexOf(pick), 1));
     effect(() => { if (open() && !writing()) cleanup(keymap.bind("mod+enter", go)); });
   }
   const send = () => {
     const o = list!.find((x) => x.id === choice());
-    return <Button testID={`send-${id}`} size="lg" variant="you" grow={!d.wide()} disabled={!o || d.hub.offline()} onPress={go}
-      label={!o ? L("Pick one above", "先在上面选一个") : o.name && roomOf(o.name) <= 28 ? o.name : L("Go with this", "就按这个办")} />;
+    return <Button testID={`send-${id}`} size="lg" variant={seen() ? "you" : "secondary"} grow={!d.wide()} disabled={seen() && (!o || d.hub.offline())} onPress={go}
+      label={!seen() ? L(`See the ${list!.length} options`, `看 ${list!.length} 个选项`) : !o ? L("Pick one above", "先在上面选一个") : o.name && roomOf(o.name) <= 28 ? o.name : L("Go with this", "就按这个办")} />;
   };
   const long = () => !!list || ordered.length > 3 || ordered.some((c) => optionWords(e, c).length > (d.wide() ? 48 : 30));
   // the number that picks it is its place here, the recommended one first
@@ -278,7 +288,7 @@ function Question(props: { d: Desk; e: HubEvent }) {
     return replied && events.findLast((x) => x.ts > replied.ts && (x.kind === "notice" || x.kind === "system") && (x.ref === replied.id || x.ref === id || (!!original()?.task && x.ref === original()?.task)));
   };
   return (
-    <Screen testID={`card-${id}`} head="small" title={open() ? TAGS()[e.kind] ?? id : status()} sub={`${id} · ${ago(e.ts)}`} gap={dense() ? 22 : 16}
+    <Screen testID={`card-${id}`} head="small" title={open() ? TAGS()[e.kind] ?? id : status()} sub={`${id} · ${ago(e.ts)}`} gap={dense() ? 22 : 16} onScroll={list ? look : undefined}
       actions={<If when={d.wide()}>
         <If when={pr}><BarButton icon="merge" label={L(`Open ${pr?.title} on GitHub`, `在 GitHub 打开 ${pr?.title}`)} onPress={() => void openUrl(pr!.url!).catch(() => {})} /></If>
         <BarButton icon="compose" label={L("Hand over a job", "交代一件事")} onPress={() => d.ask()} />
@@ -310,7 +320,7 @@ function Question(props: { d: Desk; e: HubEvent }) {
       </If>
       <If when={media.length}><MediaRow hub={d.hub} paths={media} gap={10} /></If>
       <If when={open() && !writing()}>
-        <If when={list}><Choices id={id} options={list!} picked={choice()} onPick={(c) => choice.set(c)} /></If>
+        <If when={list}><Choices id={id} options={list!} picked={choice()} onPick={(c) => choice.set(c)} first={(r) => { first = r; look(); }} /></If>
         <If when={!items.length && !list && long()}><V gap={8}><Each of={ordered}>{(c) => button(c())}</Each></V></If>
         <If when={id.startsWith("D-")}><Ignore d={d} id={id} /></If>
       </If>
