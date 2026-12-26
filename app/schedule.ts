@@ -17,7 +17,7 @@ export function validEvery(every: string | undefined): boolean {
   const parts = every.trim().split(/\s+/);
   const clock = /^([01]?\d|2[0-3]):[0-5]\d$/.test(parts.at(-1)!);
   if (parts.length === 2) return clock && (parts[0] === "daily" || parts[0] === "weekdays");
-  if (parts.length === 3) return clock && parts[0] === "weekly" && /^(SUN(DAY)?|MON(DAY)?|TUE(SDAY)?|WED(NESDAY)?|THU(RSDAY)?|FRI(DAY)?|SAT(URDAY)?)$/i.test(parts[1]);
+  if (parts.length === 3) return clock && parts[0] === "weekly" && /^(SUN|MON|TUE|WED|THU|FRI|SAT)[a-z]*,?$/i.test(parts[1]);
   return false;
 }
 

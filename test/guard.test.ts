@@ -279,7 +279,7 @@ test("the owner's edit lands while a run goes on; one that cannot be read, or ca
   expect((await editRule("../noop.toml", async () => {})).ok).toBe(false);
 });
 
-test("approving an automation can enable it and update the work, without accepting other changes or giving the run a gate override", async () => {
+test("approving an automation can enable it and set its time, without touching its instructions, accepting other changes or giving the run a gate override", async () => {
   const { openDecision, closeDecision } = await import("../src/decisions");
   await saveSettings({ routines: { a: { enabled: false, cli: "agy", readonly: true } }, autonomy: { level: "onboarding" } });
   run("T-0003", { claimed_by: hostName(loadConfig()) });
@@ -291,7 +291,7 @@ test("approving an automation can enable it and update the work, without accepti
   expect(closeDecision(id, "全部", "owner(chat)")).toBe(true);
   expect(holdUnapproved("h1")).toHaveLength(0);
   const saved = JSON.parse(get("settings.json"));
-  expect(saved).toEqual({ autonomy: { level: "onboarding" }, routines: { a: { enabled: true, cli: "agy", readonly: true, every: "30m", prompt: "Check links.", proposal: `${id}.1` } } });
+  expect(saved).toEqual({ autonomy: { level: "onboarding" }, routines: { a: { enabled: true, cli: "agy", readonly: true, every: "30m", proposal: `${id}.1` } } });
   expect(existsSync(P("tasks/inbox/T-0002.md"))).toBe(false);
   run("T-0003", { claimed_by: hostName(loadConfig()), gate_override: id });
   writeFileSync(P("settings.json"), get("settings.json").replace("onboarding", "autonomous"));

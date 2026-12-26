@@ -106,14 +106,19 @@ export function reopenTask(file: string, text: string) {
   unlinkSync(file);
 }
 
+const quoted = (text: string) => `> ${text.replace(/\n/g, "\n> ")}\n`;
+/** These words of the message are on the task already. One message can bring a task several additions. */
+export const hasFollowUp = (body: string, text: string, message: string) =>
+  body.split(/\n## Owner follow-up \S+\n/).some((part) => part.startsWith(`${quoted(text)}${messageMark(message)}\n`));
+
 /** The owner added to an open task: a queued or running one gets it on top of its request (a running one reruns if it missed it),
  * a waiting one is woken to act on it now. Their words never open a gate: only an answered card does (decisions.ts), and an
  * approval a card already gave stays (gates.ts). */
 export function addFollowUp(file: string, text: string, waiting: boolean, message?: string) {
   const { meta, body } = readDoc(file);
   const mark = message && /^[\w:-]{1,100}$/.test(message) ? messageMark(message) : "";
-  if (mark && body.includes(`\n${mark}\n`)) return;
-  const added = `${body}\n\n## Owner follow-up ${now()}\n> ${text.replace(/\n/g, "\n> ")}\n${mark}`;
+  if (mark && hasFollowUp(body, text, message!)) return;
+  const added = `${body}\n\n## Owner follow-up ${now()}\n${quoted(text)}${mark}`;
   if (!waiting || meta.after_run) return writeDoc(file, meta, added);
   const kids = meta.children ? ` Its sub-tasks (${meta.children}) may still be open: check them, don't start them again.` : "";
   writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, claimed_by: undefined, status: undefined, wake_at: undefined, resumed: "yes" },

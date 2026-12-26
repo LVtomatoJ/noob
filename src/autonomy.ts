@@ -290,6 +290,9 @@ export function proposalPicks(answer: string, items: string[]) {
     : a.startsWith("none") ? [] : (a.match(/^[\d,\s，]+/)?.[0] ?? "").split(/[,，\s]+/).filter(Boolean).map(Number));
 }
 
+/** Whether an answer to a card with items picks from them. Anything else is the owner's words: "none of these. Do X first". */
+export const isPick = (answer: string) => !!proposalPicks(answer, []) && !/^(all|none)\b(?!\s*[:：]|\s*$)/i.test(answer.trim());
+
 /** Where a task id sits now, for a pick whose file left tasks/proposed before the answer arrived: the queue
  *  state, plus its approval tag when it has one ("rejected · superseded:T-0009"), so the card points at what
  *  replaced it instead of reading like the owner's pick was refused. */
@@ -334,16 +337,18 @@ export function resolveProposals(id: string, answer: string, by: string): boolea
   if (meta.proposals && !/^owner(?:\(|$)/.test(by)) return false;
   if (meta.proposals) guardRules(); // validate existing automation names against the owner's settings
   const proposals = cardOffers(meta), menu = meta.kind === "menu";
-  if (meta.proposals && (!proposals.length || /^(all|none)\b(?!\s*[:：]|\s*$)/i.test(answer.trim()))) return false;
+  if (meta.proposals && !isPick(answer)) return false;
   // Keep empty slots, or every later pick would shift by one.
   const ids = menu ? [] : (meta.items ?? "").split(",");
   const picked = proposalPicks(answer, menu ? proposals.map((p) => p.title) : ids);
-  if (!picked || (meta.proposals && [...picked].some((n) => n < 1 || n > proposals.length))) return false;
+  if (!picked) return false;
+  // "none" closes a card whatever has become of its items; a pick needs its item, and the automation that one names
+  if (meta.proposals && (picked.size ? [...picked].some((n) => !proposals[n - 1] || proposals[n - 1].gone) : !/^(none\b|都不要)/i.test(answer.trim()))) return false;
   // "1,3: 2 waits" picks 1 and 3, the rest is the note
   const note = answer.replace(/^([\d,\s，]+|all|none|全部|都不要)\s*[:：]?/i, "").trim();
   const chosen = proposals.filter((p) => picked.has(p.n) && (menu || existsSync(P("tasks", "proposed", `${ids[p.n - 1]}.md`))));
   if (menu && !meta.applying) writeDoc(f, { ...meta, applying: now() }, body);
-  schedulePicks(id, chosen);
+  schedulePicks(id, chosen, note);
   const ownerNote = note ? `\n\n## Owner note (${id})\n${note}\n` : "";
   if (menu) applyMenu(meta, chosen, ownerNote);
   const vanished: string[] = [];
@@ -371,7 +376,7 @@ export function resolveProposals(id: string, answer: string, by: string): boolea
   });
   const gone = vanished.length ? "\n" + L("## Picked but no longer proposed", "## 已选中，但已不在待确认") + "\n" + vanished.map((v) => `- ${v}`).join("\n") + "\n" : "";
   const made = chosen.filter((p) => p.automation).map((p) => `${p.n} → ${p.automation}`).join("\n");
-  writeDoc(P("decisions", "closed", `${id}.md`), { ...meta, applying: undefined, proposals: proposals.length ? JSON.stringify(proposals) : undefined,
+  writeDoc(P("decisions", "closed", `${id}.md`), { ...meta, applying: undefined, proposals: proposals.length ? JSON.stringify(proposals) : meta.proposals,
     answer, answered_by: by, answered: now() }, body + `\n## Answer\n${answer}\n` + gone + made);
   unlinkSync(f);
   return true;

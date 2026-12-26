@@ -41,7 +41,7 @@ test("routine schedule accepts hour and day intervals", () => {
 });
 
 test("routine schedule validation", () => {
-  for (const ok of ["15m", "60m", "1h", "1d", "hourly", "daily 09:00", "weekdays 19:00", "weekly MON 10:30", "weekly sun 9:05"])
+  for (const ok of ["15m", "60m", "1h", "1d", "hourly", "daily 09:00", "weekdays 19:00", "weekly MON 10:30", "weekly sun 9:05", "weekly THURS 09:00", "weekly mon, 09:00"])
     expect(validEvery(ok)).toBe(true);
   for (const bad of [undefined, "", "1hr", "daily", "daily 25:00", "weekly 10:30", "weekly XYZ 10:30", "every 1h"])
     expect(validEvery(bad)).toBe(false);
@@ -537,9 +537,15 @@ test("an answer in words to a proposals card goes to the brain; numbers, all and
   await handleOwnerMessage("P-0006 1、不做 2、做");
   await handleOwnerMessage("1，3", "P-0008");
   await handleOwnerMessage("P-0009 all");
-  expect(calls).toEqual(["P-0005 只做文档那项，另一个先不做", "P-0006 1、不做 2、做"]);
-  expect(pendingInbound()).toEqual([{ id: "P-0008", answer: "1，3", source: "chat" }, { id: "P-0009", answer: "all", source: "chat" }]);
-  ackInbound(2);
+  const { P, writeDoc } = await import("../src/core");
+  writeDoc(P("decisions", "open", "D-0770.md"), { id: "D-0770", kind: "menu", proposals: "[]" }, "menu");
+  writeDoc(P("decisions", "open", "D-0771.md"), { id: "D-0771", options: "A | B" }, "card");
+  await handleOwnerMessage("都不要。先写发布说明", "D-0770");
+  for (const [answer, id] of [["1: only on the phone", "D-0770"], ["都不要", "D-0770"], ["忽略", "D-0770"], ["neither, do C", "D-0771"]]) await handleOwnerMessage(answer, id);
+  for (const id of ["D-0770", "D-0771"]) rmSync(P("decisions", "open", `${id}.md`));
+  expect(calls).toEqual(["P-0005 只做文档那项，另一个先不做", "P-0006 1、不做 2、做", "D-0770 都不要。先写发布说明"]);
+  expect(pendingInbound().map((a) => `${a.id} ${a.answer}`)).toEqual(["P-0008 1，3", "P-0009 all", "D-0770 1: only on the phone", "D-0770 都不要", "D-0770 忽略", "D-0771 neither, do C"]);
+  ackInbound(6);
 });
 
 test("a result block survives a later turn from a background task notification", async () => {

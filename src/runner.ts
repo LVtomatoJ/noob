@@ -89,7 +89,7 @@ End your final reply with EXACTLY one fenced \`\`\`json block; leave out what do
   "question": "needs_decision: what to decide, one sentence under 30 characters; name PRs and issues by full URL in summary and options",
   "options": ["A: <recommended> — consequence", "B: ... — consequence"],
   "recommendation": "A",
-  "items": [{"title": "short outcome", "why": "one sentence on why now", "project": "existing slug if any", "prompt": "what to do and verify", "every": "only if repeating: daily 08:00, weekly FRI 17:00 or 30m", "automation": "only to enable or change an existing automation: its exact name"}],
+  "items": [{"title": "short outcome", "why": "one sentence on why now", "project": "existing slug if any", "prompt": "what to do and verify", "every": "only if repeating: daily 08:00, weekly FRI 17:00 or 30m", "automation": "only to switch on an existing automation or change when it runs: its exact name. Its instructions stay as they are"}],
   "owner_approval_required": true,   // needs_decision, rare: the answer approves an action only the owner may approve and no precedent can stand in for (switching a running service, production config, permissions, secrets, money). Merge cards are held for the owner already
   "waiting_on": "waiting: what you wait for, with its link",
   "wait_kind": "human" | "ci" | "event",   // what ends it: a person acting (never woken by a timer), machines, or an outside event days away

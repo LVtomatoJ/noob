@@ -203,7 +203,8 @@ export function restoreTarget(
 ): { folder: "inbox" | "waiting" | "blocked" | "proposed" | "failed"; state: string } {
   const from = meta.cancelled_from;
   if (from === "failed" || (!from && meta.status === "failed")) return { folder: "failed", state: "failed" };
-  if (from === "proposed") return { folder: "proposed", state: "proposed" };
+  // an older version did not write down where a task was: one that never ran and waited for a yes goes on waiting for it
+  if (from === "proposed" || (!from && !meta.started && !meta.approval && meta.origin !== "owner" && /^(followup|routine):/.test(meta.source ?? ""))) return { folder: "proposed", state: "proposed" };
   if (from === "waiting") {
     const parked = !!(meta.cancelled_wake_at || meta.wake_at || meta.wait_kind);
     return { folder: "waiting", state: parked ? "parked" : "waiting" };
@@ -283,13 +284,16 @@ export function taskHistory(st: ToolStore, opts: { query?: string; offset?: numb
   // A follow-up's source survives approval. Match against all runs before search, state filters and paging.
   const runs = opts.followups && opts.routine ? new Set(lines.filter(mine).map((t) => t.id)) : undefined;
   const parent = (t: { source?: string }) => opts.followups ? t.source?.match(/^(?:approved:)?followup:(T-[\w-]+)$/)?.[1] : undefined;
-  const all = lines
+  const found = lines
     .filter((t) => { if (!words.length) return true; const hay = `${t.id} ${t.title} ${t.agent ?? ""} ${t.summary ?? ""}`.toLowerCase(); return words.every((w) => hay.includes(w)); })
-    .filter((t) => !states || states.includes(String(t.state ?? "")))
-    .filter((t) => (!opts.routine || mine(t) || runs?.has(parent(t) ?? "")) && (!opts.channel || !!t.channels?.includes(opts.channel)))
+    .filter((t) => (!opts.routine || mine(t) || runs?.has(parent(t) ?? "")) && (!opts.channel || !!t.channels?.includes(opts.channel)));
+  const inState = (list: string[]) => found.filter((t) => list.includes(String(t.state ?? "")));
+  // what each status filter would find; the lines are read already, so counting costs nothing more
+  const counts: Record<string, number> = { all: found.length, ...Object.fromEntries(Object.entries(HISTORY_FILTERS).map(([k, list]) => [k, inState(list).length])) };
+  const all = (states ? inState(states) : found)
     .sort((a, b) => String(b[key] ?? b.updated ?? "").localeCompare(String(a[key] ?? a.updated ?? "")) || laterId(a, b));
   const offset = Math.max(0, Number(opts.offset) || 0), limit = Math.max(1, Math.min(Number(opts.limit) || 50, 200));
-  return { tasks: all.slice(offset, offset + limit).map(({ path: _, reports: _r, repo: _o, priority: _p, files_used: _f, ...t }) => opts.followups ? { ...t, parent: parent(t) } : t), total: all.length };
+  return { tasks: all.slice(offset, offset + limit).map(({ path: _, reports: _r, repo: _o, priority: _p, files_used: _f, ...t }) => opts.followups ? { ...t, parent: parent(t) } : t), total: all.length, counts };
 }
 
 /** Only short summaries stay in the task file. The step log has its own lifetime and no version history. */
@@ -498,7 +502,7 @@ export const TOOLS: Tool[] = [
     description: "Correct or delete one existing memory entry, when the owner says it is wrong, outdated or should go. New facts go in remember." },
   { name: "answer_decision", title: "Answer a decision", annotations: RW, write: true,
     inputSchema: obj({ id: str("Decision id, e.g. D-0025"), answer: str("An option letter (A, B, …) or a free-text answer") }, ["id", "answer"]),
-    description: "Answer a decision card (or change the answer the owner gave minutes ago), exactly like tapping an option in the Noob app. For a proposals card (P-…) the answer must start with the item numbers to do, all or none, then a colon and the owner's words: \"1,3: skip the rest\", \"2: not 1\"." },
+    description: "Answer a decision card (or change the answer the owner gave minutes ago), exactly like tapping an option in the Noob app. For a proposals card (P-…) or a card whose items are picked by number, the answer must start with the item numbers to do, all or none, then a colon and the owner's words: \"1,3: skip the rest\", \"2: not 1\"." },
 ];
 
 export const toolsFor = (where: "mcp" | "brain") => TOOLS.filter((t) => !t.only || t.only === where);

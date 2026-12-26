@@ -82,7 +82,7 @@ test("retry and restore keep notes and runs, clear gate overrides, and pin retry
   const proc = Bun.spawnSync([process.execPath, "--preload", "./test/preload.ts", "--eval", `
     import { mock } from "bun:test";
     import assert from "node:assert/strict";
-    import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+    import { existsSync, mkdirSync, writeFileSync, unlinkSync } from "node:fs";
     const core = { ...await import("./src/core") };
     const accounts = { ...await import("./src/accounts") };
     const resources = { ...await import("./src/resources") };
@@ -167,6 +167,20 @@ test("retry and restore keep notes and runs, clear gate overrides, and pin retry
     assert.equal(readDoc(file("waiting", "T-9703")).meta.wake_at, "2026-12-29T00:00:00Z");
     assert.ok(existsSync(file("inbox", "T-9704")));
 
+    // The owner's words had woken the parent: its sub-task still comes back with it.
+    writeDoc(file("inbox", "T-9710"), { id: "T-9710", title: "Woken parent", children: "T-9711", created: core.now() }, "parent");
+    writeDoc(file("waiting", "T-9711"), { id: "T-9711", title: "Its child", parent: "T-9710", wake_at: "2026-12-29T00:00:00Z", created: core.now() }, "child");
+    assert.equal(await closeTask("worker", "T-9710"), "cancelled");
+    assert.ok(existsSync(file("rejected", "T-9711")));
+    assert.deepEqual(await restoreTask("worker", "T-9710"), { ok: true, state: "inbox" });
+    assert.ok(existsSync(file("waiting", "T-9711")));
+    unlinkSync(file("inbox", "T-9710"));
+
+    // A proposal an older version cancelled (it did not write down from where) goes on waiting for its yes.
+    writeDoc(file("rejected", "T-9712"), { id: "T-9712", title: "Old proposal", source: "followup:T-9000", cancelled: core.now(), created: core.now() }, "proposal");
+    assert.deepEqual(await restoreTask("worker", "T-9712"), { ok: true, state: "proposed" });
+    unlinkSync(file("proposed", "T-9712"));
+
     // 4. Cancel from failed → restore returns to failed; cancel from active → restore returns to inbox with prior runs & requeue_note.
     writeDoc(file("failed", "T-9705"), { id: "T-9705", title: "Failed then cancelled", created: core.now() }, "work" + runLog);
     assert.equal(await closeTask("worker", "T-9705"), "cancelled");
@@ -191,6 +205,18 @@ test("retry and restore keep notes and runs, clear gate overrides, and pin retry
     writeDoc(file("rejected", "T-9707"), { id: "T-9707", title: "Unapproved", approval: "rejected:P-1", created: core.now() }, "proposal");
     assert.deepEqual(await restoreTask("worker", "T-9707"), { error: "not cancelled" });
     assert.ok(existsSync(file("rejected", "T-9707")));
+
+    // Follow-ups beside a menu are written down; a rerun does not offer the same automation twice.
+    const says = (r) => ({ ...cfg, clis: { claude: { command: [process.execPath, "-e", "console.log(" + JSON.stringify("\`\`\`json\\n" + JSON.stringify(r) + "\\n\`\`\`") + ")"] } } });
+    writeDoc(file("inbox", "T-9720"), { id: "T-9720", title: "Look around", agent: "lead", cli: "claude", planned: "yes", created: core.now() }, "look");
+    await tick(says({ status: "needs_decision", summary: "Next", items: [{ title: "Fix the checkout", prompt: "Fix it" }], followups: [{ title: "Rotate the leaked key", body: "It is in the public log" }] }), false);
+    const noted = readDoc(file("blocked", "T-9720")).body;
+    for (const part of ["Followups not created (the card already lists what to pick from)", "- **Rotate the leaked key**", "  It is in the public log"]) assert.ok(noted.includes(part), part);
+    for (let i = 0; i < 2; i++) {
+      writeDoc(file("inbox", "T-9721"), { id: "T-9721", title: "Check the shop", agent: "lead", cli: "claude", planned: "yes", created: core.now() }, "check");
+      await tick(says({ status: "done", summary: "ok", followups: [{ title: "Check the shop every day", body: "Open it", every: "daily 08:00" }] }), false);
+      assert.equal(core.list(P("tasks", "proposed")).length, 1);
+    }
 
     // 6. A repo task records worktree changes at run end; a task without a repo leaves changes absent.
     assert.equal(finished.meta.changes, undefined);

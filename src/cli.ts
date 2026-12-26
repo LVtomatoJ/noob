@@ -18,7 +18,7 @@ import { type Brief, briefFor } from "./briefing";
 import { startScopes, stopScopes } from "./scope";
 import { reapTaskTmp, taskTmpEnv } from "./tasktmp";
 import { KILLED, RUN_LIMIT, STALLED, type Result, RunProgress, agentProcs, liveRuns, ask, atFollowupLimit, buildPrompt, filesUsed, parseResult, quickAsk, runAgent, runLimits } from "./runner";
-import { messageMark, splitReplies } from "./steer";
+import { splitReplies } from "./steer";
 import { maybeCompactMemory, writeRules } from "./rules";
 import { backoffMinutes, CHECKED_FALLBACK_MIN, isLocalCheck, isMergeCard, isNoChangeRoutine, LOCAL_CHECK_MS, MAX_WAKES, sameWaitAgain, tooManyWakes, VERIFY_CAP, waitMeta } from "./waits";
 import { benchCmd, leaseHeld, recoverLease, resetAgents } from "./bench";
@@ -37,18 +37,18 @@ import { prMergeCmd, pushCmd } from "./merge";
 import { sharedSecrets } from "./secrets";
 import { doctor, visual } from "./visual";
 import { ackInbound, answerFromChat, appendEvent, cancelTask, feed, forwardEvent, handleOwnerMessage, mediaDays, wordsToAnsweredCard, pendingInbound, pruneMedia, recentChat, routineTitle, setApplyOp, setCancelTask, setRestoreTask, setRetryTask, setUpdateFleet, setRunRoutine, onSettingsSaved, startServer, status as hubStatus, uploadMedia } from "./server";
-import { addFollowUp, isAck, reopenTask, routeWithoutModel, type BrainOut, createChatModel, systemPrompt, dataActs, localStore, githubItem, logBrain, think } from "./brain";
+import { addFollowUp, hasFollowUp, isAck, reopenTask, routeWithoutModel, type BrainOut, createChatModel, systemPrompt, dataActs, localStore, githubItem, logBrain, think } from "./brain";
 import { TASK_ID, isWrite, parseTaskBody, readRunLog, restoreTarget, runLogPath, runTool } from "../cloud/src/tools";
 import { cloudDeploy, startCloudBridge } from "./cloud";
 import { adoptCloudUrl, clockSkewMs, readHubToml } from "./sync";
-import { judgeAccuracy, level, needsApproval, newerParkedCopy, newestParkedCopies, noteStuckRoutine, proposeBatch, resolveProposals, retireParkedCopy, retireUnrunnableCopy, retireUnrunnableProposed, routineParkedOnDecision, routineQueued, routinesAwaitingApproval, supersedeProposed } from "./autonomy";
+import { isPick, judgeAccuracy, level, needsApproval, newerParkedCopy, newestParkedCopies, noteStuckRoutine, proposeBatch, resolveProposals, retireParkedCopy, retireUnrunnableCopy, retireUnrunnableProposed, routineParkedOnDecision, routineQueued, routinesAwaitingApproval, supersedeProposed } from "./autonomy";
 import { AGENT_CLIS, CODE, L, UPDATE_REQUEST, type UpdateState, setUpdateState, updateState, allowedClis, failoverAllowed, cliHintPatch, fleetClis, idTagFor, isAgentCli, isPrimary, isCloudDeployHost, knownHostCaps, knownWorkers, whyUnservable, unrunnableReason, runningRev, setApprovalGate, setBeforeSync, setIdTag, normalizeRequires, TAG_GLOSSARY } from "./core";
 import { AGY_DEFAULT_MODEL, agyEligibilityEOF } from "./agy-output";
 import { accountEnv, accountsStatus, classify, failoverAccount, networkBlocked, pendingLoginIds, pickAccount, reportFailure, reportNetworkBlock, retryLogins, submitLoginCode, taskAccount } from "./accounts";
 import { channelPrompt, channels, plannedChannels, resolveChannels, taskChannels, updateChannel } from "./channels";
 import { migrate } from "./migrate";
 import { recall, remember, trimExperience } from "./recall";
-import { proposal } from "./proposals";
+import { cardOffers, proposal } from "./proposals";
 import { due, scheduleBase, validEvery } from "./schedule";
 import { AGENT, areaOf, clisFor, routineOf } from "./work";
 import { editRule, guardRules } from "./guard";
@@ -415,13 +415,15 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   // a rerun of the same task (woken from waiting, requeued) re-emits the followup it already spawned: reuse the open one
   const openKids = openFollowups(meta.id);
   remember({ ...meta, channels: chans }, res.lessons);
-  const asked = res.status === "needs_decision" && Array.isArray(res.items) && res.items.length ? [] : followupsOf(res, Infinity);
-  const spawn = asked.slice(0, capped ? 0 : 8);
+  const asked = followupsOf(res, Infinity), menu = res.status === "needs_decision" && Array.isArray(res.items) && res.items.length > 0;
+  const spawn = asked.slice(0, capped || menu ? 0 : 8);
   for (const f of spawn) {
     // A suggestion to repeat something always needs a pick, even in an autonomous project.
     const project = (f.project && resolveChannels([f.project])[0]) || filed(f);
     const offer = proposal({ ...f, project, prompt: f.prompt || f.body }, 1);
     if (f.every !== undefined) {
+      const again = openKids.find((k) => k.title === offer.title && k.every === offer.every && k.automation === offer.automation && k.path.includes("/proposed/"));
+      if (again) { openKids.splice(openKids.indexOf(again), 1); children.push(again.id); continue; }
       const id = newTask(offer.title, offer.prompt, { source: `followup:${meta.id}`, gate: meta.gate_channels ?? meta.channels, propose: true,
         extra: { depth: String(depth), ...(project ? { channels: project } : {}), ...(offer.why ? { why: offer.why } : {}),
           ...(offer.every ? { every: offer.every } : {}), ...(offer.automation ? { automation: offer.automation } : {}) } });
@@ -446,11 +448,11 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   const done = { ...meta, ...products, ...restoreCliPin(meta), channels: chans, gate_channels: meta.gate_channels ?? meta.channels ?? "", cli_used: cli, finished: now(), status: res.status, gate_override: undefined, requeue_note: undefined, stalls: undefined, killed_runs: undefined };
   // followups asked for but not created are recorded, never dropped silently; a rerun re-emitting them is not news
   const left = asked.slice(spawn.length);
-  const dropped = droppedFollowups(left, capped);
+  const dropped = droppedFollowups(left, capped, menu);
   const reported = !dropped || body.includes(dropped.trim());
   const titles = (sep: string) => left.slice(0, 5).map((f) => f.title).join(sep) + (left.length > 5 ? `${sep}…` : "");
-  if (!reported) journal(host, L(`⚠ ${meta.id}: ${left.length} followups not created (${capped ? "follow-up depth limit reached" : "over 8 per result"}): ${titles("; ")}`,
-    `⚠ ${meta.id} 的 ${left.length} 条 followups 未建（${capped ? "已到跟进深度上限" : "超过每次 8 条"}）：${titles("；")}`));
+  if (!reported) journal(host, L(`⚠ ${meta.id}: ${left.length} followups not created (${notCreated(capped, menu)}): ${titles("; ")}`,
+    `⚠ ${meta.id} 的 ${left.length} 条 followups 未建（${capped ? "已到跟进深度上限" : menu ? "卡片上已经列了要选的事" : "超过每次 8 条"}）：${titles("；")}`));
   if (res.blocks_dropped) journal(host, L(`⚠ ${meta.id}: ${res.blocks_dropped} blocks could not be drawn and were left out`, `⚠ ${meta.id} 有 ${res.blocks_dropped} 个内容块读不懂，没有显示`));
   const runNote = `\n\n## Run ${now()} · ${host} · ${cli}\n**${res.status}** — ${res.summary}\n${skills.used.size ? `Skills: ${[...skills.used].join(", ")}\n` : ""}${reported ? "" : dropped}`;
   if (existsSync(path)) unlinkSync(path);
@@ -589,7 +591,7 @@ export function openFollowups(parent: string) {
     if (m.source !== `followup:${parent}`) return [];
     return [{
       id: m.id ?? basename(path, ".md"), path, requires: m.requires ?? "",
-      host: m.host ?? "", title: m.title ?? "", repo: m.repo ?? "", body,
+      host: m.host ?? "", title: m.title ?? "", repo: m.repo ?? "", body, every: m.every, automation: m.automation,
     }];
   });
 }
@@ -635,10 +637,11 @@ export const followupsOf = (res: ReturnType<typeof parseResult>, limit: number):
     .map((f) => ({ ...f, title: asText(f.title).trim() }));
 };
 
+const notCreated = (capped: boolean, menu: boolean) => capped ? "follow-up depth limit reached" : menu ? "the card already lists what to pick from" : "over 8 per result";
 /** The record of followups a result asked for that were not created, with their full text so someone can create them.
  *  It sits in the run section after the summary, one line per item and indented body lines, never a blank line. */
-export const droppedFollowups = (dropped: NonNullable<Result["followups"]>, capped: boolean): string =>
-  dropped.length ? `\n### Followups not created (${capped ? "follow-up depth limit reached" : "over 8 per result"})\n` +
+export const droppedFollowups = (dropped: NonNullable<Result["followups"]>, capped: boolean, menu = false): string =>
+  dropped.length ? `\n### Followups not created (${notCreated(capped, menu)})\n` +
     dropped.map((f) => `- **${f.title.replace(/\n/g, " ")}**${f.body ? `\n  ${String(f.body).trim().replace(/\n/g, "\n  ")}` : ""}`).join("\n") + "\n" : "";
 
 /** A run section without that record, so a long one cannot push the summary out of what consolidation reads;
@@ -686,14 +689,20 @@ async function answerReplies(cfg: Cfg, host: string, queued: ReturnType<typeof p
     const structured = open.has(r.id) && existsSync(card) && !!readDoc(card).meta.proposals;
     if (open.has(r.id) && r.answer.trim() === IGNORE) {
       const mergeTasks = openMergeCardTasks(r.id);
-      ignoreDecision(r.id, `owner(${r.source})`);
+      if (!ignoreDecision(r.id, `owner(${r.source})`)) continue;
       if (mergeTasks.length) await refreshInboxTaskPulls(mergeTasks);
       journal(host, `🙈 ${r.id} owner ignored it`);
       await notify(structured ? L(`Skipped ${r.id}.`, `已跳过 ${r.id}。`) : L(`Ignored ${r.id}: the task continues, the agent decides and will not ask again`, `已忽略 ${r.id}：任务继续，由 agent 自己判断，不再追问`), cfg, room);
     } else if (open.has(r.id)) {
       const mergeTasks = openMergeCardTasks(r.id);
       if (!closeDecision(r.id, r.answer, `owner(${r.source})`)) {
-        if (structured) await notify(L(`${r.id} is still open. Reply with item numbers, all or none.`, `${r.id} 还没定。请回复编号、all 或 none。`), cfg, room);
+        if (!structured) continue;
+        // from a chat app; the app's own messages were sorted before they came here
+        if (!isPick(r.answer) && r.source !== "chat") { await handleOwnerMessage(r.answer, r.id, true, room); continue; }
+        const gone = cardOffers(readDoc(card).meta).filter((p) => p.gone);
+        await notify(gone.length ? L(`${r.id} is still open: ${gone.map((p) => `the automation of item ${p.n} (${p.automation})`).join(", ")} no longer exists. Pick the others, or none.`,
+          `${r.id} 还没定：第 ${gone.map((p) => `${p.n} 项的自动化（${p.automation}）`).join("、第 ")}已经不在了。请选别的，或者回复 none。`)
+          : L(`${r.id} is still open. Reply with item numbers, all or none.`, `${r.id} 还没定。请回复编号、all 或 none。`), cfg, room);
         continue;
       }
       if (mergeTasks.length) await refreshInboxTaskPulls(mergeTasks);
@@ -1689,28 +1698,29 @@ export const restoreTask = (host: string, tid: string) => locked(async (): Promi
       ...baseMeta,
       ...(meta.cancelled_wake_at ? { wake_at: meta.cancelled_wake_at } : {}),
     }, cleanBody);
-    for (const kid of (meta.children ?? "").split(",").filter(Boolean)) {
-      const kf = P("tasks", "rejected", `${kid}.md`);
-      if (!existsSync(kf)) continue;
-      const kd = readDoc(kf);
-      if (kd.meta.cancelled_with !== tid) continue;
-      const kclean = kd.body.replace(CANCEL_NOTE, "");
-      const ktarget = restoreTarget(kd.meta, !!(kd.meta.decision && existsSync(P("decisions", "open", `${kd.meta.decision}.md`))));
-      const kHasPrior = /## Run /.test(kclean) || !!kd.meta.started || !!kd.meta.changes || !!kd.meta.pulls;
-      writeDoc(P("tasks", ktarget.folder, `${kid}.md`), {
-        ...kd.meta,
-        cancelled: undefined, cancelled_from: undefined, cancelled_wake_at: undefined, cancelled_with: undefined,
-        claimed_by: undefined, gate_override: undefined,
-        ...(ktarget.folder === "waiting" && kd.meta.cancelled_wake_at ? { wake_at: kd.meta.cancelled_wake_at } : {}),
-        ...(ktarget.folder === "inbox" ? {
-          started: undefined, status: undefined, finished: undefined, wake_at: undefined,
-          ...(kHasPrior ? { resumed: "yes", requeue_note: "This subtask was cancelled with its parent and restored. Check existing work and prior run notes first; do not repeat work that is already done." } : {}),
-        } : {}),
-      }, kclean);
-      unlinkSync(kf);
-    }
   } else {
     writeDoc(P("tasks", folder, `${tid}.md`), baseMeta, cleanBody);
+  }
+  // the sub-tasks this cancel took along come back with it, wherever it goes
+  for (const kid of (meta.children ?? "").split(",").filter(Boolean)) {
+    const kf = P("tasks", "rejected", `${kid}.md`);
+    if (!existsSync(kf)) continue;
+    const kd = readDoc(kf);
+    if (kd.meta.cancelled_with !== tid) continue;
+    const kclean = kd.body.replace(CANCEL_NOTE, "");
+    const ktarget = restoreTarget(kd.meta, !!(kd.meta.decision && existsSync(P("decisions", "open", `${kd.meta.decision}.md`))));
+    const kHasPrior = /## Run /.test(kclean) || !!kd.meta.started || !!kd.meta.changes || !!kd.meta.pulls;
+    writeDoc(P("tasks", ktarget.folder, `${kid}.md`), {
+      ...kd.meta,
+      cancelled: undefined, cancelled_from: undefined, cancelled_wake_at: undefined, cancelled_with: undefined,
+      claimed_by: undefined, gate_override: undefined,
+      ...(ktarget.folder === "waiting" && kd.meta.cancelled_wake_at ? { wake_at: kd.meta.cancelled_wake_at } : {}),
+      ...(ktarget.folder === "inbox" ? {
+        started: undefined, status: undefined, finished: undefined, wake_at: undefined,
+        ...(kHasPrior ? { resumed: "yes", requeue_note: "This subtask was cancelled with its parent and restored. Check existing work and prior run notes first; do not repeat work that is already done." } : {}),
+      } : {}),
+    }, kclean);
+    unlinkSync(kf);
   }
   unlinkSync(f);
   journal(host, L(`↩️ ${tid} restored by you (${state})`, `↩️ ${tid} 已按你的要求恢复（${state}）`));
@@ -1733,7 +1743,7 @@ export const appendFollowUp = (cfg: Cfg, tid: string, text: string,
     // Task timestamps have whole seconds. Within the same second, err on the side of leaving the card open.
     if (dir === "active" || (dir === "blocked" && opts.sentAt && Date.parse(opts.sentAt) < Date.parse(meta.finished) + 1000)) running = true;
     if (opts.direct && !running) return ""; // let the chat model handle other conversations as before
-    if (opts.message && body.includes(`\n${messageMark(opts.message)}\n`)) return title;
+    if (opts.message && hasFollowUp(body, text, opts.message)) return title;
     if (!running && dir === "blocked" && meta.decision && existsSync(P("decisions", "open", `${meta.decision}.md`))) {
       answerFromChat(String(meta.decision), text, false, opts.channel);
       return title;

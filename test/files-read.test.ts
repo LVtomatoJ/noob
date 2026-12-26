@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FilesSql, handleFiles, handleReadFiles, initFilesSchema, prefixEnd, readable } from "../cloud/src/files";
+import { taskLine } from "../cloud/src/tools";
 import { buildPrompt, filesUsed, noteFileUse } from "../src/runner";
 import { fileHistory, listDataFiles, readDataFile, revertLocalFile, searchLocal, snapshotLocalHistory, startServer } from "../src/server";
 import { P } from "../src/core";
@@ -122,13 +123,16 @@ test("worker /api/files/list returns title, by and used; memory/lessons.md keeps
     { path: "decisions/closed/D-0038.md", base_version: 0, content: b64("---\nid: D-0038\nquestion: Merge the checkout fix?\nanswer: B\n---\n## Context\nDetails.\n") },
   ], "studio")).status).toBe(200);
 
+  // a long plan stands in the front matter before what the run used
+  const task = `---\nid: T-0116\ntitle: Fix login test\nplan: ${"步".repeat(1500)}\nfiles_used: knowledge/website.md, memory/lessons.md\n---\ndone\n`;
+  const lines = () => [taskLine({ path: "tasks/done/T-0116.md", text: task, updated: "2026-12-26" })!];
   // Run T-0116 reads knowledge/website.md and appends to memory/lessons.md in one commit
   expect((await commit("[linux-box] done T-0116: Fix login test", [
     { path: "memory/lessons.md", base_version: 1, content: b64("# Lessons\n\n- Wait for session cookie (T-0116).\n") },
-    { path: "tasks/done/T-0116.md", base_version: 0, content: b64("---\nid: T-0116\ntitle: Fix login test\nfiles_used: knowledge/website.md, memory/lessons.md\n---\ndone\n") },
+    { path: "tasks/done/T-0116.md", base_version: 0, content: b64(task) },
   ], "linux-box")).status).toBe(200);
 
-  const knowledge = await handleReadFiles(sql, new URL("http://x/api/files/list?prefix=knowledge/"))!.json() as any;
+  const knowledge = await handleReadFiles(sql, new URL("http://x/api/files/list?prefix=knowledge/"), lines)!.json() as any;
   expect(knowledge.files).toEqual([expect.objectContaining({ path: "knowledge/website.md", title: "Website", by: "studio", used: ["T-0116"] })]);
   const decisions = await handleReadFiles(sql, new URL("http://x/api/files/list?prefix=decisions/closed/"))!.json() as any;
   expect(decisions.files).toEqual([expect.objectContaining({ path: "decisions/closed/D-0038.md", title: "Merge the checkout fix?", by: "studio" })]);
@@ -142,7 +146,7 @@ test("worker /api/files/list returns title, by and used; memory/lessons.md keeps
   expect(await rev.json()).toMatchObject({ path: "memory/lessons.md", version: 3 });
   const after = await handleReadFiles(sql, new URL("http://x/api/files/read?path=memory/lessons.md"))!.json() as any;
   expect(after.content).toBe("# Lessons\n\n");
-  const afterList = await handleReadFiles(sql, new URL("http://x/api/files/list?prefix=memory/"))!.json() as any;
+  const afterList = await handleReadFiles(sql, new URL("http://x/api/files/list?prefix=memory/"), lines)!.json() as any;
   expect(afterList.files[0]).toMatchObject({ path: "memory/lessons.md", title: "Lessons", by: "owner", used: ["T-0116"] });
 });
 

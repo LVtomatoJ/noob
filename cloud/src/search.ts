@@ -21,7 +21,7 @@ export type BackfillCursor = { before: number; done?: boolean; day?: string; ste
 export const REPORT_INDEX_BYTES = 8_192;
 export const BACKFILL_BATCH = 50;
 /** Cap background backfill (triggered by appends) per UTC day so an existing hub finishes over a few days without
- *  eating the free-plan write allowance (~109 rows/step × 20 = ~2,200 rows/day). */
+ *  eating the free-plan write allowance (51 billed rows a step × 20 = ~1,000 rows a day). */
 export const BACKFILL_DAILY_STEPS = 20;
 const RESULT_LIMIT = 20;
 

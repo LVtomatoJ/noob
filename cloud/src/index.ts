@@ -896,7 +896,7 @@ export class Hub extends DurableObject<Env> {
     if (sk) { if (m === "POST" && p !== "/api/skills/fetch" && sk.ok) this.pushStatus(); return sk; }
     if (p === "/api/files/write" && m === "POST") return who === "machine" ? json({ error: "forbidden" }, 403) : writeOwnerFile(this.sql, req, PLANS[this.plan()].historyBytes);
     if ((p === "/api/files/list" || p === "/api/files/read" || p === "/api/files/search") && m === "GET") { // owner (and machine) read of READABLE prefixes
-      const r = handleReadFiles(this.sql, url);
+      const r = handleReadFiles(this.sql, url, () => this.mcp.store().lines("tasks/"));
       if (r) return r;
     }
     if (p === "/api/files/commit" && m === "POST" && this.level() === "shed") { // over budget: heartbeats and journals wait
@@ -1016,7 +1016,8 @@ export class Hub extends DurableObject<Env> {
             if (tok) { this.sql.exec("DELETE FROM media_docs_fts WHERE rowid = ?", r.seq); this.sql.exec("INSERT INTO media_docs_fts (rowid, body) VALUES (?, ?)", r.seq, tok); }
           }
         }
-        if (t === "events") { this.sql.exec("DELETE FROM kv WHERE k = 'events_fts_cursor'"); this.mem.delete("events_fts_cursor"); }
+        if (t === "events" || t === "kv") { // kv brings the other Worker's cursor along
+          this.sql.exec("DELETE FROM kv WHERE k = 'events_fts_cursor'"); this.mem.delete("events_fts_cursor"); }
         if (t === "files") forgetLines(this.sql);
       });
       return json({ ok: true, n: rows.length });
@@ -1237,7 +1238,7 @@ export class Hub extends DurableObject<Env> {
       if (pending.length || st?.recent?.some((t: { source?: string; state: string }) => mine(t) && (t.state === "inbox" || t.state === "nohost")))
         return json({ error: L("Already queued", "已在排队") }, 409);
       this.toInbox({ type: "run_routine", name });
-      return json({ ok: true, queued: !!st?.active?.some(mine) });
+      return json({ ok: true, queued: !!st?.active?.some(mine) && this.hostSupports("run_queued") }); // an older primary refuses a second run
     }
     if (p === "/api/briefing/feedback" && m === "POST") { // owner: "useful" / "not important" on an agent's flag
       if (who === "machine") return json({ error: "forbidden" }, 403);
