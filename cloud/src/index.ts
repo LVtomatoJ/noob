@@ -1004,7 +1004,7 @@ export class Hub extends DurableObject<Env> {
         this.sql.exec("SELECT ts FROM events WHERE json_extract(json, '$.channel') = ? ORDER BY seq DESC LIMIT 1", slug).toArray()[0]?.ts as string | undefined);
       const now = new Date().toISOString();
       return json({ channels: [...v.channels, ...this.newChannels().filter((n) => !v.channels.some((c) => c.slug === n.slug)).map((n) => ({ slug: n.slug, name: n.name ?? n.slug, goal: n.goal ?? "",
-        status: n.archived ? "archived" : "active", created: now, repos: n.repos ?? [], notes: n.notes ?? "", last_activity: now, stale: false, count: 0, refs: [], items: [] }))] });
+        status: n.archived ? "archived" : "active", created: now, repos: n.repos ?? [], notes: n.notes ?? "", ...(n.due ? { due: n.due } : {}), last_activity: now, stale: false, count: 0, refs: [], items: [] }))] });
     }
     if (p === "/api/channels/feed" && m === "GET") { // the channel's digest, however far back the app's feed doesn't reach
       const slug = url.searchParams.get("slug"), c: { slug: string; refs?: string[] } | undefined = channelsView(this.mcp.store()).channels.find((c) => c.slug === slug) ?? this.newChannels().find((c) => c.slug === slug);

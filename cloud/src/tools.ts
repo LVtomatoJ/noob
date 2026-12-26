@@ -523,10 +523,20 @@ export async function runTool(st: ToolStore, name: string, a: any, base = ""): P
 // A channel is a work topic the AI opens (like a Slack channel in a company): "NSH i18n", "Omamail". Stored as
 // channels/<slug>.md (name, goal, status, created); tasks carry `channels: a,b`. Read-only drill-down views of the main chat.
 /** A project (a "channel" in files and code): a topic of work, its repositories, and notes every run on it is given. */
-export type ChannelRow = { slug: string; name: string; goal: string; status: "active" | "archived"; created: string; repos: string[]; notes: string };
+export type ChannelRow = { slug: string; name: string; goal: string; status: "active" | "archived"; created: string; repos: string[]; notes: string; due?: string };
 export type ChannelItem = { id: string; kind: "task" | "decision" | "report"; title: string; state: string; updated: string; task?: string };
 export const CHANNEL_SLUG = /^[a-z0-9][a-z0-9-]{0,47}$/;
 export const STALE_DAYS = 7;
+
+/** Real calendar date in YYYY-MM-DD (rejects e.g. 2026-02-29, 2026-13-01). */
+export function isDate(s: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!m) return false;
+  const y = +m[1], mo = +m[2], d = +m[3];
+  if (y < 1000) return false;
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+}
 
 export function slugify(name: string): string {
   const ascii = name.toLowerCase().normalize("NFKD").replace(/[^\x00-\x7f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48).replace(/-+$/, "");
@@ -542,10 +552,10 @@ export function parseChannel(path: string, text: string): ChannelRow | null {
   if (!CHANNEL_SLUG.test(slug)) return null;
   const { meta, body } = parseDoc(text);
   return { slug, name: meta.name || slug, goal: (meta.goal ?? body).trim(), status: meta.status === "archived" ? "archived" : "active", created: meta.created ?? "",
-    repos: (meta.repos ?? "").split(",").map((r) => r.trim()).filter(Boolean), notes: meta.goal === undefined ? "" : body.trim() };
+    repos: (meta.repos ?? "").split(",").map((r) => r.trim()).filter(Boolean), notes: meta.goal === undefined ? "" : body.trim(), ...(meta.due && isDate(meta.due) ? { due: meta.due } : {}) };
 }
 
-export type ChannelEdit = { slug: string; create?: true; name?: string; goal?: string; notes?: string; repos?: string[]; archived?: boolean };
+export type ChannelEdit = { slug: string; create?: true; name?: string; goal?: string; notes?: string; repos?: string[]; archived?: boolean; due?: string };
 /** The owner's edit of a project from the app, checked; without a slug it opens one. The problem as a string. */
 export function channelEdit(b: any): ChannelEdit | string {
   const line = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : undefined);
@@ -553,9 +563,11 @@ export function channelEdit(b: any): ChannelEdit | string {
   if (!b?.slug && !name) return "slug or name required";
   const slug = b.slug ? String(b.slug) : slugify(name!);
   if (!CHANNEL_SLUG.test(slug)) return "slug required";
+  if (b.due !== undefined && (typeof b.due !== "string" || (b.due !== "" && !isDate(b.due)))) return "due must be YYYY-MM-DD";
   const repos = Array.isArray(b.repos) ? b.repos.map((r: unknown) => String(r).trim().replace(/^https:\/\/github\.com\//, "").replace(/(?:\.git)?\/?$/, "")).filter((r: string) => /^[\w.~/-]{1,200}$/.test(r)).slice(0, 20) : undefined;
   return { slug, ...(b.slug ? {} : { create: true as const }), ...(name ? { name } : {}), ...(line(b.goal, 500) !== undefined ? { goal: line(b.goal, 500) } : {}),
-    ...(typeof b.notes === "string" ? { notes: b.notes.trim().slice(0, 8000) } : {}), ...(repos ? { repos } : {}), ...(typeof b.archived === "boolean" ? { archived: b.archived } : {}) };
+    ...(typeof b.notes === "string" ? { notes: b.notes.trim().slice(0, 8000) } : {}), ...(repos ? { repos } : {}), ...(typeof b.archived === "boolean" ? { archived: b.archived } : {}),
+    ...(b.due !== undefined ? { due: b.due } : {}) };
 }
 
 export function listChannelRows(st: ToolStore): ChannelRow[] {
