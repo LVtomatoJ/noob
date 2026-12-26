@@ -489,10 +489,14 @@ test("long options get a short name for the owner to press, and the card keeps t
 
   namesReply = { A: "Merge tonight", B: "Ask on Monday" };
   expect(await route(ask([`A: ${a}`, `B: ${b}`]))).toEqual({ options: [`A: Merge tonight — ${a}`, `B: Ask on Monday — ${b}`], kept: `A: ${a} | B: ${b}` });
-  // what cannot be a name leaves the option as it was: too long, two alike, no answer
-  for (const bad of [{ A: a, B: "x | y" }, { A: "Go", B: "Go" }, null]) { namesReply = bad; expect((await route(ask([`A: ${a}`, `B: ${b}`]))).options).toEqual([`A: ${a}`, `B: ${b}`]); }
-  // named by the agent, or short: nobody is asked
+  // what cannot be a name leaves the option as it was: too long, two alike, another letter, a dash, markup, swapped, no answer
+  for (const bad of [{ A: a, B: "x | y" }, { A: "Go", B: "go" }, { A: "B: wait", B: "A" }, { A: "Merge - tonight", B: "**Ask**" }, { A: "Wait until Monday", B: "Merge tonight" }, null]) { namesReply = bad; expect((await route(ask([`A: ${a}`, `B: ${b}`]))).options).toEqual([`A: ${a}`, `B: ${b}`]); }
+  // the agent's own names count too: none may be given twice
+  namesReply = { B: "merge now" };
+  expect((await route(ask([`A: Merge now — ${a}`, `B: ${b}`]))).options).toEqual([`A: Merge now — ${a}`, `B: ${b}`]);
+  // named by the agent, short, or for the owner's approval alone: nobody is asked
   namesAsked = 0;
+  expect((await route(dec.openDecision({ id: `T-${7000 + ++n}`, agent: "lead" }, { status: "blocked", summary: "ctx", question: `Publish part ${n}?`, recommendation: "A", owner_approval_required: true, options: [`A: ${a}`, `B: ${b}`] } as any, "h"))).options).toEqual([`A: ${a}`, `B: ${b}`]);
   expect((await route(ask([`A: Merge tonight — ${a}`, "B: Wait"]))).options).toEqual([`A: Merge tonight — ${a}`, "B: Wait"]);
   expect(namesAsked).toBe(0);
 });

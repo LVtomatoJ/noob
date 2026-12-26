@@ -289,6 +289,7 @@ describe("a card in the chat", () => {
     await app.waitFor("Recycled message 89");
     await app.scroll("id:timeline", -20000);
     await app.waitFor("id:proposal-P-0900-1");
+    await app.scroll("id:timeline", 160); // clear of the message box
     await app.press("id:proposal-P-0900-1");
     await app.waitFor("Approve selected (1)");
     await app.scroll("id:timeline", 20000);

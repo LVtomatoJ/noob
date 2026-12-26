@@ -106,11 +106,14 @@ export function optionWords(e: HubEvent, c: string): string {
 export type Option = { id: string; name: string; more: string; whole: string; best: boolean };
 /** The room words take: a Chinese character that of two letters. */
 export const roomOf = (text: string) => [...text].reduce((n, c) => n + (c > "\u2e7f" ? 2 : 1), 0);
-/** An agent may write a whole instruction as an option ("合并 — 今晚停机时合并并部署，然后……"). Its name is what stands before the dash, if that is short enough to be one. */
+const DASH = /\s*(?:—+|\s–\s|\s-{1,2}\s)\s*/;
+const unmarked = (text: string) => text.replace(/\s*[（(]\s*(?:推荐|recommended)\s*[)）]/i, "").trim();
+/** What stands before the dash, without its letter, to tell whether two options go by the same name. */
+const alike = (e: HubEvent, c: string) => unmarked(optionText(e, c).replace(/^\s*[A-Z]\s*[:：.、)]\s*/, "")).split(DASH)[0].toLowerCase();
+/** An agent may write a whole instruction as an option ("合并 — 今晚停机时合并并部署，然后……"). Its name is what stands before the dash, if that is short enough to be one and no other option of the card goes by it. */
 export function optionOf(e: HubEvent, c: string): Option {
-  const whole = optionWords(e, c).replace(/\s*[（(]\s*(?:推荐|recommended)\s*[)）]/i, "").trim();
-  const [, first = whole, rest = ""] = whole.match(/^(.+?)\s*(?:—+|\s–\s|\s-{1,2}\s)\s*(.+)$/s) ?? [];
-  const named = roomOf(first) <= 40;
+  const whole = unmarked(optionWords(e, c)), first = whole.split(DASH)[0], rest = whole.slice(first.length).replace(DASH, "");
+  const named = roomOf(first) <= 40 && !choicesOf(e).some((x) => x !== c && alike(e, x) === alike(e, c));
   return { id: c, name: named ? first : "", more: named ? rest : whole, whole, best: c === recommended(e) };
 }
 /** What stands for an option that was picked: its name, else its words. */
@@ -120,14 +123,18 @@ export const buttonWords = (e: HubEvent, c: string) => { const o = optionOf(e, c
 /** Every option has words for a button, so one press answers. Where not, the card's own page shows them in full and one is picked there. */
 export const pressable = (e: HubEvent) => choicesOf(e).every((c) => buttonWords(e, c));
 /** The answers one press gives where a question is only summed up (Today, the menu bar): every option by its short name, the
- *  recommended one first; else the recommended one alone, if its words (`says`) fit above the button. */
-export function answersHere(e: HubEvent): { id: string; label: string; best: boolean; says: string }[] {
+ *  recommended one first; else the recommended one alone, if its words fit above the button. `whole` is all of the option;
+ *  `says` is what has to stand above the button, because the button does not say it or other options are not shown. */
+export function answersHere(e: HubEvent): { id: string; label: string; best: boolean; whole: string; says: string }[] {
   if (e.kind !== "decision") return [];
   const all = offered(e).slice(0, 9).map((id) => {
     const o = optionOf(e, id), label = o.more && o.name && roomOf(o.name) <= 28 ? o.name : buttonWords(e, id);
-    return { id, label, best: o.best, says: label ? "" : o.whole };
+    return { id, label, best: o.best, whole: o.whole, says: "" };
   });
-  return all.every((a) => a.label) ? all : all.filter((a) => a.best && roomOf(a.says) <= 320).map((a) => ({ ...a, label: a.label || L("Do as advised", "按建议办") }));
+  if (all.every((a) => a.label)) return all;
+  const others = all.length - 1;
+  return all.filter((a) => a.best && roomOf(a.whole) <= 320).map((a) => ({ ...a, label: a.label || L("Do as advised", "按建议办"),
+    says: L(`Recommended: ${a.whole}`, `建议：${a.whole}`) + (others ? L(` (${others} more ${others > 1 ? "options" : "option"} on the card)`, `（卡片里还有 ${others} 个选项）`) : "") }));
 }
 /** An answer by what a card offers, not words of the owner's own. */
 const isPick = (choice: string) => /^(?:[A-Z]|all|none|全部|都不要|忽略|\d+(?:\s*[,，]\s*\d+)*)$/i.test(choice);

@@ -139,11 +139,11 @@ function Lead(props: { w: Waiting; /** No connection: an answer would not leave.
           )}
         </If>
       </View>
-      <If when={answersOf(props.w).find((a) => a.best)?.says}>{(says) => <T testID="tray-says" t="subh" c={colors.onYou} lines={8}>{`${L("Recommended: ", "建议：")}${says()}`}</T>}</If>
+      <If when={answersOf(props.w).find((a) => a.best)?.says}>{(says) => <T testID="tray-says" t="subh" c={colors.onYou} lines={8}>{says()}</T>}</If>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 7 }}>
         <Each of={answersOf(props.w)} key={(x) => x.id}>
           {(x, i) => (
-            <View role="button" testID={`tray-answer-${x().id}`} accessibilityLabel={x().label} accessibilityState={props.off ? { disabled: true } : undefined} onPress={() => { if (!props.off) props.onAnswer(i()); }} hoverStyle={props.off ? undefined : { opacity: 0.9 }} activeStyle={props.off ? undefined : { opacity: 0.78 }} focusStyle={focusRing(2)}
+            <View role="button" testID={`tray-answer-${x().id}`} accessibilityLabel={x().whole} accessibilityState={props.off ? { disabled: true } : undefined} onPress={() => { if (!props.off) props.onAnswer(i()); }} hoverStyle={props.off ? undefined : { opacity: 0.9 }} activeStyle={props.off ? undefined : { opacity: 0.78 }} focusStyle={focusRing(2)}
               style={{ opacity: props.off ? 0.5 : 1, flexGrow: 1, flexShrink: 1, maxWidth: "100%", minHeight: 36, borderRadius: 18, borderCurve: "continuous", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: 12, paddingVertical: 7, cursor: "default",
                 ...(x().best ? { backgroundColor: "rgba(255,255,255,0.95)", boxShadow: "inset 0 1px 0 #ffffff, 0 1px 2px rgba(80,10,0,0.35)" } : { backgroundColor: colors.youFill, boxShadow: "inset 0 0 0 0.75px rgba(255,255,255,0.26)" }) }}>
               <T c={x().best ? "#a92a10" : colors.onYou} style={{ fontSize: 14, lineHeight: 21, fontWeight: 600, flexShrink: 1 }}>{x().label}</T>

@@ -66,7 +66,7 @@ function First(props: { desk: Desk; w: Waiting; settled: () => boolean }) {
   const e = () => props.w.event;
   const answers = computed(() => (e() ? answersHere(e()!) : []));
   const best = () => answers().find((a) => a.best);
-  const button = (a: () => ReturnType<typeof answersHere>[number], testID: string) => <Button testID={testID} size={a().id === answers()[0]?.id ? "lg" : "md"} variant={a().best ? "onYou" : "youLine"} grow label={a().label} accessibilityLabel={[a().label, a().says, a().best ? L("Recommended", "推荐") : ""].filter(Boolean).join(L(", ", "，"))}
+  const button = (a: () => ReturnType<typeof answersHere>[number], testID: string) => <Button testID={testID} size={a().id === answers()[0]?.id ? "lg" : "md"} variant={a().best ? "onYou" : "youLine"} grow label={a().label} accessibilityLabel={[a().whole, a().best ? L("Recommended", "推荐") : ""].filter(Boolean).join(L(", ", "，"))}
     onPress={() => { if (props.settled() && d.card(props.w.id)?.id === e()?.id && !d.answered().has(props.w.id)) d.answer(props.w.id, a().id); }} />;
   const figures = () => readBlocks(e()?.blocks).blocks.find((b): b is Compare => b.type === "compare");
   const route = (): Route => ({ name: "card", id: props.w.id });
@@ -78,7 +78,7 @@ function First(props: { desk: Desk; w: Waiting; settled: () => boolean }) {
           <View style={{ height: 28, justifyContent: "center" }}><Icon name="chevron" size={17} weight={2.4} tint={colors.onYou} /></View>
         </H>
         <If when={figures()} else={<If when={a().sub}><T t="subh" c={colors.onYou} lines={3}>{a().sub}</T></If>}>{(f) => <Figures of={f()} />}</If>
-        <If when={best()?.says}>{(says) => <T testID="first-more" t="subh" c={colors.onYou}>{`${L("Recommended: ", "建议：")}${says()}`}</T>}</If>
+        <If when={best()?.says}>{(says) => <T testID="first-more" t="subh" c={colors.onYou}>{says()}</T>}</If>
       </View>
       <If when={answers()[0]} else={<H><Button testID="first-look" size="lg" variant="onYou" grow label={L("Take a look", "看看")} onPress={() => d.pick(route())} /></H>}>{(a) => (
         <V gap={10}>

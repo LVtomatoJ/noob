@@ -613,6 +613,13 @@ test("options too long for a button and without a short name: the button leads t
     await app.press("id:send-D-0009");
     await app.clock!.runFor(1000);
     await app.waitFor("id:send-D-0009 >> text:Go with this");
+    if (at !== phone) { // the key that sends it is not for a card behind a panel
+      await app.keyboard.press("shift+/");
+      await app.waitUntil(() => app.shows("text:Keyboard shortcuts"));
+      await app.keyboard.press("mod+enter");
+      await app.keyboard.press("escape");
+      await app.waitUntil(() => !app.shows("text:Keyboard shortcuts"));
+    }
     await app.clock!.runFor(8000);
     expect(posts).toEqual([]);
     await app.press("id:opt-D-0009-B");

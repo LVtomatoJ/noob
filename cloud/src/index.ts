@@ -520,9 +520,11 @@ export class Hub extends DurableObject<Env> {
     if (!note) return null;
     const ref = typeof ev.ref === "string" ? ev.ref : undefined;
     // What a notification can be answered with: every option whole where there is room, on a browser's button or under the
-    // words on an iPhone, else their short names ("A: name — what happens"). Without either it is answered in the app.
+    // words on an iPhone, else their short names ("A: name — what happens"), if no two are alike. Without either it is
+    // answered in the app.
     const all = (kind === "decision" || kind === "menu") && Array.isArray(ev.options) ? (ev.options as unknown[]).map(String) : [];
-    const fit = (room: number) => [all, all.map((o) => o.split(/\s*—+\s*/)[0])].find((l) => l.every((o) => o.length <= room)) ?? [];
+    const names = all.map((o) => o.split(/\s*—+\s*/)[0]), apart = new Set(names.map((o) => o.replace(/^\s*[A-Z]\s*[:：.、)]\s*/, "").toLowerCase())).size === all.length;
+    const fit = (room: number) => [all, ...(apart ? [names] : [])].find((l) => l.every((o) => o.length <= room)) ?? [];
     const decisions = (this.get("status")?.decisions ?? []) as { held?: boolean }[];
     return {
       urgency: kind === "decision" || kind === "login" ? "high" : "normal",

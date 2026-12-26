@@ -1,6 +1,7 @@
 // The owner answers here. A replacement event starts afresh, including its picks.
 import { cleanup, computed, effect, keymap, openUrl, platform, safeArea, signal, untracked, View, type ViewRef, windowSize } from "nsh";
 import { Radio, RadioGroup } from "nsh/base";
+import { focusedWindow } from "nsh/desktop";
 import { Haptics } from "nsh/mobile";
 import { readBlocks, siteOf } from "../blocks";
 import { Blocks } from "../blocks-view";
@@ -12,7 +13,8 @@ import { L } from "../i18n";
 import { MediaRow } from "../media";
 import { answerText, askLine, buttonWords, isHeadline, type Option, optionName, optionOf, optionWords, pressable, roomOf, shortGitHubRefs } from "../message";
 import { ago } from "../parts";
-import { BarButton, Button, Card, colors, dense, focusRing, footRoom, Group, H, Icon, Kbd, key, Para, Row, RowLine, Screen, Story, T, touch, V } from "../ui";
+import { BarButton, Button, Card, colors, dense, focusRing, footRoom, Group, H, Icon, Kbd, key, layers, menus, Para, Row, RowLine, Screen, Story, T, touch, V } from "../ui";
+import { TRAY } from "../tray";
 import { Approved, Offers, offersOf } from "./offers";
 import { asks, firstWords, nextToday, WaitingGroup } from "./today";
 
@@ -244,7 +246,9 @@ function Question(props: { d: Desk; e: HubEvent }) {
   if (list) {
     onPage.push(pick);
     cleanup(() => onPage.splice(onPage.indexOf(pick), 1));
-    effect(() => { if (open() && !writing()) cleanup(keymap.bind("mod+enter", go)); });
+    // only while this page is what the owner looks at: not under a panel or another page, nor from the window at the tray icon
+    const inFront = () => { const t = d.top(); return t.name === "card" && t.id === id && !layers().length && !menus() && focusedWindow()?.id !== TRAY; };
+    effect(() => { if (open() && !writing() && inFront()) cleanup(keymap.bind("mod+enter", go)); });
   }
   const send = () => {
     const o = list!.find((x) => x.id === choice());

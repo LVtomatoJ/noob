@@ -78,6 +78,7 @@ test("a notification offers each option whole, else by its short name, else not 
   const h = await hubWithPhone(), short = ["A: Merge it", "B: Wait"], exact = ["A: Merge now — merge at abc1234", "B: Wait"], long = [`A: Merge now — ${"and then the next thing ".repeat(8)}`, "B: Wait"], nameless = [`A: ${"and then the next thing ".repeat(8)}`, "B: Wait"];
   const web = (options: string[]) => (h.hub.notification({ kind: "decision", ref: "D-0003", text: "Merge?", options } as any)!.payload as any).options;
   expect([short, exact, long, nameless].map(web)).toEqual([short, ["A: Merge now", "B: Wait"], ["A: Merge now", "B: Wait"], []]);
+  expect(web([`A: Merge — ${"and then the next thing ".repeat(8)}`, `B: merge — ${"and wait for the night ".repeat(8)}`])).toEqual([]); // alike: a press would be a guess
   await card(h, { options: exact }); await settle(); await card(h, { ref: "D-0002", options: long }); await settle(); await card(h, { ref: "D-0003", options: nameless }); await settle();
   expect(sent.map((s) => s.body.aps.category)).toEqual(["noob.AB", "noob.AB", undefined]);
   expect(sent.map((s) => s.body.aps.alert.body.split("\n")[1])).toEqual([exact[0], "A: Merge now", undefined]);

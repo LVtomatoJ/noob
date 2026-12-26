@@ -76,10 +76,17 @@ describe("today", () => {
     };
     const named = await show([`A: Move tonight — ${more}`, `B: Half first — ${more}`, `C: Not now — ${long}`]);
     expect([named.app.shows("id:first-yes >> text:Move tonight"), named.app.shows("id:first-C >> text:Not now"), named.app.shows(`text:Recommended: ${more}`)]).toEqual([true, true, false]);
+    expect(named.app.accessibility("id:first-yes")!.name).toBe(`Move tonight — ${more}, Recommended`); // what the button leaves out is still said
     expect(await named.sent("first-B")).toBe("D-0003 B");
 
+    // two that go by the same name are told apart by all their words, or not here
+    const twins = await show(["A: Merge — today", "B: merge — on Friday"]);
+    expect([twins.app.shows("id:first-yes >> text:Merge — today"), twins.app.shows("id:first-B >> text:merge — on Friday")]).toEqual([true, true]);
+    const mixed = await show([`A: Move tonight — ${more}`, `B: ${more} instead`]);
+    expect([mixed.app.shows(`text:Recommended: Move tonight — ${more} (1 more option on the card)`), mixed.app.shows("id:first-B")]).toEqual([true, false]);
+
     const bare = await show([`A: ${more}`, `B: ${more} instead`]);
-    expect([bare.app.shows(`text:Recommended: ${more}`), bare.app.shows("id:first-B")]).toEqual([true, false]);
+    expect([bare.app.shows(`text:Recommended: ${more} (1 more option on the card)`), bare.app.shows("id:first-B")]).toEqual([true, false]);
     expect(await bare.sent("first-yes")).toBe("D-0003 A");
 
     const full = await show([`A: ${long}`, `B: ${more}`]);
