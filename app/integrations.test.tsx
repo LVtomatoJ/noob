@@ -261,4 +261,103 @@ describe("integrations", () => {
     await app.waitUntil(() => puts.length === 2);
     expect(puts[1]).toEqual({ mcp_servers: [] });
   });
+
+  test("settings connects Slack: turn it on, paste the two tokens, and set what Noob may answer", async () => {
+    const puts: any[] = [], sent: any[] = [];
+    let keys: { name: string; updated: string }[] = [];
+    const manifest = { display_information: { name: "Noob" }, settings: { socket_mode_enabled: true } };
+    let slack = { state: "off", received: 0, replied: 0, waiting: 0, names: { C0456EFGH: "eng-release" } as Record<string, string>, rules: { enabled: false, channels: [] as string[], daily_limit: 10, signature: "" }, manifest };
+    const view = () => ({ current: {}, effective: { agents: [], autonomy: "onboarding", routines: [], max_parallel: 2, slack }, options: { clis: [], autonomy: [] } });
+    const app = await open("./App.tsx", { ...wide, network: {
+      ...hub([]),
+      [`GET ${URL}/api/settings`]: () => ({ body: view() }),
+      [`PUT ${URL}/api/settings`]: (r: { body?: string | null }) => {
+        const p = JSON.parse(r.body!); puts.push(p);
+        slack = { ...slack, rules: { ...slack.rules, ...p.slack }, state: p.slack?.enabled ? "setup" : slack.state };
+        return { body: view() };
+      },
+      [`POST ${URL}/api/slack/check`]: () => ({ body: { ok: true, check: { at: "2026-12-02T10:30:00Z", items: [
+        { id: "app_token", status: "ok" }, { id: "user_token", status: "ok", detail: "@you · Acme" },
+        { id: "scope:channels:history", status: "ok" }, { id: "scope:channels:read", status: "fail", code: "missing" },
+        { id: "channel:C0456EFGH", status: "warn", detail: "eng-release", code: "not_in_channel" },
+      ] } } }),
+      [`GET ${URL}/api/secrets`]: () => ({ body: { secrets: keys } }),
+      [`PUT ${URL}/api/secrets`]: (r: { body?: string | null }) => {
+        const b = JSON.parse(r.body!); sent.push(b);
+        keys = keys.filter((k) => k.name !== b.name);
+        if (b.value) keys.push({ name: b.name, updated: "2026-12-02T00:00:00Z" });
+        return { body: { secrets: keys } };
+      },
+    } });
+    await go(app, "settings");
+    await app.press("id:settings-tab-slack");
+    await app.waitFor("id:slack-status");
+    await app.press("id:slack-enabled");
+    await app.waitUntil(() => puts.length === 1);
+    expect(puts[0]).toEqual({ slack: { enabled: true } });
+    await app.waitFor("text:Waiting for the two tokens");
+    // a token pasted into the wrong row is caught before it is stored
+    await app.press("id:slack-key-set-SLACK_APP_TOKEN");
+    await app.waitFor("id:secret-editor");
+    await app.type("id:secret-value", "xoxp-wrong-row");
+    await app.press("id:secret-save");
+    await app.waitFor("text:This token starts with xapp-");
+    expect(sent.length).toBe(0);
+    await app.press("id:secret-cancel");
+    await app.press("id:slack-key-set-SLACK_APP_TOKEN");
+    await app.waitFor("id:secret-editor");
+    await app.type("id:secret-value", "xapp-1-A0-live");
+    await app.press("id:secret-save");
+    await app.waitUntil(() => sent.length === 1);
+    expect(sent[0]).toEqual({ name: "SLACK_APP_TOKEN", value: "xapp-1-A0-live" });
+    await app.waitUntil(() => app.count("id:slack-key-set-SLACK_APP_TOKEN") === 0);
+    expect(app.shows("text:xapp-1-A0-live")).toBe(false);
+    await app.press("id:slack-key-set-SLACK_USER_TOKEN");
+    await app.type("id:secret-value", "xoxp-example");
+    await app.press("id:secret-save");
+    await app.waitUntil(() => sent.length === 2);
+    expect(sent[1]).toEqual({ name: "SLACK_USER_TOKEN", value: "xoxp-example" });
+    await app.waitFor("text:Connecting…");
+    expect(app.shows("text:xoxp-example")).toBe(false);
+    // the rules: the daily limit is a dropdown
+    await app.press("id:slack-limit-menu");
+    await app.press("id:slack-limit-0");
+    await app.waitUntil(() => puts.length === 2);
+    expect(puts[1]).toEqual({ slack: { daily_limit: 0 } });
+    // channels are a list: DMs always, add by link or ID (several at once), remove one by one; each change saves
+    await app.waitFor("id:slack-channel-dm");
+    await app.press("id:slack-channel-add");
+    await app.waitFor("id:slack-channel-editor");
+    await app.type("id:slack-channel-entry", "not a channel");
+    await app.press("id:slack-channel-confirm");
+    await app.waitFor("id:slack-channel-note");
+    await app.type("id:slack-channel-entry", "https://acme.slack.com/archives/C0123ABCD, c0456efgh");
+    await app.press("id:slack-channel-confirm");
+    await app.waitUntil(() => puts.length === 3);
+    expect(puts[2]).toEqual({ slack: { channels: ["C0123ABCD", "C0456EFGH"] } });
+    await app.waitFor("id:slack-channel-C0456EFGH");
+    // a channel the primary could name shows its name over the ID; one it could not shows the ID
+    await app.waitFor("text:#eng-release");
+    await app.waitFor("text:#C0123ABCD");
+    await app.press("id:slack-channel-remove-C0123ABCD");
+    await app.waitUntil(() => puts.length === 4);
+    expect(puts[3]).toEqual({ slack: { channels: ["C0456EFGH"] } });
+    await app.waitUntil(() => app.count("id:slack-channel-C0123ABCD") === 0);
+    // Check: the result folds to one line, opened by itself when something needs attention, and folds on a press
+    await app.press("id:slack-check-run");
+    await app.waitFor("text:2 of 5 checks need attention");
+    await app.waitFor("id:slack-check-item-scope:channels:read");
+    await app.waitFor("text:You are not in this channel: Noob only sees conversations you are in");
+    await app.press("id:slack-check-summary");
+    await app.waitUntil(() => app.count("id:slack-check-item-scope:channels:read") === 0);
+    await app.press("id:slack-check-summary");
+    await app.waitFor("id:slack-check-item-app_token");
+    // the signature: Noob's own by default, previewed as the muted line under a reply
+    await app.waitFor("text:🤖 Noob (lead) · Opus 5.6 acting for @you");
+    await app.type("id:slack-signature", "Sent by my assistant");
+    await app.waitFor("text:Sent by my assistant");
+    await app.press("id:slack-save");
+    await app.waitUntil(() => puts.length === 5);
+    expect(puts[4]).toEqual({ slack: { signature: "Sent by my assistant" } });
+  });
 });

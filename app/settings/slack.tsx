@@ -1,13 +1,13 @@
 // The Slack connection.
-import { signal, View, Text, type JSX, openUrl } from "nsh";
+import { cleanup, signal } from "nsh";
 import { type SlackView, slackChannels, type SlackCheckItem, type SlackCheck, patches, slackCreateUrl, slackSignature } from "../hub";
 import { L } from "../i18n";
-import { type Hub } from "../look";
-import { MONO, SetRow, FormDialog, Field, Dropdown } from "../parts";
-import { SetSecretMark } from "./parts";
-import { SecretEditor } from "./secrets";
-import { type Settings } from "./store";
-import { type IndicatorStatus, SettingsItem, colors, IconButton, Icon, Button, Indicator, Switch } from "../ui";
+import type { Hub } from "../look";
+import { Field } from "../parts";
+import { type IndicatorStatus, colors, IconButton, Icon, Button, Indicator, Row, T, touch } from "../ui";
+import { Connection, ReplyField, Steps, UpdatePrimary, type Wrap } from "./connection";
+import { Editor } from "./editor";
+import type { Settings } from "./store";
 
 /** The two tokens Slack gives, stored as the team's shared keys (src/slack.ts reads them on the primary). */
 export const SLACK_KEYS = [
@@ -32,73 +32,43 @@ const slackError = (code?: string) =>
   : code ?? "";
 export const slackShort = (v: SlackView | undefined) => v ? SLACK_STATE(v).label : undefined;
 const SLACK_LIMITS = [0, 5, 10, 20];
-const slackLimitLabel = (n: number) => n === 0 ? L("Never, ask me", "不代答，全部问我") : L(`${n} replies`, `${n} 条`);
 
-/** The channels Noob may answer in: DMs first (always), one row per channel with Remove, then Add. Each change saves. */
-function SlackChannelRows(props: { channels: string[]; names?: Record<string, string>; save: (list: string[]) => Promise<void> | void }) {
-  const adding = signal(false), entry = signal(""), note = signal("");
+function SlackChannelRows(props: { st: Settings; channels: string[]; names?: Record<string, string> }) {
+  const st = props.st, adding = signal(false), entry = signal(""), note = signal("");
   const parsed = () => slackChannels(entry());
-  const openAdd = () => { entry.set(""); note.set(""); adding.set(true); };
-  const add = () => {
+  const refuse = (why: string) => { note.set(why); return false; };
+  const save = async (channels: string[]) => {
+    if (st.saving()) return false;
+    await st.save(patches.slack({ channels }));
+    return !st.error() || refuse(st.error());
+  };
+  const add = async () => {
     const ids = parsed();
-    if (!ids.length) return note.set(L("Paste a channel link or ID (it starts with C, e.g. C0123ABCD)", "请粘贴频道链接或 ID（以 C 开头，如 C0123ABCD）"));
+    if (!ids.length) return refuse(L("Paste a channel link or ID such as C0123ABCD.", "请粘贴频道链接或 ID，如 C0123ABCD。"));
     const fresh = ids.filter((c) => !props.channels.includes(c));
-    if (!fresh.length) return note.set(L("Already on the list", "已经在列表里"));
-    adding.set(false);
-    void props.save([...props.channels, ...fresh]);
+    if (!fresh.length) return refuse(L("Already on the list", "已经在列表里"));
+    return save([...props.channels, ...fresh]);
   };
   return (
     <>
-      <SettingsItem first testID="slack-channel-dm" style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-          <Text style={{ fontSize: 14.5, color: colors.text, numberOfLines: 1 }}>{L("Direct messages", "私信")}</Text>
-          <Text style={{ fontSize: 12.5, color: colors.faint, numberOfLines: 1 }}>{L("Always allowed", "始终允许")}</Text>
-        </View>
-      </SettingsItem>
+      <Row testID="slack-channel-dm" icon="chat" title={L("Direct messages", "私信")} trail={L("Always allowed", "始终允许")} />
       <Each of={props.channels} key={(c) => c}>
-        {(c) => (
-          <SettingsItem testID={`slack-channel-${c()}`} style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-            <If when={props.names?.[c()]} else={
-              <Text testID={`slack-channel-name-${c()}`} style={{ flex: 1, minWidth: 0, fontFamily: MONO, fontSize: 14.5, color: colors.text, numberOfLines: 1 }}>{`#${c()}`}</Text>
-            }>
-              <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-                <Text testID={`slack-channel-name-${c()}`} style={{ fontSize: 14.5, color: colors.text, numberOfLines: 1 }}>{`#${props.names![c()]}`}</Text>
-                <Text style={{ fontFamily: MONO, fontSize: 12.5, color: colors.faint, numberOfLines: 1 }}>{c()}</Text>
-              </View>
-            </If>
-            <IconButton testID={`slack-channel-remove-${c()}`} icon="close" label={L(`Remove #${props.names?.[c()] ?? c()}`, `移除 #${props.names?.[c()] ?? c()}`)} size="sm" onPress={() => void props.save(props.channels.filter((x) => x !== c()))} />
-          </SettingsItem>
-        )}
+        {(c) => <Row testID={`slack-channel-${c()}`} icon="chat"
+          title={<T t="row" lines={2} testID={`slack-channel-name-${c()}`}>{`#${props.names?.[c()] ?? c()}`}</T>}
+          sub={props.names?.[c()] ? c() : undefined}
+          end={<IconButton testID={`slack-channel-remove-${c()}`} icon="close" disabled={!!st.saving()}
+            label={L(`Remove #${props.names?.[c()] ?? c()}`, `移除 #${props.names?.[c()] ?? c()}`)}
+            onPress={() => void save(props.channels.filter((x) => x !== c()))} />} />}
       </Each>
-      <SetRow label={L("Add channel", "添加频道")} tone="accent" leading={<Icon name="plus" size={16} tint={colors.info} />} onPress={openAdd} testID="slack-channel-add" />
-      <FormDialog
-        testID="slack-channel-editor"
-        open={adding()}
-        onClose={() => adding.set(false)}
-        title={L("Add channel", "添加频道")}
-        subtitle={L("In Slack: channel name → Copy link, or the ID at the bottom of the channel details", "在 Slack 里：点频道名 → 复制链接，或频道详情底部的 ID")}
-        footer={
-          <>
-            <View style={{ flex: 1 }} />
-            <Button label={L("Cancel", "取消")} variant="ghost" onPress={() => adding.set(false)} testID="slack-channel-cancel" />
-            <Button label={L("Add", "添加")} variant="primary" disabled={!entry().trim()} onPress={add} testID="slack-channel-confirm" />
-          </>
-        }
-      >
-        <Field
-          label={L("Channel link or ID", "频道链接或 ID")}
-          value={entry()}
-          onChange={(v) => { entry.set(v); note.set(""); }}
-          placeholder="https://acme.slack.com/archives/C0123ABCD"
-          testID="slack-channel-entry"
-          autoFocus
-          hint={parsed().length > 1 ? L(`Adds ${parsed().length} channels`, `将添加 ${parsed().length} 个频道`) : L("Several at once: separate with commas", "一次添加多个：用逗号分隔")}
-          onSubmit={add}
-        />
-        <If when={note()}>
-          <Text testID="slack-channel-note" style={{ fontSize: 13, color: colors.danger }}>{note()}</Text>
-        </If>
-      </FormDialog>
+      <Row testID="slack-channel-add" icon="plus" title={L("Add channel", "添加频道")} disabled={!!st.saving()}
+        onPress={() => { entry.set(""); note.set(""); adding.set(true); }} />
+      <Editor id="slack-channel" settings={st} title={L("Add channel", "添加频道")} open={adding()} close={() => adding.set(false)}
+        sub={L("In Slack, open the channel details and copy the link or ID.", "在 Slack 里打开频道详情，复制链接或频道 ID。")}
+        ready={!!entry().trim()} action={L("Add", "添加")} actionID="slack-channel-confirm" save={add} note={note()}>
+        {(submit) => <Field label={L("Channel link or ID", "频道链接或 ID")} value={entry()} onChange={(v) => { entry.set(v); note.set(""); }}
+          placeholder="https://acme.slack.com/archives/C0123ABCD" testID="slack-channel-entry" autoFocus onSubmit={submit}
+          hint={parsed().length > 1 ? L(`Adds ${parsed().length} channels`, `将添加 ${parsed().length} 个频道`) : L("Separate several channels with commas.", "一次添加多个，用逗号分隔。")} />}
+      </Editor>
     </>
   );
 }
@@ -121,198 +91,107 @@ function slackCheckLine(it: SlackCheckItem, names?: Record<string, string>): { t
     : slackError(it.code) };
 }
 
-/** Settings → Slack → Check: the primary asks Slack whether both tokens work, every permission the app needs is
- *  granted, and each allowed channel can be read. The result folds to one line; it opens by itself on a problem. */
-function SlackCheckRows(props: { hub: Hub; view: () => SlackView; reload: () => void }) {
-  const checking = signal(false), note = signal(""), local = signal<SlackCheck | undefined>(undefined);
+function SlackCheckRows(props: { hub: Hub; st: Settings; view: () => SlackView; Wrap: Wrap }) {
+  const { st, Wrap: W } = props;
+  const checking = signal(false), old = signal(false), note = signal(""), local = signal<SlackCheck | undefined>(undefined);
   const open = signal<boolean | undefined>(undefined);
   const result = () => { const a = local(), b = props.view().check; return a && (!b || a.at >= b.at) ? a : b; };
   const bad = () => (result()?.items ?? []).filter((i) => i.status !== "ok");
   const expanded = () => open() ?? bad().length > 0;
+  let left = false;
+  cleanup(() => { left = true; });
   const run = async () => {
+    if (checking() || st.saving()) return;
     checking.set(true); note.set(""); open.set(undefined);
-    const before = props.view().check?.at ?? "";
-    const r = await props.hub.api("POST", "/api/slack/check");
-    if (!r.ok) {
-      checking.set(false);
-      note.set(r.status === 404 ? L("The server runs an older Noob: update all machines to check", "服务端的 Noob 版本较旧：更新所有机器后才能检查")
-        : L(`Could not start the check (${r.status || "offline"})`, `无法开始检查（${r.status || "离线"}）`));
-      return;
-    }
-    if (r.data.check) { local.set(r.data.check as SlackCheck); checking.set(false); return; }
-    // through the cloud: the primary checks and pushes the result with the settings; read them again until it is there
-    for (let i = 0; i < 20 && (props.view().check?.at ?? "") <= before; i++) { await new Promise((ok) => setTimeout(ok, 1500)); props.reload(); }
-    checking.set(false);
-    if ((props.view().check?.at ?? "") <= before) note.set(L("The primary machine did not answer. Is it online?", "主控机没有回应，它在线吗？"));
+    try {
+      const before = props.view().check?.at ?? "";
+      const r = await props.hub.api("POST", "/api/slack/check");
+      if (left) return;
+      if (!r.ok) {
+        if (r.status === 404) old.set(true);
+        else note.set(L(`Could not start the check (${r.status || "offline"})`, `无法开始检查（${r.status || "离线"}）`));
+        return;
+      }
+      if (r.data.check) { local.set(r.data.check as SlackCheck); return; }
+      // The primary publishes the result in settings. Stop on a result, after 30s, or on leaving this page.
+      for (let i = 0; i <= 20; i++) {
+        await new Promise((ok) => setTimeout(ok, 1500));
+        if (left || (props.view().check?.at ?? "") > before) return;
+        if (i < 20) st.load();
+      }
+      note.set(L("The primary machine did not answer. Is it online?", "主控机没有回应，它在线吗？"));
+    } finally { checking.set(false); }
   };
-  const time = (at: string) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   return (
-    <>
-      <SettingsItem testID="slack-check" style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-          <Text style={{ fontSize: 14.5, color: colors.text, numberOfLines: 1 }}>{L("Check permissions", "检查权限")}</Text>
-          <Text testID="slack-check-note" style={{ fontSize: 12.5, color: note() ? colors.danger : colors.faint, numberOfLines: 2 }}>
-            {note() || L("Asks Slack whether the tokens, permissions and channels work", "向 Slack 确认令牌、权限和频道是否正常")}
-          </Text>
-        </View>
-        <Button label={checking() ? L("Checking…", "检查中…") : L("Check", "检查")} size="sm" variant="secondary" disabled={checking()} onPress={() => void run()} testID="slack-check-run" />
-      </SettingsItem>
+    <If when={!old()} else={<UpdatePrimary st={st} id="slack" Wrap={W} />}>
+      <Row testID="slack-check" title={L("Check permissions", "检查权限")} subLines={0}
+        sub={<T testID="slack-check-note" t="subh" c={note() ? colors.warn : colors.muted}>{note() || L("Check both tokens, permissions and channel access.", "检查两个令牌、权限和频道访问。")}</T>}
+        end={<Button label={checking() ? L("Checking…", "检查中…") : L("Check", "检查")} size={touch ? "md" : "sm"} disabled={checking() || !!st.saving()} onPress={() => void run()} testID="slack-check-run" />} />
       <If when={result()}>
-        {(c) => (
-          <>
-            <SettingsItem testID="slack-check-summary" onPress={() => open.set(!expanded())} style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-              <Indicator status={bad().some((i) => i.status === "fail") ? "error" : bad().length ? "waiting" : "online"} />
-              <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-                <Text testID="slack-check-result" style={{ fontSize: 14.5, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>
-                  {bad().length ? L(`${bad().length} of ${c().items.length} checks need attention`, `${c().items.length} 项检查中 ${bad().length} 项有问题`) : L(`All ${c().items.length} checks passed`, `${c().items.length} 项检查全部通过`)}
-                </Text>
-                <Text style={{ fontSize: 12.5, color: colors.faint, numberOfLines: 1 }}>{L(`Checked at ${time(c().at)}`, `检查于 ${time(c().at)}`)}</Text>
-              </View>
-              <Icon name={expanded() ? "chevron-up" : "chevron-down"} size={14} tint={colors.faint} />
-            </SettingsItem>
-            <If when={expanded()}>
-              <Each of={c().items} key={(i) => i.id}>
-                {(i) => (
-                  <SettingsItem testID={`slack-check-item-${i().id}`} style={{ flexDirection: "row", alignItems: "flex-start", gap: 10, paddingLeft: 34 }}>
-                    <Icon name={i().status === "ok" ? "check" : "close"} size={14} tint={i().status === "ok" ? colors.up : i().status === "warn" ? colors.warn : colors.danger} />
-                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                      <Text style={{ fontSize: 13.5, color: colors.text, fontFamily: slackCheckLine(i(), props.view().names).mono ? MONO : undefined, numberOfLines: 1 }}>{slackCheckLine(i(), props.view().names).title}</Text>
-                      <Text style={{ fontSize: 12.5, color: i().status === "ok" ? colors.faint : i().status === "warn" ? colors.warn : colors.danger, numberOfLines: 3 }}>{slackCheckLine(i(), props.view().names).text}</Text>
-                    </View>
-                  </SettingsItem>
-                )}
-              </Each>
-            </If>
-          </>
-        )}
+        {(c) => <>
+          <Row testID="slack-check-summary" onPress={() => open.set(!expanded())} label={L("Permission details", "权限详情")}
+            lead={<Indicator status={bad().some((i) => i.status === "fail") ? "error" : bad().length ? "waiting" : "online"} />}
+            title={<T testID="slack-check-result" t="row" w={600}>{bad().length ? L(`${bad().length} of ${c().items.length} checks need attention`, `${c().items.length} 项检查中 ${bad().length} 项有问题`) : L(`All ${c().items.length} checks passed`, `${c().items.length} 项检查全部通过`)}</T>}
+            sub={new Date(c().at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+            end={<Icon name={expanded() ? "chevron-up" : "chevron-down"} size={16} tint={colors.muted} />} />
+          <If when={expanded()}>
+            <Each of={c().items} key={(i) => i.id}>
+              {(i) => {
+                const line = () => slackCheckLine(i(), props.view().names);
+                return <Row testID={`slack-check-item-${i().id}`} icon={i().status === "ok" ? "check" : "close"}
+                  iconTint={i().status === "ok" ? colors.up : i().status === "warn" ? colors.warn : colors.danger}
+                  title={<T t="row" mono={line().mono}>{line().title}</T>} sub={line().text} subLines={0} />;
+              }}
+            </Each>
+          </If>
+        </>}
       </If>
-    </>
+    </If>
   );
 }
 
-/** Settings → Slack: turn it on, connect the workspace in three steps, and set what Noob may answer by itself.
- *  `Wrap` is the page's section (Group on wide pages, Section on phones). */
-export function SlackSettings(props: { hub: Hub; settings: Settings; Wrap: (p: { title: string; hint?: string; children: JSX.Element }) => JSX.Element }) {
-  const st = props.settings;
-  const { view, save } = st;
+export function SlackSettings(props: { hub: Hub; settings: Settings; Wrap: Wrap }) {
+  const st = props.settings, W = props.Wrap;
   void st.loadSecrets();
-  const W = props.Wrap;
-  const sv = () => view()?.effective.slack;
-  const rules = () => sv()?.rules;
-  const has = (name: string) => (st.secrets() ?? []).find((k) => k.name === name);
+  const has = (name: string) => st.secrets()?.some((k) => k.name === name);
   const saved = () => SLACK_KEYS.every((k) => has(k.name));
-  const d = st.secretDraft;
-  const openKey = (name: string) => { d.name.set(name); d.value.set(""); d.note.set(""); d.editing.set(name); };
-  const signature = signal<string | undefined>(undefined);
-  const saveSignature = () => { if (signature() === undefined) return; void save(patches.slack({ signature: signature()! })); signature.set(undefined); };
-  const create = () => { const m = sv()?.manifest; if (m) void openUrl(slackCreateUrl(m)).catch(() => st.error.set(L("Could not open the browser", "无法打开浏览器"))); };
+  const next = (v: SlackView) => {
+    if (v.state === "error" && v.error === "missing_scope") return 0;
+    if (v.state === "error" && (v.error === "token_rejected" || v.error === "token_type")) return 1;
+    if (saved()) return -1;
+    if (has("SLACK_APP_TOKEN")) return 2;
+    return has("SLACK_USER_TOKEN") ? 1 : 0;
+  };
   return (
-    <If when={sv()} else={<W title="Slack"><Text style={{ padding: 14, fontSize: 14, color: colors.faint }}>{view() ? L("The primary machine runs an older Noob: update it to use Slack.", "主控机的 Noob 版本较旧，更新后才能使用 Slack。") : L("Loading…", "读取中…")}</Text></W>}>
-      {(v) => (
-        <>
-          <W title="Slack" hint={L(
-            "Noob watches your DMs, @mentions and threads you replied in. It answers facts it can check by itself and brings everything else to you as a decision with a drafted reply. No AI runs while Slack is quiet.",
-            "Noob 关注你的私信、@你的消息和你回复过的讨论串。能查证的事实它直接代答，其余的整理成决策卡，附上建议回复交给你选。Slack 没有新消息时不运行 AI。",
-          )}>
-            <SettingsItem first testID="slack-status" style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-              <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
-                  <Indicator status={SLACK_STATE(v(), saved()).status} />
-                  <Text testID="slack-state" style={{ fontSize: 14.5, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{SLACK_STATE(v(), saved()).label}</Text>
-                </View>
-                {/* Connected: who on one line (the handle first, a long workspace name truncates), today's count on the next, so neither wraps mid-phrase. */}
-                <If when={v().state === "connected"}>
-                  <Text testID="slack-account" style={{ fontSize: 12.5, color: colors.faint, numberOfLines: 1 }}>{`@${v().user} · ${v().team}`}</Text>
-                </If>
-                <Text style={{ fontSize: 12.5, color: v().state === "error" ? colors.danger : colors.faint, numberOfLines: 2 }}>
-                  {v().state === "connected" ? L(`Today: ${v().received} messages, ${v().replied} answered`, `今天 ${v().received} 条消息，代答 ${v().replied} 条`)
-                    : v().state === "error" ? slackError(v().error)
-                    : v().state === "setup" && saved() ? L("Tokens saved. The primary machine connects within a minute or two", "令牌已保存，主控机一两分钟内连上")
-                    : v().state === "setup" ? L("Finish steps 1–3 below", "完成下方第 1–3 步")
-                    : L("Turn it on, then connect your workspace below", "开启后，在下方连接你的工作区")}
-                </Text>
-              </View>
-              <Switch testID="slack-enabled" label={L("Watch Slack", "关注 Slack")} checked={v().rules.enabled} onChange={(on) => void save(patches.slack({ enabled: on }))} />
-            </SettingsItem>
-            <If when={v().rules.enabled}>
-              <SlackCheckRows hub={props.hub} view={v} reload={st.load} />
-            </If>
-          </W>
-          <W title={L("Connect your workspace", "连接工作区")} hint={L(
-            "A Slack app of your own, created from Noob's template. It reads and replies as you and only sees conversations you are in. The tokens are sealed and stay with your machines; Noob never shows them again.",
-            "用 Noob 的模板在你的工作区创建一个专属 Slack App，以你的身份读消息和回复，只能看到你所在的对话。令牌加密保存，只给你的机器使用，保存后不再显示。",
-          )}>
-            <SettingsItem first testID="slack-step-create" onPress={create} style={{ flexDirection: "row", alignItems: "center" }}>
-              <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-                <Text style={{ fontSize: 14.5, color: colors.text, numberOfLines: 1 }}>{L("1. Create the Slack app", "1. 创建 Slack App")}</Text>
-                <Text style={{ fontSize: 12.5, color: colors.faint, numberOfLines: 2 }}>{L("Opens Slack with everything filled in: pick your workspace, then Create", "打开 Slack，配置已填好：选择工作区，点 Create")}</Text>
-              </View>
-              <Button label={L("Open Slack", "打开 Slack")} size="sm" variant="secondary" onPress={create} testID="slack-create" />
-            </SettingsItem>
-            <Each of={SLACK_KEYS} key={(k) => k.name}>
-              {(k, i) => (
-                <SettingsItem testID={`slack-key-${k().name}`} onPress={() => openKey(k().name)} style={{ flexDirection: "row", alignItems: "center" }}>
-                  <View accessibilityLabel={k().label()} style={{ flex: 1, minWidth: 0, gap: 3 }}>
-                    <Text style={{ fontSize: 14.5, color: colors.text, numberOfLines: 1 }}>{`${i() + 2}. ${k().label()}`}</Text>
-                    <Text style={{ fontSize: 12.5, color: colors.faint, numberOfLines: 2 }}>{has(k().name) ? L(`Set ${new Date(has(k().name)!.updated).toLocaleDateString()}`, `设置于 ${new Date(has(k().name)!.updated).toLocaleDateString()}`) : k().hint()}</Text>
-                  </View>
-                  <If when={has(k().name)} else={<Button label={L("Paste", "粘贴")} size="sm" variant="secondary" onPress={() => openKey(k().name)} testID={`slack-key-set-${k().name}`} />}>
-                    <SetSecretMark />
-                  </If>
-                </SettingsItem>
-              )}
-            </Each>
-            <SecretEditor settings={st} />
-          </W>
-          <W title={L("Automatic replies", "自动代答")} hint={L(
-            "Noob answers by itself only with facts it checked or decisions you already made, never agreeing, promising, naming dates or money for you, once per thread, and not after you replied. These rules are enforced in code. Everything else waits for you.",
-            "只有查证过的事实或你已有的决策先例才会代答；不替你同意、承诺，不提日期和金额；每个讨论串最多一次，你回复过就不再代答。这些规则由程序强制执行，其余一律等你决定。",
-          )}>
-            <SettingsItem first testID="slack-limit" style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-              <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-                <Text style={{ fontSize: 14.5, color: colors.text, numberOfLines: 1 }}>{L("Replies per day", "每天代答上限")}</Text>
-                <Text style={{ fontSize: 12.5, color: colors.faint, numberOfLines: 2 }}>{L("Past the limit, every message waits for you", "超过上限后，消息都等你处理")}</Text>
-              </View>
-              <Dropdown
-                testID="slack-limit-menu"
-                label={L("Up to", "上限")}
-                value={slackLimitLabel(v().rules.daily_limit)}
-                options={SLACK_LIMITS.map((n) => ({ id: String(n), label: slackLimitLabel(n), testID: `slack-limit-${n}` }))}
-                selected={String(v().rules.daily_limit)}
-                onPick={(id) => void save(patches.slack({ daily_limit: Number(id) }))}
-              />
-            </SettingsItem>
-          </W>
-          <W title={L("Where it may answer", "允许代答的地方")} hint={L(
-            "DMs are always allowed. Add the channels where Noob may also answer for you; anywhere else it only brings you a decision.",
-            "私信始终允许。再添加允许 Noob 代答的频道；其他地方只整理成决策卡交给你。",
-          )}>
-            <SlackChannelRows channels={v().rules.channels} names={v().names} save={(list) => save(patches.slack({ channels: list }))} />
-          </W>
-          <W title={L("Signature", "署名")}>
-            <View style={{ gap: 12, paddingHorizontal: 14, paddingVertical: 12 }}>
-              <Field
-                label={L("Shown under each reply", "附在每条回复下")}
-                value={signature() ?? v().rules.signature}
-                onChange={signature.set}
-                onSubmit={saveSignature}
-                placeholder={slackSignature(v().user)}
-                hint={L("Shown in grey under every reply Noob sends for you. Empty: Noob's own signature, as on its GitHub comments.", "以灰色小字附在 Noob 代你发出的每条回复下面。留空则用 Noob 的默认署名，和 GitHub 回复的署名一致。")}
-                testID="slack-signature"
-              />
-              <View testID="slack-signature-preview" style={{ gap: 4, paddingLeft: 10, borderLeftWidth: 3, borderColor: colors.border }}>
-                <Text style={{ fontSize: 13.5, color: colors.text }}>{L("Thanks, the fix is in #477.", "谢谢，已在 #477 修复。")}</Text>
-                <Text style={{ fontSize: 11.5, color: colors.faint }}>{(signature() ?? v().rules.signature).trim() || slackSignature(v().user)}</Text>
-              </View>
-              <If when={signature() !== undefined}>
-                <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
-                  <Button label={L("Save", "保存")} size="sm" variant="primary" onPress={saveSignature} testID="slack-save" />
-                </View>
-              </If>
-            </View>
-          </W>
-        </>
-      )}
+    <If when={st.view()?.effective.slack} else={<UpdatePrimary st={st} id="slack" Wrap={W} />}>
+      {(v) => <>
+        <Connection st={st} id="slack" view={v()} Wrap={W} limits={SLACK_LIMITS}
+          account={v().state === "connected" ? [v().user && `@${v().user}`, v().team].filter(Boolean).join(" · ") : ""}
+          state={SLACK_STATE(v(), saved())}
+          hint={L("Noob checks DMs, mentions and threads you replied in. It can reply once with verified facts or an earlier decision. It never commits you to dates, prices or promises, or replies after you do.", "Noob 关注私信、提及和你回复过的讨论串，只用核实过的事实或已有决定代答。每个讨论串最多一次，不承诺日期、金额或其他事项。你回复后它就不代答。")}
+          detail={v().state === "error" ? slackError(v().error) : !v().rules.enabled ? L("Turn on to watch Slack.", "开启后关注 Slack。") : saved()
+            ? L("The primary machine connects within a minute or two.", "主控机会在一两分钟内连接。") : L("Finish the three steps below.", "完成下方三步。")} />
+        <If when={!saved() || v().state === "error"}><Setup st={st} view={v()} next={next(v())} Wrap={W} hub={props.hub} /></If>
+        <W title={L("Where Noob may reply", "允许代答的地方")} hint={L("For other channels and past the daily limit, Noob drafts a reply and asks you.", "其他频道或超过上限的消息，Noob 会拟好回复交给你决定。")}>
+          <SlackChannelRows st={st} channels={v().rules.channels} names={v().names} />
+        </W>
+        <W title={L("Signature", "署名")}><ReplyField st={st} id="slack" value={v().rules.signature} placeholder={slackSignature(v().user)} /></W>
+        <If when={saved() && v().state !== "error"}><Setup st={st} view={v()} next={next(v())} Wrap={W} hub={props.hub} /></If>
+      </>}
     </If>
+  );
+}
+
+function Setup(props: { st: Settings; hub: Hub; view: SlackView; next: number; Wrap: Wrap }) {
+  const W = props.Wrap;
+  return (
+    <W title={L("Connect your workspace", "连接工作区")} hint={L("Your Slack app reads and replies as you. It can only see conversations you’re in. Saved tokens stay hidden.", "Slack App 以你的身份读消息和回复，只能看到你所在的对话。令牌保存后不再显示。")}>
+      <Steps st={props.st} next={props.next} steps={[
+        { id: "slack-step-create", title: L("Create the Slack app", "创建 Slack App"), hint: L("Choose your workspace, then Create. Noob fills in the settings.", "配置已填好。选择工作区，点 Create。"),
+          url: props.view.manifest ? slackCreateUrl(props.view.manifest) : undefined, label: L("Open Slack", "打开 Slack"), actionID: "slack-create" },
+        ...SLACK_KEYS.map((k) => ({ id: `slack-key-${k.name}`, title: k.label(), key: k.name, hint: k.hint(), actionID: `slack-key-set-${k.name}` })),
+      ]} />
+      <If when={props.view.rules.enabled}><SlackCheckRows hub={props.hub} st={props.st} view={() => props.view} Wrap={W} /></If>
+    </W>
   );
 }
