@@ -97,7 +97,7 @@ function accounts(st: Settings) {
   const ordered = computed(() => list().filter(inOrder));
   const other = computed(() => list().filter((r) => !inOrder(r)));
   const ready = (r: AccountRow) => hosts(r).filter((a) => state(a) === "ok");
-  const available = () => list().filter((r) => on(r) && ready(r).length).length;
+  const available = () => ordered().filter((r) => ready(r).length).length;
   const title = (r: AccountRow) => privName(pref(r.pref).label || hosts(r)[0]?.label || r.fallback);
   const kind = (r: AccountRow) => {
     if (r.kind === "api") return r.host ? "API Key · Host" : "API Key";

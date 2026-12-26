@@ -4,7 +4,7 @@ import { L } from "../i18n";
 import { type Hub } from "../look";
 import { Field, FormDialog, showAlert } from "../parts";
 import { Badge, Button, colors, dense, Group, H, Icon, IconButton, Input, Para, Row, Spinner, T, V } from "../ui";
-import { priv } from "./parts";
+import { priv, privIn } from "./parts";
 
 export const SECRETS_HINT = () => L(
   "Entered once here, used by every machine. Stored encrypted in your own cloud, never in the team's data; this app can replace or delete a key but never show it again. A machine's own environment variable is used when no key here has that name.",
@@ -64,7 +64,7 @@ export function AllowIps(props: { hub: Hub }) {
     const msg = String(r?.data.error ?? L(`Couldn’t save (${r?.status ?? "offline"})`, `保存失败（${r?.status ?? "离线"}）`));
     if (r?.data.code === "machines") {
       const a = await showAlert({
-        title: L("Shut out a machine?", "要挡住机器吗？"), description: msg,
+        title: L("Shut out a machine?", "要挡住机器吗？"), description: privIn(msg),
         actions: [{ id: "cancel", label: L("Cancel", "取消"), role: "cancel" }, { id: "save", label: L("Save anyway", "仍然保存"), role: "destructive" }],
       });
       if (a.action === "save") return save(true);
@@ -106,12 +106,12 @@ export function AllowIps(props: { hub: Hub }) {
         </If>
         <If when={pending()}>
           <Row testID="allow-pending" lead={pending()?.error ? <Icon name="warning" size={18} tint={colors.warn} /> : <Spinner size={16} tint={colors.muted} />} title={pending()?.error ? L("Not applied", "没有生效") : L("Applying…", "正在生效…")}
-            sub={<T t="subh" c={pending()?.error ? colors.warn : colors.muted} select>{pending()?.error ?? L("Waiting for the primary to update the server", "等主控机更新线上")}</T>} />
+            sub={<T t="subh" c={pending()?.error ? colors.warn : colors.muted} select>{pending()?.error ? privIn(pending()!.error!) : L("Waiting for the primary to update the server", "等主控机更新线上")}</T>} />
         </If>
         <If when={dirty() || note()}>
           <Para>
             <V gap={10}>
-              <If when={note()}><T testID="allow-note" t="subh" c={colors.warn} select>{note()}</T></If>
+              <If when={note()}><T testID="allow-note" t="subh" c={colors.warn} select>{privIn(note())}</T></If>
               <H gap={8}>
                 <T t="subh" c={colors.muted} style={{ flex: 1 }}>{dirty() ? L("Not saved yet", "还没保存") : ""}</T>
                 <Button testID="allow-discard" variant="ghost" label={L("Discard", "放弃修改")} disabled={busy() || !dirty()} onPress={() => { draft.set(null); note.set(""); }} />

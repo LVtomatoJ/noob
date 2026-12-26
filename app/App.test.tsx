@@ -69,6 +69,41 @@ describe("login", () => {
     await noMail.waitFor("text:/can’t send email yet/");
   });
 
+  test("the server's own reason is shown; only what is no Noob server is called that", async () => {
+    let start: object = { status: 502, body: { error: "Sending the code email failed, try again later" } };
+    const app = await open("./App.tsx", { host: { handlers: { page: { origin: URL } } }, network: {
+      [`POST ${URL}/api/auth/start`]: () => start, [`POST ${URL}/api/auth/verify`]: { status: 403, body: { error: "ip_blocked", ip: "203.0.113.7", message: "" } },
+    } });
+    await app.type("id:email", "ceo@example.com");
+    await app.press("id:send-code");
+    await app.waitFor("Sending the code email failed, try again later");
+    start = { status: 404, body: { error: "not found" } };
+    await app.press("id:send-code");
+    await app.waitFor("text:/may not be a noob server/");
+    start = { body: { ok: true } };
+    await app.press("id:send-code");
+    await app.type("id:totp", "654321");
+    await app.type("id:code", "AB12CD34");
+    await app.waitFor("text:/public IP 203.0.113.7 isn't on the allow-list/");
+  });
+
+  test("back from the code step, the same email returns to the code already sent; another gets its own", async () => {
+    const log = newLog();
+    const app = await open("./App.tsx", { host: { handlers: { page: { origin: URL } } }, clock: {}, network: auth(log) });
+    const send = async (email?: string) => { if (email) { await app.clear("id:email"); await app.type("id:email", email); } await app.press("id:send-code"); await app.waitFor("id:code"); };
+    await send("ceo@example.com");
+    await app.press("label:Use another email");
+    await send();
+    expect(log.starts.length).toBe(1);
+    await app.press("label:Use another email");
+    await send("cto@example.com");
+    expect(log.starts.length).toBe(2);
+    await app.press("label:Use another email");
+    await app.clock!.runFor(61_000); // it may be sent again
+    await send();
+    expect(log.starts.length).toBe(3);
+  });
+
   test("an unreachable server is told apart", async () => {
     const app = await open("./App.tsx", { network: {} });
     await app.clear("id:url");

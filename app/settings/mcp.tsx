@@ -33,8 +33,8 @@ export function McpRows(props: { settings: Settings }) {
     d.env.set(formatPairs(s?.env)); d.url.set(s?.url ?? ""); d.headers.set(formatPairs(s?.headers, ": ")); d.note.set("");
     d.editing.set(s?.name ?? "");
   };
-  const toggle = (name: string, enabled: boolean) => {
-    if (!st.saving()) void st.save({ mcp_servers: list().map((s) => s.name === name ? { ...s, enabled } : s) });
+  const toggle = async (name: string, enabled: boolean) => {
+    if (!st.saving() && (await st.load())) await st.save({ mcp_servers: list().map((s) => s.name === name ? { ...s, enabled } : s) });
   };
   const missing = (s: McpServer) => st.secrets() ? mcpVars(s).filter((v) => !st.secrets()!.some((k) => k.name === v)) : [];
   void st.loadOAuth();
@@ -67,7 +67,7 @@ export function McpRows(props: { settings: Settings }) {
                     testID={`mcp-${signedIn(s().name) ? "signout" : "signin"}-${s().name}`}
                     disabled={!!busy() || !!st.saving()} loading={busy() === s().name} onPress={() => void authorize(s().name)} />
                 </If>
-                <Switch testID={`mcp-enabled-${s().name}`} label={s().name} checked={s().enabled !== false} disabled={!!st.saving()} onChange={(on) => toggle(s().name, on)} />
+                <Switch testID={`mcp-enabled-${s().name}`} label={s().name} checked={s().enabled !== false} disabled={!!st.saving()} onChange={(on) => void toggle(s().name, on)} />
               </>} />
           </View>
         )}
@@ -101,6 +101,7 @@ function McpEditor(props: { settings: Settings }) {
     return "";
   };
   const save = async (remove = false) => {
+    if (!(await st.load())) { d.note.set(st.error()); return false; }
     const list = mcpServers(st.view()?.current.mcp_servers);
     const i = list.findIndex((o) => o.name === d.editing());
     if (!isNew() && i < 0) { d.note.set(L("This server was removed.", "这个服务已被删除。")); return false; }

@@ -17,7 +17,9 @@ export function createSender(hub: Hub, putBack: (o: Outgoing) => void) {
   /** Left, but not yet back from the hub as an event. */
   const delivered = signal<Outgoing[]>([]);
   const holds = new Map<string, ReturnType<typeof setTimeout>>();
-  cleanup(() => { for (const t of holds.values()) clearTimeout(t); });
+  /** The requests on their way. */
+  const going = new Set<Promise<void>>();
+  cleanup(() => void flush()); // it reads as sent: whoever leaves this server does not take it back
 
   // The server can accept a message even when the POST response is lost (e.g. iOS suspends the app). A streamed or
   // replayed event is also a delivery receipt.
@@ -27,7 +29,11 @@ export function createSender(hub: Hub, putBack: (o: Outgoing) => void) {
     if (left.length !== pending.length) outbox.set(left);
   });
 
-  async function deliver(id: string) {
+  function deliver(id: string) {
+    const sent = post(id).finally(() => going.delete(sent));
+    going.add(sent);
+  }
+  async function post(id: string) {
     const o = untracked(outbox).find((x) => x.id === id);
     if (!o || o.state === "sending") return;
     outbox.update((l) => l.map((x) => (x.id === id ? { ...x, state: "sending" } : x)));
@@ -39,14 +45,20 @@ export function createSender(hub: Hub, putBack: (o: Outgoing) => void) {
       outbox.update((l) => l.map((x) => (x.id === id ? { ...x, state: "failed" } : x)));
     }
   }
-  /** What looks sent leaves now: the app goes to the background, or restarts into an update. */
-  const flush = () => Promise.allSettled([...holds].map(([id, hold]) => { clearTimeout(hold); holds.delete(id); return deliver(id); }));
+  /** What looks sent leaves now: the app goes to the background, restarts into an update, or leaves this server. False
+   *  when some of it could not: the note about it says so. */
+  async function flush() {
+    for (const [id, hold] of holds) { clearTimeout(hold); holds.delete(id); deliver(id); }
+    const ids = untracked(outbox).filter((o) => o.state === "sending").map((o) => o.id);
+    await Promise.all(going);
+    return !untracked(outbox).some((o) => ids.includes(o.id));
+  }
   effect(() => { if (lifecycle() !== "active") void flush(); });
 
   function send(m: Message): string {
     const id = `local:${crypto.randomUUID()}`;
     outbox.update((l) => [...l, { id, ts: sentAt(untracked(hub.events)), text: m.text, ref: m.ref ?? null, files: m.files ?? [], state: "held", channel: m.channel, box: m.box }]);
-    holds.set(id, setTimeout(() => { holds.delete(id); void deliver(id); }, UNDO_MS));
+    holds.set(id, setTimeout(() => { holds.delete(id); deliver(id); }, UNDO_MS));
     return id;
   }
   /** Takes back one that has not left (the latest without an id) or could not: its words return to the box they were written in. */
@@ -62,7 +74,7 @@ export function createSender(hub: Hub, putBack: (o: Outgoing) => void) {
   const asEvent = (o: Outgoing): HubEvent => ({ id: o.id, ts: o.ts, from: "owner", kind: "owner", text: o.text, ref: o.ref ?? undefined, channel: o.channel, thread: o.box?.startsWith("task:"), attachments: o.files.length ? o.files.map((f) => f.preview) : undefined });
   return {
     outbox, send, undo, flush,
-    resend: (id: string) => void deliver(id),
+    resend: deliver,
     /** Gives up on one that could not be sent. */
     drop: (id: string) => outbox.update((l) => l.filter((x) => x.id !== id)),
     /** Those on their way, as the events they will be. */

@@ -48,27 +48,32 @@ export function Login(props: { url: string; served: boolean; email: string; noti
 
   const viaCli = signal(false); // email not set up yet: the code is shown by `noob login` on the owner's machine
   const viaDemo = signal(false); // the demo server (address "demo"): any code works
+  let sentTo = ""; // whom the last code went to
+  const turnedAway = (ip: string) => new Error(L(`This device's public IP ${ip} isn't on the allow-list (HUB_ALLOW_IPS). Add it under Settings › IP allow-list on a device that can connect, then try again.`, `这台设备的出口 IP ${ip} 不在允许名单（HUB_ALLOW_IPS）里，在能连上的设备的 设置 › IP 白名单 里加进去后再试。`));
   async function sendCode() {
     const e = email().trim();
     // The test account (App Review): straight into the on-device demo, whatever the server.
     if (!props.served && e.toLowerCase() === DEMO_EMAIL) return enterDemo();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) return error.set(L("Enter a valid email address", "请填写有效的邮箱地址"));
     if (!server()) return error.set(L("Enter the server address", "请填写服务器地址"));
-    busy.set(true);
+    const to = `${server()} ${e.toLowerCase()}`;
     error.set("");
+    if (wait() && to === sentTo) return step.set("code"); // back from there: that code still counts, and another is refused for now
+    busy.set(true);
     try {
       const r = await postJson(`${server()}/api/auth/start`, { email: e });
       if (r.status === 429) throw new Error(String(r.data.error ?? L("Too many requests. Try again later.", "请求太频繁，请稍后再试")));
       const ip = ipBlocked(r.status, r.data);
-      if (ip) throw new Error(L(`This device's public IP ${ip} isn't on the allow-list (HUB_ALLOW_IPS). Add it under Settings › IP allow-list on a device that can connect, then try again.`, `这台设备的出口 IP ${ip} 不在允许名单（HUB_ALLOW_IPS）里，在能连上的设备的 设置 › IP 白名单 里加进去后再试。`));
+      if (ip) throw turnedAway(ip);
       if (r.data.error === "totp_not_setup") throw new Error(L("Two-step verification isn’t set up yet, so nobody can sign in. Run noob 2fa setup on your host first.", "还没有绑定两步验证，任何人都无法登录：先在你的主机上运行 noob 2fa setup"));
       if (r.status === 403) throw new Error(L("This email isn’t allowed to sign in", "这个邮箱不允许登录"));
       if (r.status === 503) throw new Error(L("The server can’t send email yet, so email sign-in isn’t available", "服务器还没有配置发信，暂时无法用邮箱登录"));
-      if (r.status >= 400) throw new Error(L(`The server returned ${r.status}. This address may not be a noob server.`, `服务器返回 ${r.status}，这个地址可能不是 noob`));
+      if (r.status >= 400) throw new Error(typeof r.data.error === "string" && r.status !== 404 ? r.data.error : L(`The server returned ${r.status}. This address may not be a noob server.`, `服务器返回 ${r.status}，这个地址可能不是 noob`));
       await Storage.setItem(KEYS.email, e);
       viaCli.set(r.data.delivery === "cli");
       viaDemo.set(r.data.delivery === "demo");
       code.set("");
+      sentTo = to;
       step.set("code");
       wait.set(RESEND);
       clearInterval(timer);
@@ -91,6 +96,8 @@ export function Login(props: { url: string; served: boolean; email: string; noti
     try {
       const r = await postJson(`${server()}/api/auth/verify`, { email: email().trim(), code: c, totp: t });
       if (r.status === 401) throw new Error(typeof r.data.error === "string" ? r.data.error : L("The code is wrong or expired. Enter it again.", "验证码不对或已过期，请重新输入"));
+      const ip = ipBlocked(r.status, r.data);
+      if (ip) throw turnedAway(ip);
       if (r.status === 403 && typeof r.data.error === "string") throw new Error(r.data.error);
       if (r.status === 429) throw new Error(String(r.data.error ?? L("Too many attempts. Try again later.", "尝试太频繁，请稍后再试")));
       if (r.status >= 400 || typeof r.data.session !== "string") throw new Error(L(`The server returned ${r.status}`, `服务器返回 ${r.status}`));

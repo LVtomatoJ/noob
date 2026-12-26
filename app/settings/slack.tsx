@@ -37,17 +37,16 @@ function SlackChannelRows(props: { st: Settings; channels: string[]; names?: Rec
   const st = props.st, adding = signal(false), entry = signal(""), note = signal("");
   const parsed = () => slackChannels(entry());
   const refuse = (why: string) => { note.set(why); return false; };
-  const save = async (channels: string[]) => {
+  const save = async (edit: (channels: string[]) => string[]) => {
     if (st.saving()) return false;
-    await st.save(patches.slack({ channels }));
+    if (await st.load()) await st.save(patches.slack({ channels: edit(props.channels) }));
     return !st.error() || refuse(st.error());
   };
   const add = async () => {
     const ids = parsed();
     if (!ids.length) return refuse(L("Paste a channel link or ID such as C0123ABCD.", "请粘贴频道链接或 ID，如 C0123ABCD。"));
-    const fresh = ids.filter((c) => !props.channels.includes(c));
-    if (!fresh.length) return refuse(L("Already on the list", "已经在列表里"));
-    return save([...props.channels, ...fresh]);
+    if (ids.every((c) => props.channels.includes(c))) return refuse(L("Already on the list", "已经在列表里"));
+    return save((channels) => [...new Set([...channels, ...ids])]);
   };
   return (
     <>
@@ -58,7 +57,7 @@ function SlackChannelRows(props: { st: Settings; channels: string[]; names?: Rec
           sub={props.names?.[c()] ? c() : undefined}
           end={<IconButton testID={`slack-channel-remove-${c()}`} icon="close" disabled={!!st.saving()}
             label={L(`Remove #${props.names?.[c()] ?? c()}`, `移除 #${props.names?.[c()] ?? c()}`)}
-            onPress={() => void save(props.channels.filter((x) => x !== c()))} />} />}
+            onPress={() => { const id = c(); void save((channels) => channels.filter((x) => x !== id)); }} />} />}
       </Each>
       <Row testID="slack-channel-add" icon="plus" title={L("Add channel", "添加频道")} disabled={!!st.saving()}
         onPress={() => { entry.set(""); note.set(""); adding.set(true); }} />

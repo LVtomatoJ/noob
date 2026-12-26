@@ -72,20 +72,28 @@ describe("settings", () => {
     expect(app.shows("id:tab-noob")).toBe(true);
   });
 
-  test("in a window a list beside its section, opened by mod+,; nothing is asked for again on the way through it", async () => {
-    let reads = 0;
-    const app = await open("./App.tsx", { ...desk, network: { ...settingsServer([]), [`GET ${URL}/api/settings`]: () => (reads++, { body: settingsView("assisted") }) } });
+  test("in a window a list beside its section, opened by mod+,; a section shows what another device changed, asked for once", async () => {
+    let reads = 0, level = "assisted";
+    const app = await open("./App.tsx", { ...desk, network: { ...settingsServer([]), [`GET ${URL}/api/settings`]: () => (reads++, { body: settingsView(level) }) } });
     await app.waitFor("id:sidebar");
     await app.keyboard.press("mod+,");
     await app.waitFor("id:settings-notify"); // the first section is there at once
     await app.waitFor("id:settings-tab-permissions >> text:Assisted");
-    const before = reads;
+    expect(reads).toBe(1);
+    level = "autonomous";
     for (const id of ["permissions", "commands", "mcp", "storage", "version", "account"]) {
       await press(app, id);
       expect(app.accessibility(`id:settings-tab-${id}`)?.selected).toBe(true);
       expect(app.shows("id:back")).toBe(false); // picked beside it: no way back needed
     }
-    expect(reads).toBe(before);
+    expect(reads).toBe(7);
+    expect(app.shows("id:settings-tab-permissions >> text:Autonomous")).toBe(true);
+    // the same when the app comes back to the front
+    level = "onboarding";
+    await app.setLifecycle("background");
+    await app.setLifecycle("active");
+    await app.waitFor("id:settings-tab-permissions >> text:Onboarding");
+    expect(reads).toBe(8);
   });
 
   test("the list searches sections by name and by what is on them", async () => {
@@ -236,6 +244,15 @@ describe("saving", () => {
     expect(app.shows("id:disk-linux-box >> text:120 GB free")).toBe(true);
   });
 
+  test("a save that failed is said where it was made, not on every other section", async () => {
+    const app = await open("./App.tsx", { ...desk, network: { ...settingsServer([]), [`PUT ${URL}/api/settings`]: { status: 500 } } });
+    await section(app, "storage");
+    await app.press("id:media-days-30");
+    await app.waitFor("id:settings-note");
+    await press(app, "version");
+    expect(app.shows("id:settings-note")).toBe(false);
+  });
+
   for (const platform of ["ios", "android", "macos"] as const) test(`${platform}: a save is said by a toast that goes away, without an inline note`, async () => {
     const app = await open("./App.tsx", { ...(platform === "macos" ? desk : phone), platform, network: settingsServer([]) });
     await section(app, "notify");
@@ -280,8 +297,8 @@ describe("account and connection", () => {
       [`GET ${URL}/api/allow-ips`]: () => ({ body: view() }),
       [`PUT ${URL}/api/allow-ips`]: (r: { body?: string | null }) => {
         const b = JSON.parse(r.body!); sent.push(b);
-        if (!b.entries.includes("203.0.113.7")) return { status: 400, body: { error: "would lock you out", code: "self", ips: ["203.0.113.7"] } };
-        if (!b.force && !b.entries.includes("198.51.100.0/24")) return { status: 409, body: { error: "a machine connects from there", code: "machines", ips: ["198.51.100.9"] } };
+        if (!b.entries.includes("203.0.113.7")) return { status: 400, body: { error: "203.0.113.7 would lock you out", code: "self", ips: ["203.0.113.7"] } };
+        if (!b.force && !b.entries.includes("198.51.100.0/24")) return { status: 409, body: { error: "Machines connected from 198.51.100.9, 2001:db8::9/64 recently", code: "machines", ips: ["198.51.100.9"] } };
         live = b.entries;
         return { body: view() };
       },
@@ -308,6 +325,7 @@ describe("account and connection", () => {
     app.onDialog((d) => (d.title === "Shut out a machine?" ? "Save anyway" : null));
     await app.press("id:allow-save");
     await app.waitUntil(() => sent.length === 2);
+    expect(app.dialogs()[0].message).toBe("Machines connected from ****, **** recently"); // hidden, as in the rows
     expect(sent).toEqual([false, true].map((force) => ({ entries: ["203.0.113.7", "192.220.47.149"], force })));
     await app.waitUntil(() => !app.shows("id:allow-save"));
     expect(app.count("id:allow-row-198.51.100.0/24")).toBe(0);
@@ -315,7 +333,7 @@ describe("account and connection", () => {
     await app.press("id:allow-remove-203.0.113.7");
     await app.press("id:allow-save");
     await app.waitFor("id:allow-note");
-    expect(app.shows("text:would lock you out")).toBe(true);
+    expect(app.shows("text:**** would lock you out")).toBe(true);
     await app.press("id:allow-discard");
     await app.waitFor("id:allow-row-203.0.113.7");
     expect(app.shows("id:allow-note")).toBe(false);
@@ -378,6 +396,60 @@ describe("account and connection", () => {
     await app.waitFor("Sign in to Noob");
     expect(log.logouts).toBe(1);
     expect(app.storage()["hub.token"]).toBe(undefined);
+  });
+
+  /** On the account page, with a message that has just been handed over. */
+  async function said(posts: { text: string }[], more: object = {}, storage: Record<string, string> = STORAGE) {
+    const app = await open("./App.tsx", { ...desk, storage, clock: {}, network: { ...noSettings(), ...hub(posts), ...more } });
+    await go(app, "chat");
+    await app.type("id:composer", "please do X");
+    await app.press("id:send");
+    await section(app, "account");
+    app.onDialog((d) => (d.title === "Sign out?" ? "Sign out" : null));
+    expect(posts.length).toBe(0); // held: it can still be taken back
+    return app;
+  }
+  for (const [name, button] of [["signing out", "logout"], ["switching to the demo", "switch-demo"]] as const) test(`${name} first sends what already reads as sent; when that fails it stays and says so`, async () => {
+    const order: string[] = [], posts: { text: string }[] = [], end = { [`POST ${URL}/api/auth/logout`]: () => (order.push(`logout after ${posts.length}`), { body: { ok: true } }) };
+    const app = await said(posts, end);
+    await app.press(`id:${button}`);
+    await app.waitUntil(() => posts.length === 1);
+    expect(posts[0]!.text).toBe("please do X");
+    await app.waitUntil(() => (button === "logout" ? app.shows("id:sign-in") : app.storage()["hub.url"] === "http://demo"));
+    expect(order).toEqual(button === "logout" ? ["logout after 1"] : []);
+    const off = await said([], { ...end, [`POST ${URL}/api/messages`]: { status: 500 } });
+    await off.press(`id:${button}`);
+    await off.waitFor("text:Not sent: please do X");
+    expect(off.shows("id:settings-account")).toBe(true);
+    await off.press(`id:${button}`);
+    await off.waitUntil(() => !off.shows("id:settings-account"));
+  });
+
+  test("signing out of the demo ends the session that waits behind it, and leaves its address to sign in to", async () => {
+    const ended: string[] = [];
+    const app = await open("./App.tsx", { ...desk, storage: { ...STORAGE, "hub.url": "http://demo", "hub.token": "demo", "hub.real.url": URL, "hub.real.token": "tok" },
+      network: { [`POST ${URL}/api/auth/logout`]: (r: { headers: Record<string, string> }) => (ended.push(Object.entries(r.headers).find(([k]) => k.toLowerCase() === "authorization")![1]), { body: { ok: true } }) } });
+    await section(app, "account");
+    await app.waitFor("id:switch-demo >> text:Back to my hub");
+    app.onDialog(() => "Sign out");
+    await app.press("id:logout");
+    await app.waitFor("id:sign-in");
+    expect(ended).toEqual(["Bearer tok"]);
+    expect(app.value("id:url")).toBe(URL);
+    expect(app.storage()["hub.url"]).toBe(URL);
+    expect(app.storage()["hub.token"]).toBe(undefined);
+    expect(app.storage()["hub.real.token"]).toBe(undefined);
+  });
+
+  test("a demo opened from the sign-in page is left for that page", async () => {
+    const app = await open("./App.tsx", { ...desk, storage: {}, network: {} });
+    await app.press("id:try-demo");
+    await section(app, "account");
+    await app.press("Leave the demo");
+    await app.waitFor("id:sign-in");
+    expect(app.dialogs().length).toBe(0); // nobody is signed out
+    expect(app.value("id:url")).toBe("");
+    expect(app.value("id:email")).toBe("");
   });
 
   for (const [name, look, id] of [["a window", desk, "account"], ["an Android phone", { ...phone, platform: "android" as const }, "general"]] as const) test(`${name}: appearance and language change at once and are kept`, async () => {
@@ -462,6 +534,15 @@ describe("version", () => {
     expect(updates).toBe(1);
   });
 
+  test("a machine that reported no version is not one that runs different code", async () => {
+    const hosts = [status.hosts[0], { ...status.hosts[0], host: "old-box", rev: undefined }, { ...status.hosts[0], host: "mac-mini" }];
+    const app = await open("./App.tsx", { ...desk, network: { ...noSettings(), [`GET ${URL}/api/status`]: { body: { ...status, hosts } } } });
+    await section(app, "version");
+    await app.waitFor("1 of 3 machines has not reported a version");
+    expect(app.shows("text:/different code/")).toBe(false);
+    expect(app.shows("id:version-old-box >> text:Unknown")).toBe(true);
+  });
+
   test("a failed update request says so and lets the owner try again", async () => {
     let updates = 0;
     const app = await open("./App.tsx", { ...desk, network: { ...noSettings(), [`POST ${URL}/api/fleet/update`]: () => { updates++; return { status: 503, body: {} }; } } });
@@ -520,17 +601,20 @@ describe("notifications", () => {
     };
   }
   function server(log: { subs: unknown[]; unsubs: unknown[]; tests: number; puts: unknown[] }) {
+    let prefs: any = {}; // merged, as the Worker does
+    const view = () => ({ current: { notify_prefs: prefs }, effective: { agents: [], autonomy: "assisted", routines: [], max_parallel: 2 }, options: { clis: [], autonomy: [] } });
     return {
       ...hub([]),
       [`GET ${URL}/api/push/vapid`]: { body: { publicKey: "BPublicKey" } },
       [`POST ${URL}/api/push/subscribe`]: (r: { body?: string | null }) => (log.subs.push(JSON.parse(r.body!)), { body: { ok: true } }),
       [`POST ${URL}/api/push/unsubscribe`]: (r: { body?: string | null }) => (log.unsubs.push(JSON.parse(r.body!)), { body: { ok: true } }),
       [`POST ${URL}/api/push/test`]: () => (log.tests++, { body: { ok: true } }),
-      [`GET ${URL}/api/settings`]: { body: { current: {}, effective: { agents: [], autonomy: "assisted", routines: [], max_parallel: 2 }, options: { clis: [], autonomy: [] } } },
+      [`GET ${URL}/api/settings`]: () => ({ body: view() }),
       [`PUT ${URL}/api/settings`]: (r: { body?: string | null }) => {
         const p = JSON.parse(r.body!);
         log.puts.push(p);
-        return { body: { current: p, effective: { agents: [], autonomy: "assisted", routines: [], max_parallel: 2 }, options: { clis: [], autonomy: [] } } };
+        prefs = { ...prefs, ...p.notify_prefs, kinds: { ...prefs.kinds, ...p.notify_prefs.kinds } };
+        return { body: view() };
       },
     };
   }
@@ -552,13 +636,14 @@ describe("notifications", () => {
     expect(app.shows("id:push-note")).toBe(false);
     await app.press("id:notify-result");
     await app.waitUntil(() => log.puts.length === 1);
-    const p = log.puts[0] as { notify_prefs: { kinds: Record<string, boolean>; quiet_hours: unknown; tz: string } };
-    expect(p.notify_prefs.kinds).toEqual({ decision: true, menu: true, proposals: true, login: true, result: false });
-    expect(p.notify_prefs.quiet_hours).toBe(null);
+    expect(log.puts[0]).toEqual({ notify_prefs: { kinds: { result: false } } }); // the rest may have been changed on another device
     await app.press("id:quiet-menu");
     await app.press("id:quiet-22:00-08:00");
     await app.waitUntil(() => log.puts.length === 2);
-    expect((log.puts[1] as typeof p).notify_prefs).toMatchObject({ quiet_hours: { start: "22:00", end: "08:00" }, kinds: { result: false } });
+    const tz = new Intl.DateTimeFormat().resolvedOptions().timeZone; // the hours are this device's
+    expect(log.puts[1]).toEqual({ notify_prefs: { quiet_hours: { start: "22:00", end: "08:00" }, tz } });
+    await app.waitFor(`text:/Time zone: ${tz}\\./`);
+    expect(app.accessibility("id:notify-result")?.checked).toBe("false");
     await app.waitUntil(() => !app.shows("id:settings-toast") && !app.shows("id:quiet-22:00-08:00")); // both lie over the buttons
     await app.press("id:push-disable");
     await app.waitUntil(() => log.unsubs.length === 1);
@@ -576,10 +661,19 @@ describe("notifications", () => {
     await app.waitFor("4 of 5 kinds are sent");
     await app.press("id:quiet-23:00-07:00");
     await app.waitUntil(() => log.puts.length === 2);
-    expect((log.puts[1] as { notify_prefs: object }).notify_prefs).toMatchObject({ quiet_hours: { start: "23:00", end: "07:00" }, kinds: { result: false } });
+    expect((log.puts[1] as { notify_prefs: object }).notify_prefs).toMatchObject({ quiet_hours: { start: "23:00", end: "07:00" } });
     expect(quietParts(null)).toEqual([]);
     expect(quietParts({ start: "22:00", end: "08:00" })).toEqual([[0, 8 / 24], [22 / 24, 1]]);
     expect(quietParts({ start: "00:00", end: "09:00" })).toEqual([[0, 9 / 24]]);
+  });
+
+  test("the phone's large clock keeps going", async () => {
+    const at = new Date(2026, 11, 26, 9, 27);
+    const app = await open("./App.tsx", { ...phone, clock: { time: at }, host: { handlers: browser(device()) }, network: server(newLog()) });
+    await section(app, "notify");
+    expect(app.shows("id:phone-notify >> text:/^09:2/")).toBe(true);
+    await app.clock!.runFor(10 * 60_000);
+    expect(app.shows("id:phone-notify >> text:/^09:3/")).toBe(true);
   });
 
   test("a refused permission is explained", async () => {

@@ -7,6 +7,7 @@ import { Scrollbar } from "nsh/base";
 import { isAvailable as hasWindow, currentWindow } from "nsh/desktop";
 import { type MenuChat, setupAppMenu } from "./app-menu";
 import { type Config, createHub, forgetKept, hostCall, loadConfig, KEYS, REAL, setSwitchHub } from "./connect";
+import { DEMO_EMAIL, isDemo } from "./demo";
 import { signedInTo } from "./desk";
 import { lang, L } from "./i18n";
 import { themePref, setTheme, toggleTheme, pickLang } from "./look";
@@ -99,14 +100,20 @@ function App() {
     }, 0);
   });
   async function forget(message: string) {
-    const servers = [untracked(config)?.url, await Storage.getItem(REAL.url)];
+    const here = untracked(config)?.url, real = await Storage.getItem(REAL.url);
     await Storage.removeItem(KEYS.token);
     await Storage.removeItem(REAL.url);
     await Storage.removeItem(REAL.token);
+    if (here && isDemo(here)) { // the next sign-in is to the server the demo stood in for, or to one still to be named
+      if (real) await Storage.setItem(KEYS.url, real);
+      else await Storage.removeItem(KEYS.url);
+      if ((await Storage.getItem(KEYS.email)) === DEMO_EMAIL) await Storage.setItem(KEYS.email, ""); // it only opens the demo again
+      url.set((await loadConfig()).suggested);
+    }
     email.set((await Storage.getItem(KEYS.email)) ?? untracked(email));
     notice.set(message);
     config.set(null);
-    for (const url of servers) if (url) await forgetKept(url); // the hub is gone by now and keeps nothing more
+    for (const url of [here, real]) if (url) await forgetKept(url); // the hub is gone by now and keeps nothing more
   }
   return (
     <View style={{ flex: 1, backgroundColor: colors.window }}>

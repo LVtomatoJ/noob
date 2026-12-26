@@ -31,13 +31,13 @@ export function createSettings(hub: Hub) {
     const current = pending.reduce((state, item) => merge(state, item.patch), confirmed.current);
     view.set(settingsShown({ ...confirmed, current }));
   }
-  let loading = false;
-  const load = () => {
-    if (loading) return;
-    loading = true;
+  let loading: Promise<boolean> | null = null;
+  /** Reads them again; false when that failed (`error` says why). A list is saved whole, so an edit of one waits for this:
+   *  made on what was read earlier, it would delete what another device has added since. */
+  const load = (): Promise<boolean> => {
     error.set("");
     const started = revision;
-    hub.settings()
+    return loading ??= hub.settings()
       .then((v) => {
         if (started === revision && !saving()) {
           const prev = confirmed;
@@ -49,12 +49,14 @@ export function createSettings(hub: Hub) {
             throw e;
           }
         }
+        return true;
       })
       .catch((e) => {
         if (started === revision && !saving()) error.set(String((e as { message?: unknown })?.message ?? e));
+        return false;
       })
       .finally(() => {
-        loading = false;
+        loading = null;
       });
   };
   /** `quiet`: the page says itself what was saved. */
@@ -121,23 +123,40 @@ export function createSettings(hub: Hub) {
     const r = await hub.api("GET", "/api/mcp-oauth");
     if (r.ok && Array.isArray(r.data.servers)) oauth.set(r.data.servers as never);
   };
+  /** The servers whose sign-in was opened in the browser, which finishes it with the Worker. */
+  const opened = new Set<string>();
+  let until = 0, looking = false;
+  /** Looks until they show up, for as long as a sign-in link lives (10 minutes): one request in 3 s, however many there are. */
+  const look = async () => {
+    if (looking) return;
+    looking = true;
+    while (opened.size && Date.now() < until) {
+      await new Promise((ok) => setTimeout(ok, 3000));
+      await loadOAuth();
+      for (const o of oauth() ?? []) if (o.signed_in) opened.delete(o.name);
+    }
+    opened.clear();
+    looking = false;
+  };
+  /** Until the sign-in page is open: it may be closed there, so nothing here waits for its end. */
   const signIn = async (name: string) => {
+    error.set("");
     oauthBusy.set(name);
     const r = await hub.api("POST", "/api/mcp-oauth/start", { name });
     oauthBusy.set("");
     if (!r.ok || typeof r.data.url !== "string") return error.set(String(r.data.error ?? L(`Couldn’t start signing in (${r.status})`, `无法开始登录（${r.status}）`)));
     if (!(await openUrl(r.data.url).catch(() => ({ opened: false }))).opened) return error.set(L("Could not open the sign-in page", "无法打开登录页面"));
     toast.show(L("Finish signing in in the browser, then come back", "在浏览器里完成登录后回到这里"));
-    // the browser finishes it with the Worker: look until it shows up (up to the sign-in link's 10 minutes)
-    for (let i = 0; i < 200; i++) {
-      await new Promise((ok) => setTimeout(ok, 3000));
-      await loadOAuth();
-      if ((oauth() ?? []).some((o) => o.name === name && o.signed_in)) return;
-    }
+    opened.add(name);
+    until = Date.now() + 600_000;
+    void look();
   };
   const signOut = async (name: string) => {
+    error.set("");
     const r = await hub.api("DELETE", `/api/mcp-oauth?name=${encodeURIComponent(name)}`);
-    if (r.ok && Array.isArray(r.data.servers)) { oauth.set(r.data.servers as never); toast.show(L("Signed out", "已退出登录")); }
+    if (!r.ok || !Array.isArray(r.data.servers)) return error.set(String(r.data.error ?? L(`Couldn’t sign out (${r.status})`, `退出登录失败（${r.status}）`)));
+    oauth.set(r.data.servers as never);
+    toast.show(L("Signed out", "已退出登录"));
   };
   /** The account editor is asked for, from the bar of the AI accounts page. */
   const addAccount = signal(false);
