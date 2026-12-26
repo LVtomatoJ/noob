@@ -94,6 +94,22 @@ function Figures(props: { data: NonNullable<ReturnType<typeof comparison>> }) {
   );
 }
 
+function Result(props: { desk: Desk; task: TaskInfo; figures: ReturnType<typeof comparison> }) {
+  const t = () => props.task, f = () => props.figures;
+  return (
+    <Row testID="project-result" label={[t().title, f()?.label, ...(f()?.rows.map((r) => `${r.name} ${r.text}`) ?? [])].filter(Boolean).join(" · ")}
+      onPress={() => props.desk.open({ name: "task", id: t().id })} title={<V style={{ paddingVertical: 5 }}>
+        <H gap={10}>
+          <If when={props.desk.wide()}><Icon name="check" size={16} tint={colors.muted} /></If>
+          <T t="row" lines={2} style={{ flex: 1 }}>{t().title}</T>
+          <T t="subh" num c={colors.muted}>{[ago(t().updated), props.desk.wide() ? t().host : ""].filter(Boolean).join(" · ")}</T>
+          <If when={props.desk.wide()}><Icon name="chevron" size={15} tint={colors.faint} /></If>
+        </H>
+        <If when={f()}>{(data) => <Figures data={data()} />}</If>
+      </V>} />
+  );
+}
+
 const step = (t: TaskInfo) => {
   const a = t.activity, line = activityLine(a);
   return line?.quiet ? line.text : a?.command || a?.step || line?.text;
@@ -126,9 +142,13 @@ function Running(props: { desk: Desk; task: TaskInfo; big?: boolean }) {
 
 function ProjectCard(props: { desk: Desk; project: Channel }) {
   const d = props.desk, c = () => props.project, m = computed(() => work(d, c()));
-  const route = (): Route => ({ name: "project", slug: c().slug });
+  const route = (): Route => ({ name: c().status === "archived" ? "about" : "project", slug: c().slug });
   const pick = () => d.pick(route());
   const label = () => [c().name, m().attention, c().goal, m().end?.text, ...m().counts].filter(Boolean).join(" · ");
+  if (c().status === "archived") return (
+    <Row testID={`project-${c().slug}`} title={c().name} label={label()} sub={[m().attention, m().running.length ? m().counts[0] : "", c().goal].filter(Boolean).join(" · ")}
+      subLines={2} trail={ago(c().last_activity)} go onPress={pick} />
+  );
   const first = () => m().running[0], last = () => m().done[0];
   const note = () => <If when={m().attention}><T t="subh" w={600}>{m().attention}</T></If>;
   const figures = computed(() => last() && comparison(d, c().slug, last().id));
@@ -181,10 +201,7 @@ function ProjectCard(props: { desk: Desk; project: Channel }) {
       </Card>
       <If when={last()}>{(t) => (
         <Group testID={`last-${c().slug}`} title={L("Last done", "刚做完")}>
-          <Row label={t().title} onPress={() => d.open({ name: "task", id: t().id })} title={<V style={{ paddingVertical: 5 }}>
-            <H gap={10}><T t="row" lines={2} style={{ flex: 1 }}>{t().title}</T><T t="subh" num c={colors.muted}>{ago(t().updated)}</T></H>
-            <If when={figures()}>{(f) => <Figures data={f()} />}</If>
-          </V>} />
+          <Result desk={d} task={t()} figures={figures()} />
         </Group>
       )}</If>
     </V>
@@ -233,7 +250,7 @@ export function ProjectsPage(props: { desk: Desk }) {
                 end={<Icon name={expanded() ? "chevron-up" : "chevron-down"} size={16} tint={colors.muted} />} onPress={() => expanded.update((v) => !v)} />
             </If>
             <If when={show()}>
-              <Each of={archived()} key={(c) => c.slug}>{(c) => <Row testID={`project-${c().slug}`} title={c().name} sub={c().goal} trail={ago(c().last_activity)} go onPress={() => d.pick({ name: "about", slug: c().slug })} />}</Each>
+              <Each of={archived()} key={(c) => c.slug}>{(c) => <ProjectCard desk={d} project={c()} />}</Each>
               <If when={!archived().length && !asked()}><Row title={L("Archive a finished project in About. You can restore it here.", "做完的项目可以在资料里归档，随时可以在这里恢复。")} c={colors.muted} lines={0} /></If>
             </If>
           </Group>
@@ -311,12 +328,7 @@ function Project(props: { desk: Desk; project: Channel }) {
   const last = () => m().done[0];
   const figures = computed(() => last() && comparison(d, slug, last().id));
   const current = () => column(<>
-    <If when={figures()}>{(f) => (
-      <Card>
-        <Row testID="project-result" icon="check" title={last().title} lines={2} trail={ago(last().updated)} go
-          onPress={() => d.open({ name: "task", id: last().id })} below={<Figures data={f()} />} />
-      </Card>
-    )}</If>
+    <If when={figures()}>{(f) => <Card><Result desk={d} task={last()} figures={f()} /></Card>}</If>
     <If when={m().running[0]}>{(t) => <Card><Running desk={d} task={t()} /></Card>}</If>
   </>);
   return (
