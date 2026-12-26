@@ -1,12 +1,12 @@
 // The connection is gone: until when what is shown was current, what goes on without it, and the way to connect now.
-import { Clipboard, type JSX, safeArea, View } from "nsh";
+import { Clipboard, type JSX, safeArea, signal, View } from "nsh";
 import type { Desk } from "./desk";
 import { activityLine } from "./hub";
 import { L } from "./i18n";
 import { asks } from "./pages/today";
 import { clock, since } from "./parts";
 import { headline, problems } from "./today";
-import { BarButton, Button, colors, corner, float, focusRing, Group, H, Icon, isWide, Ring, Row, Screen, T, V } from "./ui";
+import { BarButton, Button, colors, corner, float, focusRing, Group, H, Icon, isWide, Ring, Row, Screen, standsBelow, T, V } from "./ui";
 
 /** What is shown is old, and the page should say so. */
 export const isStopped = (d: Desk) => d.hub.asOf() !== null;
@@ -71,6 +71,8 @@ function Still(props: { title: string; children: JSX.Element }) {
 /** Everywhere else: a line under a window's page; on a phone a capsule in the place of the bar's title. A press connects now. */
 export function OfflineBar(props: { desk: Desk }) {
   const d = props.desk, today = () => !isWide() && d.top().name === "today";
+  const height = signal(0);
+  standsBelow(() => (isWide() && isStopped(d) ? height() : 0));
   const phone = () => (
     <View style={{ position: "absolute", top: safeArea().top + 6, left: 0, right: 0, height: 44, alignItems: "center", pointerEvents: "box-none" }}>
       <View testID="offline-bar" role="button" accessibilityLabel={`${until(d)}, ${why(d)} ${again()}`} onPress={d.hub.reconnect} activeStyle={{ opacity: 0.8 }} focusStyle={focusRing()}
@@ -84,7 +86,7 @@ export function OfflineBar(props: { desk: Desk }) {
   return (
     <If when={isStopped(d) && !today()}>
       <If when={isWide()} else={phone()}>
-        <View testID="offline-bar" role="status" style={{ flexShrink: 0, minHeight: 44, flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: 18, paddingRight: 10, paddingVertical: 6, borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: colors.list }}>
+        <View testID="offline-bar" role="status" onLayout={({ bounds }) => height.set(bounds.size.height)} style={{ flexShrink: 0, minHeight: 44, flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: 18, paddingRight: 10, paddingVertical: 6, borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: colors.list }}>
           <Icon name="offline" size={17} weight={2} tint={colors.warn} />
           <V style={{ flex: 1 }}>
             <T t="row" w={500} num><T t="row" w={600} c={colors.warn}>{until(d)}</T>{`\u2002${why(d)}`}</T>

@@ -109,6 +109,19 @@ describe("keys", () => {
     await app.waitUntil(() => !app.shows("id:reply-chip"));
     expect(app.value("id:composer")).toBe("half a thought");
   });
+
+  for (const platform of ["macos", "windows", "web", "ios"] as const) test(`Escape leaves a task's box and keeps its text; the next one goes back (${platform})`, async () => {
+    const app = await open("./App.tsx", { ...desk, platform, network: { ...hub([]), [`GET ${URL}/api/tasks/get?*`]: { body: { ...status.recent[0], request: "修", runs: [] } } } });
+    await go(app, "chat");
+    await app.press(platform === "macos" ? "text:T-0005" : "id:task-chip-T-0005 >> nth=0");
+    await app.waitFor("id:page-task >> id:composer");
+    await app.type("id:page-task >> id:composer", "half a thought");
+    await app.keyboard.press("escape");
+    await app.wait(300);
+    expect(app.value("id:page-task >> id:composer")).toBe("half a thought");
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.shows("id:page-task"));
+  });
 });
 
 describe("Escape and a picture shown full size", () => {

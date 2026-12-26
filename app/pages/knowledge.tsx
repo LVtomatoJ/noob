@@ -630,7 +630,7 @@ export function DocPage(props: { desk: Desk; path: string }) {
       });
     }
     if (props.path === "policies/gates.md") {
-      const w = d.waiting().find((x) => x.kind !== "proposals");
+      const w = d.waiting().find((x) => x.kind !== "proposals" && x.kind !== "login");
       if (w) {
         out.push({
           id: `gate-${w.id}`,

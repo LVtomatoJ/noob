@@ -4,7 +4,7 @@ import type { Status } from "../app/hub";
 
 // app/hub.ts reaches "nsh" only through i18n's language signal; a plain stand-in is enough here
 mock.module("nsh", () => ({ signal: <T>(v: T) => Object.assign(() => v, { set: (n: T) => { v = n; } }) }));
-const { groupRules } = await import("../app/hub");
+const { groupRules, loginOpen, offers } = await import("../app/hub");
 const { lang } = await import("../app/i18n");
 const { headline, problems, results } = await import("../app/today");
 
@@ -52,4 +52,24 @@ test("knowledge: archives and former roles are history, the owner's files come f
     ["policies", ["autonomy"], []], ["decisions", ["D-1"], []], ["roles", [], ["dev/memory"]],
   ]);
   expect(groupRules({}).map((g) => g.key)).toEqual(["owner", "knowledge", "experience", "policies", "decisions"]);
+});
+
+test("a sign-in waits for 30 minutes, or until its machine says that no account needs one", () => {
+  const card = { id: "1", ts: at(0.2), from: "hub@a", kind: "login", ref: "L-0003", text: "" } as const; // 12 minutes ago
+  const host = (seen: string, state: string) => status({ hosts: [{ host: "a", caps: [], seen, accounts: [{ cli: "codex", name: "default", state }] as any }] });
+  expect(loginOpen(card, null, NOW)).toBe(true);
+  expect(loginOpen(card, host(at(0), "login"), NOW)).toBe(true);
+  expect(loginOpen(card, host(at(0.3), "ok"), NOW)).toBe(true); // it said so before it asked
+  expect(loginOpen(card, host(at(0), "ok"), NOW)).toBe(false);
+  expect(loginOpen({ ...card, from: "hub@b" }, host(at(0), "ok"), NOW)).toBe(true);
+  expect(loginOpen({ ...card, ts: at(0.51) }, null, NOW)).toBe(false);
+});
+
+test("bare words answer a card only where it offers them", () => {
+  const card = (kind: string, ...options: string[]) => ({ id: "1", ts: at(0), from: "hub", kind, ref: "D-1", text: "", options }) as any;
+  const ask = card("decision", "A: merge", "B: wait"), old = card("decision", "1. merge", "2. wait"), list = card("menu", "1. docs", "2. tests", "12. logs"), proposals = card("proposals", "all", "none", "1", "2"), login = { ...card("login"), options: undefined };
+  const yes = (c: any, ...words: string[]) => words.filter((w) => !offers(c, w));
+  const no = (c: any, ...words: string[]) => words.filter((w) => offers(c, w));
+  expect([...yes(ask, "B", "b"), ...yes(old, "2"), ...yes(list, "1", "1,2", "1， 12", "全部", "都不要"), ...yes(proposals, "2", "1, 2", "all", "None")]).toEqual([]);
+  expect([...no(ask, "C", "1", "A,B", "all", "merge", ""), ...no(list, "3", "1,3", "B", "1 2"), ...no(login, "B", "1", "all")]).toEqual([]);
 });

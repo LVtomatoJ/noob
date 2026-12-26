@@ -8,7 +8,7 @@ import { IconButton } from "./controls";
 import { Icon, type IconName } from "./icons";
 import { dialogLayer } from "./layers";
 import { T } from "./list";
-import { BarButton, tabRoom, words } from "./screen";
+import { BarButton, footRoom, tabRoom, words } from "./screen";
 import { colors, float, focusRing, hovered, sheet } from "./theme";
 import { corner, isWide } from "./tokens";
 
@@ -92,13 +92,13 @@ function Below(props: PanelProps) {
   );
 }
 
-/** What just happened, in a few words, and the way back while there is one. Above a phone's tab bar, at the foot of a window. */
-export function Note(props: { text: string; icon?: IconName; action?: { label: string; onPress: () => void }; testID?: string }) {
-  const h = () => (isWide() ? 42 : 52);
+/** What just happened, in a few words, and the way back while there is one. Above a phone's tab bar, at the foot of a window, over what the page itself has there. `onClose`: it can be put away. */
+export function Note(props: { text: string; icon?: IconName; action?: { label: string; onPress: () => void }; onClose?: () => void; testID?: string }) {
+  const h = () => (isWide() ? 42 : 52), foot = () => footRoom() + keyboardFrame().height;
   return (
-    <Overlay style={{ left: 0, right: 0, bottom: isWide() ? 24 : Math.max(tabRoom(), safeArea().bottom) + 8, alignItems: "center", paddingHorizontal: 21, pointerEvents: "box-none" }}>
+    <Overlay style={{ left: 0, right: 0, bottom: isWide() ? Math.max(24, foot() + 8) : Math.max(tabRoom(), safeArea().bottom, foot()) + 8, alignItems: "center", paddingHorizontal: 21, pointerEvents: "box-none" }}>
       <View testID={props.testID ?? "note"} role="status" accessibilityLabel={props.text}
-        style={{ height: h(), maxWidth: 520, ...(isWide() ? {} : { width: "100%" }), borderRadius: h() / 2, flexDirection: "row", alignItems: "center", gap: 12, paddingLeft: 17, paddingRight: props.action ? 5 : 18, ...float(true) }}>
+        style={{ height: h(), maxWidth: 520, ...(isWide() ? {} : { width: "100%" }), borderRadius: h() / 2, flexDirection: "row", alignItems: "center", gap: 12, paddingLeft: 17, paddingRight: props.action || props.onClose ? 5 : 18, ...float(true) }}>
         <Icon name={props.icon ?? "check"} size={18} weight={2.4} tint={colors.text} />
         <T t={isWide() ? "body" : "subh"} w={500} lines={1} style={isWide() ? undefined : { flex: 1 }}>{props.text}</T>
         <If when={props.action}>
@@ -109,6 +109,7 @@ export function Note(props: { text: string; icon?: IconName; action?: { label: s
             </View>
           )}
         </If>
+        <If when={props.onClose}><View style={{ marginLeft: -12 }}><IconButton testID="note-close" icon="close" label={words.close()} shortcut="Esc" onPress={props.onClose!} /></View></If>
       </View>
     </Overlay>
   );

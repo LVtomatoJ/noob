@@ -8,11 +8,11 @@ import { isDoc, recentDocs } from "../files";
 import { answerOf, cardText, choicesOf, type HubEvent, mediaUrl, recommended, TAGS, type TaskInfo } from "../hub";
 import { L } from "../i18n";
 import { MediaRow } from "../media";
-import { answerText, askLine, optionText } from "../message";
+import { answerText, askLine, optionText, shortGitHubRefs } from "../message";
 import { ago } from "../parts";
 import { BarButton, Button, colors, dense, Group, H, Icon, Para, Row, Screen, Story, T, V } from "../ui";
 import { Approved, Offers, offersOf } from "./offers";
-import { asks, nextToday, WaitingGroup } from "./today";
+import { asks, firstWords, nextToday, WaitingGroup } from "./today";
 
 const option = (e: HubEvent, c: string) => optionText(e, c).replace(/^\s*[A-Z]\s*[:：.、)]\s*/, "") || c;
 const skip = "忽略";
@@ -20,7 +20,7 @@ const other = () => L("Something else…", "其他指示…");
 const later = () => L("Later", "以后再说");
 const withoutLetter = (s: string) => s.replace(/^[A-Z]\s*[:：.、)]\s*/, "");
 const titleOf = (e: HubEvent, question?: string) => {
-  const first = askLine(e.text).replace(/^\u{1f511}\s*/u, "").replace(/^[DLP]-[A-Z]?\d{4,}\s*·\s*/, "");
+  const first = firstWords(e.text);
   return e.kind === "login" ? first || question || e.ref! : question || first || e.ref!;
 };
 
@@ -52,9 +52,9 @@ function Evidence(props: { d: Desk; e: HubEvent; task?: string; question: string
   const named = () => readBlocks(e.blocks, true).blocks.some((b) => b.type === "sources" && b.items.some((x) => x.ref === props.task && !x.url));
   const words = () => {
     const text = cardText(e.text).trim();
-    const first = text.split("\n")[0];
-    if (askLine(first) === props.question && !first.includes("](")) return text.slice(first.length).trim();
-    return text.startsWith(props.question) ? text.slice(props.question.length).trim() : text;
+    const first = text.split("\n")[0], linked = /\]\(|https?:\/\//; // the headline is plain text: a link in it is opened here
+    if (askLine(first) === props.question && !linked.test(first)) return text.slice(first.length).trim();
+    return text.startsWith(props.question) && !linked.test(props.question) ? text.slice(props.question.length).trim() : text;
   };
   const story = computed(() => {
     const x = t(), steps = [];
@@ -63,7 +63,7 @@ function Evidence(props: { d: Desk; e: HubEvent; task?: string; question: string
     const run = x?.runs?.findLast((r) => r.ts <= e.ts && !!r.summary);
     const note = related().findLast((m) => m.kind === "notice");
     if (run || note) steps.push({ time: ago(run?.ts ?? note?.ts), text: (run?.summary ?? askLine(note!.text)).slice(0, 500) });
-    if (steps.length) steps.push({ time: ago(e.ts), text: props.question });
+    if (steps.length) steps.push({ time: ago(e.ts), text: shortGitHubRefs(props.question) });
     return steps;
   });
   const rows = () => <>
@@ -121,13 +121,13 @@ function Question(props: { d: Desk; e: HubEvent }) {
   effect(() => { const x = w(); if (x) original.set(x); });
   const title = () => titleOf(e, original()?.question);
   const done = () => d.answered().has(id);
-  const open = () => !done() && d.card(id)?.id === e.id && (e.kind === "login" || !!w());
+  const open = () => !done() && d.card(id)?.id === e.id && !!w();
   const writing = () => open() && d.replying() === id;
   const pending = () => d.sender.outbox().find((o) => o.ref === id || o.text.startsWith(id + " "));
   const answer = () => answerOf([...d.hub.events(), ...d.sender.events()], id);
   const items = offersOf(e);
   const media = (e.attachments ?? []).filter((p) => !isDoc(p) || items.length || e.kind === "login");
-  const question = () => items.length && e.kind === "proposals" ? asks({ id, event: { ...e, items } }).title : title();
+  const question = () => items.length && e.kind === "proposals" ? asks({ id, event: { ...e, items } }).title : shortGitHubRefs(title());
   const picked = signal(new Set(e.kind === "proposals" ? items.map((x) => x.n) : []));
   const approved = computed(() => {
     const a = answer() ?? "";

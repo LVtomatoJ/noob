@@ -13,7 +13,7 @@ import { hostCall } from "./connect";
 import { type Desk, type Place, type Route, sameRoute, type Tab, tabOf } from "./desk";
 import { DropTarget } from "./drop";
 import { HelpSheet } from "./help";
-import { asksOf, choicesOf, choiceLabel, slashQuery } from "./hub";
+import { asksOf, choicesOf, choiceLabel, type HubEvent, loginOpen, slashQuery } from "./hub";
 import { L, lang } from "./i18n";
 import { type Hub, READER_WIDTH, toggleTheme } from "./look";
 import { answerText, type Outgoing } from "./message";
@@ -121,17 +121,18 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
   const pick = (r: Route) => { if (untracked(wide)) { auto = null; keep([r]); } else open(r); };
 
   // ---- what waits
-  const pending = computed(() => asksOf(hub.events()).filter((e) => !sender.answered().has(e.ref!)));
+  const pending = computed(() => asksOf(hub.events()).filter((e) => !sender.answered().has(e.ref!) && (e.kind !== "login" || loginOpen(e, hub.status()))));
   const waiting = computed(() => {
     const s = hub.status(), done = sender.answered(), open = pending();
-    if (!s) return open.map((event) => ({ id: event.ref!, kind: event.kind as string, event }));
-    return s.decisions.filter((d) => isWaiting(d) && !done.has(d.id)).map((d) => ({ id: d.id, question: d.question, task: d.task, kind: d.kind, event: open.find((e) => e.ref === d.id) }));
+    const alone = (event: HubEvent) => ({ id: event.ref!, kind: event.kind as string, event });
+    if (!s) return open.map(alone);
+    return [...s.decisions.filter((d) => isWaiting(d) && !done.has(d.id)).map((d) => ({ id: d.id, question: d.question, task: d.task, kind: d.kind, event: open.find((e) => e.ref === d.id) })), ...open.filter((e) => e.kind === "login").map(alone)];
   });
-  /** The badge and the tray count the hub's open cards (see badge.ts). */
+  /** The badge counts the hub's open cards (see badge.ts), as the server's pushes do. */
   const count = computed(() => badgeCount(hub.status(), sender.answered(), pending().length));
   const card = (id: string) => asksOf(hub.events()).find((e) => e.ref === id);
-  /** The card the keys act on: the one on screen, in the conversation the newest. */
-  const target = () => { const t = top(); return t.name === "card" ? (sender.answered().has(t.id) || !(waiting().some((w) => w.id === t.id) || card(t.id)?.kind === "login") ? null : t.id) : t.name === "chat" ? pending().at(-1)?.ref ?? null : null; };
+  /** The card the keys act on: the one on screen, in a conversation the newest that waits (and `fit`s). */
+  const target = (fit?: (e: HubEvent) => boolean) => { const t = top(); return t.name !== "card" ? conversationNow()?.pending(fit) : waiting().some((w) => w.id === t.id) ? card(t.id) : undefined; };
 
   const helping = signal(false), replying = signal<string | null>(null);
   effect(() => { const id = replying(), t = top(); if (id && !(t.name === "card" && t.id === id)) replying.set(null); });
@@ -296,16 +297,16 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
     if (untracked(place) === "today" && untracked(wide)) pick({ name: "card", id: next.id });
     else goto(next.id);
   };
-  const choose = (n: number) => { if (covered()) return; const id = untracked(target), e = untracked(top).name === "project" ? conversationNow()?.pending() : id ? card(id) : undefined, c = e && choicesOf(e)[n]; if (e && c && !unsent()) sender.answer(e.ref!, c); };
+  const choose = (n: number) => { if (covered()) return; const e = untracked(() => target((x) => !!choicesOf(x).length)), c = e && choicesOf(e)[n]; if (e && c && !unsent()) sender.answer(e.ref!, c); };
   const compose = () => { if (covered()) return; const c = composerNow(); if (c) c.focus(); else desk.ask(); };
   const reply = () => {
-    const id = untracked(target);
+    const id = untracked(() => target()?.ref);
     if (!id || covered()) return;
-    if (untracked(top).name === "chat") boxes.of("").ref.set(id); else replying.set(id); // the chat's box says what it replies to; a card has a box of its own
+    if (untracked(top).name === "card") replying.set(id); else conversationNow()!.reply(id); // a conversation's box says what it replies to; a card has a box of its own
     setTimeout(() => composerNow()?.focus(), 30);
   };
   effect(() => props.onMenu?.({
-    sidebar: !rail(), pending: count(), settings: () => desk.openSettings(), toggleSidebar: fold,
+    sidebar: !rail(), pending: waiting().length, settings: () => desk.openSettings(), toggleSidebar: fold,
     go: desk.openPlace, tasks: () => open({ name: "tasks" }), next: () => step(1), previous: () => step(-1), reply,
     bottom: () => conversationNow()?.toEnd(), compose: () => desk.ask(), search: desk.search, shortcuts: desk.help,
   }));
@@ -327,10 +328,10 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
     const bind = (run: () => void, when: "always" | "notEditing" = "always") => cleanup(keymap.bind("escape", run, { when }));
     const layer = layers().at(-1);
     if (layer) { if (layer.appCloses && layer.close) bind(layer.close); return; }
-    if (top().name === "chat") {
-      if (slashQuery(boxes.of("").text()) != null) return; // the list of commands has the key
-      if (boxes.of("").ref()) return bind(() => boxes.of("").ref.set(null));
-    }
+    const t = top(), box = t.name === "chat" ? boxes.of("") : t.name === "project" ? boxes.of(`project:${t.slug}`) : null;
+    if (box && (t.name === "chat" || box.ref()) && slashQuery(box.text()) != null) return; // the list of commands has the key
+    if (news()) return bind(() => fresh.set(null));
+    if (box?.ref()) return bind(() => { if (conversationNow()) box.ref.set(null); }); // not from a project's other tabs
     if (replying()) return bind(() => replying.set(null));
     if (touch) { // with a hardware keyboard, which leaves neither a field nor a page by itself
       bind(() => Keyboard.dismiss());
@@ -424,7 +425,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
       <SearchPanel desk={desk} />
       <HelpSheet open={helping()} onClose={() => helping.set(false)} />
       <SettingsToast state={settings.toast} />
-      <If when={sent()} else={<If when={refused()} else={<If when={news()}>{(f) => <Note testID="decision-notification" icon="noob" text={f().text} action={{ label: L("Look", "看看"), onPress: () => { const id = f().id; fresh.set(null); goto(id); } }} />}</If>}><Note testID="offline-note" icon="offline" text={L("No connection: answers can’t leave now", "没有连接，现在发不出答复")} action={{ label: L("Connect now", "现在重连"), onPress: () => { refused.set(false); hub.reconnect(); } }} /></If>}>
+      <If when={sent()} else={<If when={refused()} else={<If when={news()}>{(f) => <Note testID="decision-notification" icon="noob" text={f().text} action={{ label: L("Look", "看看"), onPress: () => { const id = f().id; fresh.set(null); goto(id); } }} onClose={() => fresh.set(null)} />}</If>}><Note testID="offline-note" icon="offline" text={L("No connection: answers can’t leave now", "没有连接，现在发不出答复")} action={{ label: L("Connect now", "现在重连"), onPress: () => { refused.set(false); hub.reconnect(); } }} /></If>}>
         {(o) => <Note testID="sent-note" icon={o().state === "failed" ? "warning" : "check"} text={says(o())} action={o().state === "failed" ? { label: L("Try again", "重试"), onPress: () => sender.resend(o().id) } : { label: L("Undo", "撤回"), onPress: () => sender.undo(o().id) }} />}
       </If>
       <If when={dropping()}>{(files) => <DropTarget files={files()} />}</If>

@@ -5,14 +5,14 @@ import {
 } from "nsh";
 import { channelDigest } from "./channels";
 import type { Desk } from "./desk";
-import { answeredIds, asksOf, dayLabel, type HubEvent, isAsk, merge, type Row, rows } from "./hub";
+import { answeredIds, asksOf, dayLabel, type HubEvent, isAsk, loginOpen, merge, offers, type Row, rows } from "./hub";
 import { L } from "./i18n";
 import { Message, OwnerBubble, under as addLine } from "./message";
 import { Problem } from "./parts";
 import { isRead } from "./read";
 import { releaseKeyboard } from "./reader";
 import { createTimelineWindow } from "./timeline";
-import { Button, colors, dense, float, focusRing, Frame, Icon, size, Spinner, T, touch } from "./ui";
+import { Button, colors, dense, float, focusRing, Frame, Icon, size, Spinner, standsBelow, T, touch } from "./ui";
 
 /** Newest messages shown; older ones wait behind a button, so the list stays short. */
 const PAGE = 200;
@@ -24,10 +24,12 @@ type TimelineRow = Row | { key: string; unread: true } | { key: string; more: nu
 const UNREAD: TimelineRow = { key: "unread", unread: true };
 const proposalSelection = new Map<string, Signal<Set<string>>>();
 
-type Shown = { pending: () => HubEvent | undefined; toEnd: () => void; atEnd: () => boolean; shows: (id: string) => boolean; shown: () => boolean };
+type Shown = { /** The newest card that waits in it, of those that `fit`. */ pending: (fit?: (e: HubEvent) => boolean) => HubEvent | undefined; reply: (ref: string) => void; toEnd: () => void; atEnd: () => boolean; shows: (id: string) => boolean; shown: () => boolean };
 const mounted: Shown[] = [];
 /** The conversation on screen, for the keys and for the note about what was just sent. */
 export const conversationNow = () => mounted.findLast((c) => c.shown());
+/** The card a bare choice typed there answers ("B", "1,3", "全部"): it never becomes a new job. */
+export const cardFor = (text: string, files: unknown[]) => (files.length ? undefined : conversationNow()?.pending((e) => offers(e, text))?.ref);
 
 export function Conversation(props: {
   desk: Desk;
@@ -75,9 +77,9 @@ export function Conversation(props: {
   });
   // one answer state for every view: the owner may answer a card in the main chat that a project also shows
   const answered = computed(() => {
-    const here = shown(), done = new Set([...d.answered(), ...(slug ? answeredIds(here) : [])]), open = hub.status()?.decisions;
-    // the hub lists every open card: one it no longer has was settled elsewhere. A new one may be here before that list is.
-    if (open) for (const e of here) if (isAsk(e) && Date.now() - Date.parse(e.ts) > SETTLED_MS && !open.some((x) => x.id === e.ref)) done.add(e.ref!);
+    const here = shown(), done = new Set([...d.answered(), ...(slug ? answeredIds(here) : [])]), s = hub.status(), open = s?.decisions;
+    // the hub lists every open card but the sign-ins: one it no longer has was settled elsewhere. A new one may be here before that list is.
+    if (open) for (const e of here) if (isAsk(e) && (e.kind === "login" ? !loginOpen(e, s) : Date.now() - Date.parse(e.ts) > SETTLED_MS && !open.some((x) => x.id === e.ref))) done.add(e.ref!);
     return done;
   });
 
@@ -184,18 +186,18 @@ export function Conversation(props: {
     if (newest) d.reads.read(untracked(shown).filter((e) => e.ts <= newest));
   });
 
-  const me: Shown = { pending: () => asksOf(shown()).findLast((e) => !answered().has(e.ref!)), toEnd, atEnd, shown: frame.top, shows: (id) => untracked(shown).some((e) => e.id === id) };
-  mounted.push(me);
-  cleanup(() => mounted.splice(mounted.indexOf(me), 1));
-
-  /** The card the keys act on in here: the newest that waits. */
-  const target = () => me.pending()?.ref ?? null;
   const box = () => (slug ? `project:${slug}` : "");
   const reply = (ref: string, note?: string) => {
     const b = d.boxes.of(box());
     b.note.set(note ?? null);
     b.ref.set(ref);
   };
+  const me: Shown = { pending: (fit) => asksOf(shown()).findLast((e) => !answered().has(e.ref!) && (!fit || fit(e))), reply, toEnd, atEnd, shown: frame.top, shows: (id) => untracked(shown).some((e) => e.id === id) };
+  mounted.push(me);
+  cleanup(() => mounted.splice(mounted.indexOf(me), 1));
+
+  /** The card the keys act on in here: the newest that waits. */
+  const target = () => me.pending()?.ref ?? null;
   const side = () => (dense() ? 32 : 16);
   const Line = (p: { text: string; c: string; testID?: string }) => (
     <View testID={p.testID} style={{ flexDirection: "row", alignItems: "center", gap: 12, marginTop: 24, marginBottom: 8 }}>
@@ -223,6 +225,8 @@ export function Conversation(props: {
       </View>
     );
   };
+  const away = () => !atEnd() && shown().length > 0 && (!props.scrolled || props.scrolled() || !!unseen()), backHeight = touch ? 44 : 32;
+  standsBelow(() => (frame.top() && away() ? backHeight + 10 : 0));
   const none = () => (
     <If when={hub.loaded() && feed().state === "ready"} else={<If when={feed().state !== "failed"}><View testID="conversation-loading" style={{ alignItems: "center", paddingTop: 80 }}><Spinner size={22} tint={colors.muted} /></View></If>}>
       <View testID="conversation-empty" style={{ gap: 6, paddingVertical: 32 }}>
@@ -266,10 +270,10 @@ export function Conversation(props: {
         {(item) => <View style={{ width: "100%", maxWidth: size.column + side() * 2, alignSelf: "center", paddingHorizontal: side() }}><Each of={[item()]} key={(r) => r.key}>{(r) => row(r())}</Each></View>}
       </List>
       <If when={feed().state === "failed"}><View style={{ position: "absolute", top: props.under.top + 8, left: side(), right: side() }}><Problem testID="channel-failed" text={L("Couldn’t load the earlier messages", "更早的消息没读出来")} again={() => read(untracked(limit))} /></View></If>
-      <If when={!atEnd() && shown().length > 0 && (!props.scrolled || props.scrolled() || unseen())}>
+      <If when={away()}>
         <View style={{ position: "absolute", left: 0, right: 0, bottom: props.under.bottom + 10, alignItems: "center", pointerEvents: "box-none" }}>
           <View testID="to-end" role="button" accessibilityLabel={unseen() ? L(`${unseen()} new messages`, `${unseen()} 条新消息`) : L("Back to bottom", "回到底部")} onPress={toEnd} activeStyle={{ opacity: 0.8 }} focusStyle={focusRing()}
-            style={{ height: touch ? 44 : 32, flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: unseen() ? 16 : touch ? 12 : 8, borderRadius: 22, ...float() }}>
+            style={{ height: backHeight, flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: unseen() ? 16 : touch ? 12 : 8, borderRadius: 22, ...float() }}>
             <Icon name="arrow-down" size={touch ? 20 : 16} weight={2.2} tint={colors.text} />
             <If when={unseen()}><T t="subh" w={600}>{L(`${unseen()} new`, `${unseen()} 条新消息`)}</T></If>
           </View>

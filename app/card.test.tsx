@@ -182,13 +182,40 @@ test("a proposal starts checked, its weekly preview follows the picks and the se
   expect(posts[0].text).toBe("P-0007 6");
 });
 
-test("a login link opens its destination without sending a reply", async () => {
-  const posts: Posts = [];
-  const app = await open("./App.tsx", { ...wide, network: one(posts, { ref: "L-0003", kind: "login", text: "Sign in to Codex on studio\n1. Open: https://example.com/login\n2. Enter the device code." }) });
-  await app.waitFor("Sign in to Codex on studio");
-  await app.press("id:login-link");
-  expect(app.openedUrls()).toEqual(["https://example.com/login"]);
-  expect(posts).toEqual([]);
+// the hub's list of open cards never has a sign-in
+const link = `https://example.com/login?${"scope=user%3Aprofile&".repeat(18)}state=end`;
+const login = (at: number, posts: Posts = []) => ({
+  ...one(posts, { ref: "L-0003", from: "hub@studio", ts: ts(at), kind: "login", text: `🔑 *L-0003* · the claude account "default" on studio needs to log in again\n1. Open: ${link}\n2. After logging in, reply with the code: \`L-0003 <code>\`` }),
+  [`GET ${URL}/api/status`]: { body: { ...status, decisions: [] } },
+});
+
+test("a sign-in waits on Today and in the chat while its link is good, and the link opens without sending a reply", async () => {
+  for (const [size, at] of [[wide, 55], [phone, 55], [phone, 20]] as const) {
+    const posts: Posts = [], waits = at === 55;
+    const app = await open("./App.tsx", { ...size, network: login(at, posts) });
+    await app.waitFor("id:results");
+    expect(app.shows("id:waits-L-0003 >> text:/^the claude account/")).toBe(waits);
+    await go(app, "chat");
+    await app.waitFor("text:/needs to log in again/");
+    expect(app.shows("id:replied-L-0003")).toBe(!waits);
+    expect(app.shows("text:/state=end/")).toBe(waits);
+    await app.press(waits ? "id:open-L-0003" : "id:replied-L-0003");
+    await app.press("id:login-link");
+    expect(app.openedUrls()).toEqual([link]);
+    expect(app.shows("id:other-L-0003")).toBe(waits);
+    expect(posts).toEqual([]);
+  }
+});
+
+test("an address in the question is short in the headline, and a link under it", async () => {
+  const question = "要不要照 https://github.com/acme/widgets/issues/12 的方案做？";
+  const network = { ...one([], { ref: "D-0001", kind: "decision", text: `${question}\n\n先看一下。`, options: ["A: 做", "B: 不做"] }), [`GET ${URL}/api/status`]: { body: { ...status, decisions: [{ id: "D-0001", kind: "decision", question, held: true }] } } };
+  const app = await open("./App.tsx", { ...wide, network });
+  await app.waitFor("id:waits-D-0001 >> text:要不要照 widgets#12 的方案做？");
+  expect(app.shows("text:/github\\.com/")).toBe(false);
+  expect(app.count("text:要不要照 widgets#12 的方案做？")).toBe(3); // the list, the headline, the card's own words
+  await app.press("text:widgets#12");
+  expect(app.openedUrls()).toEqual(["https://github.com/acme/widgets/issues/12"]);
 });
 
 test("a change shows evidence, opens its diff and can be turned down and reopened", async () => {
@@ -234,9 +261,10 @@ test("a window moves to the next question after Undo expires", async () => {
   expect(app.shows("id:undo-reject")).toBe(false);
 });
 
-test("publish waits for both versions, and a conflict retires the buttons", async () => {
+test("publish waits for both versions, a refusal says why and keeps the button, and a conflict retires the buttons", async () => {
   const id = "ship", skill = { id, name: id, version: 2, pending: 3, scope: "", status: "active", description: "Ship a change" };
   const requests: unknown[] = [];
+  let refusal: { status: number; body: object } = { status: 500, body: { error: "storage is full" } };
   const network = {
     ...hub([]), [`GET ${URL}/api/feed`]: { body: { events: [] } }, [`GET ${URL}/api/status`]: { body: { ...status, decisions: [], skills: { pending: 1, rev: 1 } } },
     [`GET ${URL}/api/skills`]: { body: { skills: [skill], rev: 1 } },
@@ -245,15 +273,18 @@ test("publish waits for both versions, and a conflict retires the buttons", asyn
       return { body: { ...skill, shown, versions: [{ version: 3, state: "proposed", note: "New steps", risk: { reasons: ["runs code: scripts/go.sh"] } }],
         files: [{ path: "SKILL.md", text: `Version ${shown}`, size: 9 }] } };
     },
-    [`POST ${URL}/api/skills/publish`]: (r: { body?: string | null }) => { requests.push(JSON.parse(r.body!)); return { status: 409, body: {} }; },
+    [`POST ${URL}/api/skills/publish`]: (r: { body?: string | null }) => { requests.push(JSON.parse(r.body!)); return refusal; },
   };
   const app = await open("./App.tsx", { ...wide, network });
   await app.waitFor("id:diff");
   expect(app.shows("id:risk >> text:/scripts/")).toBe(true);
   await app.press("id:publish");
+  await app.waitFor("text:/storage is full/");
+  refusal = { status: 409, body: {} };
+  await app.press("id:publish");
   await app.waitFor("This version is no longer waiting for approval.");
   expect(app.shows("id:publish")).toBe(false);
-  expect(requests).toEqual([3, 3, 2, { id, version: 3 }]); // the first one for the line on Today, which says what changes
+  expect(requests).toEqual([3, 3, 2, { id, version: 3 }, { id, version: 3 }]); // the first one for the line on Today, which says what changes
 });
 
 const quiet = (posts: Posts) => ({
