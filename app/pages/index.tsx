@@ -16,6 +16,7 @@ import { MachineDetail } from "./machine";
 import { MachinesPage } from "./machines";
 import { firstProject, NoProject, ProjectPage, ProjectsPage } from "./projects";
 import { firstSkill, SkillPage, SkillsList, SkillsNone, SkillsPage, SkillVersionsPage } from "./skills";
+import { NoobPage } from "./noob";
 import { TaskDetail } from "./task";
 import { firstToday, TodayList, TodayPage } from "./today";
 
@@ -37,7 +38,7 @@ export const PLACE: Record<Place, PlaceView> = {
   automations: { page: (d) => old(L("Automations", "自动化"), <AutomationsPage desk={d} />, true) },
   skills: { page: (d) => <SkillsPage desk={d} />, List: (d) => <SkillsList desk={d} />, first: firstSkill, none: (d) => <SkillsNone desk={d} /> },
   knowledge: { page: (d) => <KnowledgePage desk={d} />, List: (d) => <KnowledgeList desk={d} />, first: firstKnowledge, none: (d) => <KnowledgeNone desk={d} /> },
-  machines: { page: (d) => old(L("Machines", "执行节点"), <MachinesPage desk={d} />) },
+  machines: { page: (d) => <MachinesPage desk={d} /> },
   chat: { page: (d) => <ChatPage desk={d} /> },
   settings: {
     page: (d) => old(L("Settings", "设置"), d.wide()
@@ -59,10 +60,10 @@ export function pageOf(d: Desk, r: Route): JSX.Element {
     case "skill": return <SkillPage desk={d} id={r.id} />;
     case "doc": return <DocPage desk={d} path={r.path} />;
     case "skill-versions": return <SkillVersionsPage desk={d} id={r.id} version={r.version} />;
-    case "host": return old(r.host, <MachineDetail hub={d.hub} host={r.host} wide={d.wide()} onTask={(id) => d.open({ name: "task", id })} />);
+    case "host": return <MachineDetail desk={d} host={r.host} />;
     case "setting": return old(phoneSectionTitle(r.section as PhoneSection), r.section === "notify" ? <PhoneNotify push={d.push} settings={d.settings} /> : <PhoneSettingsSection section={r.section as PhoneSection} hub={d.hub} push={d.push} settings={d.settings} onOpen={d.open} onDisconnect={d.signOut} />);
     case "chat": return <ChatPage desk={d} at={r.at} />;
-    case "noob": return null;
+    case "noob": return <NoobPage desk={d} />;
     default: return PLACE[r.name].page(d);
   }
 }
