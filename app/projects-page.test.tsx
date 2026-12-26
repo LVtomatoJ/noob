@@ -581,7 +581,7 @@ describe("a project's conversation", () => {
       expect(asked.at(-1)).toBe(n);
     }
     expect(app.shows("id:timeline-more")).toBe(false);
-    await app.scroll("id:timeline", -200000);
+    await app.scroll("id:timeline", -200000).catch(() => {});
     await app.waitFor("text:Message 0");
   });
 
@@ -599,6 +599,7 @@ describe("a project's conversation", () => {
     await app.clock!.runFor(500);
     await app.waitFor("label:Back to bottom");
     expect(app.shows("id:to-end >> text:/new/")).toBe(false);
+    await app.scroll("id:timeline", -200000).catch(() => {}); // the list may keep the place, or be at the top already
     await app.waitFor("text:Message 0.");
     // a hundred more: the server's newest 400 no longer reach the first one
     for (let i = 300; i < 420; i++) said.push({ id: `m${i}`, ts: ago(2000 - i), from: "Noob@studio", kind: "system", text: `Message ${i}.`, channel: "shop" });

@@ -392,7 +392,7 @@ function NewAutomation(props: { desk: Desk; close?: () => void }) {
         <Group>
           <V gap={8} style={{ paddingHorizontal: 16, paddingVertical: 14 }}>
             <T t="subh" w={600} c={colors.muted}>{PROMPT_LABEL()}</T>
-            <Input testID="automation-prompt" accessibilityLabel={PROMPT_LABEL()} multiline disabled={busy()} value={prompt()} placeholder={hint()} class="placeholder:text-faint"
+            <Input testID="automation-prompt" accessibilityLabel={PROMPT_LABEL()} autoComplete="off" multiline disabled={busy()} value={prompt()} placeholder={hint()} class="placeholder:text-faint"
               onChange={({ value }) => draft.prompt.set(value)} style={{ color: colors.text, fontSize: 20, fontWeight: "500", lineHeight: 30, minHeight: 120 }} />
           </V>
         </Group>
@@ -406,7 +406,7 @@ function NewAutomation(props: { desk: Desk; close?: () => void }) {
         <Group>
           <H gap={12} style={{ paddingHorizontal: 16, minHeight: 50 }}>
             <T t="row">{NAME_LABEL()}</T>
-            <Input testID="automation-desc" accessibilityLabel={NAME_LABEL()} maxLength={80} value={desc()} onChange={({ value }) => draft.desc.set(value)} placeholder={placeholder()}
+            <Input testID="automation-desc" accessibilityLabel={NAME_LABEL()} autoComplete="off" maxLength={80} value={desc()} onChange={({ value }) => draft.desc.set(value)} placeholder={placeholder()}
               class="placeholder:text-faint" focusStyle={fieldFocus()} style={{ flex: 1, minWidth: 0, minHeight: 44, textAlign: "right", fontSize: 15, color: colors.text }} />
           </H>
           <Row title={L("Project", "项目")} end={<View style={{ maxWidth: "68%" }}>{projectField()}</View>} />

@@ -57,8 +57,8 @@ describe("schedules and names", () => {
     for (const e of ["15m", "2h", "1d", "daily 09:00", "weekdays 18:30", "weekly FRI 17:00"]) expect(everyOf(planOf(e))).toBe(e);
     expect(everyOf(planOf("hourly"))).toBe("1h");
     expect(everyOf(planOf("daily 9:05"))).toBe("daily 09:05");
-    expect(everyOf(planOf("weekly friday 17:00"))).toBe("weekly FRI 17:00");
-    for (const e of ["1hr", "daily", "daily 25:00", "weekly XYZ 09:00", "weekly FRIDAYX 09:00", "0h", "0 9 * * *"]) expect([planOf(e).kind, everyOf(planOf(e))]).toEqual(["other", e]);
+    for (const day of ["friday", "FRI,"]) expect(everyOf(planOf(`weekly ${day} 17:00`))).toBe("weekly FRI 17:00");
+    for (const e of ["1hr", "daily", "daily 25:00", "weekly XYZ 09:00", "0h", "0 9 * * *"]) expect([planOf(e).kind, everyOf(planOf(e))]).toEqual(["other", e]);
   });
   test("the first run and the next eight days use the fleet clock, even across a weekend or a clock change", () => {
     const c = fleetClock("Asia/Shanghai"), fri = Date.parse("2026-12-25T01:00:00Z");

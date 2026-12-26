@@ -97,7 +97,7 @@ function Time(props: { value: string; onChange: (v: string) => void }) {
     <If when={!dense() && !typing()} else={
       <H gap={8}>
         <T t="row" c={colors.muted}>{timeLabel()}</T>
-        <Input testID="schedule-time" accessibilityLabel={timeLabel()} placeholder="09:00" autoFocus={typing()} value={props.value} onChange={props.onChange} style={{ width: dense() ? 80 : 110 }} />
+        <Input testID="schedule-time" accessibilityLabel={timeLabel()} placeholder="09:00" autoComplete="off" autoFocus={typing()} value={props.value} onChange={props.onChange} style={{ width: dense() ? 80 : 110 }} />
       </H>
     }>
       <H style={{ height: 186, justifyContent: "center", borderRadius: corner.card, ...well() }}>
