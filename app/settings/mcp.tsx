@@ -5,7 +5,7 @@ import { canSignIn, mcpServers, type McpServer, joinCommand, formatPairs, mcpVar
 import { Field, TextArea } from "../parts";
 import { Button, colors, Row, Segmented, Switch, T, touch } from "../ui";
 import { Editor } from "./editor";
-import { priv } from "./parts";
+import { priv, shown } from "./parts";
 import type { Settings } from "./store";
 
 /** A short token may have no recognizable prefix. A credential field still needs a reference. */
@@ -39,6 +39,8 @@ export function McpRows(props: { settings: Settings }) {
   const missing = (s: McpServer) => st.secrets() ? mcpVars(s).filter((v) => !st.secrets()!.some((k) => k.name === v)) : [];
   void st.loadOAuth();
   const signedIn = (name: string) => st.oauth()?.some((o) => o.name === name && o.signed_in);
+  /** Where it runs, in one line: its command, or that it is a service elsewhere (with the address while private values show). */
+  const about = (s: McpServer) => s.type === "http" ? [L("Remote", "远程"), shown(priv(s.url!))].filter(Boolean).join(" · ") : joinCommand([s.command ?? "", ...(s.args ?? [])]);
   const busy = signal("");
   const authorize = async (name: string) => {
     if (busy() || st.oauthBusy() || st.saving()) return;
@@ -54,16 +56,14 @@ export function McpRows(props: { settings: Settings }) {
       <Each of={list()} key={(s) => s.name}>
         {(s) => (
           <View testID={`mcp-row-${s().name}`}>
-            <Row testID={`mcp-edit-${s().name}`} icon="plug" title={s().name} go label={L(`Edit MCP server ${s().name}`, `编辑 MCP 服务 ${s().name}`)}
-              onPress={() => open(s())} sub={s().type === "http" ? `HTTP · ${priv(s().url!)}` : joinCommand([s().command ?? "", ...(s().args ?? [])])}
+            <Row testID={`mcp-edit-${s().name}`} icon="plug" title={s().name} label={L(`Edit MCP server ${s().name}`, `编辑 MCP 服务 ${s().name}`)}
+              onPress={() => open(s())} sub={about(s())}
               below={<If when={missing(s()).length}><T t="foot" c={colors.warn} testID={`mcp-missing-${s().name}`}>
                 {L(`Set on each machine or add to Keys: ${missing(s()).join(", ")}`, `在各机器上设置，或添加到「密钥」：${missing(s()).join("、")}`)}
-              </T></If>} />
-            <Row title={s().enabled ? L("Enabled", "已开启") : L("Off", "未开启")}
-              sub={canSignIn(s()) && signedIn(s().name) ? <T t="foot" c={colors.muted} testID={`mcp-oauth-state-${s().name}`}>{L("Signed in for every machine", "已登录，所有机器共用")}</T> : undefined}
-              end={<>
+              </T></If>}
+              beside={<>
                 <If when={canSignIn(s()) && st.oauth()}>
-                  <Button label={signedIn(s().name) ? L("Sign out", "退出") : L("Sign in", "登录")} size={touch ? "md" : "sm"}
+                  <Button label={signedIn(s().name) ? L("Sign out", "退出") : L("Sign in", "登录")} size={touch ? "md" : "sm"} variant={signedIn(s().name) ? "ghost" : undefined}
                     testID={`mcp-${signedIn(s().name) ? "signout" : "signin"}-${s().name}`}
                     disabled={!!busy() || !!st.saving()} loading={busy() === s().name} onPress={() => void authorize(s().name)} />
                 </If>

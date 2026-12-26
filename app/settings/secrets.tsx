@@ -27,7 +27,7 @@ export function SecretRows(props: { settings: Settings }) {
         <Row title={loading() ? L("Loading…", "读取中…") : !st.secrets() ? L("Keys unavailable", "暂时无法读取密钥") : L("No keys yet", "还没有密钥")} />
       </If>
       <Each of={list()} key={(k) => k.name}>
-        {(k) => <Row testID={`secret-row-${k().name}`} icon="key" title={k().name} lines={2} go trail={ago(k().updated)}
+        {(k) => <Row testID={`secret-row-${k().name}`} icon="key" title={k().name} lines={2} go
           label={L(`Replace key ${k().name}`, `替换密钥 ${k().name}`)} onPress={() => openSecret(st, k().name)} />}
       </Each>
       <If when={st.secrets()}><Row testID="secret-new" icon="plus" title={L("Add key", "添加密钥")} onPress={() => openSecret(st)} /></If>
@@ -41,7 +41,7 @@ export function SecretEditor(props: { settings: Settings }) {
   const st = props.settings, d = st.secretDraft;
   const isNew = () => d.editing() === "";
   const name = () => d.editing() || d.name().trim();
-  const stored = () => !isNew() && (st.secrets() ?? []).some((k) => k.name === d.editing());
+  const saved = () => st.secrets()?.find((k) => k.name === d.editing()), stored = () => !isNew() && !!saved();
   const known = () => [...CLAUDE_KEYS, ...SLACK_KEYS, ...DISCORD_KEYS].find((k) => k.name === d.editing());
   const title = () => {
     if (isNew()) return L("Add key", "添加密钥");
@@ -68,7 +68,7 @@ export function SecretEditor(props: { settings: Settings }) {
       confirm={stored() ? L(`Replace ${name()} on every machine?`, `替换所有机器上的 ${name()}？`) : undefined}
       remove={stored() ? { question: L(`Delete ${name()} from every machine?`, `从所有机器删除 ${name()}？`), run: () => save(true) } : undefined}>
       {(submit) => <>
-        <If when={isNew()} else={<Row title={name()} lines={0} sub={known()?.hint()} subLines={0} />}>
+        <If when={isNew()} else={<Row title={name()} lines={0} sub={[known()?.hint(), saved() && L(`Saved ${ago(saved()!.updated)}`, `${ago(saved()!.updated)}保存`)].filter(Boolean).join("\n")} subLines={0} />}>
           <Field label={L("Name", "名称")} value={d.name()} onChange={(v) => { d.name.set(v); d.note.set(""); }} placeholder="GITHUB_TOKEN"
             testID="secret-name" autoFocus hint={L("Use ${NAME} in an MCP server.", "在 MCP 服务里写成 ${NAME}。")} />
         </If>

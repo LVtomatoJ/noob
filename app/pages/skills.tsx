@@ -7,8 +7,8 @@ import { ago, failure, Problem } from "../parts";
 import { type Skill, type SkillLog, skillSummary } from "../skills";
 import { Badge, BarButton, Button, colors, focusRing, Group, H, hovered, Icon, ListColumn, ListGroup, ListRow, menuBox, menuEnter, MenuPanel, MenuRow, Nothing, Row, Screen, SearchField, Segmented, T, V } from "../ui";
 import {
-  ACTION, isFreshOwner, noteWords, pendingCardBody, pendingListTitle, pendingSub, pendingTitle,
-  projectName, sortSkills, times, who,
+  ACTION, isFreshOwner, logWords, pendingCardBody, pendingListTitle, pendingSub, pendingTitle,
+  projectName, sortSkills, times,
 } from "./skills-common";
 import { createdIds, NewSkillPanel, openNewSkill } from "./skills-edit";
 import { SkillVersionsRail } from "./skills-versions";
@@ -74,13 +74,14 @@ function useSkillsModel(d: Desk) {
     if (!d.skills.list() && !problem()) return "Skills";
     const n = waiting().length;
     if (n) return L(`${n} ${n === 1 ? "change waits" : "changes wait"}`, `${n} 条改动等你`);
-    return activeAll().length ? L("No changes waiting", "没有改动等你") : "Skills";
+    const on = activeAll().length;
+    return on ? L(`${on} ${on === 1 ? "skill" : "skills"} in use`, `${on} 个 Skill 在用`) : "Skills";
   };
   const subPhone = () => {
     if (!d.skills.list() && !problem()) return L("Loading…", "读取中…");
     const n = activeAll().length, u = totalUses();
-    if (!n) return "";
-    return u ? L(`${n} in use · ${u} ${u === 1 ? "use" : "uses"}`, `${n} 个 Skill 在用，一共用过 ${u} 次`) : L(`${n} in use`, `${n} 个 Skill 在用`);
+    const used = u ? L(`Used ${u} ${u === 1 ? "time" : "times"} in all`, `一共用过 ${u} 次`) : "";
+    return n && waiting().length ? [L(`${n} in use`, `${n} 个 Skill 在用`), used].filter(Boolean).join(L(" · ", "，")) : used;
   };
   const subDesktop = () => {
     if (!d.skills.list() && !problem()) return L("Loading…", "读取中…");
@@ -131,7 +132,7 @@ export function SkillsPage(props: { desk: Desk }) {
       sub={phoneSub(s())}
       end={dim ? undefined : <TimesEnd skill={s()} />}
       trail={dim ? times(s().uses) : undefined}
-      minHeight={60}
+      minHeight={60} go
       onPress={() => d.pick({ name: "skill", id: s().id })}
     />
   );
@@ -251,7 +252,8 @@ export function SkillsPage(props: { desk: Desk }) {
                   <Row
                     title={l().skill || m.did(l())}
                     label={`${l().skill} · ${m.did(l())}`}
-                    sub={[l().skill ? m.did(l()) : "", l().version ? `v${l().version}` : "", who(l().by), noteWords(l().note)].filter(Boolean).join(" · ")}
+                    sub={l().skill ? logWords(l()) : undefined}
+                    subLines={2}
                     trail={ago(l().ts)}
                     go={!!l().skill}
                     onPress={l().skill ? () => d.pick({ name: "skill", id: l().skill! }) : undefined}
@@ -424,7 +426,8 @@ function LibraryList(props: { desk: Desk }) {
                       title={l().skill || m.did(l())}
                       w={500}
                       label={`${l().skill} · ${m.did(l())}`}
-                      sub={[l().skill ? m.did(l()) : "", l().version ? `v${l().version}` : "", who(l().by), noteWords(l().note)].filter(Boolean).join(" · ")}
+                      sub={l().skill ? logWords(l()) : undefined}
+                      subLines={2}
                       trail={ago(l().ts)}
                       onPress={l().skill ? () => d.pick({ name: "skill", id: l().skill! }) : undefined}
                     />

@@ -4,7 +4,7 @@ import { cleanup, computed, effect, Scroll, signal, untracked, View, type ViewRe
 import { Menu } from "nsh/base";
 import type { Desk, Waiting } from "../desk";
 import {
-  automationOf, automationTitle, dayKey, dayRangeLabel, doing, groupByDay, needsWords, type TaskInfo, timeOf,
+  automationOf, automationTitle, dayKey, dayRangeLabel, doing, groupByDay, needsWords, type TaskInfo, timeOf, whyFailed,
 } from "../hub";
 import { L } from "../i18n";
 import { askLine, shortGitHubRefs } from "../message";
@@ -85,7 +85,9 @@ const stateWord = (t: TaskInfo): string =>
 /** What came of a task, in one line that can be read: no addresses, and nothing of what a run that broke off had printed. */
 export function resultLine(summary?: string): string {
   if (!summary) return "";
-  if (/^agent returned no result block/.test(summary)) return L("Broke off without a result", "中途断了，没有交回结果");
+  const why = whyFailed(summary);
+  if (why.raw !== undefined) return why.text;
+  if (/^\(\w+, no summary\)$/.test(summary)) return "";
   return askLine(shortGitHubRefs(summary)).replace(/(#\d+)#[\w-]+/g, "$1")
     .replace(/https?:\/\/[^\s，。；、）)]*/g, "").replace(/\s*[（(][\s、,，和]*(?:[）)]|$)/g, "").replace(/^[\s，。；：、,;:.]+/, "");
 }

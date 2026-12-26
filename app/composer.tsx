@@ -14,7 +14,7 @@ import {
 } from "./hub";
 import { L } from "./i18n";
 import { ImagePager, viewerDialog } from "./media";
-import type { Outgoing } from "./message";
+import { type Outgoing, roomOf } from "./message";
 import { PastedDoc } from "./reader";
 import {
   Button, colors, composerLook, controlFont, corner, dense, float, Frame, focusRing, H, hovered, Icon, IconButton, isDark, key, layers, Live, press, raise, RowLine, T, Tooltip, touch, well,
@@ -249,12 +249,15 @@ export function Composer(props: {
   const d = props.desk, frame = Frame();
   const box = d.boxes.of(props.box), files = box.files;
   let input: InputRef | undefined, caret: { start: number; end: number } | null = null;
-  const line = () => (props.large ? (dense() ? 36 : 38) : dense() ? 21 : 24);
+  /** A whole brief is read back in the size of any text; a line or two may stand large. */
+  const long = () => !!props.large && roomOf(box.text()) > 120;
+  const line = () => (props.large && !long() ? (dense() ? 36 : 38) : long() ? (dense() ? 24 : 27) : dense() ? 21 : 24);
   const grown = signal(0);
   // a phone's card stands over the keyboard whole: the buttons under the field are never behind it
   const room = () => Math.min(396, windowSize().height - safeArea().top - keyboardFrame().height - 84) - 132;
-  const least = () => (props.large ? (dense() ? 148 : Math.max(line() * 2, room())) : line() + 4);
-  const most = () => (props.large ? (dense() ? 260 : least()) : 220);
+  // it starts low, so that what was handed over last shows above the keyboard, and grows with the words
+  const least = () => (props.large ? (dense() ? 148 : Math.max(80, room() - 120)) : line() + 4);
+  const most = () => (props.large ? (dense() ? 260 : Math.max(80, room())) : 220);
   const speech = createDictation(box, () => caret, (at) => input?.setSelection(at, at));
   const canSend = () => written(box);
 
@@ -384,7 +387,7 @@ export function Composer(props: {
           placeholder={props.placeholder}
           class={platform.os === "ios" || props.large ? "placeholder:text-muted-foreground" : "placeholder:text-faint"}
           style={{ height: Math.min(most(), Math.max(least(), grown())) - (phone() && files.list().length ? thumb().height + 14 : 0), minWidth: 0, flexShrink: 0, paddingHorizontal: pad(), paddingVertical: 2, marginTop: phone() ? 18 : dialog() ? 2 : 0, color: colors.text,
-            fontSize: props.large ? (dense() ? 25 : 28) : controlFont, lineHeight: line(), fontWeight: props.large ? "600" : "400", ...(props.large ? { letterSpacing: -0.3 } : {}) }}
+            fontSize: long() ? (dense() ? 16 : 19) : props.large ? (dense() ? 25 : 28) : controlFont, lineHeight: line(), fontWeight: long() ? "500" : props.large ? "600" : "400", ...(props.large && !long() ? { letterSpacing: -0.3 } : {}) }}
         />
         <If when={files.list().length && phone()}>{Files()}</If>
         <If when={files.note()}><T testID="attach-note" t="foot" c={colors.warn} style={{ paddingHorizontal: pad(), paddingBottom: props.large ? 6 : 0 }}>{files.note()!}</T></If>

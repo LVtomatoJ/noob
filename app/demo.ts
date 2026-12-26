@@ -578,7 +578,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
 let shared: ReturnType<typeof createDemoHub> | null = null;
 const demoHub = () => (shared ??= createDemoHub());
 
-type Init = { method?: string; body?: unknown; headers?: unknown };
+type Init = { method?: string; body?: unknown; headers?: unknown; signal?: unknown };
 /** What the app reads of a fetch response. */
 type Res = { ok: boolean; status: number; json(): Promise<any>; text(): Promise<string>; arrayBuffer(): Promise<ArrayBuffer> };
 

@@ -113,6 +113,8 @@ const RETRY_EVERY = 3000, RETRY_MOST = 120_000;
  * chat "live" but frozen. Ping on this interval; no frame back within STALE_AFTER means the socket is dead. */
 const PING_EVERY = 25_000;
 const STALE_AFTER = 60_000;
+/** A read without an answer for this long is given up: its page says so and offers to try again, instead of reading for ever. */
+const READ_MS = 45_000;
 
 /** What this device last knew of a server: the app opens with it where there is no connection. */
 type Kept = { at: string; status: Status; events: HubEvent[] };
@@ -295,18 +297,22 @@ export function createHub(cfg: Config) {
 
   /** A JSON call of the hub's API: never throws (status 0 when unreachable); a 401 ends the session. */
   async function api(method: string, path: string, body?: unknown): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> {
+    const late = new AbortController(), timer = method === "GET" ? setTimeout(() => late.abort(), READ_MS) : undefined;
     try {
-      const r = await hubFetch(`${cfg.url}${path}`, method === "GET" ? { headers } : { method, headers, body: JSON.stringify(body ?? {}) });
+      const r = await hubFetch(`${cfg.url}${path}`, method === "GET" ? { headers, signal: late.signal } : { method, headers, body: JSON.stringify(body ?? {}) });
       if (r.status === 401) conn.set("unauthorized");
       let data: Record<string, unknown> = {};
       try {
         data = tidyTitles(((await r.json()) ?? {}) as Record<string, unknown>);
-      } catch {
+      } catch (e) {
+        if (late.signal.aborted) throw e;
         /* no body */
       }
       return { ok: r.ok, status: r.status, data };
     } catch {
       return { ok: false, status: 0, data: {} };
+    } finally {
+      clearTimeout(timer);
     }
   }
 

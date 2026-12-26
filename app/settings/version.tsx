@@ -1,13 +1,13 @@
 // The code each machine and this app run, and updating them.
 // shellInfo through the namespace: runtimes older than it lack the export, and a missing named import would fail to link
 import * as nshUpdater from "nsh/updater";
-import { View, Text, openUrl, signal, cleanup, platform } from "nsh";
+import { View, openUrl, signal, cleanup, platform } from "nsh";
 import { runningPackage } from "nsh/updater";
 import type { Desk } from "../desk";
 import { type HostInfo, type FleetRequest, type UpdateLine, osOf, requestLine, updateSummary, updateLine } from "../hub";
 import { L } from "../i18n";
 import { type Hub } from "../look";
-import { MONO, linkColor, showAlert } from "../parts";
+import { showAlert } from "../parts";
 import { DEVICES } from "../push";
 import { ShellUpdate } from "../shell-update";
 import { Button, Cap, colors, dense, Group, H, Row, Spinner, T, V } from "../ui";
@@ -15,30 +15,13 @@ import { type ShellInfo, shellLine } from "../update";
 import { updates, appUpdate, shellUpdate, promptForUpdate, askForUpdate } from "../updates-view";
 import { CLIENT_VERSION } from "../version";
 
-/** The code a machine runs: the short commit, a link to it on GitHub. */
-export function RevLink(props: { host: HostInfo }) {
-  const short = () => (props.host.rev ?? "").slice(0, 7);
-  return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-      <Text style={{ fontSize: 14, color: colors.muted }}>{L("Version", "版本")}</Text>
-      <Text
-        role={props.host.rev_url ? "link" : undefined}
-        testID={`rev-${props.host.host}`}
-        accessibilityLabel={L(`Version ${short()}`, `版本 ${short()}`)}
-        onPress={props.host.rev_url ? () => void openUrl(props.host.rev_url!).catch(() => {}) : undefined}
-        style={{ fontFamily: MONO, fontSize: 13, color: props.host.rev_url ? linkColor() : colors.muted }}
-      >
-        {short()}
-      </Text>
-    </View>
-  );
-}
-
 const revsOf = (hosts: HostInfo[] | undefined) => new Set((hosts ?? []).flatMap((h) => (h.rev ? [h.rev.slice(0, 7)] : [])));
-/** The commit the machines run, or how many different ones; nothing until one has reported. */
-export const revLine = (hosts: HostInfo[] | undefined) => {
-  const revs = revsOf(hosts);
-  return revs.size > 1 ? L(`${revs.size} versions`, `${revs.size} 个版本`) : [...revs][0];
+/** This app's own code: the release it was built for, or the OTA package it runs (nsh/updater). */
+const clientVersion = () => runningPackage()?.version ?? CLIENT_VERSION;
+/** That the machines run different code, else this app's version: a commit says nothing to the owner. */
+export const versionShort = (hosts: HostInfo[] | undefined) => {
+  const n = revsOf(hosts).size;
+  return n > 1 ? L(`${n} versions`, `${n} 个版本`) : clientVersion();
 };
 
 /** The owner's last update request, shared by Settings and the / command so a second click can't send another one. */
@@ -89,8 +72,7 @@ export function VersionSettings(props: { desk: Desk }) {
     <>
       <H gap={16} style={{ flexWrap: "wrap", alignItems: "flex-end", rowGap: 12 }}>
         <V gap={2} style={{ flexGrow: 1, flexShrink: 1, flexBasis: 230 }}>
-          <T t="subh" c={colors.muted}>{state()}</T>
-          <If when={revLine(hosts())}>{(r) => <T w={700} num testID="fleet-rev" style={{ fontSize: dense() ? 34 : 38, lineHeight: 44, letterSpacing: -1 }}>{r()}</T>}</If>
+          <T t="title" header>{state()}</T>
           <If when={summary() && summary()!.tone !== "bad"}><T c={colors.muted} testID="update-fleet-line">{summary()!.text}</T></If>
           <If when={summary()?.tone === "bad"}><T testID="update-fleet-error" c={colors.warn}>{summary()!.text}</T></If>
         </V>
@@ -117,9 +99,7 @@ const OS: Record<string, string> = { macos: "macOS", linux: "Linux", windows: "W
 
 /** The app in the owner's hand: its version, who updates it, and the check. */
 function ThisApp(props: { desk: Desk }) {
-  // Its own code: the release it was built for, or the OTA package it runs (nsh/updater).
-  const ota = runningPackage();
-  const client = ota ? L(`${ota.version} · OTA build ${ota.build}`, `${ota.version} · OTA 构建 ${ota.build}`) : CLIENT_VERSION;
+  const build = runningPackage()?.build, client = clientVersion() + (build ? L(` (${build})`, `（${build}）`) : "");
   // The installed app around that code (on iOS its CFBundleShortVersionString / CFBundleVersion) and its NSH runtime.
   const info = (nshUpdater as { shellInfo?: () => ShellInfo }).shellInfo?.();
   const shell = shellLine(info, platform.os);
@@ -169,7 +149,7 @@ function ThisApp(props: { desk: Desk }) {
     <Group title={name()}>
       <Row testID="version-client" lead={<Cap size={dense() ? 20 : 25} />} title={client} sub={<T testID="check-update-result" t="subh" lines={3} c={checked() === "failed" || appUpdate().kind === "failed" ? colors.warn : colors.muted}>{says()}</T>}
         end={testflight || web ? undefined : action()} />
-      <If when={shell}>
+      <If when={shell && (shell.tone === "bad" || shellUpdate())}>
         <Row testID="version-shell" icon="layers" title={L("App shell", "外壳")} trail={shell?.tone === "ok" ? shellText : undefined} sub={shell?.tone === "bad" ? <T t="subh" c={colors.warn}>{shellText}</T> : undefined}
           below={<ShellUpdate state={shellUpdate()} onUpdate={() => void (promptForUpdate ? askForUpdate(false) : updates.installShell())} />} />
       </If>

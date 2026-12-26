@@ -119,5 +119,6 @@ test("a sheet with a field stands right above the keyboard, not a keyboard highe
   const sheet = app.layout("id:ask")!, send = app.layout("id:ask >> id:send")!;
   expect(sheet.y).toBeGreaterThan(61);
   expect(send.y + send.height).toBeLessThan(874 - 336 + 1);
-  expect(send.y + send.height).toBeGreaterThan(874 - 336 - 40);
+  expect(send.y + send.height).toBeGreaterThan(874 - 336 - 40 - 120); // the first of what can be handed over looks out between the two
+  expect(app.layout("id:ask-ideas")!.y).toBeLessThan(874 - 336 - 80);
 });

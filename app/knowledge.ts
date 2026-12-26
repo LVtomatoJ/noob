@@ -3,7 +3,7 @@ import { signal, untracked } from "nsh";
 import { keepsWriting } from "./desk";
 import { lineDiff } from "./diff";
 import { docTitle } from "./files";
-import { type DataFile, dateTimeOf, dayKey, RECENT_PRECEDENTS, RULE_PREFIXES, stripFrontMatter } from "./hub";
+import { type DataFile, dateTimeOf, dayKey, dayLabel, RECENT_PRECEDENTS, RULE_PREFIXES, stripFrontMatter, type TaskInfo } from "./hub";
 import { L } from "./i18n";
 import type { Hub } from "./look";
 import { failure } from "./parts";
@@ -13,8 +13,9 @@ export const FOUND_MAX = 60; // the most a search answers with (searchFiles in c
 export const EDITABLE = /^(?:policies|memory|knowledge)\/(?:[\p{L}\p{N}._-]+\/)*[\p{L}\p{N}._-]+\.md$/u;
 /** Memory files about the owner; the other ones hold experience. */
 const ABOUT_OWNER = /^(?:owner|principles|preferences|taste|focus)\b/i;
-/** Archived memory: superseded entries moved out verbatim. */
-const isArchived = (path: string) => /archive/i.test(path);
+/** Superseded entries moved out verbatim: anywhere in memory, and what stands under a project's own file. */
+const isArchived = (path: string) => /^memory\/.*archive|^knowledge\/(?:archive\/|.+\/archive)/i.test(path);
+const DECISIONS = "decisions/closed/";
 
 export type Doc = { content: string; /** 0: there is no such file yet. */ version: number; updated?: string };
 export type Draft = { text: string; /** The file as it was when the editing began. */ base: string; /** The version a save replaces. */ from: Doc };
@@ -31,20 +32,13 @@ export type HistoryEntry = {
   size?: number;
   content?: string | null;
 };
-export type KnowledgeItem = {
-  path: string;
-  title: string;
-  stem: string;
-  updated?: string;
-  detail: string;
-  by?: string;
-  used?: string[];
-  version?: number;
-};
+export type KnowledgeItem = { path: string; title: string; updated?: string; by?: string; version?: number };
 export type KnowledgeGroup = {
   key: string;
   title: string;
   hint: string;
+  /** Not read yet, though the others are. */
+  loading?: boolean;
   items: KnowledgeItem[];
   older: KnowledgeItem[];
 };
@@ -64,6 +58,33 @@ export const why = (r: { status: number; data?: Record<string, any> }) =>
 export const plainLine = (line: string) => line.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*`]/g, "");
 export const nameOf = (path: string) => path.split("/").pop()!.replace(/\.md$/i, "");
 
+/** The files Noob starts itself (templates/memory, src/recall.ts, the skills) begin in English: here they have names of the app's language. */
+const OWN_FILES = (): [RegExp, string][] => [
+  [/^Owner profile\b/i, L("Who you are", "你的情况")], [/^Owner principles\b/i, L("Your principles", "你的原则")], [/^Owner['’]s taste\b/i, L("Your taste", "你的品味")],
+  [/^Current focus\b/i, L("Current focus", "当前重点")], [/^Lessons learned\b/i, L("General lessons", "通用经验")], [/^Live experiments\b/i, L("Live experiments", "进行中的试验")],
+  [/^Lessons from runs: /i, ""],
+];
+/** A remark in brackets behind a name: long, or with a day, a task or a commit in it. A short one ("staging") tells two files apart. */
+const isRemark = (x: string) => x.length > 12 || /\d{1,2}-\d{2}|\bT-[A-Z]?\d{3,}|\b(?=[a-f]*\d)[\da-f]{7,}\b/.test(x);
+/** The first line of a file as its name: agents write there when it was last checked, by which task and where the rest went. */
+export function fileTitle(line: string): string {
+  const short = OWN_FILES().reduce((t, [english, name]) => t.replace(english, name), line.trim())
+    .replace(/\s*[（(]([^（）()]*)[）)]/g, (all, x: string) => (isRemark(x) ? "" : all))
+    .replace(/\s*[·,，、]?\s*\bT-[A-Z]?\d{3,}\b/g, "").replace(/^[\s·,，:：]+|[\s·,，:：]+$/g, "");
+  return short || line.trim();
+}
+/** Notes of the roles an earlier version had: every one began alike. */
+function roleNotes(path: string): string {
+  const [, role, file] = /^agents\/([^/]+)\/(.+)\.md$/i.exec(path) ?? [];
+  return !role ? "" : file === "profile" ? L(`${role}: its job`, `${role}：分工`) : /archive/i.test(file!) ? L(`${role}: older notes`, `${role}：更早的笔记`) : file === "memory" ? L(`${role}: notes`, `${role}：笔记`) : "";
+}
+/** What a file is called on every page. `names`: what the app itself knows to call it (its project, the question of a card). */
+export function titleOf(path: string, line?: string | null, names?: Map<string, string>): string {
+  const known = names?.get(path), said = line?.trim();
+  if (path.startsWith(DECISIONS)) return said || known || nameOf(path);
+  return (path.startsWith("memory/experience/") && known) || roleNotes(path) || (said ? fileTitle(said) : known || path.replace(/^[^/]+\//, "").replace(/\.md$/i, ""));
+}
+
 /** Decode base64 of UTF-8 bytes returned by `/api/files/history?content=1`. */
 export function decodeBase64Utf8(b64: string): string | null {
   try {
@@ -76,7 +97,7 @@ export function decodeBase64Utf8(b64: string): string | null {
   }
 }
 
-/** Calm relative age for list rows and history entries ("刚刚", "38 分钟前", "昨天", "4 天前"). */
+/** Calm relative age for list rows and history entries ("刚刚", "38 分钟前", "昨天", "4 天前"); after a week the day itself. */
 export function ageLabel(iso?: string, now = Date.now()): string {
   if (!iso) return "";
   const t = Date.parse(iso);
@@ -88,37 +109,25 @@ export function ageLabel(iso?: string, now = Date.now()): string {
   if (h < 24) return L(`${h} h ago`, `${h} 小时前`);
   const d = Math.floor(h / 24);
   if (d === 1) return L("Yesterday", "昨天");
-  return L(`${d} d ago`, `${d} 天前`);
+  return d < 7 ? L(`${d} d ago`, `${d} 天前`) : dayLabel(dayKey(iso), new Date(now));
 }
 
-/** Group files from `/api/files/list` by the knowledge sections, displaying `title` instead of filename. */
-export function groupKnowledge(lists: Record<string, DataFile[]>, asked?: Map<string, string>): KnowledgeGroup[] {
+/** Group files from `/api/files/list` by the knowledge sections, named by `titleOf`. */
+export function groupKnowledge(lists: Record<string, DataFile[]>, names?: Map<string, string>): KnowledgeGroup[] {
+  const item = (f: DataFile): KnowledgeItem => ({ path: f.path, title: titleOf(f.path, f.title, names), updated: f.updated, by: f.by, version: f.version });
   const md = (pre: string) => (lists[pre] ?? []).filter((f) => /\.md$/i.test(f.path));
-  const item = (pre: string) => (f: DataFile): KnowledgeItem => {
-    const stem = f.path.slice(pre.length).replace(/\.md$/i, "");
-    const title = f.title?.trim() || (pre === "decisions/closed/" ? asked?.get(f.path) : undefined) || stem;
-    return {
-      path: f.path,
-      title,
-      stem,
-      updated: f.updated,
-      detail: f.updated ? dayKey(f.updated) : "",
-      by: f.by,
-      used: f.used,
-      version: f.version,
-    };
-  };
-  const memory = md("memory/").map(item("memory/"));
-  const live = memory.filter((it) => !isArchived(it.path));
-  const about = live.filter((it) => ABOUT_OWNER.test(it.stem));
   const newest = (a: DataFile, b: DataFile) =>
     ((b.updated ?? "") < (a.updated ?? "") ? -1 : (b.updated ?? "") > (a.updated ?? "") ? 1 : a.path < b.path ? 1 : -1);
-  const decisions = md("decisions/closed/").sort(newest).map(item("decisions/closed/"));
+  const live = (pre: string) => md(pre).filter((f) => !isArchived(f.path)).map(item);
+  const old = (pre: string) => md(pre).filter((f) => isArchived(f.path)).sort(newest).map(item);
+  const memory = live("memory/"), about = memory.filter((it) => ABOUT_OWNER.test(it.path.slice("memory/".length)));
+  const decisions = md(DECISIONS).sort(newest).map(item);
   return [
     {
       key: "owner",
       title: L("About you", "关于你"),
       hint: L("Your preferences, principles and current focus. Checked whenever a task needs them.", "你的偏好、原则和当前重点。每个任务用得上时会查。"),
+      loading: !lists["memory/"],
       items: about,
       older: [],
     },
@@ -126,27 +135,31 @@ export function groupKnowledge(lists: Record<string, DataFile[]>, asked?: Map<st
       key: "knowledge",
       title: L("Projects", "项目知识"),
       hint: L("Facts about one project. Work on it finds them first.", "某个项目的事实，做这个项目时先查到。"),
-      items: md("knowledge/").map(item("knowledge/")),
-      older: [],
+      loading: !lists["knowledge/"],
+      items: live("knowledge/"),
+      older: old("knowledge/"),
     },
     {
       key: "experience",
       title: L("Experience", "经验"),
       hint: L("Lessons from finished work. Newer ones replace the older ones.", "做过的工作留下的教训。更早的已经被后来的取代。"),
-      items: live.filter((it) => !about.includes(it)),
-      older: memory.filter((it) => isArchived(it.path)),
+      loading: !lists["memory/"],
+      items: memory.filter((it) => !about.includes(it)),
+      older: old("memory/"),
     },
     {
       key: "policies",
       title: L("Rules", "规则"),
       hint: L("What is allowed and what waits for you. Only you can change these.", "哪些可以做、哪些要等你。只有你能改。"),
-      items: md("policies/").map(item("policies/")),
+      loading: !lists["policies/"],
+      items: md("policies/").map(item),
       older: [],
     },
     {
       key: "decisions",
       title: L("Past decisions", "以前的决定"),
       hint: L("Settled decisions, newest first; similar questions follow them.", "已经拍板的决定，最新的在前，之后同类问题照此处理。"),
+      loading: !lists[DECISIONS],
       items: decisions.slice(0, RECENT_PRECEDENTS),
       older: decisions.slice(RECENT_PRECEDENTS),
     },
@@ -155,7 +168,7 @@ export function groupKnowledge(lists: Record<string, DataFile[]>, asked?: Map<st
       title: L("Old notes", "以前的笔记"),
       hint: L("Kept from an earlier version. Looked up when a task needs them.", "旧版本留下的，任务需要时才会查。"),
       items: [],
-      older: md("agents/").map(item("agents/")),
+      older: md("agents/").sort(newest).map(item),
     },
   ].filter((g) => g.key !== "roles" || g.older.length);
 }
@@ -164,11 +177,11 @@ export function groupKnowledge(lists: Record<string, DataFile[]>, asked?: Map<st
 export function placeOf(
   path: string,
   lists?: Record<string, DataFile[]> | null,
-  asked?: Map<string, string>,
+  names?: Map<string, string>,
 ): { title: string; group: string; groupKey: string; file?: DataFile } {
   const pre = RULE_PREFIXES.find((p) => path.startsWith(p));
   const file = pre ? (lists?.[pre] ?? []).find((f) => f.path === path) : undefined;
-  const g = pre && groupKnowledge({ [pre]: [file ?? { path, size: 0 }] }, asked).find((x) => x.items.length || x.older.length);
+  const g = pre && groupKnowledge({ [pre]: [file ?? { path, size: 0 }] }, names).find((x) => x.items.length || x.older.length);
   if (!g) return { title: nameOf(path), group: "", groupKey: "", file };
   const item = [...g.items, ...g.older][0]!;
   return { title: item.title, group: g.title, groupKey: g.key, file };
@@ -240,7 +253,7 @@ export function describeLastChange(history: HistoryEntry[]): LastChangeInfo | nu
 export function lastChangeHeadline(info: LastChangeInfo): string {
   const { latest, diff, addedLastLine } = info;
   if (latest.by === "owner") return L("You edited this", "你改的");
-  if (!diff || (!diff.added && !diff.removed)) return L(`Updated by ${latest.by}`, `${latest.by} 更新`);
+  if (!diff || (!diff.added && !diff.removed)) return L("Updated by Noob", "Noob 更新了这一页");
   if (addedLastLine) return L("Noob added the last line", "Noob 加了最后一行");
   if (diff.added && !diff.removed) return L(`Noob added ${diff.added} ${diff.added === 1 ? "line" : "lines"}`, `Noob 加了 ${diff.added} 行`);
   if (diff.removed && !diff.added) return L(`Noob removed ${diff.removed} ${diff.removed === 1 ? "line" : "lines"}`, `Noob 去掉了 ${diff.removed} 行`);
@@ -312,7 +325,11 @@ export function previewLines(content: string, max = 3): string[] {
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter((l) => l && !l.startsWith("#"))
-    .map((l) => plainLine(l.replace(/^[-*+]\s+/, "")).trim())
+    .map((l) => {
+      // what a line is about stands in bold at its start: enough on a card
+      const item = l.replace(/^[-*+]\s+/, ""), lead = /^\*\*(.{2,}?)\*\*/.exec(item)?.[1];
+      return lead ? fileTitle(plainLine(lead).replace(/[。.：:\s]+$/, "")) : plainLine(item).trim();
+    })
     .filter(Boolean)
     .slice(0, max);
 }
@@ -373,7 +390,9 @@ export function parsePrecedent(content: string): Precedent | null {
   const allParts = (same ? body.slice(0, at) : body)
     .split(/^## (?=(?:Context|Options)$|(?:Answer|Owner)\b)/m)
     .flatMap((part, i) => {
-      const [head, ...lines] = i ? part.split("\n") : ["", part], text = lines.join("\n").trim();
+      const [head, ...lines] = i ? part.split("\n") : ["", part];
+      // the one that was chosen stands under the answer already
+      const rest = head === "Options" && picked && same ? lines.filter((l) => l.replace(/^[-*]\s+/, "").trim() !== picked) : lines, text = rest.join("\n").trim();
       return text
         ? [{
             key: head || "Details",
@@ -381,7 +400,7 @@ export function parsePrecedent(content: string): Precedent | null {
             title: head === "Context"
               ? L("Background", "背景")
               : head === "Options"
-                ? L("Options", "选项")
+                ? rest.length < lines.length ? L("Other options", "其他选项") : L("Options", "选项")
                 : /^Answer/.test(head!)
                   ? L("The answer at the time", "当时的答复")
                   : head
@@ -442,14 +461,16 @@ function createKnowledgeStore(hub: Hub) {
   let loadSeq = 0;
   const load = async () => {
     const mine = ++loadSeq;
-    const all = await Promise.all(RULE_PREFIXES.map((pre) => hub.api("GET", `/api/files/list?prefix=${encodeURIComponent(pre)}`)));
-    if (mine !== loadSeq) return;
-    const bad = all.find((r) => !r.ok);
-    error.set(bad ? why(bad) : "");
-    lists.set({
-      ...untracked(lists),
-      ...Object.fromEntries(RULE_PREFIXES.flatMap((pre, i) => (all[i]!.ok ? [[pre, (all[i]!.data.files as DataFile[] | undefined) ?? []]] : []))),
-    });
+    const read = async (pres: readonly string[]) => {
+      const all = await Promise.all(pres.map((pre) => hub.api("GET", `/api/files/list?prefix=${encodeURIComponent(pre)}`)));
+      if (mine !== loadSeq) return "";
+      lists.set({ ...untracked(lists), ...Object.fromEntries(pres.flatMap((pre, i) => (all[i]!.ok ? [[pre, (all[i]!.data.files as DataFile[] | undefined) ?? []]] : []))) });
+      const bad = all.find((r) => !r.ok);
+      return bad ? why(bad) : "";
+    };
+    // thousands of settled decisions take their time: the rest does not wait for them
+    const said = await Promise.all([read(RULE_PREFIXES.filter((p) => p !== DECISIONS)), read([DECISIONS])]);
+    if (mine === loadSeq) error.set(said.find(Boolean) ?? "");
   };
 
   let previewed = "";
@@ -481,7 +502,7 @@ function createKnowledgeStore(hub: Hub) {
     }
     searched.set(q);
     const hits = ((r.data.files as Found[] | undefined) ?? []).slice();
-    // also match titles from loaded lists (excluding closed decisions, which stay out of search)
+    // also match names from loaded lists (the page itself looks through the decisions' questions)
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     const cur = untracked(lists);
     if (cur && words.length) {
@@ -489,7 +510,7 @@ function createKnowledgeStore(hub: Hub) {
       for (const pre of ["memory/", "knowledge/", "policies/", "agents/"] as const) {
         for (const f of cur[pre] ?? []) {
           if (seen.has(f.path) || !f.title) continue;
-          const t = f.title.toLowerCase();
+          const t = `${f.title} ${titleOf(f.path, f.title)}`.toLowerCase();
           if (words.every((w) => t.includes(w))) {
             seen.add(f.path);
             hits.push({ path: f.path, count: 1, lines: [f.title] });
@@ -497,7 +518,9 @@ function createKnowledgeStore(hub: Hub) {
         }
       }
     }
-    found.set(hits.slice(0, FOUND_MAX));
+    // what is in force comes before what was put away
+    const rank = (f: Found) => Number(isArchived(f.path) || f.path.startsWith("agents/"));
+    found.set(hits.sort((a, b) => rank(a) - rank(b)).slice(0, FOUND_MAX));
   };
 
   const toggle = (key: string) =>
@@ -520,5 +543,29 @@ const stores = new WeakMap<Hub, KnowledgeStore>();
 export function knowledgeOf(hub: Hub): KnowledgeStore {
   let s = stores.get(hub);
   if (!s) { s = createKnowledgeStore(hub); stores.set(hub, s); }
+  return s;
+}
+
+/** Tasks by their number. The status carries the latest few; the last 200 are read once an hour at most, when a page meets a number it cannot name. */
+const tasks = new WeakMap<Hub, ReturnType<typeof createTaskNames>>();
+function createTaskNames(hub: Hub) {
+  const more = signal<Record<string, TaskInfo>>({});
+  const find = (id: string): TaskInfo | undefined => {
+    const s = hub.status(), active = s?.active?.find((t) => t.id === id);
+    return active ? { ...active, state: "active" } : s?.recent?.find((t) => t.id === id) ?? more()[id];
+  };
+  let asked = 0;
+  const want = (ids: string[]) => {
+    if (untracked(() => ids.every(find)) || Date.now() - asked < 3_600_000) return;
+    asked = Date.now();
+    void hub.api("GET", "/api/tasks?limit=200").then((r) => {
+      if (r.ok && Array.isArray(r.data.tasks)) more.set(Object.fromEntries((r.data.tasks as TaskInfo[]).map((t) => [t.id, t])));
+    });
+  };
+  return { find, want };
+}
+export function tasksOf(hub: Hub) {
+  let s = tasks.get(hub);
+  if (!s) { s = createTaskNames(hub); tasks.set(hub, s); }
   return s;
 }

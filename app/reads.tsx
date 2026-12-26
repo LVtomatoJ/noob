@@ -12,7 +12,7 @@ export const HISTORY_PAGE = 50;
 
 /** The server's receipt for the owner's own answer (`notify` in src/cli.ts): the card says it already. */
 export const isReceipt = (e: HubEvent) => e.kind === "notice" && isHub(e.from)
-  && /^(?:Got [DLP]-\S+: .+ — task requeued|收到 [DLP]-[^\s：]+：.+ — 任务已重新排队|Saved your choices for \S+\.|已保存你对 \S+ 的选择。|Skipped [DLP]-\S+|已跳过 [DLP]-\S+。)$/s.test(e.text.trim());
+  && /^(?:Got [DLP]-\S+: .+ — task requeued|收到 [DLP]-[^\s：]+：.+ — 任务已重新排队|Saved your choices for \S+\.|已保存你对 \S+ 的选择。|Skipped [DLP]-\S+|已跳过 [DLP]-\S+。|Ignored [DLP]-\S+: .+|已忽略 [DLP]-[^\s：]+：.+)$/s.test(e.text.trim());
 
 /** How long a card may be missing from the hub's list of open ones before it counts as settled: a new one may be here before that list is. */
 const SETTLED_MS = 120_000;

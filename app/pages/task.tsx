@@ -3,19 +3,19 @@ import { cleanup, Clipboard, computed, effect, type JSX, keyboardFrame, lifecycl
 import { Menu } from "nsh/base";
 import { Composer, composerNow } from "../composer";
 import type { Desk } from "../desk";
-import { activityLine, automationOf, cliName, dayLabel, doing, isQueued, needsWords, type Row as TalkRow, rows, type TaskInfo } from "../hub";
+import { activityLine, automationOf, cliName, dayLabel, doing, isQueued, needsWords, type Row as TalkRow, rows, type HubEvent, type TaskInfo, whyFailed } from "../hub";
 import { L } from "../i18n";
-import { Message, OwnerBubble, under } from "../message";
-import { ago, clock, since, stateText } from "../parts";
+import { askLine, Message, OwnerBubble, roomOf, shortGitHubRefs, under } from "../message";
+import { ago, clock, stateText } from "../parts";
 import { releaseKeyboard } from "../reader";
 import {
   BarButton, Big, Button, Card, Code, colors, dense, Frame, Group, GroupHead, H, Icon, Live, menuBox, menuEnter, MenuPanel, MenuRow,
-  MenuSep, Panel, Ring, Row, Screen, Segmented, showAlert, size, T, tints, V,
+  MenuSep, Panel, Ring, Row, RowLine, Screen, Segmented, showAlert, size, T, tints, V,
 } from "../ui";
 import type { Machine } from "./machines";
-import { Plan, TaskLog, Track } from "./task-log";
+import { lasted, Plan, stepCount, TaskLog, Track } from "./task-log";
 import { type TaskModel, taskModel } from "./task-model";
-import { Details, host, Next, Products, Proof, Questions, runner, SkillsUsed, Updates } from "./task-result";
+import { automationName, Details, Findings, host, Next, parentOf, Products, Proof, Questions, runner, SkillsUsed, Updates } from "./task-result";
 
 type Tab = "progress" | "talk" | "log";
 const label = (state?: string) => state === "failed" ? L("Went wrong", "出了问题") : state === "done" ? L("Done", "已完成") : stateText(state) || L("Task", "任务");
@@ -26,15 +26,17 @@ const otherLabel = () => L("Try another runner", "换个运行器再试");
 const awayLabel = () => L("Put away", "收起来");
 const talkLabel = () => L("Conversation", "对话");
 const logLabel = () => L("Activity log", "运行记录");
+const detailsLabel = () => L("Task details", "任务详情");
+const more = (open: boolean) => open ? L("Show less", "收起") : L("Show all", "看全文");
 
-export async function confirmEndTask(id: string, done: boolean, running: boolean): Promise<boolean> {
+export async function confirmEndTask(id: string, done: boolean, running: boolean, away = false): Promise<boolean> {
   const r = await showAlert({
-    title: done ? L(`Mark ${id} as done?`, `把 ${id} 标记为完成？`) : L(`Cancel ${id}?`, `取消 ${id}？`),
-    description: done ? running ? L("Noob will stop and mark the task done.", "Noob 会马上停下，任务记为完成。") : L("The task will be marked done and won’t run again.", "任务记为完成，不再执行。")
+    title: away ? L("Put it away?", "收起这个任务？") : done ? L(`Mark ${id} as done?`, `把 ${id} 标记为完成？`) : L(`Cancel ${id}?`, `取消 ${id}？`),
+    description: away ? L("It leaves Went wrong and won’t run again. You can restore it.", "它不再列在「出了问题」里，也不会再执行。之后还能恢复。") : done ? running ? L("Noob will stop and mark the task done.", "Noob 会马上停下，任务记为完成。") : L("The task will be marked done and won’t run again.", "任务记为完成，不再执行。")
       : running ? L("Noob will stop. Findings and changes already made will stay.", "Noob 会马上停下。已经查到的和做过的改动都会保留。") : L("This task won’t run again.", "这个任务不会再执行。"),
     actions: [
-      { id: "keep", label: done ? L("Back", "返回") : L("Keep", "不取消"), role: "cancel" },
-      { id: "end", label: done ? L("Mark as done", "标记完成") : cancelLabel() },
+      { id: "keep", label: done || away ? L("Back", "返回") : L("Keep", "不取消"), role: "cancel" },
+      { id: "end", label: away ? awayLabel() : done ? L("Mark as done", "标记完成") : cancelLabel() },
     ],
   });
   return r.action === "end";
@@ -43,7 +45,7 @@ export async function confirmEndTask(id: string, done: boolean, running: boolean
 function controls(m: TaskModel) {
   const frame = Frame();
   const tab = signal<Tab>("progress"), writing = signal(false), choose = signal(false), details = signal(false);
-  const log = signal(false), sent = signal("");
+  const log = signal(false), brief = signal(false), sent = signal("");
   const failed = () => m.state() === "failed";
   const canEnd = () => m.active() || failed() || isQueued(m.state()) || m.state() === "blocked" || m.state() === "proposed";
   const hasLog = () => !!(m.steps() || m.task()?.log_more);
@@ -73,21 +75,23 @@ function controls(m: TaskModel) {
   async function end(done = false) {
     if (m.busy() || !canEnd()) return;
     // A machine may have started it while the question was open: the owner's word still holds.
-    if (await confirmEndTask(m.id, done, m.active()) && canEnd()) await m.act("cancel", done ? { done: true } : {});
+    if (await confirmEndTask(m.id, done, m.active(), !done && failed()) && canEnd()) await m.act("cancel", done ? { done: true } : {});
   }
   async function retry(cli?: string) {
     choose.set(false);
     if (failed() && !m.noRetry()) await m.act("retry", cli ? { cli } : {});
   }
   const restore = () => void m.act("restore");
-  return { m, tab, writing, choose, details, log, sent, failed, canEnd, hasLog, phoneRun, alternatives, other, write, onSent, end, retry, restore };
+  return { m, tab, writing, choose, details, log, brief, sent, failed, canEnd, hasLog, phoneRun, alternatives, other, write, onSent, end, retry, restore };
 }
 type Controls = ReturnType<typeof controls>;
 
 export function TaskPage(props: { desk: Desk; id: string }) {
   const m = taskModel(props.desk, props.id), c = controls(m), d = m.d;
   const title = () => m.task()?.title || m.id;
-  const sub = () => d.wide() ? joined(m.id, m.active() && m.task()?.started ? L(`Running for ${since(m.task()?.started)}`, `已运行 ${since(m.task()?.started)}`) : ago(m.task()?.updated)) : joined(m.id, host(m), cliName(runner(m)));
+  const sub = () => d.wide() ? joined(m.id, m.active() && m.task()?.started ? L(`Running for ${lasted(m.task()!.started!)}`, `已运行 ${lasted(m.task()!.started!)}`) : ago(m.task()?.updated)) : title() === m.id ? "" : joined(m.id, project(m));
+  let asked = false; // for the automation's name, once
+  effect(() => { if (!asked && automationOf(m.task() ?? {})) { asked = true; if (!untracked(d.settings.view)) d.settings.load(); } });
   return (
     <View style={{ flex: 1 }}>
       <Screen head="small" testID="task-page" title={d.wide() ? label(m.state()) : title()} sub={sub()} actions={<If when={m.task()}><Actions c={c} /></If>}
@@ -112,6 +116,7 @@ export function TaskPage(props: { desk: Desk; id: string }) {
         <T t="title2" select>{title()}</T>
         <If when={m.task()}><Details m={m} /></If>
       </Panel>
+      <Panel testID="task-log-panel" open={c.log() && !d.wide() && !m.active() && c.hasLog()} title={logLabel()} tall onClose={() => c.log.set(false)}><TaskLog m={m} /></Panel>
     </View>
   );
 }
@@ -126,7 +131,7 @@ function Actions(props: { c: Controls }) {
     <Menu open={menu()} onOpenChange={(e) => menu.set(e.open)} align="end" margin={8} popupStyle={menuBox()} popupStartingStyle={menuEnter()} trigger={<View><BarButton testID="task-more" icon="more" label={L("More", "更多")} selected={menu()} onPress={() => menu.set(true)} /></View>}>
       <MenuPanel>
         <MenuRow icon="copy" testID="copy-task" label={L("Copy task ID", "复制任务编号")} onSelect={copy} />
-        <MenuRow icon="layers" label={L("Task details", "任务详情")} onSelect={() => c.details.set(true)} />
+        <MenuRow icon="layers" label={detailsLabel()} onSelect={() => c.details.set(true)} />
         <If when={c.other()}><MenuRow icon="refresh" label={otherLabel()} disabled={m.busy()} onSelect={() => c.choose.set(true)} /></If>
         <If when={c.canEnd()}>
           <MenuSep />
@@ -143,7 +148,7 @@ function Foot(props: { c: Controls }) {
   const c = props.c, m = c.m;
   const actions = () => c.failed() && !m.d.wide() && !c.writing() && !m.noRetry();
   const hint = () => c.failed() ? L("Tell Noob what to try…", "说说接下来怎么做…") : m.state() === "done" ? L("Keep talking to reopen this task…", "继续说，这件事会重新开始…")
-    : c.phoneRun() ? L("Add a note…", "补充一句…") : L(`Continue in ${m.id}…`, `在 ${m.id} 里继续说…`);
+    : L("Add a note…", "补充一句…");
   return (
     <V gap={8}>
       <If when={m.note() || m.busy()}><T t="subh" c={m.note() ? colors.warn : colors.muted}>{m.note() || (m.away() ? L("The primary is offline. This happens when it is back.", "主控机离线，等它回来就会执行。") : L("Waiting for the machine…", "等机器回应…"))}</T></If>
@@ -187,9 +192,10 @@ function Body(props: { c: Controls; bottom: number }) {
   </>;
 }
 
+const project = (m: TaskModel) => m.d.projects.list().find((c) => c.slug === m.task()?.channels?.[0])?.name;
 const duration = (t: TaskInfo) => {
   const end = t.finished || (t.state === "failed" ? t.runs?.at(-1)?.ts : undefined);
-  return end && t.started && Date.parse(end) >= Date.parse(t.started) ? since(t.started, end) : "";
+  return end && t.started && Date.parse(end) >= Date.parse(t.started) ? lasted(t.started, end) : "";
 };
 function Elapsed(props: { started: string }) {
   const frame = Frame(), now = signal(Date.now());
@@ -199,35 +205,31 @@ function Elapsed(props: { started: string }) {
     cleanup(() => clearInterval(timer));
   });
   const s = () => Math.max(0, Math.floor((now() - Date.parse(props.started)) / 1000));
-  return <T t="title3" num>{`${Math.floor(s() / 60)}:${String(s() % 60).padStart(2, "0")}`}</T>;
+  const two = (n: number) => String(n).padStart(2, "0"), h = () => Math.floor(s() / 3600), min = () => Math.floor(s() / 60) % 60;
+  return <T t="title3" num>{h() ? `${h()}:${two(min())}:${two(s() % 60)}` : `${min()}:${two(s() % 60)}`}</T>;
 }
 
 function Running(props: { c: Controls }) {
   const c = props.c, m = c.m, t = () => m.task()!, a = () => t().activity;
   const pos = () => m.plan().findIndex((p) => p.state === "active") + 1;
-  const meta = () => joined(ago(a()?.at), a()?.steps ? L(`Step ${a()!.steps}`, `第 ${a()!.steps} 步`) : "");
-  const what = () => (line()?.quiet ? "" : doing(a())) || m.plan()[pos() - 1]?.text || label("active");
-  const raw = () => a()?.command?.trim() ?? "";
-  const line = () => activityLine(a());
-  const more = signal(false);
+  const step = () => a() ? doing(a(), Date.parse(a()!.at)) : "";
+  /** Minutes without a sign of life, once that is long. */
+  const quiet = () => activityLine(a())?.quiet ? Math.floor((Date.now() - Date.parse(a()!.at)) / 60_000) : 0;
+  const what = () => quiet() ? L(`Quiet for ${quiet()} min`, `${quiet()} 分钟没有动静`) : (a()?.step ? step() : "") || m.plan()[pos() - 1]?.text || label("active");
   const hero = () => (
     <V gap={14} style={m.d.wide() ? { padding: 20 } : undefined}>
       <H gap={8}>
         <If when={!m.d.wide()}><Ring size={17} /></If>
-        <T t="subh" c={colors.muted} w={600} style={{ flex: 1 }}>{m.d.wide() ? L("Now", "现在") : pos() ? L(`Working on step ${pos()}`, `正在做第 ${pos()} 步`) : label("active")}</T>
-        <If when={!m.d.wide() && t().started} else={<T t="subh" num c={colors.muted}>{meta()}</T>}><Elapsed started={t().started!} /></If>
+        <T t="subh" c={colors.muted} w={600} style={{ flex: 1 }}>{m.d.wide() ? L("Now", "现在") : pos() ? L(`Working on step ${pos()}`, `正在做第 ${pos()} 步`) : what() === label("active") ? "" : label("active")}</T>
+        <If when={!m.d.wide() && t().started} else={<T t="subh" num c={colors.muted}>{quiet() ? "" : ago(a()?.at)}</T>}><Elapsed started={t().started!} /></If>
       </H>
       <V gap={4}>
         <H gap={14}>
           <If when={m.d.wide()}><Ring size={24} /></If>
-          <Live testID="task-activity" t={what().length > 18 ? "title2" : "huge"} lines={2} c={colors.text}>{what()}</Live>
+          <Live testID="task-activity" t={roomOf(what()) > 18 ? "title2" : "huge"} lines={3} c={colors.text}>{what()}</Live>
         </H>
-        <If when={line()?.quiet} else={<If when={raw() && !more()}><T mono select lines={1} c={colors.muted} t="foot">{raw().replace(/\s+/g, " ")}</T></If>}>
-          <T t="subh" c={colors.warn}>{line()?.text}</T>
-        </If>
-        <If when={raw().length > 40 || raw().includes("\n")}>
-          <View style={{ alignSelf: "flex-start" }}><Button size={dense() ? "sm" : "md"} variant="ghost" label={more() ? L("Show less", "收起") : L("Show in full", "查看全文")} onPress={() => more.set(!more())} /></View>
-          <If when={more()}><Code>{raw()}</Code></If>
+        <If when={quiet()}>
+          <T t="subh" c={colors.warn}>{[a()?.step ? L(`Last step: ${step()}.`, `最后一步：${step()}。`) : "", L("After 20 min it is stopped and run again.", "满 20 分钟会自动中止，再接着做。")].filter(Boolean).join(L(" ", ""))}</T>
         </If>
       </V>
       <If when={m.plan().length}><Track items={m.plan()} /></If>
@@ -240,22 +242,36 @@ function Running(props: { c: Controls }) {
   );
 }
 
+/** The machine's part. In a window the log unfolds under its row, on a phone it is a sheet: a hundred steps would push the conversation out of reach. */
 function Toggle(props: { c: Controls }) {
-  const c = props.c;
-  return <Row testID="task-activity-toggle" icon="terminal" title={logLabel()} trail={c.m.steps() ? String(c.m.steps()) : undefined} end={<Icon name={c.log() ? "chevron-up" : "chevron-down"} size={15} tint={colors.muted} />} onPress={() => c.log.set(!c.log())} />;
+  const c = props.c, wide = c.m.d.wide;
+  return <Row testID="task-activity-toggle" icon="terminal" title={logLabel()} trail={c.m.steps() && !(wide() && c.log()) ? stepCount(c.m.steps()) : undefined} go={!wide()}
+    end={wide() ? <Icon name={c.log() ? "chevron-up" : "chevron-down"} size={15} tint={colors.muted} /> : undefined} onPress={() => c.log.set(!c.log())} />;
+}
+
+/** The first sentence of a result, or what it says before a colon, when that is short enough to stand large; and the rest. */
+export function headlineOf(result: string): { head: string; rest: string } {
+  const text = shortGitHubRefs(result.trim()), first = text.split("\n")[0];
+  const [, lead, after] = /^([^:：。\n]{2,40}?)(?:：|:\s+)\s*(\S[\s\S]*)$/.exec(text) ?? [];
+  if (lead && roomOf(lead) <= 40 && (/\p{Script=Han}/u.test(lead) || /\s/.test(lead))) return { head: askLine(lead), rest: after };
+  const said = /^(.+?)(?:[。！]|[.!](?=\s|$))\s*/.exec(first), head = said?.[1] ?? first;
+  if (roomOf(head) > 56 || /\]\(|https?:/.test(head)) return { head: "", rest: text };
+  return { head: askLine(head), rest: text.slice(said?.[0].length ?? first.length).trim() };
 }
 
 function Summary(props: { c: Controls }) {
   const c = props.c, m = c.m, t = () => m.task()!, wide = m.d.wide;
-  const done = () => m.state() === "done", result = () => t().runs?.at(-1)?.summary || t().summary || "";
-  const lead = () => /^([^:：\n]{1,18})(?:：|:\s+)\s*(.+)$/s.exec(result());
-  const title = () => done() ? lead()?.[1] || label("done") : label(m.state());
+  const done = () => m.state() === "done", result = () => { const r = t().runs?.at(-1)?.summary || t().summary || ""; return /^\(\w+, no summary\)$/.test(r) && !c.failed() ? "" : r; };
+  const parts = () => !wide() && done() && result() ? headlineOf(result()) : { head: "", rest: result() };
+  const title = () => parts().head || label(m.state());
   const stopped = () => m.plan().findIndex((x) => x.state === "active") + 1;
   const end = () => t().finished ?? t().runs?.at(-1)?.ts ?? t().updated;
-  const machine = () => joined(host(m), cliName(runner(m)), m.active() && t().started ? L(`Started ${clock(t().started!)}`, `${clock(t().started!)} 开始`) : duration(t()), automationOf(t()));
-  const reason = () => result() || L("No reason was recorded.", "没有留下原因。");
-  const headline = () => c.failed() && result().length <= 120 && !result().includes("\n") ? result() : "";
-  const why = () => wide() && headline() ? "" : reason();
+  const took = () => { const s = duration(t()); return s && L(`Took ${s}`, `用时 ${s}`); };
+  const machine = () => joined(project(m), automationName(m) === t().title ? undefined : automationName(m), m.active() && t().started ? L(`Started ${clock(t().started!)}`, `${clock(t().started!)} 开始`) : took(), host(m), cliName(runner(m)));
+  const when = () => { const at = end() ? clock(end()!) : ""; return !at ? "" : done() ? L(`Finished ${at}`, `${at} 完成`) : c.failed() ? L(`Stopped ${at}`, `${at} 停下`) : m.state() === "cancelled" ? L(`Cancelled ${at}`, `${at} 取消`) : L(`Updated ${at}`, `${at} 更新`); };
+  const why = () => result() ? whyFailed(result()) : { text: L("No reason was recorded.", "没有留下原因。") };
+  const raw = signal(false);
+  const headline = () => c.failed() && result() && why().text.length <= 120 && !why().text.includes("\n") ? why().text : "";
   return (
     <V testID="task-head" gap={22}>
       <If when={wide()}>
@@ -263,26 +279,36 @@ function Summary(props: { c: Controls }) {
           <If when={c.failed()}><View style={{ padding: 10, backgroundColor: tints.warn, borderRadius: 14 }}><Icon name="warning" tint={colors.warn} size={24} /></View></If>
           <V gap={6} style={{ flex: 1 }}>
             <T t="title" header select testID="task-title">{headline() || t().title || m.id}</T>
-            <T t="body" c={colors.muted} select>{joined(headline() ? t().title : undefined, machine())}</T>
+            <If when={headline()}><T t="body" select testID="task-name">{t().title}</T></If>
+            <T t="body" c={colors.muted} select>{machine()}</T>
           </V>
         </H>
       </If>
+      {/* the bar of a phone cuts a long title */}
+      <If when={!wide() && m.active() && roomOf(t().title) > 24}><T t="subh" c={colors.muted} lines={3} testID="task-title" style={{ marginBottom: -12 }}>{t().title}</T></If>
       <If when={m.active()}><Running c={c} /></If>
       <If when={!wide() && !m.active()}>
         <V gap={7}>
           <H gap={8}>
             <Icon name={c.failed() ? "warning" : done() ? "check" : m.state() === "cancelled" ? "close" : "clock"} tint={c.failed() ? colors.warn : colors.muted} size={19} />
-            <T t="subh" w={600} c={colors.muted} style={{ flex: 1 }}>{c.failed() && stopped() ? L(`Stopped at step ${stopped()}`, `停在第 ${stopped()} 步`) : done() && end() ? L(`Finished ${clock(end()!)}`, `${clock(end()!)} 完成`) : m.id}</T>
-            <T t="title3" num>{c.failed() && end() ? clock(end()!) : duration(t())}</T>
+            <T t="subh" w={600} c={colors.muted} style={{ flex: 1 }}>{c.failed() && stopped() ? L(`Stopped at step ${stopped()}`, `停在第 ${stopped()} 步`) : when() || m.id}</T>
+            <T t="title3" num>{c.failed() && stopped() ? end() ? clock(end()!) : "" : done() || c.failed() ? duration(t()) : ""}</T>
           </H>
-          <T t={title().length > 16 ? "title" : "huge"} testID="task-state" header select>{title()}</T>
+          <If when={roomOf(t().title) > 24}><T t="subh" c={colors.muted} lines={3} testID="task-title">{t().title}</T></If>
+          <T t={roomOf(title()) > 18 ? "title" : "huge"} testID="task-state" header select>{title()}</T>
           <If when={c.failed() && m.plan().length}><V style={{ paddingTop: 11 }}><Track items={m.plan()} failed /></V></If>
         </V>
       </If>
       <If when={c.failed()}>
         <Card>
-          <If when={why()}>
-            <V gap={4} style={{ padding: 16 }}><T t="foot" w={600} c={colors.warn}>{L("Why", "为什么")}</T><T t="title3" select>{why().slice(0, 1800)}</T></V>
+          <If when={!wide() || !headline() || why().raw}>
+            <V gap={6} style={{ padding: 16 }}>
+              <If when={!wide() || !headline()}><T t="foot" w={600} c={colors.warn}>{L("Why", "为什么")}</T><T t={roomOf(why().text) > 160 ? "body" : "title3"} select>{shortGitHubRefs(why().text.slice(0, 1800))}</T></If>
+              <If when={why().raw}>
+                <If when={raw()}><Code testID="task-raw">{why().raw!}</Code></If>
+                <View style={{ alignSelf: "flex-start", marginLeft: dense() ? -12 : -14, marginBottom: -8, marginTop: wide() && headline() && !raw() ? -8 : 0 }}><Button testID="task-raw-toggle" size={dense() ? "sm" : "md"} variant="ghost" label={raw() ? L("Hide the error text", "收起报错原文") : L("Show the error text", "看报错原文")} onPress={() => raw.set(!raw())} /></View>
+              </If>
+            </V>
           </If>
           <If when={t().changes?.files === 0}>
             <If when={wide()} else={<Row icon="shield" title={L("No files changed", "没有改动文件")} />}>
@@ -297,6 +323,13 @@ function Summary(props: { c: Controls }) {
           <If when={wide() && c.hasLog()}><Toggle c={c} /></If>
         </Card>
         <If when={!dense() && m.plan().length}><Plan m={m} /></If>
+        <If when={wide() || c.other()}>
+          <Group title={L("What now?", "接下来怎么办")}>
+            <If when={wide() && !m.noRetry()}><Row testID="retry-task" icon="refresh" title={retryLabel()} onPress={() => void c.retry()} disabled={m.busy()} /></If>
+            <If when={c.other()}><Row testID="retry-other" icon="replace" title={otherLabel()} go disabled={m.busy()} onPress={() => c.choose.set(true)} /></If>
+            <If when={wide()}><Row testID="away-task" icon="archive" title={awayLabel()} sub={L("Remove from Went wrong", "不再列在「出了问题」里")} disabled={m.busy()} onPress={() => void c.end()} /></If>
+          </Group>
+        </If>
       </If>
       <If when={m.state() === "nohost"}>
         <Group testID="task-nohost"><Row icon="clock" title={t().needs ? L(`Waiting for ${needsWords(t().needs)}`, `等 ${needsWords(t().needs)}`) : label("nohost")} lines={0}
@@ -305,30 +338,39 @@ function Summary(props: { c: Controls }) {
       <If when={m.state() === "blocked" && !m.waiting().length && !m.decisions().length}>
         <T c={colors.warn}>{L("Stopped, with no open question to answer", "停下了，但没有待回答的问题")}</T>
       </If>
-      <If when={!m.active() && !c.failed() && result()}>
-        <T testID="task-summary" select c={wide() ? colors.text : colors.muted}>{(!wide() && done() ? lead()?.[2] || result() : result()).slice(0, 1800)}</T>
+      <If when={!m.active() && !c.failed() && parts().rest}>
+        <View testID="task-summary">{m.d.rich(parts().rest.slice(0, 1800))}</View>
       </If>
       <If when={done()}><Proof m={m} /></If>
       <Questions m={m} />
-      <If when={t().findings?.length}>
-        <Group testID="task-findings" title={m.active() ? L("Findings so far", "目前的结果") : L("Findings", "查到的结果")}>
-          <Each of={t().findings ?? []}>{(x) => <Row icon="document" title={x().text.slice(0, 1000)} lines={0} trail={clock(x().at)} />}</Each>
-        </Group>
-      </If>
+      <If when={m.active() || c.failed()}><Findings m={m} /></If>
       <Products m={m} />
       <Next m={m} write={c.write} />
-      <If when={c.failed() && (wide() || c.other())}>
-        <Group title={L("What now?", "接下来怎么办")}>
-          <If when={wide() && !m.noRetry()}><Row testID="retry-task" icon="refresh" title={retryLabel()} onPress={() => void c.retry()} disabled={m.busy()} /></If>
-          <If when={c.other()}><Row testID="retry-other" icon="replace" title={otherLabel()} go disabled={m.busy()} onPress={() => c.choose.set(true)} /></If>
-          <If when={wide()}><Row testID="away-task" icon="archive" title={awayLabel()} sub={L("Remove from Went wrong", "不再列在「出了问题」里")} disabled={m.busy()} onPress={() => void c.end()} /></If>
-        </Group>
-      </If>
       <Updates m={m} />
-      <If when={(!m.active() && !c.failed() || !wide() && c.failed()) && c.hasLog()}><Group><Toggle c={c} /></Group></If>
-      <If when={c.log() && c.hasLog()}><TaskLog m={m} /></If>
-      <If when={!wide()}><Details m={m} /></If>
-      <If when={wide() && !c.failed() && t().skills}><Group title={L("Skills used", "用到的 Skill")}><SkillsUsed m={m} /></Group></If>
+      <If when={!m.active() && !c.failed()}><Findings m={m} /></If>
+      <If when={wide()} else={
+        <Group>
+          <If when={!m.active() && c.hasLog()}><Toggle c={c} /></If>
+          <Row testID="task-details-open" icon="layers" title={detailsLabel()} trail={joined(host(m), cliName(runner(m)))} go onPress={() => c.details.set(true)} />
+        </Group>
+      }>
+        <If when={!m.active() && !c.failed() && c.hasLog()}><Group><Toggle c={c} /></Group></If>
+        <If when={c.log() && c.hasLog()}><TaskLog m={m} /></If>
+        <If when={!c.failed() && t().skills}><Group title={L("Skills used", "用到的 Skill")}><SkillsUsed m={m} /></Group></If>
+      </If>
+    </V>
+  );
+}
+
+/** What was asked for, by its first lines. */
+function Brief(props: { c: Controls; text: string }) {
+  const c = props.c, long = roomOf(props.text) > 240 || props.text.split("\n").length > 5;
+  const flat = () => shortGitHubRefs(props.text.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|`|^#+ /gm, "").replace(/\s+/g, " ").trim());
+  return (
+    <V testID="task-brief" gap={6} style={{ paddingHorizontal: dense() ? 14 : 16, paddingTop: 12, paddingBottom: long ? 6 : 14 }}>
+      <RowLine />
+      <If when={long && !c.brief()} else={c.m.d.rich(props.text)}><T lines={4}>{flat()}</T></If>
+      <If when={long}><View style={{ alignSelf: "flex-start", marginLeft: dense() ? -12 : -14 }}><Button testID="task-brief-toggle" size={dense() ? "sm" : "md"} variant="ghost" label={more(c.brief())} onPress={() => c.brief.set(!c.brief())} /></View></If>
     </V>
   );
 }
@@ -337,7 +379,9 @@ type Item = TalkRow | { key: "head"; head: true } | { key: "talk"; talk: true } 
 function Transcript(props: { c: Controls; bottom: number; alone: boolean }) {
   const c = props.c, m = c.m, d = m.d;
   const items = computed(() => {
-    const lines = rows(m.conversation());
+    // the page's head already gives the last result
+    const last = (m.task()?.runs?.length ?? 0) - 1, said = `run:${m.id}:${last}:`, whole = (m.task()?.runs?.[last]?.summary.length ?? 0) <= 1800;
+    const lines = rows(props.alone || m.active() || !whole ? m.conversation() : m.conversation().filter((e) => !e.id.startsWith(said)));
     if (lines.filter((l) => "day" in l).length === 1) lines.shift();
     const out: Item[] = [];
     if (!props.alone) {
@@ -349,9 +393,13 @@ function Transcript(props: { c: Controls; bottom: number; alone: boolean }) {
     return out;
   });
   let list: ListRef | undefined;
-  // Short conversations sit on the box. Leave any spare room between the summary and the conversation.
+  const request = `request:${m.id}`, talked = computed(() => items().some((x) => "event" in x && x.event.id !== request));
+  // what an automation or an earlier task wrote is not the owner's word; a long brief is folded, whoever wrote it
+  const auto = () => automationOf(m.task()!), parent = () => parentOf(m);
+  const folded = (e: HubEvent) => e.id === request && !e.attachments?.length && !!(auto() || parent() || roomOf(e.text) > 400);
+  // Short conversations sit on the box. Leave any spare room between the summary and the conversation; a folded brief alone is none.
   const viewport = signal(0), content = signal(0);
-  const space = () => content() ? Math.max(0, Math.floor(viewport() - content())) : 0;
+  const space = () => content() && items().some((x) => "event" in x && !folded(x.event)) ? Math.max(0, Math.floor(viewport() - content())) : 0;
   const atEnd = signal(props.alone);
   const last = computed(() => m.conversation().at(-1)?.id);
   effect(() => {
@@ -362,18 +410,17 @@ function Transcript(props: { c: Controls; bottom: number; alone: boolean }) {
   });
   const row = (item: Item): JSX.Element => {
     if ("head" in item) return <Summary c={c} />;
-    if ("talk" in item) return <View style={{ paddingTop: space() }}><GroupHead testID="task-talk-head" title={talkLabel()} /></View>;
+    if ("talk" in item) return <View style={{ paddingTop: space() }}><GroupHead testID="task-talk-head" title={talked() ? talkLabel() : L("The job", "交代的内容")} /></View>;
     if ("day" in item) return <T t="foot" align="center" c={colors.muted}>{dayLabel(item.day)}</T>;
     if ("now" in item) {
       const a = () => m.task()?.activity;
-      return <H gap={10}><Ring size={17} /><Live>{doing(a()) || label("active")}</Live></H>;
+      return <H gap={10}><Ring size={17} /><Live lines={2}>{doing(a()) || label("active")}</Live></H>;
     }
     const e = item.event;
-    const auto = e.id === `request:${m.id}` && !e.attachments?.length && automationOf(m.task()!);
-    if (auto) return <Group>
-      <Row testID="task-origin" icon="automation" title={auto} trail={m.task()?.created ? clock(e.ts) : undefined} go
-        sub={L("Started automatically", "自动开始")} onPress={() => d.open({ name: "automation", id: auto })} />
-      <T select style={{ paddingHorizontal: 16, paddingBottom: 14 }}>{e.text}</T>
+    if (folded(e)) return <Group>
+      <If when={auto()}><Row testID="task-origin" icon="automation" title={automationName(m)} sub={L("Started automatically", "自动开始")} trail={m.task()?.created ? clock(e.ts) : undefined} go onPress={() => d.open({ name: "automation", id: auto()! })} /></If>
+      <If when={parent()}><Row testID="task-origin" icon="layers" title={L(`Goes on from ${parent()}`, `接着 ${parent()} 做`)} sub={L("Written by Noob", "Noob 写的")} trail={m.task()?.created ? clock(e.ts) : undefined} go onPress={() => d.open({ name: "task", id: parent()! })} /></If>
+      <Brief c={c} text={e.text.length >= 1200 ? `${e.text}…` : e.text} />
     </Group>;
     if (e.from === "owner") {
       const out = () => d.sender.outbox().find((o) => o.id === e.id);

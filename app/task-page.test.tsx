@@ -1,5 +1,7 @@
 // One task in Today, opened from a message, and through a run changing state.
 import { expect, open, test } from "nsh/test";
+import { headlineOf } from "./pages/task";
+import { whyFailed } from "./hub";
 import { go, here, hub, status, STORAGE, ts, URL } from "./testing";
 
 const wide = { width: 1280, height: 860, platform: "macos" as const, storage: STORAGE };
@@ -34,8 +36,8 @@ test("a running task shows its agent's plan as a checklist and times the finishe
   expect(app.shows("id:task-plan >> text:Test on a phone")).toBe(true);
   expect(app.shows("id:task-plan >> text:Open a PR")).toBe(true);
   expect(app.shows("id:task-plan >> text:/[0-9]{2}:[0-9]{2}/")).toBe(true);
-  expect(app.shows("id:task-activity >> text:Checking the gallery")).toBe(true); // what it is for comes first, the command under it
-  expect(app.shows("bun test")).toBe(true);
+  expect(app.shows("id:task-activity >> text:Checking the gallery")).toBe(true); // what it is for; the command is the log's
+  expect(app.shows("bun test")).toBe(false);
   expect(app.shows("Images fit")).toBe(true);
 });
 
@@ -43,7 +45,7 @@ test("a task page labels its conversation and folds the old activity log behind 
   const t = { ...task, request: "Start on the gallery", steps: [{ day: "12-12", time: "15:01", text: "Read the screenshots" }, { day: "12-12", time: "15:04", text: "Opened the PR" }] };
   const app = await open("./App.tsx", { ...wide, network: live(t) });
   await see(app);
-  await app.waitFor("id:task-activity-toggle >> text:2");
+  await app.waitFor("id:task-activity-toggle >> text:2 steps");
   expect(app.shows("id:task-talk-head")).toBe(true);
   expect(app.shows("Opened the PR")).toBe(false);
   await app.press("id:task-activity-toggle");
@@ -62,9 +64,9 @@ test("the log separates runs, opens a plan step and expands a long command", asy
   expect(app.shows("First pass")).toBe(false);
   await app.press("id:log-group-0-0");
   await app.waitFor("First pass");
-  const before = app.layout("id:log-command")!.height;
-  await app.press("id:log-expand");
-  await app.waitUntil(() => app.layout("id:log-command")!.height > before);
+  expect(app.shows("id:log-command")).toBe(false);
+  await app.press("text:Second pass");
+  await app.waitFor("id:log-command");
 });
 
 test("an expired log does not claim that the machine took zero steps", async () => {
@@ -133,13 +135,24 @@ test("a short conversation in a window sits on the box with the task title at th
   expect(app.layout("id:task-title")!.y).toBeLessThan(140);
 });
 
+test("in a window an automation's brief alone follows what came out, without a hole; a failed task's name has a line of its own", async () => {
+  const run = { ...failed, source: "routine:nightly-check", title: "Nightly check of the shop", request: "Look at every page of the shop and say what is broken. ".repeat(12), runs: [{ state: "failed", host: "linux-box", summary: "agent returned no result block. tail: Get \"https://api.example.com/v1\": dial tcp: connection refused", ts: ts(10) }] };
+  const app = await open("./App.tsx", { ...wide, network: recent({ ...run, runs: [run.runs[0], ...run.runs] }) });
+  await see(app, "problem-T-0005");
+  await app.waitFor("id:task-name");
+  expect(app.shows("id:task-conversation >> text:The AI service could not be reached")).toBe(true);
+  expect(app.shows("text:/no result block/")).toBe(false);
+  const talk = app.layout("id:task-talk-head")!, next = app.layout("id:away-task")!;
+  expect(talk.y - next.y - next.height).toBeLessThan(60);
+});
+
 test("Talk names the automation that started a run and links to it", async () => {
   const app = await open("./App.tsx", { ...phone, storage: demo });
   await app.waitFor("id:running-T-0118");
   await app.scroll("id:today", 400);   // out from under the tab bar
   await see(app, "running-T-0118");
   await app.press("id:task-talk");
-  await app.waitFor("id:task-origin >> text:deps");
+  await app.waitFor("id:task-origin >> text:依赖检查");
   expect(app.shows("检查所有仓库里过期或有漏洞的依赖，安全的升级直接开 PR。")).toBe(true);
   await app.press("id:task-origin");
   await app.waitFor("id:page-automation");
@@ -225,7 +238,7 @@ test("on macOS a press on a task page's messages or report takes the keyboard fr
   expect(app.value("id:composer")).toBe("Drafta");
 });
 
-test("a task page sums up its decisions, their answers and the last result under Decisions & updates", async () => {
+test("a task page sums up what the owner decided, in the words of the option", async () => {
   const events = [
     notice(5, "Merge now?", { kind: "decision", ref: "D-0101", options: ["A: Merge now", "B: Wait"] }),
     { id: "answer", ts: ts(6), kind: "owner", from: "owner", text: "D-0101 A" },
@@ -237,9 +250,9 @@ test("a task page sums up its decisions, their answers and the last result under
   await see(app, "done-T-0005");
   await app.waitFor("id:task-decisions");
   expect(app.count("id:task-decision")).toBe(2);
-  expect(app.shows("D-0101 · A: Merge now")).toBe(true);
-  expect(app.shows("D-0102 · Needs your decision")).toBe(true);
-  expect(app.shows("id:task-result >> text:Opened a pull request")).toBe(true);
+  expect(app.shows("id:task-decision >> text:Merge now")).toBe(true);
+  expect(app.shows("id:task-decision >> text:Needs your decision")).toBe(true);
+  expect(app.count("Opened a pull request")).toBe(1); // the result is said once
 });
 
 test("a task page's box takes a pasted image and sends it with the words, landing on the end", async () => {
@@ -306,7 +319,7 @@ test("a finished task pairs the comparison and open question with its changed fi
   await app.waitFor("id:task-compare >> text:45");
   expect(app.shows("id:task-compare >> text:50")).toBe(true);
   expect(app.shows("id:task-changes >> text:+11")).toBe(true);
-  expect(app.shows("id:task-pull >> text:待合并")).toBe(true);
+  expect(app.shows("id:task-pull >> text:website #42 · 待合并")).toBe(true);
   expect(app.shows("id:task-waiting >> text:等你决定")).toBe(true);
   await app.press("id:task-pull");
   expect(app.openedUrls()).toEqual(["https://github.com/acme/website/pull/42"]);
@@ -322,7 +335,7 @@ test("a phone lays out all fifty runs of each comparison in five rows", async ()
   await app.waitFor("id:task-tries");
   expect(app.count("id:task-tries")).toBe(2);
   expect(app.layout("id:task-tries >> nth=0")!.height).toBe(80);
-  expect(app.shows("id:task-waiting >> text:D-0041 · 等你决定")).toBe(true);
+  expect(app.shows("id:task-waiting >> text:等你决定")).toBe(true);
 });
 
 const suggestion = notice(30, "Ready", { blocks: [{ type: "next", items: ["Do this weekly"] }] });
@@ -535,7 +548,7 @@ test("a request the primary has not seen stays announced, is sent once, and ends
 test("putting away failed work can be undone without starting a new run", async () => {
   const app = await open("./App.tsx", { ...phone, storage: demo, clock: {} });
   await see(app, "problem-T-0112");
-  app.onDialog(() => "取消任务");
+  app.onDialog(() => "收起来");
   await app.press("id:away-task");
   await app.clock!.runFor(4500);
   await app.waitFor("id:restore-task");
@@ -578,4 +591,109 @@ test("a conflicting retry reads the task again, and an old server hides restore"
   await app.press("id:restore-task");
   await app.waitUntil(() => !app.shows("id:restore-task"));
   expect(app.shows("too old")).toBe(false);
+});
+
+// ---------------------------------------------------------------- the shapes real work has
+
+const LONG = "Checkout：把退款失败的订单列出来，能重试的重新入队，并在原来的 issue 里说明原因";
+const repo = "https://github.com/acme/checkout-service";
+
+test("the first words of a result stand large only when they say something short", () => {
+  expect(headlineOf("退款重试已合并并上线：失败的订单十分钟后会再试一次。").head).toBe("退款重试已合并并上线");
+  expect(headlineOf("没有新问题。15 个 PR 都没有冲突。")).toEqual({ head: "没有新问题", rest: "15 个 PR 都没有冲突。" });
+  expect(headlineOf("Nothing new")).toEqual({ head: "Nothing new", rest: "" });
+  expect(headlineOf("Checkout：三张账单还没有寄到，要等下个月一号以后，银行把上个月的流水全部给出来才能对账，现在没有结论。").head).toBe(""); // a project's name is no result
+  expect(headlineOf(`Merged in ${repo}/pull/2044 today.`).head).toBe("Merged in checkout-service#2044 today");
+});
+
+test("why a run stopped is said in words, and what its CLI printed is kept apart", () => {
+  const tail = (raw: string) => whyFailed(`agent returned no result block. tail: ${raw}`);
+  expect(tail("mple.com/v3/signin/continue?plt=AbC_d-3f&continue=https://example.com/auth")).toEqual({ text: "The AI account has to sign in again", raw: "mple.com/v3/signin/continue?plt=AbC_d-3f&continue=https://example.com/auth" });
+  expect(tail('ERROR: Get "https://example.com/oauth2/userinfo": EOF').text).toBe("The AI service could not be reached");
+  expect(tail("usually because a payment is past due").text).toMatch(/subscription/);
+  expect(whyFailed("(RESOURCE_EXHAUSTED, no summary)").text).toBe("The AI account has used up its quota");
+  expect(tail("…and then nothing").text).toBe("It stopped without a result");
+  expect(whyFailed("Missing a format")).toEqual({ text: "Missing a format" });
+});
+
+test("a phone shows a finished task by what came out of it: the title whole, links short, the machine's part folded", async () => {
+  const t = { ...done, title: LONG, source: "followup:T-0004", request: `来源：${repo}/issues/2041\n\n${"先核对生产日志，再补测试，最后在 issue 里回复。".repeat(30)}`, cli: "claude", changes: { files: 0 },
+    runs: [{ ts: ts(9), host: "linux-box", cli: "claude", status: "done", summary: `退款重试已合并并上线：失败的订单十分钟后会再试一次（${repo}/pull/2044）。历史订单没有补。` }],
+    pulls: [{ url: `${repo}/pull/2044`, title: "Try a failed refund again after ten minutes", state: "merged" }],
+    findings: Array.from({ length: 6 }, (_, i) => ({ at: ts(i), text: `第 ${i + 1} 条线索` })),
+    log: Array.from({ length: 101 }, (_, i) => i % 2 ? { at: ts(0), run: 0, text: `umask 077; grep -n error step-${i}.log…`, command: `/usr/bin/bash -lc "umask 077; grep -n error step-${i}.log | head"` } : { at: ts(0), run: 0, text: "exec" }) };
+  const app = await open("./App.tsx", { ...phone, height: 1500, network: recent(t) });
+  await see(app, "done-T-0005");
+  await app.waitFor("退款重试已合并并上线");
+  expect(app.shows("id:task-title")).toBe(true); // the bar cuts it
+  expect(app.shows("text:/https:/")).toBe(false);
+  expect(app.shows("id:task-pull >> text:checkout-service #2044 · Merged")).toBe(true);
+  expect(app.shows("id:task-changes")).toBe(false); // "0 files changed" says nothing
+  expect(app.shows("第 6 条线索")).toBe(false);
+  await app.press("id:task-findings-more");
+  await app.waitFor("第 6 条线索");
+  // Noob wrote the job, not the owner: it says so, folded, and leads to the task it came from
+  expect(app.shows("id:task-origin >> text:Goes on from T-0004")).toBe(true);
+  const folded = app.layout("id:task-brief")!.height;
+  expect(folded).toBeLessThan(180);
+  for (const id of ["task-brief-toggle", "task-findings-more"]) expect(app.layout(`id:${id}`)!.height).toBeGreaterThan(43);
+  // a hundred steps open over the page: the bare "exec" lines are gone and the latest are in sight
+  await app.press("id:task-activity-toggle");
+  await app.waitFor("id:task-log-panel >> text:50 steps");
+  expect(app.count("id:log-line")).toBe(20);
+  expect(app.shows("exec")).toBe(false);
+  expect(app.layout("id:log-earlier")!.height).toBeGreaterThan(43);
+  await app.waitFor("umask 077; grep -n error step-99.log | head"); // without the shell around it
+  await app.press("id:log-earlier");
+  await app.waitUntil(() => app.count("id:log-line") > 20);
+});
+
+test("a failed run's sign-in link is behind a press", async () => {
+  const raw = `mple.com/v3/signin/continue?plt=${"AbCd3f_".repeat(30)}`;
+  const app = await open("./App.tsx", { ...phone, network: recent({ ...failed, summary: `agent returned no result block. tail: ${raw}`, runs: [{ ts: ts(9), host: "linux-box", cli: "agy", status: "failed", summary: `agent returned no result block. tail: ${raw}` }] }) });
+  await see(app, "problem-T-0005");
+  await app.waitFor("The AI account has to sign in again");
+  expect(app.shows("text:/signin/")).toBe(false);
+  expect(app.layout("id:task-raw-toggle")!.height).toBeGreaterThan(43);
+  await app.press("id:task-raw-toggle");
+  await app.waitFor("id:task-raw");
+});
+
+test("an automation's name is asked for once, however often the task moves and even when the server does not know", async () => {
+  let asked = 0, now: object = { ...task, source: "routine:nightly-check" };
+  const app = await open("./App.tsx", { ...phone, clock: {}, network: { ...hub([]), [`GET ${URL}/api/settings`]: () => { asked++; return { status: 404, body: {} }; }, [get]: () => ({ body: now }), [`GET ${URL}/api/status`]: () => ({ body: { ...status, active: [now] } }) } });
+  await app.waitFor("id:running-T-0007");
+  const before = asked; // Today asks too
+  await see(app);
+  for (const n of [1, 2, 3]) {
+    now = { ...task, source: "routine:nightly-check", activity: { at: ts(n), step: `Step ${n}`, steps: n } };
+    await app.clock!.runFor(125_000);
+    await app.waitFor(`text:/^Last step: Step ${n}\\./`);
+  }
+  expect(asked - before).toBeLessThan(2);
+});
+
+test("an answer that is a whole instruction shows by its name, and whole at a press", async () => {
+  const option = `A: Merge tonight — ${"restart only the gateway, wait for the health check, then post the result in the issue; ".repeat(5)}`;
+  const events = [notice(5, `${repo}/pull/2044 needs your merge`, { kind: "decision", ref: "D-0101", options: [option, "B: Wait"] }), { id: "answer", ts: ts(6), kind: "owner", from: "owner", text: "D-0101 A" }];
+  const app = await open("./App.tsx", { ...phone, network: { ...hub([], events), [get]: { body: { ...done, decisions: ["D-0101"] } } } });
+  await see(app, "done-T-0005");
+  await app.waitFor("id:task-decision >> text:Merge tonight");
+  expect(app.shows("id:task-decision >> text:checkout-service#2044 needs your merge")).toBe(true);
+  expect(app.shows("text:/restart only the gateway/")).toBe(false);
+  await app.press("id:task-decision");
+  await app.waitFor("text:/restart only the gateway/");
+});
+
+test("a run that has gone quiet says for how long, and a running one shows its newest findings", async () => {
+  const at = new Date(Date.now() - 14 * 60_000).toISOString(), started = new Date(Date.now() - 95 * 60_000).toISOString();
+  const findings = Array.from({ length: 6 }, (_, i) => ({ at: ts(i), text: `Lead ${i + 1}` }));
+  const app = await open("./App.tsx", { ...phone, network: live({ ...task, started, findings, activity: { at, step: "exec", steps: 32 } }) });
+  await see(app);
+  await app.waitFor("id:task-activity >> text:Quiet for 14 min");
+  expect(app.shows("text:/^1:35:/")).toBe(true); // hours, not 95 minutes
+  expect(app.shows("Lead 6")).toBe(true);
+  expect(app.shows("Lead 2")).toBe(false);
+  await app.press("id:task-findings-more");
+  await app.waitFor("Lead 2");
 });

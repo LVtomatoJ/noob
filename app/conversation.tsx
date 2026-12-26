@@ -280,7 +280,7 @@ export function Conversation(props: {
         contentStyle={{ paddingTop: props.under.top + 12, paddingBottom: props.under.bottom + 16 }}
         empty={() => <View style={{ width: "100%", maxWidth: size.column + side() * 2, alignSelf: "center", paddingHorizontal: side(), paddingTop: props.under.top + 12, paddingBottom: props.under.bottom + 16 }}>{none()}</View>}
       >
-        {(item) => <View style={{ width: "100%", maxWidth: size.column + side() * 2, alignSelf: "center", paddingHorizontal: side() }}><Each of={[item()]} key={(r) => r.key}>{(r) => row(r())}</Each></View>}
+        {(item) => <View style={{ width: "100%", maxWidth: size.column + side() * 2, alignSelf: "center", paddingHorizontal: side() }}><Each of={[item()]} key={(r) => ("more" in r ? `more ${r.more} ${r.asks}` : r.key)}>{(r) => row(r())}</Each></View>}
       </List>
       <If when={feed().state === "failed"}><View style={{ position: "absolute", top: props.under.top + 8, left: side(), right: side() }}><Problem testID="channel-failed" text={L("Couldn’t load the earlier messages", "更早的消息没读出来")} again={() => read(untracked(limit))} /></View></If>
       <If when={away()}>

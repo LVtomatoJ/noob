@@ -318,14 +318,14 @@ describe("cards that are over", () => {
   const receipt = (i: number, text: string) => ({ id: `r${i}`, ts: ts(10.6 + i), from: "hub@studio", kind: "notice", text });
 
   test("read as the question and the answer: no address, no second copy of the option, no receipt", async () => {
-    const past = [card(0), answer(0, "A"), receipt(0, "Got D-9010: A — task requeued"), card(1), answer(1, "B"), receipt(1, "收到 D-9011：B — 任务已重新排队"), receipt(2, "D-9012 is still open. Reply with item numbers, all or none.")];
+    const past = [card(0), answer(0, "A"), receipt(0, "Got D-9010: A — task requeued"), card(1), answer(1, "B"), receipt(1, "收到 D-9011：B — 任务已重新排队"), receipt(1.1, "已忽略 D-9013：任务继续，由 agent 自己判断，不再追问"), receipt(2, "D-9012 is still open. Reply with item numbers, all or none.")];
     for (const size of [WINDOW, PHONE]) {
       const app = await chat({ ...size, network: hub([], past) });
       await app.waitFor("id:replied-D-9010 >> text:Merge #1217 and release it?");
       expect(app.shows("id:replied-D-9010 >> text:/^Install the package/")).toBe(true);
       expect(app.shows("id:replied-D-9011 >> text:Not yet")).toBe(true);
       expect(app.count("text:/^Install the package/")).toBe(1);
-      expect(app.shows("text:/requeued|重新排队/")).toBe(false);
+      expect(app.shows("text:/requeued|重新排队|已忽略/")).toBe(false);
       expect(app.shows("text:/is still open/")).toBe(true); // that one says something
       expect(app.shows("text:/github.com/")).toBe(false);
     }
@@ -333,7 +333,8 @@ describe("cards that are over", () => {
 
   test("an answer in the owner's own words stays a message, and a long option is short on its way out", async () => {
     const past = [card(0), answer(0, `wait until I have read ${PR}`), card(1)];
-    const app = await chat({ ...WINDOW, network: { ...hub([], past), [`GET ${URL}/api/status`]: { body: { ...status, decisions: [{ id: "D-9011", kind: "decision", question: "Merge?", held: true }] } } } });
+    const posts: Posts = [];
+    const app = await chat({ ...WINDOW, network: { ...hub(posts, past), [`GET ${URL}/api/status`]: { body: { ...status, decisions: [{ id: "D-9011", kind: "decision", question: "Merge?", held: true }] } } } });
     await app.waitFor("id:reply-to-D-9010 >> text:Merge #1217 and release it?");
     expect(app.shows("text:/^wait until I have read/")).toBe(true);
     await app.press("id:read-D-9011");
@@ -343,6 +344,22 @@ describe("cards that are over", () => {
     await go(app, "chat");
     await app.waitFor("id:answer-option-D-9011");
     expect(app.layout("id:answer-option-D-9011")!.height).toBeLessThan(50); // two lines
+    await app.waitUntil(() => posts.length === 1, { timeout: 8000 }); // on its way it can still be taken back; after that its card says it
+    await app.waitUntil(() => !app.shows("id:answer-option-D-9011"));
+    expect(app.shows("id:replied-D-9011 >> text:/^Install the package/")).toBe(true);
+  });
+
+  test("stand for what has no row of its own: a found receipt or answer leads to its card", async () => {
+    const past = [card(0), answer(0, "A"), receipt(0, "Got D-9010: A — task requeued"), ...many(60, "later", (i) => ts(20 + i / 10))];
+    for (const [word, id] of [["requeued", "r0"], ["D-9010 A", "a0"]]) {
+      const app = await open("./App.tsx", { ...PHONE, storage: STORAGE, network: hub([], past) });
+      await app.waitFor("id:search");
+      await app.press("id:search");
+      await app.type("id:search-field", word);
+      await app.press(`id:hit-${id}`);
+      await app.waitFor("id:chat");
+      await app.waitUntil(() => { const at = app.layout("id:replied-D-9010"); return !!at && at.y > 0 && at.y < 800; });
+    }
   });
 
   test("are not unread, and neither is a receipt", async () => {

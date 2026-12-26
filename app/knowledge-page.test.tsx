@@ -1,4 +1,6 @@
 import { describe, expect, open, test } from "nsh/test";
+import { lang } from "./i18n";
+import { ageLabel, fileTitle, previewLines } from "./knowledge";
 import { go } from "./testing";
 
 type App = Awaited<ReturnType<typeof open>>;
@@ -193,6 +195,113 @@ describe("the list and the search", () => {
   });
 });
 
+// Shaped like a store after two months of work: remarks in every heading, more put away than in force, over a thousand decisions.
+describe("a store that has grown", () => {
+  const day = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
+  const file = (path: string, title: string, days = 1) => ({ path, title, size: 40_000, updated: day(days) });
+  const files = [
+    file("memory/focus.md", "Current focus（改于 03-08 07:30 UTC，T-X0123；以前的在 archive/focus.md）"),
+    file("memory/owner.md", "Owner profile（每月整理一次；03-02 T-0321 精简）"),
+    file("memory/experience/shop.md", "Lessons from runs: shop"),
+    ...Array.from({ length: 30 }, (_, i) => file(`memory/archive/focus-${i}.md`, `Current focus（12-${String(i + 1).padStart(2, "0")}，T-50${i + 10}）`, 30 - i)),
+    file("knowledge/shop.md", "商店的发布、库存和对账知识"),
+    ...Array.from({ length: 40 }, (_, i) => file(`knowledge/shop/archive-${i}.md`, `shop 归档 · 第 ${i} 批（T-59${i + 10}，以前的原文）`, 40 - i)),
+    file("agents/dev/memory-archive-2026-03-04.md", "notes put away (T-X0654, 2026-03-04)"),
+  ];
+  const decisions = Array.from({ length: 1234 }, (_, i) => file(`decisions/closed/D-${String(i + 1).padStart(4, "0")}.md`, i === 7 ? "把对账脚本换成新的吗？" : `合并并上线 shop#${i + 1} 吗？`, 1234 - i));
+  const network = (more: Record<string, unknown> = {}, slowDecisions = 0) => ({
+    ...server({}).network,
+    [`GET ${URL}/api/channels`]: { body: { channels: [{ slug: "shop", name: "网上商店", status: "active", last_activity: day(1), items: [], refs: [] }] } },
+    [`GET ${URL}/api/files/list?*`]: (r: { url: string }) => {
+      const pre = decodeURIComponent(r.url.split("prefix=")[1]);
+      return pre === "decisions/closed/" ? { delay: slowDecisions, body: { files: decisions } } : { body: { files: files.filter((f) => f.path.startsWith(pre)) } };
+    },
+    [`GET ${URL}/api/files/read?*`]: { body: { content: "# Current focus（改于 03-08 07:30 UTC，T-X0123）\n\n## 在推的\n\n- **结账提速。** #12、#13 已上线，剩下的等周四维护。\n- **换仓库（会话 1a2b3c4d）。** 方案待定。\n", version: 1, updated: day(1) } },
+    ...more,
+  });
+  const phone = { width: 390, height: 844, platform: "ios" } as Look;
+
+  test("what was put away is folded, names are words, and settled decisions come fifty at a time", async () => {
+    const app = await at({ network: network() as any }, phone);
+    await app.waitFor("id:file-decisions/closed/D-1234.md");
+    expect(app.shows("id:file-knowledge/shop/archive-1.md")).toBe(false);
+    expect(app.shows("id:older-knowledge >> text:40")).toBe(true);
+    expect(app.shows("id:file-memory/experience/shop.md >> text:网上商店")).toBe(true);
+    expect(app.shows("id:file-memory/owner.md >> text:你的情况")).toBe(true);
+    await app.waitFor("id:file-memory/focus.md >> text:结账提速");
+    expect(app.shows("id:file-memory/focus.md >> text:换仓库")).toBe(true);
+    expect(app.texts().filter((t) => /T-|D-|\.md|UTC|整理/.test(t))).toEqual([]);
+    await app.press("id:older-knowledge");
+    expect(app.shows("id:file-knowledge/shop/archive-39.md >> text:shop 归档 · 第 39 批")).toBe(true);
+    await app.press("id:older-decisions");
+    const drawn = () => decisions.filter((f) => app.shows(`id:file-${f.path}`)).length;
+    expect(drawn()).toBe(70);
+    await app.press("id:more-decisions");
+    expect(drawn()).toBe(120);
+  });
+
+  test("a search finds a settled decision by its question, and says what a line says without its marks", async () => {
+    const hit = (path: string, line: string) => ({ path, count: 31, lines: [`# ${path}`, line, "另一行也有对账"] });
+    const app = await at({ network: network({ [`GET ${URL}/api/files/search?*`]: { body: { files: [
+      hit("knowledge/shop/archive-3.md", "- 旧的对账"),
+      hit("knowledge/shop.md", "- 上线前先看 https://github.com/acme/shop/pull/140 的说明和它后面那一长串检查，然后**对账** `run.sh`"),
+      ...Array.from({ length: 12 }, (_, i) => hit(`knowledge/shop/archive-${i + 10}.md`, "- 对账")),
+    ] } } }) as any }, phone);
+    await app.type("id:knowledge-search", "对账");
+    await app.submit("id:knowledge-search");
+    await app.waitFor("id:found-decisions >> text:把对账脚本换成新的吗？");
+    expect(app.layout("id:found-knowledge/shop.md")!.y).toBeLessThan(app.layout("id:found-knowledge/shop/archive-3.md")!.y); // in force first
+    expect(app.texts().filter((t) => /https:|\*\*|`|另一行/.test(t))).toEqual([]);
+    expect(app.shows("id:found-knowledge/shop/archive-20.md")).toBe(false);
+    await app.press("id:more-found");
+    expect(app.shows("id:found-knowledge/shop/archive-20.md")).toBe(true);
+    await app.type("id:knowledge-search", "脚本");
+    await app.submit("id:knowledge-search");
+    await app.waitUntil(() => app.shows("id:found-decisions >> text:1"));
+  });
+
+  test("the other pages do not wait for the decisions, and their group says it is still being read", async () => {
+    const app = await at({ network: network({}, 9000) as any }, phone, {});
+    await app.waitFor("id:file-knowledge/shop.md");
+    expect(app.shows("id:group-decisions >> text:读取中…")).toBe(true);
+    await app.clock!.runFor(9500);
+    await app.waitFor("id:file-decisions/closed/D-1234.md");
+  });
+
+  test("a page's bar has its name, its group and its age, not its path", async () => {
+    const app = await at({ network: network() as any });
+    await app.waitFor("id:doc-text");
+    expect(app.shows("id:page-title >> text:/当前重点/") || app.shows("当前重点")).toBe(true);
+    expect(app.shows("关于你 · 昨天更新")).toBe(true);
+    expect(app.shows("text:/memory\\/focus/")).toBe(false);
+  });
+
+  test("tasks that read a page are named, also the ones the status no longer has, by one read", async () => {
+    let asked = 0;
+    const s = server({ "knowledge/site.md": { content: "- 一\n", version: 1, title: "网站", used: ["T-0008", "T-0009", "T-0010"] }, "knowledge/api.md": { content: "- 二\n", version: 1, title: "接口", used: ["T-0007"] } },
+      { status: { recent: [{ id: "T-0010", title: "修好了", state: "done" }] } });
+    const app = await at({ network: { ...s.network, [`GET ${URL}/api/tasks?*`]: () => { asked++; return { body: { tasks: [{ id: "T-0009", title: "每天清点库存", state: "done" }] } }; } } as any });
+    await app.press("id:file-knowledge/site.md");
+    await app.waitFor("id:used-T-0009 >> text:每天清点库存");
+    expect(app.layout("id:used-T-0009")!.y).toBeLessThan(app.layout("id:used-T-0008")!.y); // a number says nothing: last
+    expect(app.shows("id:used-T-0010 >> text:T-0010")).toBe(false);
+    await app.press("id:file-knowledge/api.md");
+    await app.waitFor("id:used-T-0007");
+    expect(asked).toBe(1);
+  });
+
+  test("names and ages", () => {
+    lang.set("zh");
+    expect(["Lessons learned (auto-appended by agents)", "Owner principles（续）：不常用的几条", "网站（预发）", "shop · 2026-03-05 · T-0638", "2026-03-05 · T-0679 · 旧货架的记录", "T-0001"].map(fileTitle))
+      .toEqual(["通用经验", "你的原则（续）：不常用的几条", "网站（预发）", "shop · 2026-03-05", "2026-03-05 · 旧货架的记录", "T-0001"]);
+    lang.set("en");
+    expect(fileTitle("Current focus (perishable — maintained by the weekly focus check; dated)")).toBe("Current focus");
+    expect(previewLines("# x\n\n- **Checkout speed.** Two of five are live.\n- Short sentences (always)\n")).toEqual(["Checkout speed", "Short sentences (always)"]);
+    const now = Date.parse("2026-12-26T12:00:00Z");
+    expect([1, 6, 47].map((d) => ageLabel(new Date(now - d * 86_400_000).toISOString(), now))).toEqual(["Yesterday", "6 d ago", "Nov 9"]);
+  });
+});
+
 describe("a document", () => {
   test("an edit previews changed lines before saving, saves, and can be followed by another", async () => {
     const app = await demo();
@@ -342,6 +451,9 @@ describe("a document", () => {
       expect(app.shows("text:/首屏慢/")).toBe(true);
       expect(app.shows("text:/## Answer|Answer \\(owner/")).toBe(false);
       expect(app.shows("id:doc-edit")).toBe(false);
+      expect(app.texts().filter((t) => /换成自托管，旧/.test(t)).length).toBe(1); // the chosen one is not listed again
+      expect(app.shows("text:/保持现状/")).toBe(true);
+      expect(app.shows("text:/decisions\\//")).toBe(false);
     });
 
   const card = (meta: string, answer: string) => `---\nid: D-0102\nquestion: 日报几点发？\noptions: A: 早上 | B: 晚上\nanswered: 2026-12-21T08:02:00Z\n${meta}\n---\n## Context\n每天都有人看。\n\n## Options\n- A: 早上\n- B: 晚上\n\n${answer}\n`;
@@ -368,9 +480,9 @@ describe("a document", () => {
     await app.waitFor("合并 #7 吗？");
     expect(app.shows("要不要升级 bun？")).toBe(true);
     expect(app.shows("D-0105")).toBe(true);
-    expect(app.shows("dev/memory")).toBe(false);
+    expect(app.shows("dev：笔记")).toBe(false);
     await app.press("id:older-roles");
-    expect(app.shows("dev/memory")).toBe(true);
+    expect(app.shows("dev：笔记")).toBe(true);
   });
 
   test("a rule that is gone says so instead of opening an empty editor", async () => {

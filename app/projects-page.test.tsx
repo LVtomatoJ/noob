@@ -726,6 +726,22 @@ describe("a project's conversation", () => {
     await app.waitFor("text:Message 0");
   });
 
+  test("under its tasks a phone shows the latest thirty messages, and the rest on request", async () => {
+    const old = Array.from({ length: 45 }, (_, i) => ({ id: `m${i}`, ts: ago(2000 - i), from: "noob@studio", kind: "notice", text: `Message ${i}.`, channel: "shop" }));
+    const app = await open("./App.tsx", { ...phone, network: { ...network([], old.slice(-40)), [`GET ${URL}/api/status`]: { body: status }, [`GET ${URL}/api/channels`]: { body: { channels: [shop] } },
+      [`GET ${URL}/api/channels/feed?*`]: (r: Req) => { const n = Number(r.url.match(/limit=(\d+)/)![1]); return { body: { events: old.slice(-n), more: old.length > n } }; } } });
+    await visit(app, "projects");
+    await app.waitFor("id:project-shop");
+    await app.press("id:project-shop");
+    await app.waitFor("id:timeline-more >> text:Load earlier messages"); // no number: the server has more than are here
+    await app.scroll("id:timeline", 400);
+    await app.waitFor("text:Message 15.");
+    expect(app.shows("text:Message 14.")).toBe(false);
+    await app.press("id:timeline-more");
+    await app.waitFor("text:Message 0.");
+    expect(app.shows("id:timeline-more")).toBe(false);
+  });
+
   test("earlier messages are not counted as new, and stay while new ones come in", async () => {
     const said = Array.from({ length: 300 }, (_, i) => ({ id: `m${i}`, ts: ago(2000 - i), from: "Noob@studio", kind: "system", text: `Message ${i}.`, channel: "shop" }));
     let last = ago(60);

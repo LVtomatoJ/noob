@@ -2,11 +2,11 @@
 import { cleanup, computed, effect, lifecycle, signal, untracked, View } from "nsh";
 import { Input, Menu } from "nsh/base";
 import { type Desk, keepsWriting, type Route } from "../desk";
-import { areaAutonomy, type Automation, automationOf, automationTitle, autonomyLabel, cliKey, cliLabel, everyLabel, needsLabel, patches, type TaskInfo } from "../hub";
+import { areaAutonomy, type Automation, automationOf, automationTitle, autonomyLabel, cliKey, cliLabel, doing, everyLabel, needsLabel, patches, type TaskInfo } from "../hub";
 import { L } from "../i18n";
 import { ago, AutonomyPick, Dropdown, Field, FieldLabel, giveUp, RunnerPick, since, TextArea } from "../parts";
 import { BarButton, Button, colors, dense, Dot, fieldFocus, float, focusRing, Frame, Group, H, hovered, Icon, IconButton, ListColumn, ListGroup, ListRow, Live, menuBox, menuEnter, MenuPanel, MenuRow, Note, Nothing, Panel, Para, Ring, Row, RowLine, Screen, showAlert, Switch, T, V, well } from "../ui";
-import { canRun, lastSeen, manual, RunButton, RunMessage, running, Runs, step } from "./automation-runs";
+import { canRun, lastSeen, manual, RunButton, RunMessage, running, Runs } from "./automation-runs";
 import { byPrimary, Days, reads, Schedule, zoneNote } from "./automation-schedule";
 import { type FleetClock, fleetClock, everyOf, type Plan, planOf, skipsDays, UNITS } from "./automation-time";
 
@@ -69,7 +69,7 @@ const ownTitle = () => L("Noob’s own upkeep", "Noob 自己的维护");
 const empty = () => L("Nothing runs by itself yet. Describe something you do regularly and Noob can do it on time.", "还没有会自己运行的事。把定期要做的事写下来，Noob 到点就做。");
 const loading = () => L("Loading…", "读取中…");
 type Next = (a: Automation) => number | undefined;
-const nextBy = (d: Desk, clock: FleetClock, now: number): Next => (a) => a.enabled ? clock.starts({ ...a, last: a.last ?? lastSeen(d, a.name) }, now, d.hub.status()?.hub?.online !== false) : undefined;
+export const nextBy = (d: Desk, clock: FleetClock, now: number): Next => (a) => a.enabled ? clock.starts({ ...a, last: a.last ?? lastSeen(d, a.name) }, now, d.hub.status()?.hub?.online !== false) : undefined;
 const routines = (d: Desk) => d.settings.view()?.effective.routines ?? [];
 const on = (d: Desk, next: Next) => routines(d).filter((a) => a.enabled && a.task !== false).sort((a, b) => (next(a) ?? Infinity) - (next(b) ?? Infinity));
 export const firstAutomation = (d: Desk): Route | null => {
@@ -202,7 +202,7 @@ function Due(props: { board: Board; a: Automation; list?: boolean }) {
       }>
         <ListRow testID={`automation-${id}`} label={label()} title={automationTitle(a())} lines={2} selected={d.selected(r)} onPress={() => d.pick(r)}
           sub={<V><T t="subh" c={bad() ? colors.warn : colors.muted} num lines={2}>{[when()?.today ? time() : when()?.label ?? (!a().enabled ? offTitle() : ""), when() ? cadence() : whenOf(a(), true)].filter(Boolean).join(" · ")}</T>
-            <If when={live()}>{(task) => <H gap={5}><Ring size={13} /><Live>{step(task()) || L("Running", "正在运行")}</Live></H>}</If>
+            <If when={live()}>{(task) => <H gap={5}><Ring size={13} /><Live>{doing(task().activity) || L("Running", "正在运行")}</Live></H>}</If>
             <RunMessage desk={d} id={id} /></V>} beside={controls()} />
       </If>
     </>
@@ -233,10 +233,10 @@ function Timeline(props: { board: Board }) {
         <H style={{ height: 76, paddingTop: 12 }}>
           <View style={{ width: "31%", paddingRight: 8 }}>
             <If when={current()}>{(t) =>
-              <View role="button" testID={`running-${t().id}`} accessibilityLabel={`${name(t())} · ${step(t())}`} onPress={() => d.open({ name: "task", id: t().id })}
+              <View role="button" testID={`running-${t().id}`} accessibilityLabel={`${name(t())} · ${doing(t().activity)}`} onPress={() => d.open({ name: "task", id: t().id })}
                 activeStyle={{ opacity: 0.7 }} focusStyle={focusRing()} style={{ minHeight: 44, justifyContent: "center", gap: 2 }}>
                 <H gap={4}><T t="foot" w={500} lines={2} style={{ flex: 1 }}>{name(t())}</T><Ring size={15} /></H>
-                <Live t="cap">{step(t()) || since(t().started)}</Live>
+                <Live t="cap">{doing(t().activity) || since(t().started)}</Live>
               </View>}
             </If>
           </View>
@@ -259,7 +259,7 @@ function Timeline(props: { board: Board }) {
           <Dot c={colors.text} size={10} /><View style={{ width: 2, height: 74, backgroundColor: colors.text }} /><T t="cap" w={700} num>{time(b.now())}</T>
         </View>
       </View>
-      <Each of={b.active().slice(1)} key={(t) => t.id}>{(t) => <Row lead={<Ring />} title={name(t())} sub={<Live>{step(t()) || t().host || L("Running", "正在运行")}</Live>} go onPress={() => d.open({ name: "task", id: t().id })} />}</Each>
+      <Each of={b.active().slice(1)} key={(t) => t.id}>{(t) => <Row lead={<Ring />} title={name(t())} sub={<Live>{doing(t().activity) || t().host || L("Running", "正在运行")}</Live>} go onPress={() => d.open({ name: "task", id: t().id })} />}</Each>
     </Group>
   );
 }
@@ -608,9 +608,9 @@ function OneAutomation(props: { desk: Desk; id: string }) {
       <If when={c.clock().known && skipsDays(planOf(x().every))}><Days clock={c.clock()} every={x().every} next={slot()} now={c.now()} running={!!current()} /></If>
       <If when={!d.wide()}>
         <If when={current()}>{(t) =>
-          <View testID="running-step" role="button" accessibilityLabel={`${L("Running", "正在运行")} · ${step(t())}`} onPress={() => d.open({ name: "task", id: t().id })} activeStyle={{ opacity: 0.75 }} focusStyle={focusRing(-2)}
+          <View testID="running-step" role="button" accessibilityLabel={`${L("Running", "正在运行")} · ${doing(t().activity)}`} onPress={() => d.open({ name: "task", id: t().id })} activeStyle={{ opacity: 0.75 }} focusStyle={focusRing(-2)}
             style={{ flexDirection: "row", paddingHorizontal: 14, alignItems: "center", minHeight: 52, gap: 10, borderRadius: 18, ...well() }}>
-            <Ring size={18} /><T t="head">{L("Running", "正在运行")}</T><V style={{ flex: 1 }}><Live t="foot">{step(t()) || t().host || ""}</Live></V>
+            <Ring size={18} /><T t="head">{L("Running", "正在运行")}</T><V style={{ flex: 1 }}><Live t="foot">{doing(t().activity) || t().host || ""}</Live></V>
             <T t="subh" c={colors.muted} num>{since(t().started)}</T><Icon name="chevron" size={16} tint={colors.muted} />
           </View>}
         </If>

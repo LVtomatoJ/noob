@@ -1,7 +1,7 @@
 // A manual run can be requested from the timeline, the list or the detail. They share one pending request.
 import { computed, effect, signal, untracked, View } from "nsh";
 import { type Desk, keepsWriting } from "../desk";
-import { activityLine, type Automation, automationOf, automationTitle, cliName, doing, isQueued, type TaskInfo } from "../hub";
+import { type Automation, automationOf, automationTitle, cliName, doing, isQueued, type TaskInfo } from "../hub";
 import { L } from "../i18n";
 import { failure, since, stateText } from "../parts";
 import { Button, colors, dense, Group, H, Icon, IconButton, Live, Para, Ring, Row, T, TaskMark } from "../ui";
@@ -18,8 +18,6 @@ const live = (d: Desk, id: string) => [
 ];
 /** When it was last seen to start: of one that another machine starts the primary knows no more. */
 export const lastSeen = (d: Desk, id: string) => live(d, id).map((t) => t.created || t.started || "").sort().at(-1) || undefined;
-/** What a run is doing, or for how long it has done nothing: short, because it stands in narrow places and the task's page has the rest. */
-export const step = (t: TaskInfo) => activityLine(t.activity)?.quiet ? L(`Quiet for ${since(t.activity!.at)}`, `${since(t.activity!.at)}没有动静`) : doing(t.activity);
 /** A result in a row: its links and marks take the room of the words. */
 const plain = (text = "") => text.replace(/https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:issues|pull)\/(\d+)[^\s（）()，。；、]*/g, "#$1").replace(/https?:\/\/(?:www\.)?([\w.-]+)[^\s（）()，。；、]*/g, "$1").replace(/\*\*|`/g, "").trim();
 const idle = (t?: TaskInfo) => !!t?.quiet && t.state === "done";
@@ -114,7 +112,7 @@ function RunRow(props: { desk: Desk; task: TaskInfo; clock: FleetClock; now: num
   const detail = () => {
     const x = t(), state = stateText(x.state);
     return [x.parent && L("Follow-up", "后续任务"), x.state !== "done" && !active() && title() !== state && state,
-      (active() && step(x)) || at(), ...(dense() ? [x.host, x.cli && cliName(x.cli)] : [])].filter(Boolean).join(" · ");
+      (active() && doing(x.activity)) || at(), ...(dense() ? [x.host, x.cli && cliName(x.cli)] : [])].filter(Boolean).join(" · ");
   };
   const busy = signal(false), error = signal(""), unavailable = signal(false);
   const stop = async () => {

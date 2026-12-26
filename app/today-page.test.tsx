@@ -23,6 +23,21 @@ describe("today", () => {
     expect(posts[0]).toMatchObject({ text: "D-0001 B" });
   });
 
+  test("a merge card is called by its question, not by the line the server puts above it, on Today and on its page", async () => {
+    const pr = "https://github.com/acme/shop/pull/7", ask = `Merge ${pr} and release it?`;
+    const card = { id: "m", ts: ts(1), from: "hub", kind: "decision", ref: "D-0002", text: `${pr} needs you to merge\n\n${ask}\n\nAll 12 checks pass.\n\nRecommended: *A*`, options: ["A: Merge", "B: Wait"] };
+    for (const question of [ask, undefined]) {
+      const app = await open("./App.tsx", { ...phone, network: { ...hub([]), [`GET ${URL}/api/feed`]: { body: { events: [card] } }, [`GET ${URL}/api/status`]: { body: { ...status, decisions: [{ id: "D-0002", kind: "decision", held: true, question }] } } } });
+      await app.waitFor("id:first-open >> text:Merge shop#7 and release it?");
+      expect(app.shows("needs you to merge")).toBe(false);
+      await app.press("id:first-open");
+      await app.waitFor("id:card-D-0002");
+      await app.waitFor("text:All 12 checks pass.");
+      expect(app.texts().filter((t) => t.includes("and release it?")).length).toBe(1);
+      app.dispose();
+    }
+  });
+
   test("the second press of a double tap does not answer the card that takes the first one's place", async () => {
     const posts: { text: string }[] = [], next = { id: "n", ts: ts(9), from: "hub", kind: "decision", ref: "D-0002", text: "Delete the old database?\n\nRecommended: *A*", options: ["A: Delete it", "B: Keep it"] };
     const app = await open("./App.tsx", { ...phone, clock: {}, network: { ...hub(posts, [next]), [`GET ${URL}/api/status`]: { body: { ...status, decisions: [...status.decisions, { id: "D-0002", kind: "decision", held: true }] } } } });

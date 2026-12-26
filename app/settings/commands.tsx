@@ -37,7 +37,7 @@ export function CommandRows(props: { settings: Settings }) {
       <Row testID="command-row-builtin" icon="refresh" title={L("/Update all machines", "/更新所有机器")} trail={L("Built-in", "内置")}
         sub={L("Idle machines update and restart now. Busy ones finish their tasks first.", "空闲的机器马上更新并重启，有任务在跑的等跑完再更新。")} subLines={0} />
       <Each of={saved()} key={(c) => c.name}>
-        {(c) => <Row testID={`command-row-${c().name}`} icon="cmd" title={`/${c().name}`} sub={c().text} subLines={2} go
+        {(c) => <Row testID={`command-row-${c().name}`} icon="cmd" title={`/${c().name}`} sub={c().text} go
           label={L(`Edit command ${c().name}`, `编辑指令 ${c().name}`)} onPress={() => open(c())} />}
       </Each>
       <Row icon="plus" title={L("New command", "新建指令")} onPress={() => open()} disabled={!st.view()} testID="command-new" />

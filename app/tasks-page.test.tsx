@@ -43,7 +43,9 @@ describe("tasks helpers", () => {
     expect(resultLine("Answered in https://github.com/acme/shop/issues/977#issuecomment-4820011733 and closed it.")).toBe("Answered in shop#977 and closed it.");
     expect(resultLine("The nightly build is green (https://ci.example.com/runs/88213/logs).")).toBe("The nightly build is green.");
     expect(resultLine("https://status.example.com/incidents/77 ：三台机器都恢复了")).toBe("三台机器都恢复了");
-    expect(resultLine('agent returned no result block (exit 1): {"type":"result","is_error":true}')).toBe("Broke off without a result");
+    expect(resultLine('agent returned no result block (exit 1): {"type":"result","is_error":true}')).toBe("It stopped without a result");
+    expect(resultLine("agent returned no result block. tail: read ECONNRESET")).toBe("The AI service could not be reached");
+    expect(resultLine("(done, no summary)")).toBe("");
     expect(resultLine()).toBe("");
   });
 
@@ -162,7 +164,7 @@ describe("tasks page", () => {
       await app.waitFor("Fix ScrollView blank space after a taller window");
       await app.waitFor("text:/Opened PR #5771/");
       await app.waitFor("id:task-history >> text:/^Needs your decision · Asked the author/");
-      expect(app.shows("id:task-history >> text:Broke off without a result")).toBe(true);
+      expect(app.shows("id:task-history >> text:It stopped without a result")).toBe(true);
       expect(app.shows("text:/no result block/")).toBe(false);
       expect(app.shows("id:task-history >> text:Cancelled")).toBe(true);
       expect(app.shows("id:task-history >> text:Stopped halfway: 12 of 40 are sorted.")).toBe(true); // the clock says that it is queued

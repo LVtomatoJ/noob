@@ -5,7 +5,7 @@ import { Composer, composerNow, written } from "../composer";
 import type { Desk } from "../desk";
 import { type Attachment, doing, isQueued, notifyPrefsOf, type TaskInfo, updateLine } from "../hub";
 import { L } from "../i18n";
-import { under } from "../message";
+import { roomOf, under } from "../message";
 import { ago, since, stateText } from "../parts";
 import { PastedDoc } from "../reader";
 import { Button, colors, corner, dense, focusRing, Group, H, hovered, Icon, type IconName, Live, MenuPanel, menuBox, menuEnter, MenuRow, MenuSep, Panel, Para, Ring, Row, soft, T, TaskMark, V } from "../ui";
@@ -29,8 +29,8 @@ export function openAsk(d: Desk, start?: { text?: string; project?: string }) {
 }
 export const closeAsk = () => open.set(false);
 
-/** The jobs handed over last, each once: one press writes it again. */
-const RECENT = 3;
+/** The jobs handed over last, each once: one press writes it again. A word or two was talk, not a job. */
+const RECENT = 3, JOB = 14;
 const IDEAS = (): [IconName, string][] => [
   ["merge", L("Review the open pull requests", "审查一遍待处理的 PR")],
   ["document", L("Go through this week’s issues and tell me which ones need me", "汇总本周 issue，说清楚哪些要我处理")],
@@ -79,7 +79,7 @@ export function AskPanel(props: { desk: Desk }) {
   };
   const recent = computed(() => {
     const seen = new Set<string>();
-    return d.hub.events().filter((e) => e.kind === "owner" && !e.ref && !e.thread && e.text.trim() && !/^[DLPT]-[A-Z]?\d{4,}\b/.test(e.text)).reverse()
+    return d.hub.events().filter((e) => e.kind === "owner" && !e.ref && !e.thread && roomOf(e.text.trim()) >= JOB && !/^[DLPT]-[A-Z]?\d{4,}\b/.test(e.text)).reverse()
       .filter((e) => { const k = e.text.trim(); return !seen.has(k) && seen.add(k); }).slice(0, RECENT);
   });
   const Lines = () => (
@@ -112,7 +112,7 @@ export function AskPanel(props: { desk: Desk }) {
           }>
             <MenuPanel>
               <MenuRow testID="ask-project-none" label={L("No project", "不放进项目")} checked={!picked()} onSelect={() => project.set("")} />
-              <Each of={projects()} key={(c) => c.slug}>{(c) => <MenuRow testID={`ask-project-${c().slug}`} label={c().name} detail={c().goal ? first(c().goal!) : undefined} checked={project() === c().slug} onSelect={() => project.set(c().slug)} />}</Each>
+              <Each of={projects()} key={(c) => c.slug}>{(c) => <MenuRow testID={`ask-project-${c().slug}`} label={c().name} checked={project() === c().slug} onSelect={() => project.set(c().slug)} />}</Each>
               <MenuSep />
               <MenuRow label={L("All projects", "看所有项目")} onSelect={() => show(() => d.openPlace("projects"))} />
             </MenuPanel>

@@ -4,15 +4,18 @@ import { readBlocks } from "../blocks";
 import type { Desk } from "../desk";
 import { attachmentName, isImage } from "../files";
 import {
-  answeredIds, answerOf, asksOf, choiceLabel, type HubEvent, isHub, isVideo, merge, taskConversation, type TaskInfo,
+  answeredIds, answerOf, asksOf, choicesOf, type HubEvent, isHub, isVideo, merge, taskConversation, type TaskInfo, whyFailed,
 } from "../hub";
 import { L } from "../i18n";
-import { answerText, askLine, IGNORE, optionText } from "../message";
+import { answerText, askLine, IGNORE, optionName, optionWords, shortGitHubRefs } from "../message";
 import { failure } from "../parts";
 import { Frame } from "../ui";
 
 type Detail = TaskInfo & { events?: HubEvent[]; decisions?: string[] };
 type Action = "cancel" | "retry" | "restore";
+
+/** A tool's bare name in the log ("exec"): the line after it has the command. */
+const BARE = /^(exec|bash|shell|local_shell|command|ToolSearch\b.*)$/i;
 
 export function taskModel(d: Desk, id: string) {
   const frame = Frame(), hub = d.hub, box = `task:${id}`;
@@ -45,7 +48,8 @@ export function taskModel(d: Desk, id: string) {
     cleanup(() => clearTimeout(timer));
   });
   const plan = () => (active() ? task()?.activity?.plan : task()?.plan) ?? [];
-  const steps = () => task()?.log?.length || task()?.steps?.length || 0;
+  const log = computed(() => { const all = task()?.log ?? [], told = all.filter((l) => l.command || !BARE.test(l.text.trim())); return told.length ? told : all; });
+  const steps = () => log().length || task()?.steps?.length || 0;
   let revision = 0, timer: ReturnType<typeof setTimeout> | undefined, gone = false;
   cleanup(() => { gone = true; revision++; clearTimeout(timer); });
   async function read(prefer = false) {
@@ -111,7 +115,7 @@ export function taskModel(d: Desk, id: string) {
   const conversation = computed(() => {
     const t = task();
     if (!t) return [];
-    const history = taskConversation(t, talk());
+    const history = taskConversation(t, talk()).map((e) => { const why = e.id.startsWith("run:") ? whyFailed(e.text) : undefined; return why?.raw ? { ...e, text: why.text } : e; });
     // Pending messages go last even if an old task file is ahead of this device's clock.
     const local = new Set(d.sender.events().map((e) => e.id));
     return local.size ? [...history.filter((e) => !local.has(e.id)), ...history.filter((e) => local.has(e.id))] : history;
@@ -127,10 +131,9 @@ export function taskModel(d: Desk, id: string) {
     return [{ ...p, repo: match[1], number: match[2], question }];
   }));
   const decisions = computed(() => asksOf(talk()).map((e) => {
-    const ref = e.ref!, a = answerOf(all(), ref);
-    const opt = a && a !== IGNORE ? optionText(e, a.split(/[\s,，]/)[0]) : "";
-    return { ref, ts: e.ts, question: askLine(e.text) || ref,
-      answer: a === null ? null : a === IGNORE ? L("Ignored", "忽略") : opt && opt !== choiceLabel(a) ? opt : answerText(`${ref} ${a}`) };
+    const ref = e.ref!, a = answerOf(all(), ref), c = e.kind === "decision" ? choicesOf(e).find((x) => x.toUpperCase() === a?.toUpperCase()) : undefined;
+    const said = a === null ? null : a === IGNORE ? L("Ignored", "忽略") : answerText(`${ref} ${a}`);
+    return { ref, ts: e.ts, question: shortGitHubRefs(askLine(e.text)) || ref, answer: c ? optionName(e, c) : said, whole: c ? optionWords(e, c) : said };
   }));
   // Words sent to a blocked task can answer its card, even before the question appears in the feed.
   const suggestions = () => state() !== "blocked" && detail()?.state !== "blocked" && state() !== "cancelled" && !d.boxes.of(box).ref()
@@ -148,6 +151,6 @@ export function taskModel(d: Desk, id: string) {
     }
     return out;
   });
-  return { d, id, box, task, state, active, plan, steps, error, read, act, busy, away, note, noRetry, noRestore, talk, conversation, settled, waiting, decisions, suggestions, outputs, pulls };
+  return { d, id, box, task, state, active, plan, log, steps, error, read, act, busy, away, note, noRetry, noRestore, talk, conversation, settled, waiting, decisions, suggestions, outputs, pulls };
 }
 export type TaskModel = ReturnType<typeof taskModel>;

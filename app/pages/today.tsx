@@ -7,8 +7,10 @@ import { Composer, composerNow } from "../composer";
 import type { Desk, Route, Waiting } from "../desk";
 import { automationTitle, cardText, cliName, dateTimeOf, dayKey, doing, everyLabel, isQueued, type TaskInfo, timeOf, weekday } from "../hub";
 import { L } from "../i18n";
-import { answersHere, askLine, shortGitHubRefs } from "../message";
+import { answersHere, askLine, isHeadline, shortGitHubRefs } from "../message";
 import { ago, since } from "../parts";
+import { fleetClock } from "./automation-time";
+import { nextBy } from "./automations";
 import { pendingCardBody } from "./skills-common";
 import { headline, type Problem, problems, results } from "../today";
 import { BarButton, Button, Card, colors, dense, focusRing, Group, GroupHead, H, Icon, type IconName, ListColumn, ListGroup, ListRow, Live, Ring, Row, Screen, T, V } from "../ui";
@@ -23,8 +25,8 @@ export function asks(w: Waiting): { title: string; sub: string; icon: IconName }
   if (items.length) return { icon: "noob", title: L(`Noob would like to do ${items.length === 1 ? "this" : `these ${items.length} things`}`, `Noob 想做这 ${items.length} 件事`), sub: items.map((i) => i.title).join(L(", ", "，")) };
   const text = cardText(e?.text ?? ""), lines = text.split("\n").map(askLine).filter(Boolean);
   if (e?.kind === "login") return { icon, title: firstWords(text) || w.id, sub: L("The link to sign in works for 30 minutes", "登录链接 30 分钟内有效") };
-  const title = w.question || lines[0] || w.id;
-  return { icon, title: shortGitHubRefs(title), sub: lines.find((l) => l !== title && !title.startsWith(l) && !/^\*?[DLP]-/.test(l)) ?? "" };
+  const title = (w.question && !isHeadline(w.question) ? w.question : lines.find((l) => !isHeadline(l))) || w.question || lines[0] || w.id;
+  return { icon, title: shortGitHubRefs(title), sub: shortGitHubRefs(lines.find((l) => l !== title && !title.startsWith(l) && !isHeadline(l) && !/^\*?[DLP]-/.test(l)) ?? "") };
 }
 const model = (d: Desk) => {
   const s = d.hub.status;
@@ -272,8 +274,11 @@ function Summary(props: { d: Desk }) {
   effect(() => { if (!untracked(d.settings.view)) d.settings.load(); });
   const running = () => m.running().length;
   const online = () => (m.s()?.hosts ?? []).filter((h) => !h.primary || m.s()?.hub?.online !== false).length;
-  const next = () => m.s()?.hub?.online === false ? [] : (d.settings.view()?.effective.routines ?? []).filter((x) => x.enabled && x.task !== false && x.next && Date.parse(x.next) > Date.now())
-    .sort((a, b) => Date.parse(a.next!) - Date.parse(b.next!)).slice(0, 3);
+  const next = () => {
+    const now = Date.now(), starts = nextBy(d, fleetClock(d.settings.view()?.effective.tz), now);
+    return (d.settings.view()?.effective.routines ?? []).filter((x) => x.task !== false).map((x) => ({ ...x, at: starts(x) ?? 0 })).filter((x) => x.at > now)
+      .sort((x, y) => x.at - y.at).slice(0, 3).map((x) => ({ ...x, next: new Date(x.at).toISOString() }));
+  };
   const when = (iso: string) => {
     const minutes = Math.ceil((Date.parse(iso) - Date.now()) / 60_000);
     if (minutes < 60) return L(`In ${minutes} min`, `${minutes} 分钟后`);

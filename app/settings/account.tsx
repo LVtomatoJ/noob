@@ -8,7 +8,7 @@ import { LangChoices, pickLang, SegmentedControl, setTheme, THEME_PREFS, type Th
 import { showAlert } from "../parts";
 import { Button, Cap, colors, dense, Group, H, Indicator, type IndicatorStatus, raise, Row, Segmented, T, V } from "../ui";
 import { AllowIps } from "./access";
-import { hostText, priv, PrivateSwitch } from "./parts";
+import { hostText, priv, PrivateSwitch, shown as clear } from "./parts";
 
 /** What the connection to the server is doing. */
 export const connLabel = (c: string) => c === "live" ? L("Server connected", "服务器已连接") : c === "unauthorized" ? L("Signed out", "登录已过期") : c === "blocked" ? L("This network is blocked", "这个网络被拦截了") : L("Reconnecting…", "重连中…");
@@ -78,8 +78,8 @@ export function AccountSettings(props: { desk: Desk }) {
       <H gap={14}>
         <View style={{ width: 52, height: 52, borderRadius: 16, borderCurve: "continuous", alignItems: "center", justifyContent: "center", flexShrink: 0, ...raise() }}><Cap size={32} /></View>
         <V gap={1} style={{ flex: 1 }}>
-          <T t="title" lines={1} header>{email(d) || host()}</T>
-          <H gap={7}><Indicator size={7} status={connStatus(conn())} /><T testID="account-url" c={colors.muted} lines={1} style={{ flexShrink: 1 }}>{conn() === "live" ? L(`Connected to ${host()}`, `已连接到 ${host()}`) : `${connLabel(conn())} ${host()}`}</T></H>
+          <T t="title" lines={1} header>{clear(email(d) || host()) ?? L("Signed in", "已登录")}</T>
+          <H gap={7}><Indicator size={7} status={connStatus(conn())} /><T testID="account-url" c={colors.muted} lines={1} style={{ flexShrink: 1 }}>{!clear(host()) ? connLabel(conn()) : conn() === "live" ? L(`Connected to ${host()}`, `已连接到 ${host()}`) : `${connLabel(conn())} ${host()}`}</T></H>
         </V>
         <Button testID="logout" label={L("Sign out", "退出登录")} disabled={leaving()} onPress={() => void signOut()} />
       </H>

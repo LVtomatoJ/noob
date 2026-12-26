@@ -16,12 +16,12 @@ import { AccountRows, MCP_HINT } from "./accounts";
 import { CommandRows } from "./commands";
 import { DiscordSettings } from "./discord";
 import { McpRows } from "./mcp";
-import { Group as Wrap, hostText } from "./parts";
+import { Group as Wrap, hostText, shown } from "./parts";
 import { LEVEL_SHORT, PermissionSettings } from "./permissions";
 import { SecretRows } from "./secrets";
 import { SlackSettings, slackShort } from "./slack";
 import { StorageSettings } from "./storage";
-import { fleetLine, revLine, VersionSettings } from "./version";
+import { fleetLine, versionShort, VersionSettings } from "./version";
 
 /** Each section's name and icon, and words that find it in the search besides its name (what is on its page), in both languages. */
 const SECTIONS = (): Record<Id, [title: string, icon: IconName, words: string]> => ({
@@ -88,8 +88,8 @@ function states(d: Desk) {
     discord: () => (view() ? discordShort(view()!.effective.discord) : undefined),
     general: () => L(themeTitle(themePref()), `${themeTitle(themePref())}，${LANGS.find((l) => l.id === lang())?.label}`), // no room for both in English
     storage: () => (view() ? L(`${mediaDaysOf(view())} days`, `${mediaDaysOf(view())} 天`) : undefined),
-    version: () => (fleetLine(d.hub)?.busy ? L("Updating…", "正在更新…") : revLine(d.hub.status()?.hosts)),
-    account: () => hostText(d.hub.cfg.url),
+    version: () => (fleetLine(d.hub)?.busy ? L("Updating…", "正在更新…") : versionShort(d.hub.status()?.hosts)),
+    account: () => shown(hostText(d.hub.cfg.url)),
   };
   return { accounts, of: (id: Id) => say[id]?.() };
 }
@@ -103,7 +103,7 @@ function Tile(props: { id: Id; desk: Desk; say: string; foot?: string; warn?: bo
       style={{ flex: 1, minWidth: 0, minHeight: 106, justifyContent: "space-between", paddingVertical: 12, paddingHorizontal: 16, borderRadius: corner.card, borderCurve: "continuous", ...raise() }}>
       <H style={{ justifyContent: "space-between" }}><T t="subh" c={colors.muted} lines={1} fit style={{ flexShrink: 1 }}>{titleOf(props.id)}</T><View style={{ marginRight: -4, opacity: 0.7 }}><Icon name="chevron" size={16} weight={2.4} tint={colors.muted} /></View></H>
       <H gap={5} style={{ minHeight: 40, alignItems: "baseline" }}>{props.children}</H>
-      <T t="foot" w={props.warn ? 500 : 400} c={props.warn ? colors.warn : colors.muted} lines={1}>{props.foot ?? " "}</T>
+      <T t="foot" w={props.warn ? 500 : 400} c={props.warn ? colors.warn : colors.muted} lines={2}>{props.foot ?? " "}</T>
     </View>
   );
 }
@@ -113,13 +113,14 @@ export function SettingsPage(props: { desk: Desk }) {
   read(d);
   readEmail();
   const level = () => d.settings.view()?.effective.autonomy ?? "";
+  const who = () => shown(email(d) || "") ?? shown(hostText(d.hub.cfg.url)) ?? titleOf("account");
   const row = (id: Id) => <Row testID={`settings-section-${id}`} icon={SECTIONS()[id][1]} title={titleOf(id)} trail={s.of(id)} label={[titleOf(id), s.of(id)].filter(Boolean).join(L(", ", "，"))} go onPress={() => d.open(to(id))} />;
   return (
     <Screen testID="phone-settings" title={L("Settings", "设置")} gap={20}>
       <Problem testID="settings-note" text={d.settings.error()} again={d.settings.view() ? undefined : d.settings.load} />
       <Group>
-        <Row testID="settings-section-account" minHeight={78} go onPress={() => d.open(to("account"))} label={[titleOf("account"), email(d) || hostText(d.hub.cfg.url), connLabel(d.hub.conn())].join(L(", ", "，"))}
-          title={<T t="title2" lines={1}>{email(d) || hostText(d.hub.cfg.url)}</T>}
+        <Row testID="settings-section-account" minHeight={78} go onPress={() => d.open(to("account"))} label={[...new Set([titleOf("account"), who(), connLabel(d.hub.conn())])].join(L(", ", "，"))}
+          title={<T t="title2" lines={1}>{who()}</T>}
           sub={<H gap={7}><Indicator status={connStatus(d.hub.conn())} /><T testID="settings-conn" t="subh" c={colors.muted} lines={1}>{connLabel(d.hub.conn())}</T></H>} />
       </Group>
       <H gap={12} style={{ alignItems: "stretch" }}>

@@ -340,6 +340,26 @@ describe("handing over a job", () => {
     expect(posts[0]).toMatchObject({ text: "先说一句\n帮我汇总一下本周的 issue", channel: "site" });
   });
 
+  test("a word of thanks is no job to hand over again, and the projects stand in the list by their names", async () => {
+    const owner = (id: string, text: string) => ({ id, ts: ts(20), from: "owner", kind: "owner", text });
+    const chans = [{ slug: "site", name: "Site", goal: "上线新网站，月底之前把所有的旧页面都搬过去，搬完再关掉旧的服务器", status: "active", created: ts(-900), last_activity: ts(5), stale: false, count: 0, refs: [], items: [] }];
+    const app = await ask({ ...PHONE, network: { ...hub([], [owner("j1", "帮我汇总一下本周的 issue"), owner("j2", "好的，谢谢"), owner("j3", "hi")]), [`GET ${URL}/api/channels`]: { body: { channels: chans } } } });
+    await app.waitFor("id:ask-recent >> text:帮我汇总一下本周的 issue");
+    expect(["好的，谢谢", "hi"].filter((t) => app.shows(`id:ask-recent >> text:${t}`))).toEqual([]);
+    await app.press("id:ask-project");
+    await app.waitFor("id:ask-project-site");
+    expect(app.shows("id:ask-project-site >> text:/搬过去/")).toBe(false);
+  });
+
+  test("on a phone the field starts low, what was handed over last under it, and grows with a whole brief", async () => {
+    const app = await ask({ ...PHONE, network: hub([]) });
+    const tall = () => app.layout("id:composer")!.height, before = tall();
+    expect(before).toBeLessThan(160);
+    await app.type("id:composer", "检查一下网站有没有死链，把每个页面的图片也看一遍，太大的压缩，缺说明的补上。\n".repeat(8));
+    await app.waitUntil(() => tall() > before);
+    expect(tall()).toBeLessThan(300);
+  });
+
   test("\"Update all machines\" shows what each waits for; a no to the question changes nothing", async () => {
     let asked = false;
     const at = new Date().toISOString();

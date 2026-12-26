@@ -2,11 +2,11 @@
 import { computed, openUrl, signal, View } from "nsh";
 import { type Block, readBlocks } from "../blocks";
 import { attachmentName, isDoc } from "../files";
-import { automationOf, cliName, isAsk, isHub, mediaUrl, type Pull, skillsOf } from "../hub";
+import { automationOf, automationTitle, cliName, isAsk, isHub, mediaUrl, type Pull, skillsOf } from "../hub";
 import { L } from "../i18n";
+import { roomOf, shortGitHubRefs } from "../message";
 import { clock } from "../parts";
-import { firstLine } from "../rich";
-import { Badge, Big, Card, colors, dense, Group, H, Row, T, Tries, V } from "../ui";
+import { Badge, Big, Card, colors, dense, Group, H, Icon, Row, T, Tries, V } from "../ui";
 import type { TaskModel } from "./task-model";
 import { asks } from "./today";
 
@@ -81,26 +81,27 @@ export function Next(props: { m: TaskModel; write: (line: string) => void }) {
   );
 }
 
+/** What an agent calls its files is the same in every task. */
+const docName = (name: string) => ({ report: L("Report", "报告"), pr: L("PR description", "PR 说明"), "pr-body": L("PR description", "PR 说明"), changes: L("What changed", "改动说明"), resume: L("Notes to go on from", "接着做的笔记") } as Record<string, string>)[name.toLowerCase()] ?? name;
 const pullLabel = (state: Pull["state"]) => ({ draft: L("Draft", "草稿"), open: L("Open", "待合并"), merged: L("Merged", "已合并"), closed: L("Closed", "已关闭") })[state];
 export function Products(props: { m: TaskModel }) {
   const m = props.m, d = m.d, all = signal(false);
   const changes = () => m.task()?.changes;
-  const showChanges = () => changes() && (changes()!.files > 0 || m.state() !== "failed");
+  const showChanges = () => !!changes()?.files;
   const shown = () => all() ? m.outputs() : m.outputs().slice(0, 3);
   return (
     <If when={m.outputs().length || m.pulls().length || showChanges()}>
       <Group testID="task-outputs" title={L("Outputs", "产物")}>
         <Each of={shown()}>{(p) => {
           const name = attachmentName(p()), src = mediaUrl(d.hub.cfg.url, d.hub.cfg.token, p());
-          return <Row testID="task-output" icon={isDoc(name) ? "document" : "download"} title={name.replace(/\.(md|markdown)$/i, "")} lines={2}
-            sub={isDoc(name) ? L("Report", "报告") : undefined} go label={L(`Open ${name}`, `打开 ${name}`)}
+          return <Row testID="task-output" icon={isDoc(name) ? "document" : "download"} title={docName(name.replace(/\.(md|markdown)$/i, ""))} lines={2} go label={L(`Open ${name}`, `打开 ${name}`)}
             onPress={() => isDoc(name) ? d.read({ src, name, beside: true }) : void openUrl(src).catch(() => d.settings.toast.show(L("Couldn’t open the file", "文件没能打开")))} />;
         }}</Each>
         <If when={!all() && m.outputs().length > 3}>
           <Row testID="task-outputs-more" icon="chevron-down" title={L(`Show all ${m.outputs().length} files`, `显示全部 ${m.outputs().length} 个文件`)} onPress={() => all.set(true)} />
         </If>
         <Each of={m.pulls()} key={(p) => p.url}>{(p) =>
-          <Row testID="task-pull" icon="merge" title={`PR #${p().number} · ${p().title.slice(0, 120)}`} lines={2} sub={p().repo} trail={pullLabel(p().state)} go
+          <Row testID="task-pull" icon="merge" title={p().title.slice(0, 120) || `PR #${p().number}`} lines={2} sub={`${p().repo.split("/")[1]} #${p().number} · ${pullLabel(p().state)}`} go
             beside={<If when={p().question}>{(w) => <View testID="task-waiting">
               <View role="button" testID="task-decision" accessibilityLabel={w().question} style={{ minHeight: dense() ? 32 : 44, justifyContent: "center" }}
                 onPress={() => d.open({ name: "card", id: w().id })}><Badge variant="you" label={L("Your decision", "等你决定")} /></View>
@@ -125,30 +126,56 @@ export function Questions(props: { m: TaskModel }) {
   return (
     <If when={cards().length}><Group you testID="task-waiting">
       <Each of={cards()} key={(w) => w.id}>{(w) =>
-        <Row you testID="task-decision" icon={asks(w()).icon} title={w().question || m.decisions().find((x) => x.ref === w().id)?.question || w().id} w={600} lines={3}
-          sub={L(`${w().id} · Needs your decision`, `${w().id} · 等你决定`)} go onPress={() => m.d.open({ name: "card", id: w().id })} />
+        <Row you testID="task-decision" icon={asks(w()).icon} title={shortGitHubRefs(w().question ?? "") || m.decisions().find((x) => x.ref === w().id)?.question || w().id} w={600} lines={3}
+          sub={L("Needs your decision", "等你决定")} go onPress={() => m.d.open({ name: "card", id: w().id })} />
       }</Each>
     </Group></If>
   );
 }
+/** What was asked while it ran, and what the owner said to it. An answer can be a whole instruction: its name here, all of it at a press. */
 export function Updates(props: { m: TaskModel }) {
-  const m = props.m;
+  const m = props.m, open = signal<string[]>([]);
   const items = () => m.decisions().filter((x) => !m.waiting().some((w) => w.id === x.ref));
-  const last = () => m.task()?.runs?.at(-1);
   return (
-    <If when={items().length}><Group testID="task-decisions" title={L("Decisions & updates", "决定与更新")}>
-      <Each of={items()} key={(x) => x.ref}>{(x) =>
-        <Row testID="task-decision" icon={x().answer === null ? "bubble" : "check"} title={x().question} lines={2} trail={clock(x().ts)}
-          sub={[x().ref, x().answer ?? (!m.settled().has(x().ref) ? L("Needs your decision", "等你决定") : "")].filter(Boolean).join(" · ")} subLines={0} />
-      }</Each>
-      <If when={!m.active() && last()?.summary ? last() : null}>{(r) =>
-        <Row testID="task-result" icon={r().status === "failed" ? "warning" : "document"} title={L("Result", "结果")} sub={firstLine(r().summary)} subLines={0} trail={clock(r().ts)} />
-      }</If>
+    <If when={items().length}><Group testID="task-decisions" title={L("Your decisions", "你的决定")}>
+      <Each of={items()} key={(x) => x.ref}>{(x) => {
+        const all = () => open().includes(x().ref), more = () => roomOf(x().question) > 64 || x().whole !== x().answer || roomOf(x().answer ?? "") > 64;
+        const flip = () => open.update((o) => all() ? o.filter((r) => r !== x().ref) : [...o, x().ref]);
+        return <Row testID="task-decision" icon={x().answer === null ? "bubble" : "check"} title={x().question} lines={all() ? 0 : 2} subLines={all() ? 0 : 2} trail={dense() ? clock(x().ts) : undefined}
+          sub={(all() ? x().whole : x().answer) ?? (m.settled().has(x().ref) ? undefined : L("Needs your decision", "等你决定"))} onPress={more() ? flip : undefined}
+          end={more() ? <Icon name={all() ? "chevron-up" : "chevron-down"} size={15} tint={colors.muted} /> : undefined} />;
+      }}</Each>
     </Group></If>
   );
 }
 
+/** What it found on the way: the newest first while that is all there is, behind one row once the result says it. */
+export function Findings(props: { m: TaskModel }) {
+  const m = props.m, all = signal(false);
+  const found = () => [...(m.task()?.findings ?? [])].reverse(), folded = () => m.state() === "done" && !!m.task()?.runs?.at(-1)?.summary;
+  const shown = () => all() ? found() : folded() ? [] : found().slice(0, found().length > 4 ? 3 : 4);
+  return (
+    <If when={found().length}>
+      <Group testID="task-findings" title={folded() ? undefined : m.active() ? L("Findings so far", "目前的结果") : L("Findings", "查到的结果")}>
+        <If when={folded()}><Row testID="task-findings-more" icon="document" title={L(`${found().length} findings along the way`, `过程中查到的 ${found().length} 条`)} onPress={() => all.set(!all())}
+          end={<Icon name={all() ? "chevron-up" : "chevron-down"} size={15} tint={colors.muted} />} /></If>
+        <Each of={shown()}>{(x) => <Row title={shortGitHubRefs(x().text.slice(0, 1000))} lines={0} sub={dense() ? undefined : clock(x().at)} trail={dense() ? clock(x().at) : undefined} />}</Each>
+        <If when={!folded() && shown().length < found().length}>
+          <Row testID="task-findings-more" title={L(`Show all ${found().length}`, `显示全部 ${found().length} 条`)} c={colors.muted} end={<Icon name="chevron-down" size={15} tint={colors.muted} />} onPress={() => all.set(true)} />
+        </If>
+      </Group>
+    </If>
+  );
+}
+
 export const runner = (m: TaskModel) => m.task()?.cli || m.task()?.runs?.at(-1)?.cli || "";
+/** The automation it is a run of, by the name the owner knows. */
+export const automationName = (m: TaskModel) => {
+  const id = automationOf(m.task() ?? {}), a = id && m.d.settings.view()?.effective?.routines.find((r) => r.name === id);
+  return a ? automationTitle(a) : id;
+};
+/** The task it goes on from. */
+export const parentOf = (m: TaskModel) => m.task()?.source?.match(/^(?:approved:)?followup:(T-[A-Z]?\d{4,})$/)?.[1];
 export const host = (m: TaskModel) => m.task()?.host || m.task()?.runs?.at(-1)?.host || "";
 export function SkillsUsed(props: { m: TaskModel }) {
   const m = props.m;
@@ -159,14 +186,14 @@ export function SkillsUsed(props: { m: TaskModel }) {
 export function Details(props: { m: TaskModel }) {
   const m = props.m, d = m.d, t = () => m.task()!, auto = () => automationOf(t());
   const skills = () => skillsOf(t()), model = () => t().activity?.model ?? t().model;
-  const parent = () => t().source?.match(/^(?:approved:)?followup:(T-[A-Z]?\d{4,})$/)?.[1];
+  const parent = () => parentOf(m);
   return (
     <If when={host(m) || runner(m) || model() || skills().length || auto() || parent() || Number(t().attempt) > 1}>
       <Group title={L("Details", "详情")} testID="task-details">
         <If when={host(m)}><Row icon="machine" title={host(m)} trail={t().started ? L(`Started ${clock(t().started!)}`, `${clock(t().started!)} 开始`) : undefined} go onPress={() => d.open({ name: "host", host: host(m) })} /></If>
         <If when={runner(m) || model()}><Row icon="terminal" title={cliName(runner(m)) || model()} sub={runner(m) ? model() : undefined} go onPress={() => d.openSettings("claude")} /></If>
         <If when={skills().length}><SkillsUsed m={m} /></If>
-        <If when={auto()}><Row icon="automation" title={auto()} go onPress={() => d.open({ name: "automation", id: auto()! })} /></If>
+        <If when={auto()}><Row icon="automation" title={automationName(m)!} go onPress={() => d.open({ name: "automation", id: auto()! })} /></If>
         <If when={parent()}><Row icon="layers" title={parent()} sub={L("Follow-up to this task", "来自这个任务")} go onPress={() => d.open({ name: "task", id: parent()! })} /></If>
         <If when={Number(t().attempt) > 1}><Row icon="refresh" title={L(`Attempt ${t().attempt}`, `第 ${t().attempt} 次`)} /></If>
       </Group>

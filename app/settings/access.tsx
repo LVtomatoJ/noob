@@ -7,8 +7,8 @@ import { Badge, Button, colors, dense, Group, H, Icon, IconButton, Input, Para, 
 import { priv, privIn } from "./parts";
 
 export const SECRETS_HINT = () => L(
-  "Entered once here, used by every machine. Stored encrypted in your own cloud, never in the team's data; this app can replace or delete a key but never show it again. A machine's own environment variable is used when no key here has that name.",
-  "在这里填一次，所有机器都能用。加密保存在你自己的云端，不进共享数据；客户端只能替换或删除，无法再查看。这里没有的名字，才使用机器自己的同名环境变量。",
+  "Entered once, used by every machine. Stored encrypted; a key can be replaced or deleted, never shown again. A name that is not here is read from the machine’s own environment.",
+  "填一次，所有机器都能用。加密保存，之后只能替换或删除，不能再看。这里没有的名字，用机器自己的同名环境变量。",
 );
 
 const ALLOW_HINT = () => L(

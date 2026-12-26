@@ -52,7 +52,7 @@ function Guilds(props: { st: Settings; view: DiscordView }) {
               <Row testID={`discord-guild-${g().id}`} icon="layers" title={g().name} w={600} lines={2}
                 sub={view().guilds?.some((x) => x.id === g().id) ? undefined : L("Not connected", "未连接")}
                 end={<If when={available().length}>
-                  <Dropdown testID={`discord-add-${g().id}`} label={L("Watch", "关注")} value={L("Add channel", "添加频道")}
+                  <Dropdown hideLabel testID={`discord-add-${g().id}`} label={L("Watch", "关注")} value={L("Add channel", "添加频道")}
                     options={available().map((c) => ({ id: c.id, label: name(c.id), detail: c.forum ? L("Forum", "论坛") : undefined, testID: `discord-add-${c.id}` }))}
                     selected="" onPick={(id) => void set(g(), id, true)} />
                 </If>} />
@@ -74,12 +74,25 @@ export function DiscordSettings(props: { settings: Settings; Wrap: Wrap }) {
   const st = props.settings, W = props.Wrap;
   const token = DISCORD_KEYS[0];
   void st.loadSecrets();
-  const saved = () => !!st.secrets()?.some((k) => k.name === token.name);
+  const saved = () => st.view()?.effective.discord?.state === "connected" || !!st.secrets()?.some((k) => k.name === token.name);
   const account = (v: DiscordView) => {
     const n = v.guilds?.length ?? 0;
     return v.state === "connected" && v.bot ? `@${v.bot} · ${L(`${n} ${n === 1 ? "server" : "servers"}`, `${n} 个服务器`)}` : "";
   };
   const next = (v: DiscordView) => v.error === "intents" ? 1 : v.error === "token_rejected" ? 2 : !saved() ? 0 : !v.guilds?.length ? 3 : -1;
+  const Setup = (props: { v: DiscordView }) => (
+    <W title={L("Connect your bot", "连接 Bot")} hint={L("Invite the bot only where it can view channels, read history and send messages and thread replies. The saved token stays hidden.", "Bot 只需查看频道、读取历史、发送消息和在子区回复的权限。令牌保存后不再显示。")}>
+      <Steps st={st} next={next(props.v)} steps={[
+        { id: "discord-step-create", title: L("Create an application", "创建应用"), hint: L("In the Developer Portal, choose New Application. Open the Bot page.", "在 Developer Portal 点 New Application，然后打开 Bot 页。"),
+          url: DISCORD_PORTAL, label: L("Open Portal", "打开 Portal"), actionID: "discord-step-create-open" },
+        { id: "discord-step-intent", title: L("Turn on Message Content Intent", "开启 Message Content Intent"), hint: L("On the Bot page, find Privileged Gateway Intents. Noob needs this to read questions.", "在 Bot 页找到 Privileged Gateway Intents。不开就读不到问题。"),
+          url: DISCORD_PORTAL, label: L("Open Portal", "打开 Portal"), actionID: "discord-step-intent-open" },
+        { id: "discord-key-DISCORD_BOT_TOKEN", title: token.label(), hint: token.hint(), key: token.name, actionID: "discord-key-set" },
+        { id: "discord-step-invite", title: L("Invite the bot to a server", "邀请 Bot 加入服务器"), hint: props.v.app ? L("Choose a server, then Authorize.", "选择服务器，点 Authorize。") : L("Available once the bot connects.", "Bot 连上之后可用。"),
+          url: props.v.app ? discordInviteUrl(props.v.app, props.v.permissions) : undefined, label: L("Invite", "邀请"), actionID: "discord-invite" },
+      ]} />
+    </W>
+  );
   return (
     <If when={st.view()?.effective.discord} else={<UpdatePrimary st={st} id="discord" Wrap={W} />}>
       {(v) => <>
@@ -88,17 +101,8 @@ export function DiscordSettings(props: { settings: Settings; Wrap: Wrap }) {
           hint={L("Noob answers technical questions once with a source. It never replies to bots. Plans, release dates, promises, business and people go in your daily digest.", "Noob 只解答技术问题，附上查过的出处，每条消息最多答一次，不回复 Bot。计划、发布时间、承诺、商务和人事留到每日汇总。")}
           detail={v().state === "error" ? discordError(v().error) : !v().rules.enabled ? L("Turn on to watch Discord.", "开启后关注 Discord。")
             : saved() ? L("The primary machine connects within a minute or two.", "主控机会在一两分钟内连接。") : L("Finish the four steps below.", "完成下方四步。")} />
-        <W title={L("Connect your bot", "连接 Bot")} hint={L("Invite the bot only where it can view channels, read history and send messages and thread replies. The saved token stays hidden.", "Bot 只需查看频道、读取历史、发送消息和在子区回复的权限。令牌保存后不再显示。")}>
-          <Steps st={st} next={next(v())} steps={[
-            { id: "discord-step-create", title: L("Create an application", "创建应用"), hint: L("In the Developer Portal, choose New Application. Open the Bot page.", "在 Developer Portal 点 New Application，然后打开 Bot 页。"),
-              url: DISCORD_PORTAL, label: L("Open Portal", "打开 Portal"), actionID: "discord-step-create-open" },
-            { id: "discord-step-intent", title: L("Turn on Message Content Intent", "开启 Message Content Intent"), hint: L("On the Bot page, find Privileged Gateway Intents. Noob needs this to read questions.", "在 Bot 页找到 Privileged Gateway Intents。不开就读不到问题。"),
-              url: DISCORD_PORTAL, label: L("Open Portal", "打开 Portal"), actionID: "discord-step-intent-open" },
-            { id: "discord-key-DISCORD_BOT_TOKEN", title: token.label(), hint: token.hint(), key: token.name, actionID: "discord-key-set" },
-            { id: "discord-step-invite", title: L("Invite the bot to a server", "邀请 Bot 加入服务器"), hint: v().app ? L("Choose a server, then Authorize.", "选择服务器，点 Authorize。") : L("Available once the bot connects.", "Bot 连上之后可用。"),
-              url: v().app ? discordInviteUrl(v().app!, v().permissions) : undefined, label: L("Invite", "邀请"), actionID: "discord-invite" },
-          ]} />
-        </W>
+        <If when={v().rules.enabled}>
+        <If when={next(v()) >= 0}><Setup v={v()} /></If>
         <W title={L("Channels Noob watches", "关注的频道")} hint={L("Only messages in these channels, threads and forum posts reach Noob.", "只有这些频道、子区和论坛帖子里的消息会交给 Noob。")}>
           <Guilds st={st} view={v()} />
         </W>
@@ -108,6 +112,8 @@ export function DiscordSettings(props: { settings: Settings; Wrap: Wrap }) {
         <W title={L("Signature", "署名")}>
           <ReplyField st={st} id="discord" value={v().rules.signature} placeholder={discordSignature()} />
         </W>
+        <If when={next(v()) < 0}><Setup v={v()} /></If>
+        </If>
       </>}
     </If>
   );

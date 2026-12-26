@@ -10,7 +10,7 @@ import { isDoc, recentDocs } from "../files";
 import { answerOf, asksOf, automationOf, cardText, choicesOf, type HubEvent, mediaUrl, merge, offered, recommended, TAGS, type TaskInfo } from "../hub";
 import { L } from "../i18n";
 import { MediaRow } from "../media";
-import { answerText, askLine, buttonWords, type Option, optionName, optionOf, optionWords, pressable, roomOf, shortGitHubRefs } from "../message";
+import { answerText, askLine, buttonWords, isHeadline, type Option, optionName, optionOf, optionWords, pressable, roomOf, shortGitHubRefs } from "../message";
 import { ago } from "../parts";
 import { BarButton, Button, Card, colors, dense, focusRing, footRoom, Group, H, Icon, Kbd, key, Para, Row, RowLine, Screen, Story, T, touch, V } from "../ui";
 import { Approved, Offers, offersOf } from "./offers";
@@ -21,8 +21,8 @@ const other = () => L("Something else…", "其他指示…");
 const later = () => L("Later", "以后再说");
 const withoutLetter = (s: string) => s.replace(/^[A-Z]\s*[:：.、)]\s*/, "");
 const titleOf = (e: HubEvent, question?: string) => {
-  const first = firstWords(e.text);
-  return e.kind === "login" ? first || question || e.ref! : question || first || e.ref!;
+  if (e.kind === "login") return firstWords(e.text) || question || e.ref!;
+  return (question && !isHeadline(question) ? question : firstWords(e.text.split("\n").find((l) => l.trim() && !isHeadline(l)) ?? "")) || question || e.ref!;
 };
 
 /** A report can be attached to the question or to the work behind it. Only the hub's own media may go to the reader. */
@@ -53,8 +53,8 @@ function Evidence(props: { d: Desk; e: HubEvent; task?: string; question: string
   const named = () => readBlocks(e.blocks, true).blocks.some((b) => b.type === "sources" && b.items.some((x) => x.ref === props.task && !x.url));
   const words = () => {
     const text = cardText(e.text).trim();
-    const first = text.split("\n")[0], linked = /\]\(|https?:\/\//; // the headline is plain text: a link in it is opened here
-    if (askLine(first) === props.question && !linked.test(first)) return text.slice(first.length).trim();
+    const lines = text.split("\n"), at = lines.findIndex((l) => l.trim() && !isHeadline(l)), linked = /\]\(|https?:\/\//; // the title is plain text: a link in it is opened here, or in the line above the question
+    if (askLine(lines[at] ?? "") === props.question && (at > 0 || !linked.test(lines[at]))) return lines.filter((_, i) => i !== at).join("\n").trim();
     return text.startsWith(props.question) && !linked.test(props.question) ? text.slice(props.question.length).trim() : text;
   };
   const story = computed(() => {

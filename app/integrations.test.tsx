@@ -182,6 +182,9 @@ describe("integrations", () => {
     await app.waitUntil(() => starts.length === 1);
     expect(starts[0]).toEqual({ name: "linear" });
     await app.waitFor("id:mcp-signout-linear");
+    // one row: the name, the button and the switch side by side, the address only while private values show
+    expect(app.layout("id:mcp-enabled-linear")!.y).toBeLessThan(app.layout("id:mcp-edit-linear")!.y + app.layout("id:mcp-edit-linear")!.height);
+    expect([app.shows("id:mcp-row-linear >> text:Remote"), app.shows("text:/\\*\\*|mcp.linear.app/")]).toEqual([true, false]);
     await app.press("id:mcp-signout-linear");
     await app.waitFor("id:mcp-signin-linear");
   });
@@ -262,7 +265,9 @@ describe("integrations", () => {
     expect(sent[0]).toEqual({ name: "GITHUB_TOKEN", value: "ghp_live_value" });
     await app.waitFor("id:secret-row-GITHUB_TOKEN");
     expect(app.shows("text:ghp_live_value")).toBe(false);
+    expect(app.shows("text:/ ago$/")).toBe(false); // when it was saved is said where it is replaced
     await app.press("id:secret-row-GITHUB_TOKEN"); // the whole row opens the editor
+    expect(app.shows("id:secret-editor >> text:/^Saved .* ago$/")).toBe(true);
     expect(app.value("id:secret-value")).toBe("");
     await app.type("id:secret-value", "replacement");
     app.onDialog(() => "Cancel");
@@ -409,6 +414,7 @@ describe("integrations", () => {
     expect(puts[3]).toEqual({ slack: { channels: ["C0456EFGH"] } });
     await app.waitUntil(() => app.count("id:slack-channel-C0123ABCD") === 0);
     // Check: the result folds to one line, opened by itself when something needs attention, and folds on a press
+    await app.waitUntil(() => !app.shows("id:settings-toast")); // it lies over the button
     await app.press("id:slack-check-run");
     await app.waitFor("text:/^The server runs an older Noob/"); // and can be asked again after its update
     old = false;
@@ -419,7 +425,8 @@ describe("integrations", () => {
     await app.press("id:slack-check-summary");
     await app.waitUntil(() => app.count("id:slack-check-item-scope:channels:read") === 0);
     await app.press("id:slack-check-summary");
-    await app.waitFor("id:slack-check-item-app_token");
+    await app.waitFor("id:slack-check-item-scope:channels:read");
+    expect(app.shows("id:slack-check-item-app_token")).toBe(false); // only what needs attention
     // the signature: Noob's own by default, previewed as the muted line under a reply
     await app.waitFor("text:🤖 Noob · Opus 5.6 acting for @you");
     await app.type("id:slack-signature", "Sent by my assistant");
@@ -487,6 +494,27 @@ describe("integrations", () => {
     await app.press(`id:discord-channel-remove-${HELP}`);
     await app.waitUntil(() => puts.length === 5);
     expect(puts[4].discord.guilds[0].channels).toEqual([FORUM]);
+  });
+
+  test("Slack and Discord show their switch alone while off; connected, their steps are one row that opens, even with the keys unread", async () => {
+    const rules = (enabled: boolean) => ({ enabled, channels: ["C0123ABCD", "C0456EFGH"], daily_limit: 10, signature: "", guilds: [{ id: "1100000000000000001", name: "Acme", channels: ["2200000000000000001"] }] });
+    const link = (on: boolean) => ({ state: on ? "connected" : "off", received: 1284, replied: 7, waiting: 12, permissions: "0", names: { C0123ABCD: "customer-support-escalations-apac" }, bot: "noob-bot", app: "123", guilds: rules(on).guilds.map((g) => ({ ...g, channels: [{ id: g.channels[0], name: "help" }] })), rules: rules(on) });
+    for (const id of ["slack", "discord"]) for (const on of [false, true]) {
+      const app = await open("./App.tsx", { ...wide, width: 390, height: 844, platform: "ios", network: { ...server([]),
+        [`GET ${URL}/api/settings`]: { body: { ...view([]), effective: { ...view([]).effective, [id]: link(on) } } }, [`GET ${URL}/api/secrets`]: { status: 500 },
+      } });
+      await go(app, "settings");
+      await app.press(`id:settings-section-${id}`);
+      await app.waitFor(`id:${id}-enabled`);
+      const parts = () => ["steps-done", `${id}-signature`, `${id}-step-create`].map((x) => app.count(`id:${x}`));
+      expect(parts()).toEqual(on ? [1, 1, 0] : [0, 0, 0]);
+      if (!on) continue;
+      expect(app.shows("1284")).toBe(true);
+      // a channel by its name; one that has none keeps its id
+      if (id === "slack") expect([app.shows("text:#customer-support-escalations-apac"), app.shows("text:C0123ABCD"), app.shows("text:#C0456EFGH")]).toEqual([true, false, true]);
+      await app.press("id:steps-done");
+      expect(parts()).toEqual([1, 1, 1]);
+    }
   });
 
   test("a missing Discord section offers the fleet update, waits for confirmation, and is there once the update is through", async () => {

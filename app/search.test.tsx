@@ -16,7 +16,7 @@ function server(asked: string[], extra: Record<string, unknown> = {}) {
     [`GET ${URL}/api/channels`]: { body: { channels: [project] } },
     [`GET ${URL}/api/skills`]: { body: { rev: 1, mode: "review", skills: [skill] } },
     [`GET ${URL}/api/settings`]: { body: { current: { commands: [{ name: "weekly", text: "Sum up the website work of this week" }] }, options: { clis: [], autonomy: [] },
-      effective: { autonomy: "assisted", max_parallel: 2, routines: [{ name: "links", desc: "Check the website links", every: "daily@08:00", enabled: false }] } } },
+      effective: { autonomy: "assisted", max_parallel: 2, routines: [{ name: "links", desc: "Check the website links", every: "daily@08:00", enabled: false, prompt: "Open each page.\nA page over 3 s goes in the slowness list." }] } } },
     [`GET ${URL}/api/tasks?*`]: (r: { url: string }) => { asked.push(`tasks ${q(r)}`); return { body: { tasks: [{ id: "T-0001", title: `Old work on the ${q(r)}`, state: "done", updated: ts(2), summary: "All links work" }], total: 1 } }; },
     [`GET ${URL}/api/search?*`]: (r: { url: string }) => { asked.push(`said ${q(r)}`); return { body: {
       messages: [{ id: "e0", ts: ts(0), from: "owner", text: `Is the ${q(r)} up?`, channel: "website" }], reports: [{ path: "/media/1-report.md", title: "Speed report", line: `The ${q(r)} opens in 1.1 s`, ts: ts(20) }] } }; },
@@ -31,6 +31,31 @@ describe("search", () => {
     expect(near("# Title\n- **Short** line", ["short"])).toBe("Short line");
     expect(near(`${"long ".repeat(20)}then the cookie is late`, ["cookie"])).toMatch(/^….{12}cookie is late$/);
     expect(near("nothing of it here", ["cookie"])).toBe("nothing of it here");
+    // two letters are a word of their own, not a part of another
+    expect(near("The principles stay\nThe CI is green", ["ci"])).toBe("The CI is green");
+  });
+
+  test("a task's number finds that task first; the runs of an automation are one row, a report sent twice is one; no address, no number nobody asked for", async () => {
+    const run = (n: number, state: string, summary?: string) => ({ id: `T-O${n}`, title: "Nightly check of the shop", source: "routine:nightly-check", state, updated: ts(60 - n % 100), summary });
+    const tasks = [run(8804, "queued"), run(8803, "done", "Nightly check: nothing new"), run(8802, "done", "Nightly check: nothing new"), run(8801, "failed", "agent returned no result block. tail: a b c"),
+      { id: "T-O0731", title: "The nightly check misses a page", state: "done", updated: ts(1), summary: "Merged. The nightly check is in https://github.com/acme/web/pull/731 now" }];
+    const reports = [1, 2].map((n) => ({ path: `/media/${n}-nightly.md`, title: "Nightly figures", line: "The nightly check in numbers", ts: ts(n) }));
+    const app = await open("./App.tsx", { ...phone, clock: {}, network: server([], { [`GET ${URL}/api/tasks?*`]: { body: { tasks, total: 5 } }, [`GET ${URL}/api/search?*`]: { body: { messages: [], reports } } }) });
+    await app.waitFor("id:needs-you");
+    await app.press("id:search");
+    await app.type("id:search-field", "nightly");
+    await app.clock!.runFor(400);
+    await app.waitFor("id:hit-T-O8803"); // the last one that came to something, not the one still in the queue
+    expect(["T-O8804", "T-O8802", "T-O8801"].filter((id) => app.shows(`id:hit-${id}`))).toEqual([]);
+    await app.waitFor("id:hit-T-O0731 >> text:Merged. The nightly check is in web#731 now");
+    expect(app.shows("id:hit-report:/media/1-nightly.md")).toBe(true);
+    expect(app.shows("id:hit-report:/media/2-nightly.md")).toBe(false);
+    await app.press("id:hit-more:task");
+    for (const id of ["T-O8804", "T-O8802", "T-O8801"]) await app.waitFor(`id:hit-${id}`);
+    await app.clear("id:search-field");
+    await app.type("id:search-field", "731");
+    await app.clock!.runFor(400);
+    await app.waitFor("id:hit-T-O0731 >> text:/^T-O0731 · .*web#731 now$/");
   });
 
   test("Mod+K finds what the app has at once and what the server knows a moment later; the keys move, what is picked shows beside, Return opens", async () => {
@@ -49,17 +74,28 @@ describe("search", () => {
     for (const id of ["report:/media/1-report.md", "doc:knowledge/website.md", "e0"]) await app.waitFor(`id:hit-${id}`);
     expect(asked.toSorted()).toEqual(["files website", "said website", "tasks website"]); // one round for a word typed at once
     await app.waitFor("8 results");
-    // the first is picked; two down is the project, and its own words stand beside
+    // the first is picked; what is called so comes before what mentions it, and its own words stand beside
     await app.waitFor("id:search-beside >> text:Old work on the website");
     await app.keyboard.press("down");
-    await app.waitFor("id:search-beside >> text:Speed report");
-    await app.keyboard.press("down");
     await app.waitFor("id:search-beside >> text:Launch by Friday");
-    await app.keyboard.press("up");
     await app.keyboard.press("down");
+    await app.waitUntil(() => !app.shows("id:search-beside >> text:Launch by Friday"));
+    await app.keyboard.press("up");
     await app.submit("id:search-field");
     await app.waitFor("id:page-project");
     expect(app.shows("id:search-panel")).toBe(false);
+  });
+
+  test("an automation found by what it is told to do shows that line, one found by its name when it runs", async () => {
+    const app = await open("./App.tsx", { ...phone, network: server([]), clock: {} });
+    await app.waitFor("id:needs-you");
+    await app.press("id:search");
+    await app.type("id:search-field", "slowness");
+    await app.waitFor("id:hit-automation:links >> text:/slowness list/");
+    await app.clear("id:search-field");
+    await app.type("id:search-field", "links");
+    await app.waitFor("id:hit-automation:links >> text:/^Off · /");
+    expect(app.shows("id:hit-automation:links >> text:/slowness/")).toBe(false);
   });
 
   test("a press picks, a second one opens; a report opens in the reader; Escape and the same key close", async () => {

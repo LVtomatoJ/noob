@@ -6,10 +6,10 @@ import { Dialog, Input } from "nsh/base";
 import { Blocks } from "../blocks-view";
 import { searchKey } from "../connect";
 import { type Desk, type Place, PLACES, placeName, type Route, type Section } from "../desk";
-import { automationTitle, cliName, commandItems, doing, everyLabel, groupRules, type HubEvent, isQueued, RULE_PREFIXES, type TaskInfo } from "../hub";
+import { automationOf, automationTitle, cliName, commandItems, doing, everyLabel, groupRules, type HubEvent, isQueued, RULE_PREFIXES, type TaskInfo, whyFailed } from "../hub";
 import { L } from "../i18n";
 import { toggleTheme } from "../look";
-import { askLine } from "../message";
+import { askLine, shortGitHubRefs } from "../message";
 import { ago, since, stateText } from "../parts";
 import { skillSummary } from "../skills";
 import { alpha, Button, colors, corner, dialogLayer, focusRing, Group, ground, H, hovered, Icon, IconButton, type IconName, isWide, Kbd, Live, Ring, Row, RowLine, SearchField, sheet, showAlert, Spinner, T, touch, type TypeName, V, words as uiWords } from "../ui";
@@ -37,14 +37,18 @@ type Hit = {
   what?: string; verb?: string;
   /** Beside the list in a window: more of it, what an agent had drawn, figures. */
   text?: string; event?: HubEvent; live?: string; facts?: [string, string | undefined][];
+  /** A run of this automation. */
+  auto?: string;
 };
 
-const has = (words: string[], ...of: (string | undefined)[]) => { const hay = of.join("\n").toLowerCase(); return words.every((w) => hay.includes(w)); };
+/** Two letters count at the start of a word: "ci" is no part of "principles". */
+const pattern = (w: string) => (/^[a-z]{2}$/.test(w) ? "(?<![a-z])" : "") + w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const has = (words: string[], ...of: (string | undefined)[]) => { const hay = of.join("\n"); return words.every((w) => new RegExp(pattern(w), "i").test(hay)); };
 /** One line of Markdown as plain text. */
-const plain = (line: string) => askLine(line.replace(/^\s*(?:#+|[-*>]|\d+\.)\s+/, ""));
+const plain = (line: string) => shortGitHubRefs(askLine(line.replace(/^\s*(?:#+|[-*>]|\d+\.)\s+/, "")));
 /** The line that has the words, from a little before the first of them, so a long one still shows it. */
 export function near(text: string, words: string[]): string {
-  const lines = text.split("\n").map(plain).filter(Boolean), at = (l: string) => Math.min(...words.map((w) => l.toLowerCase().indexOf(w)).filter((i) => i >= 0));
+  const lines = text.split("\n").map(plain).filter(Boolean), at = (l: string) => Math.min(...words.map((w) => l.search(new RegExp(pattern(w), "i"))).filter((i) => i >= 0));
   const line = lines.find((l) => Number.isFinite(at(l))) ?? lines[0] ?? "", i = at(line);
   return Number.isFinite(i) && i > 28 ? `…${line.slice(i - 12)}` : line;
 }
@@ -52,15 +56,17 @@ export function near(text: string, words: string[]): string {
 // ---------------------------------------------------------------- what the app has
 
 const project = (d: Desk, slug?: string) => (slug ? d.projects.list().find((c) => c.slug === slug)?.name ?? slug : undefined);
-function taskHit(d: Desk, t: TaskInfo): Hit {
+function taskHit(d: Desk, t: TaskInfo, words: string[]): Hit {
   const s = d.hub.status(), on = t.state === "active" || !!s?.active?.some((a) => a.id === t.id), a = on ? doing(t.activity) : "";
-  const state = on ? L("In progress", "进行中") : stateText(t.state), result = (t.summary || t.runs?.at(-1)?.summary || "").split("\n")[0];
+  const state = on ? L("In progress", "进行中") : stateText(t.state), said = t.summary || t.runs?.at(-1)?.summary || "", whole = t.state === "failed" ? whyFailed(said).text : said, result = near(whole, words);
+  const named = words.some((w) => w.length > 2 && t.id.toLowerCase().includes(w));
   return {
     id: t.id, kind: "task", to: { name: "task", id: t.id }, title: t.title, icon: on ? "ring" : t.state === "done" ? "check" : t.state === "failed" ? "warning" : t.state === "cancelled" ? "close" : "clock",
-    sub: [t.id, t.state === "done" && result ? "" : state, on ? "" : result, on || !result ? project(d, t.channels?.[0]) : ""].filter(Boolean).join(" · "), when: on ? since(t.started) : isQueued(t.state) ? "" : ago(t.updated),
-    text: on ? undefined : result, live: a || undefined,
+    auto: automationOf(t),
+    sub: [named ? t.id : "", t.state === "done" && result ? "" : state, on ? "" : result, on || !result ? project(d, t.channels?.[0]) : ""].filter(Boolean).join(" · "), when: on ? since(t.started) : isQueued(t.state) ? "" : ago(t.updated),
+    text: on ? undefined : shortGitHubRefs(whole), live: a || undefined,
     event: d.hub.events().filter((e) => e.ref === t.id && e.blocks).at(-1),
-    facts: [[L("State", "状态"), state], [on ? L("Running for", "已运行") : L("Updated", "更新"), on ? since(t.started) : ago(t.updated)], [L("Project", "项目"), project(d, t.channels?.[0])], [L("Machine", "机器"), [t.host, t.cli && cliName(t.cli)].filter(Boolean).join(" · ")]],
+    facts: [[L("Task", "任务"), t.id], [L("State", "状态"), state], [on ? L("Running for", "已运行") : L("Updated", "更新"), on ? since(t.started) : ago(t.updated)], [L("Project", "项目"), project(d, t.channels?.[0])], [L("Machine", "机器"), [t.host, t.cli && cliName(t.cli)].filter(Boolean).join(" · ")]],
   };
 }
 function saidHit(d: Desk, e: { id: string; ts: string; from: string; text: string; ref?: string; channel?: string; thread?: boolean }, words: string[]): Hit {
@@ -104,15 +110,15 @@ function here(d: Desk, words: string[]): Hit[] {
   for (const k of skills) if (k.pending && has(words, k.name, k.description, skillSummary(k)))
     out.push({ id: `change:${k.id}`, kind: "wait", icon: "skill", title: L(`A change to ${k.name} waits for your word`, `${k.name} 的改动等你确认`), sub: skillSummary(k), to: { name: "change", id: k.id, version: k.pending }, text: skillSummary(k) });
   const seen = new Set<string>();
-  for (const t of [...(s?.active ?? []), ...(s?.recent ?? [])]) if (!seen.has(t.id) && seen.add(t.id) && has(words, t.id, t.title, t.summary, t.runs?.at(-1)?.summary, project(d, t.channels?.[0]))) out.push(taskHit(d, t));
+  for (const t of [...(s?.active ?? []), ...(s?.recent ?? [])]) if (!seen.has(t.id) && seen.add(t.id) && has(words, t.id, t.title, t.summary, t.runs?.at(-1)?.summary, project(d, t.channels?.[0]))) out.push(taskHit(d, t, words));
   for (const c of d.projects.list()) if (has(words, c.name, c.goal, c.slug, c.repos?.join(" "))) {
     const on = (s?.active ?? []).filter((t) => t.channels?.includes(c.slug)), next = (s?.recent ?? []).filter((t) => isQueued(t.state) && t.channels?.includes(c.slug));
     out.push({ id: `project:${c.slug}`, kind: "project", icon: "project", title: c.name, sub: [c.status === "archived" ? L("Archived", "已归档") : "", c.goal].filter(Boolean).join(" · "), to: { name: "project", slug: c.slug }, text: [c.goal, c.notes].filter(Boolean).join("\n\n"),
       facts: [[L("Repository", "仓库"), c.repos?.join(L(", ", "、"))], [L("Running", "在做"), on.map((t) => t.title).join(L(", ", "、"))], [L("In line", "排队"), next.map((t) => t.title).join(L(", ", "、"))]] });
   }
   for (const a of d.settings.view()?.effective.routines ?? []) if (has(words, automationTitle(a), a.name, a.desc, a.prompt)) {
-    const off = a.enabled ? "" : L("Off", "已关闭");
-    out.push({ id: `automation:${a.name}`, kind: "automation", icon: "automation", title: automationTitle(a), sub: [off, everyLabel(a.every)].filter(Boolean).join(" · "), to: { name: "automation", id: a.name }, text: a.prompt || a.desc,
+    const off = a.enabled ? "" : L("Off", "已关闭"), told = near([a.desc, a.prompt].filter(Boolean).join("\n"), words);
+    out.push({ id: `automation:${a.name}`, kind: "automation", icon: "automation", title: automationTitle(a), sub: [off, !has(words, automationTitle(a)) && has(words, told) ? told : everyLabel(a.every)].filter(Boolean).join(" · "), to: { name: "automation", id: a.name }, text: a.prompt || a.desc,
       facts: [[L("When", "时间"), everyLabel(a.every)], [L("Project", "项目"), project(d, a.project)], [L("State", "状态"), off || L("On", "已开启")], [L("Last run", "上次"), ago(a.last)]] });
   }
   const from: Record<string, string> = { builtin: L("shipped with Noob", "Noob 自带"), owner: L("yours", "你写的"), learned: L("learned", "学来的") };
@@ -143,8 +149,9 @@ function there(d: Desk, far: Far, words: string[]): Hit[] {
     return { id: `doc:${f.path}`, kind: "doc", icon: "knowledge", title, sub: near(lines.join("\n"), words) || g?.title, when: ago(f.updated), to: { name: "doc", path: f.path }, text: lines.join("\n"), facts: [[L("File", "文件"), f.path], [L("Updated", "更新"), ago(f.updated)]] };
   };
   return [
-    ...(far.tasks?.tasks ?? []).map((t) => taskHit(d, t)),
-    ...(far.said?.reports ?? []).map((r): Hit => ({ id: `report:${r.path}`, kind: "report", icon: "document", title: r.title, sub: plain(r.line) === r.title ? undefined : near(r.line, words), when: ago(r.ts), to: { name: "report", path: r.path }, text: plain(r.line), facts: [[L("Uploaded", "上传"), ago(r.ts)]] })),
+    ...(far.tasks?.tasks ?? []).map((t) => taskHit(d, t, words)),
+    // a report sent again is there twice
+    ...(far.said?.reports ?? []).filter((r, i, all) => all.findIndex((x) => x.title === r.title) === i).map((r): Hit => ({ id: `report:${r.path}`, kind: "report", icon: "document", title: r.title, sub: plain(r.line) === r.title ? undefined : near(r.line, words), when: ago(r.ts), to: { name: "report", path: r.path }, text: plain(r.line), facts: [[L("Uploaded", "上传"), ago(r.ts)]] })),
     ...(far.files?.files ?? []).map(doc),
     ...(far.said?.messages ?? []).map((m) => saidHit(d, m, words)),
   ];
@@ -203,15 +210,19 @@ function model(d: Desk) {
     const all = new Map<string, Hit>(), asking = new Set(d.waiting().map((x) => x.event?.id));
     // answers to what stood there before still count where they have the new words too
     for (const h of [...here(d, w), ...there(d, f, w).filter((x) => current || has(w, x.title, x.sub, x.text))]) if (!all.has(h.id) && !asking.has(h.id)) all.set(h.id, h); // a card that waits is there already
-    const inTitle = (h: Hit) => (has(w, h.title) ? 0 : 1), hits = [...all.values()];
+    // what is called by its number or its name comes before what mentions it
+    const bare = (id: string) => id.toLowerCase().replace(/^t-[a-z]?0*/, ""), rank = (h: Hit) => (h.kind === "task" && w.length === 1 && bare(h.id) === bare(w[0]) ? 0 : has(w, h.title) ? 1 : has(w, h.sub, h.text) ? 2 : 3), hits = [...all.values()];
     const list = KINDS().map(([kind, title]) => {
-      const mine = hits.filter((h) => h.kind === kind).sort((a, b) => inTitle(a) - inTitle(b));
+      const found = hits.filter((h) => h.kind === kind).sort((a, b) => rank(a) - rank(b));
+      // the runs of an automation all have one name: the latest that has come to something stands for them, the others are under "more"
+      const run = (auto: string) => found.find((h) => h.auto === auto && h.icon !== "clock") ?? found.find((h) => h.auto === auto), first = found.filter((h) => !h.auto || run(h.auto) === h), mine = [...first, ...found.filter((h) => !first.includes(h))];
       const cut = current && (kind === "task" ? (f.tasks?.total ?? 0) > MOST : kind === "report" ? f.said?.reports?.length === MOST : kind === "talk" && f.said?.messages?.length === MOST);
-      return { kind, title, n: mine.length, cut, hits: more().includes(kind) || mine.length <= FOLD + 1 ? mine : mine.slice(0, FOLD) };
+      return { kind, title, n: mine.length, cut, named: mine.some((h) => rank(h) < 2), hits: more().includes(kind) || first.length === mine.length && mine.length <= FOLD + 1 ? mine : first.slice(0, FOLD) };
     }).filter((g) => g.n);
-    // a page called by its name comes before what only mentions it
-    const app = list.find((g) => g.kind === "app"), named = app?.hits.some((h) => h.title.toLowerCase().replace(/^\//, "").startsWith(w.join(" ")));
-    return app && named ? [...list.filter((g) => g.kind === "wait"), app, ...list.filter((g) => g !== app && g.kind !== "wait")] : list;
+    // what is called so comes before what only mentions it, a page of the app by the start of its name first
+    const app = (g: { kind: Kind; hits: Hit[] }) => g.kind === "app" && g.hits.some((h) => h.title.toLowerCase().replace(/^\//, "").startsWith(w.join(" ")));
+    const place = (g: (typeof list)[number]) => (g.kind === "wait" ? 0 : app(g) ? 1 : g.named ? 2 : 3);
+    return list.sort((a, b) => place(a) - place(b));
   });
   const count = () => groups().reduce((n, g) => n + g.n, 0), cut = () => groups().some((g) => g.cut);
   const unfold = (g: { kind: Kind; n: number; hits: Hit[]; title: string }): Hit[] => (g.hits.length < g.n ? [{ id: `more:${g.kind}`, kind: g.kind, icon: "more", title: L(`${g.n - g.hits.length} more`, `还有 ${g.n - g.hits.length} 个`), run: () => more.update((m) => [...m, g.kind]), stay: true, verb: L("Show", "展开") }] : []);
@@ -258,7 +269,7 @@ function lead(d: Desk, to: To, title: string) {
 /** Words with what was searched marked in them: underlined in a window, on a grey fill on a phone. */
 function Marked(props: { text: string; words: string[]; t: TypeName; w?: number; c?: string; lines?: number; you?: boolean; under?: boolean }) {
   // split on a group: every second part is a match
-  const parts = () => (props.words.length ? props.text.split(new RegExp(`(${props.words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi")) : [props.text]);
+  const parts = () => (props.words.length ? props.text.split(new RegExp(`(${props.words.map(pattern).join("|")})`, "gi")) : [props.text]);
   const mark = () => (props.under ? { fontWeight: "700" as const, textDecorationLine: "underline" as const, textDecorationColor: alpha(colors.text, 0.42), textDecorationThickness: 2 } : { backgroundColor: props.you ? "rgba(255,255,255,0.24)" : colors.press });
   return <T t={props.t} w={props.w} c={props.c} lines={props.lines ?? 1}><Each of={parts()}>{(p, i) => (i() % 2 ? <T t={props.t} w={props.w} c={props.c} style={mark()}>{p()}</T> : p())}</Each></T>;
 }
@@ -376,7 +387,7 @@ function Small(props: { desk: Desk; m: Model; close: () => void }) {
   /** With a keyboard (a narrow window) the row Return opens is marked. */
   const row = (h: () => Hit, w?: boolean) => (
     <View ref={(r) => { if (r) m.lines.set(h().id, r); }} style={{ backgroundColor: !touch && m.at()?.id === h().id ? colors.selected : "transparent" }}>
-      <Row testID={`hit-${h().id}`} label={[h().title, h().sub].filter(Boolean).join(L(", ", "，"))} lead={picture(h(), 21)} title={<Marked text={h().title} words={m.words()} t={w ? "title3" : "row"} c={h().icon === "more" ? colors.muted : undefined} />} minHeight={w ? 56 : undefined}
+      <Row testID={`hit-${h().id}`} label={[h().title, h().sub].filter(Boolean).join(L(", ", "，"))} lead={picture(h(), 21)} title={<Marked text={h().title} words={m.words()} t={w ? "title3" : "row"} lines={2} c={h().icon === "more" ? colors.muted : undefined} />} minHeight={w ? 56 : undefined}
         sub={h().sub ? <Marked text={h().sub!} words={m.words()} t="subh" c={colors.muted} /> : undefined} trail={typed() ? h().when : undefined} go={!typed() && !w} onPress={() => m.go(h())} />
     </View>
   );

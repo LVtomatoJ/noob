@@ -13,13 +13,16 @@ export const ACCOUNT_STATE = (): Record<string, [string, "neutral" | "warn" | "d
 export const accountTitle = (a: { cli: string; name: string; label?: string }) => a.label || (a.name !== "default" && a.name !== "api" ? a.name
   : a.cli === "claude" && a.name === "api" ? "Claude API" : cliName(a.cli));
 
+/** The name with its AI program before it, unless the name says it: several may carry the same label. */
+export const withCli = (cli: string, name: string) => name.includes(cliName(cli)) ? name : `${cliName(cli)} · ${name}`;
+
 export const MCP_HINT = () => L(
   "All machines can use these tools. Sign in once for remote servers that use OAuth. Add keys below and use ${NAME} here.",
   "所有机器都能用。支持 OAuth 的远程服务只需登录一次。密钥请在下方添加，这里写 ${NAME}。",
 );
 /** Shared keys the task runner reads itself (src/accounts.ts), shown as their own section rather than as MCP keys. */
 export const CLAUDE_KEYS = [
-  { name: "CLAUDE_CODE_OAUTH_TOKEN", label: () => L("Claude login", "Claude 登录"), hint: () => L("Token from `claude setup-token` (valid one year)", "`claude setup-token` 输出的令牌（一年有效）") },
+  { name: "CLAUDE_CODE_OAUTH_TOKEN", label: () => L("Claude login", "Claude 登录"), hint: () => L("Token from claude setup-token (valid one year)", "claude setup-token 输出的令牌（一年有效）") },
   { name: "ANTHROPIC_API_KEY", label: () => "API Key", hint: () => L("Used when the subscription runs out", "订阅额度用尽时使用") },
   { name: "ANTHROPIC_BASE_URL", label: () => "Base URL", hint: () => L("Optional, for a gateway or proxy", "可选，用于网关或代理") },
 ];
@@ -110,7 +113,7 @@ function accounts(st: Settings) {
     const xs = hosts(r), lines: { id: string; text: string; warn: boolean }[] = [];
     const using = xs.filter((a) => a.active && state(a) === "ok"), login = xs.filter((a) => state(a) === "login");
     const where = (hs: Report[]) => hs.length === 1 ? hs[0].host : L(`${hs.length} machines`, `${hs.length} 台`);
-    if (using.length && rank(r) >= 0) lines.push({ id: "active", text: L(`In use · ${where(using)}`, `${where(using)}在用`), warn: false });
+    if (using.length && rank(r) >= 0) lines.push({ id: "active", text: L(`In use · ${where(using)}`, `${where(using)}${using.length === 1 ? " " : ""}在用`), warn: false });
     if (login.length) lines.push({ id: "login", text: L(`Sign in · ${where(login)}`, `需要登录 · ${where(login)}`), warn: true });
     const cool = xs.filter((a) => state(a) === "cooldown");
     if (cool.length) {
@@ -166,18 +169,17 @@ export function AccountRows(props: { settings: Settings & { addAccount?: Signal<
   const pick = (patch: Record<string, unknown>) => { if (!st.saving()) void st.save(patch); };
   const row = (r: () => AccountRow, i?: () => number) => {
     const mark = () => peek()[keyOf(r()) ?? ""];
-    const statuses = computed(() => a.status(r()));
+    const statuses = computed(() => a.status(r())), name = () => withCli(r().cli, a.title(r()));
+    const say = (warn: boolean) => <Each of={statuses().filter((s) => s.warn === warn)} key={(s) => s.id}>
+      {(s) => <T t="subh" testID={`account-status-${r().pref}-${s().id}`} num align={warn ? undefined : "right"} c={warn ? colors.warn : colors.muted}>{s().text}</T>}
+    </Each>;
     return (
-      <Row testID={`account-${r().pref}`} title={a.title(r())} w={i ? 600 : 400} sub={a.kind(r())} go
-        label={[i && i() + 1, a.title(r()), a.kind(r()), ...statuses().map((x) => x.text)].filter(Boolean).join("，")}
+      <Row testID={`account-${r().pref}`} title={name()} lines={2} w={i ? 600 : 400} sub={a.kind(r())} go
+        label={[i && i() + 1, name(), a.kind(r()), ...statuses().map((x) => x.text)].filter(Boolean).join("，")}
         icon={i ? undefined : "key"} minHeight={i ? (dense() ? 58 : 72) : undefined}
         lead={i ? <Rank n={i() + 1} last={i() + 1 === a.ordered().length} id={r().pref} /> : undefined}
-        below={<If when={mark()}><T testID={`account-peek-${r().pref}`} mono t="cap" c={colors.muted} lines={1}>{mark()}</T></If>}
-        end={<V style={{ maxWidth: "50%" }}>
-          <Each of={statuses()} key={(s) => s.id}>
-            {(s) => <T t="subh" testID={`account-status-${r().pref}-${s().id}`} num align="right" c={s().warn ? colors.warn : colors.muted}>{s().text}</T>}
-          </Each>
-        </V>}
+        below={<><If when={mark()}><T testID={`account-peek-${r().pref}`} mono t="cap" c={colors.muted} lines={1}>{mark()}</T></If>{say(true)}</>}
+        end={<V style={{ maxWidth: "50%" }}>{say(false)}</V>}
         onPress={() => editing.set(r())} />
     );
   };
@@ -211,7 +213,7 @@ export function AccountRows(props: { settings: Settings & { addAccount?: Signal<
         </Group>
       </If>
       <If when={st.view() && options().length && (!two() || options().length > 2)}>
-        <Group><Row title={L("Another order", "换一种顺序")} end={<View style={{ maxWidth: "66%" }}><RunnerPick hideLabel view={st.view()!} area="general" own={a.order()} save={pick} testID="account-runners" /></View>} /></Group>
+        <Group><Row title={L("Order", "顺序")} end={<View style={{ maxWidth: "78%" }}><RunnerPick hideLabel view={st.view()!} area="general" own={a.order()} save={pick} testID="account-runners" /></View>} /></Group>
       </If>
       <If when={editing() || adding()}>
         <AccountEditor st={st} accounts={a} account={editing()} close={() => { editing.set(null); adding.set(false); }} />
@@ -349,7 +351,7 @@ function AccountEditor(props: { st: Settings; accounts: Accounts; account: Accou
       <MachineReports st={st} a={a} r={r} busy={busy} note={note} />
       <If when={r.kind === "oauth"}>
         {credential(names(r).token, L("Token", "令牌"), true)}
-        <T t="subh" c={colors.muted}>{L("To sign in again, run `claude setup-token` and replace the token here.", "重新登录请运行 `claude setup-token`，并在这里替换令牌。")}</T>
+        <T t="subh" c={colors.muted}>{L("To sign in again, run claude setup-token and replace the token here.", "重新登录请运行 claude setup-token，并在这里替换令牌。")}</T>
       </If>
       <If when={r.kind === "api"}>
         <View testID="account-keys">{credential(names(r).key, "API Key", true)}</View>
@@ -394,7 +396,7 @@ function AccountEditor(props: { st: Settings; accounts: Accounts; account: Accou
               hint={L("Optional, for a gateway or proxy", "可选，用于网关或代理")} />
           </>}>
             <Field label={L("Token", "令牌")} masked value={token()} onChange={token.set} testID="account-token"
-              hint={L("Run `claude setup-token` and paste what it prints.", "运行 `claude setup-token`，粘贴输出的令牌。")} />
+              hint={L("Run claude setup-token and paste what it prints.", "运行 claude setup-token，粘贴输出的令牌。")} />
           </If>
         </>}
         <Field label={L("Priority", "优先级")} value={prio()} onChange={prio.set} placeholder="0" onSubmit={submit} maxLength={3} testID="account-priority"

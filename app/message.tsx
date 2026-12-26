@@ -89,10 +89,12 @@ export function askLine(text: string): string {
   return (text.split("\n").find((l) => l.trim()) ?? "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*`_]/g, "").replace(/\\$/, "").trim();
 }
 
-/** What a card asked, in one plain line. The server puts "<address> needs you to merge" above the question of a merge card: that is no question. */
+/** The line the server puts above a merge card's question (`mergeHeadline` in src/waits.ts): that is no question. */
+export const isHeadline = (line: string) => /(?:needs you to merge|需要你点合并)\s*$/.test(line);
+/** What a card asked, in one plain line. */
 export function questionOf(text: string): string {
   const lines = cardText(text).split("\n").filter((l) => l.trim());
-  return shortGitHubRefs(askLine(lines.find((l) => !/(?:needs you to merge|需要你点合并)\s*$/.test(l)) ?? lines[0] ?? ""));
+  return shortGitHubRefs(askLine(lines.find((l) => !isHeadline(l)) ?? lines[0] ?? ""));
 }
 
 /** An answer as the option's own words ("合并"), with its letter only where the card's text speaks of its options by letter. */

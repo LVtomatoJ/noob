@@ -4,8 +4,9 @@ import { Menu } from "nsh/base";
 import type { Desk } from "../desk";
 import { cliName } from "../hub";
 import { L } from "../i18n";
+import { tasksOf } from "../knowledge";
 import { ago, failure, FieldHint, Problem } from "../parts";
-import { type SkillDetail, skillSummary } from "../skills";
+import { type Skill, type SkillDetail, skillSummary } from "../skills";
 import { Badge, BarButton, Button, Code, colors, dense, float, focusRing, Frame, Group, H, Icon, menuBox, menuEnter, MenuPanel, MenuRow, MenuSep, Note, Para, Row, Screen, Segmented, T, V } from "../ui";
 import {
   ask, extraFront, forPage, kb, makeReader, noteWords, ORIGIN, outcome, outcomeCounts,
@@ -94,8 +95,9 @@ function SkillMethod(props: { desk: Desk; skill: SkillDetail }) {
 }
 
 function SkillUses(props: { desk: Desk; skill: SkillDetail }) {
-  const d = props.desk;
-  const taskTitle = (id: string) => { const s = d.hub.status(), t = [...(s?.active ?? []), ...(s?.recent ?? [])].find((x) => x.id === id); return t ? t.title : id; };
+  const d = props.desk, tasks = tasksOf(d.hub);
+  effect(() => tasks.want(props.skill.recent.map((u) => u.task)));
+  const taskTitle = (id: string) => tasks.find(id)?.title ?? id;
   const leadOf = (o: string) => o === "failed"
     ? <Icon name="warning" size={dense() ? 18 : 22} weight={2} tint={colors.warn} />
     : <Icon name={o === "done" ? "check" : "clock"} size={dense() ? 17 : 21} weight={2.2} tint={colors.muted} />;
@@ -133,10 +135,18 @@ function SkillUses(props: { desk: Desk; skill: SkillDetail }) {
   );
 }
 
+/** What it is for, large; what it says after its first sentence stands smaller below. */
+function Summary(props: { skill: Skill }) {
+  const parts = () => { const all = skillSummary(props.skill), at = all.indexOf("。") + 1; return at && at < all.length ? [all.slice(0, at), all.slice(at)] : [all, ""]; };
+  return <V gap={6}><T t="title" header select>{parts()[0]}</T><If when={parts()[1]}><T c={colors.muted} select>{parts()[1]}</T></If></V>;
+}
+
 function OneSkill(props: { desk: Desk; id: string }) {
   const d = props.desk, frame = Frame(), id = untracked(() => props.id);
   d.skills.open();
-  const detail = signal<SkillDetail | null>(null);
+  const detail = signal<SkillDetail | null>(d.skills.seen(id) ?? null);
+  /** What the list says of it already: the page has its head while the rest is read. */
+  const listed = () => d.skills.list()?.find((x) => x.id === id);
   const problem = signal(""), error = signal(""), busy = signal(""), editing = signal(hasEdit(id));
   const notice = signal<{ text: string; undo?: () => void } | null>(null);
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -196,13 +206,13 @@ function OneSkill(props: { desk: Desk; id: string }) {
 
   const s = () => detail();
   const factsDesktop = () => {
-    const x = s();
+    const x = s() ?? listed();
     if (!x) return undefined;
-    const cur = x.versions.find((v) => v.version === x.version);
+    const cur = s()?.versions.find((v) => v.version === x.version);
     return [x.version ? `v${x.version}` : "", ORIGIN()[x.origin], x.scope ? projectName(d, x.scope) : "", ago(cur?.ts ?? x.updated)].filter(Boolean).join(" · ");
   };
   const factsPhone = () => {
-    const x = s();
+    const x = s() ?? listed();
     if (!x) return "";
     return [x.version ? `v${x.version}` : "", ORIGIN()[x.origin], x.scope ? projectName(d, x.scope) : "", x.version ? used(x) : ""].filter(Boolean).join(" · ");
   };
@@ -261,19 +271,24 @@ function OneSkill(props: { desk: Desk; id: string }) {
     <Screen
       testID="skill-page"
       head={d.wide() ? "small" : "large"}
-      title={s()?.name ?? id}
-      sub={d.wide() ? factsDesktop() : (s() ? skillSummary(s()!) : undefined)}
+      title={(s() ?? listed())?.name ?? id}
+      sub={d.wide() ? factsDesktop() : s() || listed() ? skillSummary((s() ?? listed())!) : undefined}
       gap={d.wide() ? 24 : 16}
       actions={d.wide() ? desktopActions() : phoneActions()}
     >
       <Problem testID="skill-problem" text={problem()} again={() => void load()} />
-      <If when={s()} else={<If when={!problem()}><T c={colors.muted}>{L("Loading…", "读取中…")}</T></If>}>
+      <If when={s()} else={
+        <>
+          <If when={listed()}>{(x) => <If when={d.wide()} else={<T t="foot" c={colors.muted} style={{ paddingHorizontal: 4 }}>{factsPhone()}</T>}><Summary skill={x()} /></If>}</If>
+          <If when={!problem()}><T c={colors.muted}>{L("Loading…", "读取中…")}</T></If>
+        </>
+      }>
         {(x) => (
           <>
             {/* Desktop editorial headline & status notes */}
             <If when={d.wide()}>
               <V gap={6}>
-                <T t="title" header select>{skillSummary(x())}</T>
+                <Summary skill={x()} />
                 <If when={x().locked}>
                   <H gap={6}>
                     <Icon name="lock" size={14} tint={colors.muted} />

@@ -71,7 +71,7 @@ export type PlanItem = { text: string; state: "done" | "active" | "todo"; /** Wh
 export type LogLine = { at: string; text: string; command?: string; item?: string; /** Which run, counted from 0. */ run?: number };
 export type Pull = { url: string; title: string; state: "draft" | "open" | "merged" | "closed" };
 
-/** Takes the time off the titles of an automation's runs ("线上告警巡检 · 2026-12-26 08:33"), in place, wherever they stand in an answer: a row says the time itself, and in a list it took the room of the words. */
+/** Takes the time off the titles of an automation's runs ("Check links · 2026-01-05 08:00"), in place, wherever they stand in an answer: a row says the time itself, and in a list it took the room of the words. */
 export function tidyTitles<T>(data: T): T {
   if (Array.isArray(data)) data.forEach(tidyTitles);
   else if (data && typeof data === "object") for (const [k, v] of Object.entries(data)) {
@@ -97,10 +97,21 @@ export function activityLine(a: Activity | undefined, now = Date.now()): { text:
   if (!a?.at) return null;
   const min = Math.max(0, Math.floor((now - Date.parse(a.at)) / 60_000));
   const step = stepWords(a), when = min < 1 ? L("just now", "刚刚") : L(`${min} min ago`, `${min} 分钟前`);
-  if (min >= 10) return { text: L(`Quiet for ${min} min${step ? `, last step: ${step}` : ""}; after 20 min it is stopped and run again`, `已经 ${min} 分钟没有动静${step ? `，最后一步：${step}` : ""}；20 分钟没动静会自动中止并接着跑`), quiet: true, short: L(`Quiet for ${min} min`, `已经 ${min} 分钟没有动静`) };
+  if (min >= 10) return { text: L(`Quiet for ${min} min${step ? `, last step: ${step}` : ""}; after 20 min it is stopped and run again`, `已经 ${min} 分钟没有动静${step ? `，最后一步：${step}` : ""}；20 分钟没动静会自动中止并接着跑`), quiet: true, short: min < 60 ? L(`Quiet for ${min} min`, `${min} 分钟没有动静`) : L(`Quiet for ${Math.floor(min / 60)} h`, `${Math.floor(min / 60)} 小时没有动静`) };
   return { text: step ? L(`Latest: ${step} · ${when}`, `最近：${step} · ${when}`) : L(`Output · ${when}`, `最近有输出 · ${when}`), quiet: false };
 }
 
+/** A run that ended without a result carries what its CLI printed last (src/runner.ts). Why it stopped, in words; that text apart. */
+export function whyFailed(text: string): { text: string; raw?: string } {
+  const raw = (/^agent returned no result block\b[.:]?(?: tail:)?(.*)$/s.exec(text) ?? /^\((?!done|quiet)(.+), no summary\)$/s.exec(text))?.[1].trim();
+  if (raw === undefined) return { text };
+  const has = (r: RegExp) => r.test(raw);
+  return { raw, text: has(/\bEOF\b|ECONN|ENOTFOUND|ETIMEDOUT|timed out|connection (refused|reset)/) ? L("The AI service could not be reached", "连不上 AI 服务")
+    : has(/payment|past due|subscription/i) ? L("The AI account’s subscription has stopped, usually an unpaid bill", "AI 账号的订阅停了，多半是没付款")
+    : has(/RESOURCE_EXHAUSTED|quota|rate.?limit|usage limit/i) ? L("The AI account has used up its quota", "AI 账号的额度用完了")
+    : has(/sign.?in|log.?in|authenticat/i) ? L("The AI account has to sign in again", "AI 账号要重新登录")
+    : has(/interrupted/i) ? L("The run was interrupted", "运行被打断了") : L("It stopped without a result", "没有交出结果就停下了") };
+}
 export type TaskInfo = {
   id: string; title: string; agent: string; host?: string; state?: string;
   /** state "nohost": what the task needs that no online machine has ("os:windows"). */

@@ -132,7 +132,7 @@ describe("AI accounts", () => {
     const keys = [{ name: "CLAUDE_ACCOUNT_GW_API_KEY", updated: "2026-12-01T00:00:00Z" }];
     const st = { ...status, hosts: [{ ...status.hosts[0], accounts: [
       { cli: "claude", name: "gw", label: "Gateway", auth: "api", mode: "auto", identity: "gw.example.com", state: "cooldown", until: ts(90) },
-      { cli: "codex", name: "default", auth: "oauth", mode: "auto", state: "ok", active: true },
+      { cli: "codex", name: "default", label: "Gateway", auth: "oauth", mode: "auto", state: "ok", active: true },
     ] }] };
     const app = await open("./App.tsx", { ...wide, network: {
       ...server(puts),
@@ -143,6 +143,8 @@ describe("AI accounts", () => {
     await app.press("id:settings-tab-claude");
     await app.waitFor("id:account-status-gw-cooldown");
     await app.waitFor("id:account-status-codex.default-active");
+    // two accounts of one name are told apart by their program
+    expect([app.shows("text:Claude · Gateway"), app.shows("text:Codex · Gateway")]).toEqual([true, true]);
     expect(app.shows("text:In use · linux-box")).toBe(true);
     // no switch on the rows: pausing lives in the editor
     expect(app.count("id:account-enabled-gw")).toBe(0);
