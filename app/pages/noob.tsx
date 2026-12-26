@@ -1,5 +1,5 @@
 // The Noob tab: what is waiting, which machines are working and the latest lesson from a task.
-import { cleanup, computed, effect, signal, untracked, type JSX } from "nsh";
+import { cleanup, computed, effect, signal, untracked, windowSize, type JSX } from "nsh";
 import type { Desk } from "../desk";
 import { cliName, type DataFile, groupRules, stripFrontMatter } from "../hub";
 import { L } from "../i18n";
@@ -11,6 +11,7 @@ import { busy, fleet, idle, localClock, Press, quota, RUNNERS } from "./machines
 type Lesson = { text: string; task?: string };
 type Revision = { content?: string; task?: string; by?: string; deleted?: boolean };
 const loading = () => L("Loading…", "读取中…");
+const narrow = () => windowSize().width < 360;
 
 /** The last line added to an experience log. The tasks that read a file (used) are not the task that wrote it. */
 function learned(history: Revision[]): Lesson | undefined {
@@ -49,7 +50,7 @@ function library(d: Desk) {
       const groups = groupRules(lists);
       pages.set(groups.reduce((n, g) => n + g.items.length, 0));
       error.set(false);
-      const file = lists["memory/"]?.filter((f) => /^memory\/(lessons|experience\/[\w.-]+)\.md$/u.test(f.path) && f.by !== "owner")
+      const file = lists["memory/"]?.filter((f) => /^memory\/(lessons|experience\/[\p{L}\p{N}._-]+)\.md$/u.test(f.path) && f.by !== "owner")
         .sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? ""))[0];
       if (!file) { lesson.set(undefined); return; }
       const r = await d.hub.api("GET", `/api/files/history?path=${encodeURIComponent(file.path)}&limit=2&content=1`);
@@ -62,12 +63,17 @@ function library(d: Desk) {
 function Pending(props: { desk: Desk; skill?: Skill }) {
   const d = props.desk, n = d.skills.pending, headline = signal("");
   const s = props.skill;
-  if (s?.pending) void d.skills.detail(s.id, s.pending).then((r) => {
-    if (r.ok && Array.isArray(r.data.versions)) headline.set((r.data.versions as SkillVersion[]).find((v) => v.version === s.pending)?.headline?.slice(0, 160) ?? "");
+  let opened = false;
+  effect(() => {
+    if (d.top().name !== "noob" || !s?.pending || opened) return;
+    opened = true;
+    void d.skills.detail(s.id, s.pending).then((r) => {
+      if (r.ok && Array.isArray(r.data.versions)) headline.set((r.data.versions as SkillVersion[]).find((v) => v.version === s.pending)?.headline?.slice(0, 160) ?? "");
+    });
   });
   return (
     <Group you><Row you testID="noob-change" icon="skill" title={L(`${n()} skill ${n() === 1 ? "change needs" : "changes need"} your review`, `${n()} 条 Skill 改动等你确认`)}
-      w={600} minHeight={66} sub={[s?.name, headline()].filter(Boolean).join(L(": ", "："))}
+      w={600} minHeight={66} lines={2} subLines={2} sub={[s?.name, headline()].filter(Boolean).join(L(": ", "："))}
       onPress={() => s?.pending ? d.open({ name: "change", id: s.id, version: s.pending }) : d.openPlace("skills")} /></Group>
   );
 }
@@ -83,11 +89,12 @@ function Machines(props: { desk: Desk; fleet: ReturnType<typeof fleet> }) {
   const summary = computed(() => {
     const order = d.settings.view()?.effective.clis ?? RUNNERS;
     const runners = order.map((cli) => ({ cli, ...quota(f.online(), cli, now()) }));
-    const ready = runners.filter((q) => q.ok).map((q) => cliName(q.cli)).join(L(", ", "、"));
+    const ready = runners.filter((q) => q.ready).map((q) => cliName(q.cli)).join(L(", ", "、"));
     const warn = runners.find((q) => q.warning);
+    const name = warn && cliName(warn.cli);
     return {
       title: ready ? L(`${ready} available`, `${ready} 可用`) : L("Machines and quota", "执行节点与额度"),
-      sub: warn ? `${cliName(warn.cli)} ${warn.cooling && warn.next ? L(`out of quota, back at ${warn.next}`, `有账号额度用完，${warn.next} 恢复`) : warn.warning}` : "",
+      sub: !warn ? "" : warn.cooling && warn.next ? L(`One ${name} account back at ${warn.next}`, `${name} 有账号额度用完，${warn.next} 恢复`) : `${name} · ${warn.warning}`,
     };
   });
   return (
@@ -96,7 +103,7 @@ function Machines(props: { desk: Desk; fleet: ReturnType<typeof fleet> }) {
         const task = () => h().running?.[0];
         return <Row testID={`noob-machine-${h().host}`} lead={task() ? <Ring /> : <Icon name="machine" size={20} tint={colors.muted} />}
           title={h().host} sub={task() ? <Live>{task()!.title}</Live> : idle(h())} minHeight={62}
-          trail={busy(h()) > 1 ? L(`${busy(h())} running`, `${busy(h())} 件在做`) : since(task()?.started)}
+          trail={busy(h()) > 1 ? L(`${busy(h())} running`, `${busy(h())} 件在做`) : since(task()?.started, new Date(now()).toISOString())}
           onPress={() => d.open({ name: "host", host: h().host })} go />;
       }}</Each>
       <Row testID="nav-machines" icon="gauge" title={f.online().length ? summary().title : L("All machines", "全部机器")} lines={2}
@@ -110,7 +117,7 @@ function Tile(props: { title: string; testID: string; onPress: () => void; child
   return (
     <Card style={{ flex: 1, minWidth: 0 }}>
       <Press testID={props.testID} label={props.title} onPress={props.onPress}>
-        <V gap={10} style={{ paddingHorizontal: 16, paddingVertical: 14, minHeight: 200 }}>
+        <V gap={10} style={{ paddingHorizontal: narrow() ? 10 : 16, paddingVertical: 14, minHeight: 200 }}>
           <H gap={6}><T t="head" style={{ flex: 1 }}>{props.title}</T><Icon name="chevron" size={16} weight={2.4} tint={colors.muted} /></H>
           {props.children}
         </V>
@@ -144,8 +151,8 @@ export function NoobPage(props: { desk: Desk }) {
       <V gap={10} style={{ marginTop: -56 }}>
         <Cap size={40} />
         <V>
-          <If when={heading()}><T t="large" header num>{heading() + L(",", "，")}</T></If>
-          <T t="large" header num>{working()}</T>
+          <If when={heading()}><T t={narrow() ? "title" : "large"} header num>{heading() + L(",", "，")}</T></If>
+          <T t={narrow() ? "title" : "large"} header num>{working()}</T>
         </V>
       </V>
       <If when={d.skills.pending()}>

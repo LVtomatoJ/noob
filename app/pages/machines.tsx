@@ -1,5 +1,5 @@
 // The same machines in three places: at a glance on Noob, side by side here, and one at a time on their own pages.
-import { cleanup, computed, signal, View, type JSX, type Signal } from "nsh";
+import { cleanup, computed, signal, View, windowSize, type JSX, type Signal } from "nsh";
 import { Input } from "nsh/base";
 import { type Desk, keepsWriting } from "../desk";
 import { activityLine, cliName, type HostInfo, loadOf, patches, type SettingsView, updateLine } from "../hub";
@@ -81,14 +81,17 @@ export function quota(hosts: Machine[], cli: string, now: number) {
   const ok = of("ok").length, cooling = of("cooldown").length, login = of("login").length;
   const next = of("cooldown").map((a) => a.until ?? "").filter(Boolean).sort()[0];
   const installed = hosts.some((h) => runners(h).includes(cli));
+  const paused = !best.size && hosts.some((h) => h.accounts?.some((a) => a.cli === cli && a.state === "off"));
+  // A usable login can still be out of reach if the owner pinned another one.
+  const ready = hosts.some((h) => !h.worker_disabled && h.accounts?.some((a) => a.cli === cli && stateOf(a, now) === "ok" && (!a.mode || a.mode === "auto" || a.active)));
   const note = [
     ok ? L(`${ok} ${ok === 1 ? "account" : "accounts"} usable`, `${ok} 个账号可用`) : "",
     cooling ? L(`${cooling} out of quota`, `${cooling} 个额度用完`) + (next && cooling > 1 ? L(`, the first back at ${clock(next)}`, `，最早 ${clock(next)} 恢复`) : backAt(next)) : "",
     login ? L(`${login} ${login === 1 ? "needs" : "need"} signing in`, `${login} 个需要登录`) : "",
   ].filter(Boolean).join(" · ") || (installed ? L("No account in use", "没有启用的账号") : L("Not on any machine that is online", "在线的机器都没装"));
   const warning = next ? L(`Back at ${clock(next)}`, `${clock(next)} 恢复`) : cooling ? L("Out of quota", "额度用完") : login ? L("Sign-in needed", "需要登录") : "";
-  const short = ok ? L("Usable", "可用") : installed ? L("Installed", "已安装") : L("Not installed", "没装");
-  return { ok, cooling, login, note, warning, short, next: next && clock(next) };
+  const short = ok ? L("Usable", "可用") : paused ? L("Paused", "已暂停") : installed ? L("Installed", "已安装") : L("Not installed", "没装");
+  return { ok, ready, cooling, login, note, warning, short, next: next && clock(next) };
 }
 
 /** The code most machines run; the primary's when it is a draw. Hashes only: which one is newer cannot be told from here. */
@@ -123,8 +126,8 @@ function DraftBar(props: { id: string; problem?: string; draft: { changed: () =>
         <If when={props.problem || props.draft.failed()}><T t="subh" c={colors.warn}>{props.problem || L("Not saved, try again", "没有保存，请重试")}</T></If>
         <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
           <T t="subh" c={colors.muted} style={{ flex: 1 }}>{props.id === "tags" ? L("Tags", "标签") : L("Priority", "优先级")}</T>
-          <Button testID={`${props.id}-reset`} label={L("Discard", "放弃")} variant="ghost" disabled={props.draft.busy()} onPress={props.draft.reset} />
-          <Button testID={`${props.id}-save`} label={L("Save", "保存")} variant="secondary" disabled={props.draft.busy() || !!props.problem} onPress={props.draft.save} />
+          <Button testID={`${props.id}-reset`} label={L("Discard", "放弃")} accessibilityLabel={props.id === "tags" ? L("Discard tag changes", "放弃标签改动") : L("Discard priority changes", "放弃优先级改动")} variant="ghost" disabled={props.draft.busy()} onPress={props.draft.reset} />
+          <Button testID={`${props.id}-save`} label={L("Save", "保存")} accessibilityLabel={props.id === "tags" ? L("Save tags", "保存标签") : L("Save priority", "保存优先级")} variant="secondary" disabled={props.draft.busy() || !!props.problem} onPress={props.draft.save} />
         </View>
       </View>
     </If>
@@ -159,12 +162,12 @@ function Priority(props: { row: HostRow; edit: Edits }) {
     value={draft.of(host()) ?? props.row.priority} onChange={(v) => { if (Math.abs(v) <= 99) draft.set(host(), v); }} />;
 }
 
-function Tags(props: { row: HostRow; edit: Edits }) {
+function Tags(props: { row: HostRow; edit: Edits; name?: boolean }) {
   const draft = props.edit.tags, host = () => props.row.host;
   return (
     <H gap={8} testID={`tags-row-${host()}`} style={{ minHeight: dense() ? 36 : 60 }}>
       <RowLine />
-      <T t="row">{dense() ? L("Tags", "标签") : host()}</T>
+      <T t="row" lines={2} style={{ maxWidth: "40%" }}>{props.name ? host() : L("Tags", "标签")}</T>
       <Input testID={`tags-${host()}`} accessibilityLabel={L(`Tags of ${host()}`, `${host()} 的标签`)} value={draft.of(host()) ?? tagsText(props.row.tags)}
         onChange={({ value }) => draft.set(host(), value)} autoComplete="off" autoCapitalize="none" autoCorrect={false}
         placeholder={L("Add tags", "添加标签")} class="placeholder:text-faint" focusStyle={fieldFocus()}
@@ -192,7 +195,7 @@ export function Assignment(props: { desk: Desk; rows: HostRow[] }) {
       <Group title={L("Machine tags", "机器标签")} foot={tagsHint()}>
         <Each of={props.rows} key={(r) => r.host}>{(r) => (
           <V style={{ paddingHorizontal: 16 }}>
-            <Tags row={r()} edit={edit} />
+            <Tags row={r()} edit={edit} name />
             <If when={abilities(r()).length}><T t="foot" c={colors.muted} style={{ paddingBottom: 8 }}>{abilities(r()).join(" · ")}</T></If>
           </V>
         )}</Each>
@@ -417,7 +420,7 @@ export function Quota(props: { hosts: Machine[]; now: number; title?: string; tr
       <Press label={list().map((x) => `${cliName(x.cli)} ${x.note}`).join(", ")} testID={props.testID} onPress={props.onPress}>
         <H style={{ paddingVertical: 13, alignItems: "stretch" }}>
           <Each of={list()} key={(x) => x.cli}>{(x, i) => (
-            <V testID={`quota-${x().cli}`} gap={4} style={{ flex: x().cli === "claude" ? 1.25 : x().cli === "agy" ? 1.12 : 1, paddingLeft: 12, paddingRight: 6, borderLeftWidth: i() ? 1 : 0, borderColor: colors.line }}>
+            <V testID={`quota-${x().cli}`} gap={4} style={{ flex: x().cli === "claude" ? 1.25 : x().cli === "agy" ? 1.15 : 1, paddingLeft: windowSize().width < 360 ? 8 : 12, paddingRight: 6, borderLeftWidth: i() ? 1 : 0, borderColor: colors.line }}>
               <T t="subh" w={600}>{cliName(x().cli)}</T>
               <T t="foot" num c={colors.muted}>{x().ok ? L(`${x().ok} usable`, `${x().ok} 个可用`) : x().warning ? L("None usable", "暂无可用") : x().short}</T>
               <If when={x().warning}><T t="foot" num c={colors.warn}>{x().warning}</T></If>
@@ -499,7 +502,7 @@ export function MachinesPage(props: { desk: Desk }) {
   return (
     <Screen testID="machines" title={L("Machines", "执行节点")} head="huge" heading={heading()} sub={!d.wide() ? join([off(), running()]) : undefined} width={1160} gap={d.wide() ? 18 : 14}
       actions={<>
-        <If when={!d.wide()}><BarButton icon="sliders" label={spreadTitle()} testID="assign" onPress={() => panel.set(true)} /></If>
+        <If when={!d.wide() && (d.settings.view() || !d.settings.error().includes("404"))}><BarButton icon="sliders" label={spreadTitle()} testID="assign" onPress={() => panel.set(true)} /></If>
         <BarButton icon="refresh" text={d.wide() ? updateTitle() : undefined} label={updateTitle()} testID="machines-update" disabled={!s() || update()?.busy} onPress={d.fleetUpdate.run} />
         <If when={d.wide()}><BarButton icon="compose" primary text={L("Hand over a job", "交代一件事")} label={L("Hand over a job", "交代一件事")} onPress={() => d.ask()} /></If>
       </>}>
@@ -521,10 +524,10 @@ export function MachinesPage(props: { desk: Desk }) {
       </If>
       <V testID="machine-list" gap={14} style={d.wide() ? { flexDirection: "row", alignItems: "flex-start", flexWrap: "wrap" } : undefined}>
         <Each of={f.online()} key={(h) => h.host}>{(h) => <Entry desk={d} h={h()} fleet={f} rows={rows()} now={now()} edit={edit} usual={usual()} />}</Each>
-        <V gap={18} style={d.wide() ? column : undefined}>
+        <If when={d.wide() || f.offline().length}><V gap={18} style={d.wide() ? column : undefined}>
           <Each of={f.offline()} key={(r) => r.host}>{(r) => <Away r={r()} desk={d} edit={edit} editable={!!f.row(r().host)} />}</Each>
           <If when={d.wide()}><Defaults desk={d} /></If>
-        </V>
+        </V></If>
       </V>
       <If when={d.wide()}><Saves edit={edit} /></If>
       <If when={f.online().length}><Accounts desk={d} hosts={f.online()} now={now()} /></If>

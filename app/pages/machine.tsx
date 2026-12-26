@@ -1,5 +1,5 @@
 // A machine reports the account it will use. A change made here can be ahead of that report until the next sync.
-import { Clipboard, effect, signal } from "nsh";
+import { Clipboard, effect, signal, windowSize } from "nsh";
 import type { Desk } from "../desk";
 import { activityLine, cliName, updateLine } from "../hub";
 import { L } from "../i18n";
@@ -11,6 +11,7 @@ import { Badge, Button, Card, Code, colors, dense, Group, H, IconButton, Row, Sc
 import { abilities, type Account, accountState, Assignment, busy, fleet, load, localClock, type Machine, offlineSince, Quota, ResourceBar, runners, Running, SettingsError, Slots, stateOf, system, used } from "./machines";
 
 function Resources(props: { h: Machine }) {
+  const narrow = () => windowSize().width < 365;
   const stats = () => props.h.stats, memory = () => used(stats()?.memFreePct), disk = () => used(stats()?.diskFreePct);
   const cells = () => [
     { label: L("Load", "负载"), pct: load(props.h), n: load(props.h), unit: "%", sub: stats()?.cores ? L(`${stats()!.cores} cores`, `${stats()!.cores} 核`) : "" },
@@ -21,9 +22,9 @@ function Resources(props: { h: Machine }) {
     <Card testID="resources">
       <H style={{ paddingVertical: 15, alignItems: "stretch" }}>
         <Each of={cells()} key={(c) => c.label}>{(c, i) => (
-          <V gap={8} style={{ flex: i() === 2 ? 1.16 : 1, paddingHorizontal: 14, borderLeftWidth: i() ? 1 : 0, borderColor: colors.line }}>
+          <V gap={8} style={{ flex: i() === 2 ? 1.16 : 1, paddingHorizontal: narrow() ? 9 : 14, borderLeftWidth: i() ? 1 : 0, borderColor: colors.line }}>
             <T t="subh" c={colors.muted}>{c().label}</T>
-            <T t="large" num style={{ lineHeight: 40, letterSpacing: -1, ...(String(c().n ?? "").length > 3 ? { fontSize: 22 } : {}) }}>{c().n ?? "—"}<T t="head">{c().n == null ? "" : c().unit}</T></T>
+            <T t="large" num style={{ lineHeight: 40, letterSpacing: -1, fontSize: String(c().n ?? "").length > 3 ? 22 : narrow() ? 26 : 34 }}>{c().n ?? "—"}<T t="head">{c().n == null ? "" : c().unit}</T></T>
             <ResourceBar pct={c().pct} label={`${c().label} ${c().n ?? "—"}${c().n == null ? "" : c().unit}`} />
             <T t="foot" c={colors.muted}>{c().sub}</T>
           </V>
