@@ -6,8 +6,9 @@ import { automationOf, cliName, isAsk, isHub, mediaUrl, type Pull, skillsOf } fr
 import { L } from "../i18n";
 import { clock } from "../parts";
 import { firstLine } from "../rich";
-import { Big, Card, colors, dense, Group, H, Row, T, Tries, V } from "../ui";
+import { Badge, Big, Card, colors, dense, Group, H, Row, T, Tries, V } from "../ui";
 import type { TaskModel } from "./task-model";
+import { asks } from "./today";
 
 type Compare = Extract<Block, { type: "compare" }>;
 function fraction(value: string | number) {
@@ -84,14 +85,10 @@ const pullLabel = (state: Pull["state"]) => ({ draft: L("Draft", "草稿"), open
 export function Products(props: { m: TaskModel }) {
   const m = props.m, d = m.d, all = signal(false);
   const changes = () => m.task()?.changes;
-  const pulls = computed(() => (m.task()?.pulls ?? []).flatMap((p) => {
-    const match = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/i.exec(p.url);
-    return match ? [{ ...p, repo: match[1], number: match[2] }] : [];
-  }));
   const showChanges = () => changes() && (changes()!.files > 0 || m.state() !== "failed");
   const shown = () => all() ? m.outputs() : m.outputs().slice(0, 3);
   return (
-    <If when={m.outputs().length || pulls().length || showChanges()}>
+    <If when={m.outputs().length || m.pulls().length || showChanges()}>
       <Group testID="task-outputs" title={L("Outputs", "产物")}>
         <Each of={shown()}>{(p) => {
           const name = attachmentName(p()), src = mediaUrl(d.hub.cfg.url, d.hub.cfg.token, p());
@@ -102,8 +99,12 @@ export function Products(props: { m: TaskModel }) {
         <If when={!all() && m.outputs().length > 3}>
           <Row testID="task-outputs-more" icon="chevron-down" title={L(`Show all ${m.outputs().length} files`, `显示全部 ${m.outputs().length} 个文件`)} onPress={() => all.set(true)} />
         </If>
-        <Each of={pulls()} key={(p) => p.url}>{(p) =>
+        <Each of={m.pulls()} key={(p) => p.url}>{(p) =>
           <Row testID="task-pull" icon="merge" title={`PR #${p().number} · ${p().title.slice(0, 120)}`} lines={2} sub={p().repo} trail={pullLabel(p().state)} go
+            end={<If when={p().question}>{(w) => <View testID="task-waiting">
+              <View role="button" testID="task-decision" accessibilityLabel={w().question} style={{ minHeight: dense() ? 32 : 44, justifyContent: "center" }}
+                onPress={() => d.open({ name: "card", id: w().id })}><Badge variant="you" label={L("Your decision", "等你决定")} /></View>
+            </View>}</If>}
             label={`${p().repo} #${p().number} · ${pullLabel(p().state)}`} onPress={() => void openUrl(p().url).catch(() => d.settings.toast.show(L("Couldn’t open the pull request", "PR 没能打开")))} />
         }</Each>
         <If when={showChanges() ? changes() : undefined}>{(c) =>
@@ -120,10 +121,11 @@ export function Products(props: { m: TaskModel }) {
 
 export function Questions(props: { m: TaskModel }) {
   const m = props.m;
+  const cards = () => m.waiting().filter((w) => !m.pulls().some((p) => p.question?.id === w.id));
   return (
-    <If when={m.waiting().length}><Group you testID="task-waiting">
-      <Each of={m.waiting()} key={(w) => w.id}>{(w) =>
-        <Row you testID="task-decision" icon="today" title={w().question || m.decisions().find((x) => x.ref === w().id)?.question || w().id} w={600} lines={3}
+    <If when={cards().length}><Group you testID="task-waiting">
+      <Each of={cards()} key={(w) => w.id}>{(w) =>
+        <Row you testID="task-decision" icon={asks(w()).icon} title={w().question || m.decisions().find((x) => x.ref === w().id)?.question || w().id} w={600} lines={3}
           sub={L(`${w().id} · Needs your decision`, `${w().id} · 等你决定`)} go onPress={() => m.d.open({ name: "card", id: w().id })} />
       }</Each>
     </Group></If>

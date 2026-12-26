@@ -1,5 +1,6 @@
 // The status knows what is happening now. Only the task itself has the earlier conversation, runs and log.
 import { cleanup, computed, effect, signal, untracked } from "nsh";
+import { readBlocks } from "../blocks";
 import type { Desk } from "../desk";
 import { attachmentName, isImage } from "../files";
 import {
@@ -103,6 +104,14 @@ export function taskModel(d: Desk, id: string) {
   });
   const settled = computed(() => new Set([...d.answered(), ...answeredIds(talk()), ...(state() === "cancelled" ? cards() : [])]));
   const waiting = computed(() => d.waiting().filter((w) => cards().has(w.id) && !settled().has(w.id)));
+  const pulls = computed(() => (task()?.pulls ?? []).flatMap((p) => {
+    const match = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/i.exec(p.url);
+    if (!match) return [];
+    // Only put a question on the PR itself when the card names its number and links to that exact repository.
+    const question = d.wide() && p.state === "open" ? waiting().find((w) => w.question?.match(/#\d+\b/g)?.includes(`#${match[2]}`)
+      && readBlocks(w.event?.blocks, true).blocks.some((b) => b.type === "sources" && b.items.some((item) => item.url === p.url))) : undefined;
+    return [{ ...p, repo: match[1], number: match[2], question }];
+  }));
   const decisions = computed(() => asksOf(talk()).map((e) => {
     const ref = e.ref!, a = answerOf(all(), ref);
     const opt = a && a !== IGNORE ? optionText(e, a.split(/[\s,，]/)[0]) : "";
@@ -125,6 +134,6 @@ export function taskModel(d: Desk, id: string) {
     }
     return out;
   });
-  return { d, id, box, task, state, active, plan, steps, error, read, act, busy, note, noRetry, noRestore, talk, conversation, settled, waiting, decisions, suggestions, outputs };
+  return { d, id, box, task, state, active, plan, steps, error, read, act, busy, note, noRetry, noRestore, talk, conversation, settled, waiting, decisions, suggestions, outputs, pulls };
 }
 export type TaskModel = ReturnType<typeof taskModel>;
