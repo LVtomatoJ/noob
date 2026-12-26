@@ -1,1 +1,1 @@
-AI,agent,skills,automation,assistant,tasks,self-hosted,workflow,developer,remote,coding,projects
+skills,automation,assistant,tasks,workflow,developer,remote,coding,projects,terminal,server,devops
