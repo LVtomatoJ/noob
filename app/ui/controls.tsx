@@ -79,7 +79,7 @@ export function Button(props: {
         alignItems: "flex-start",
         justifyContent: "center",
         gap: m().gap,
-        paddingHorizontal: m().padX,
+        paddingHorizontal: props.grow ? 12 : m().padX, // one that shares a row has room beside its words already
         paddingVertical: (m().height - m().line) / 2,
         borderRadius: m().height / 2,
         borderCurve: "continuous",

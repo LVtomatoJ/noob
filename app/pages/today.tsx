@@ -25,7 +25,7 @@ export function asks(w: Waiting): { title: string; sub: string; icon: IconName }
   if (items.length) return { icon: "noob", title: L(`Noob would like to do ${items.length === 1 ? "this" : `these ${items.length} things`}`, `Noob 想做这 ${items.length} 件事`), sub: items.map((i) => i.title).join(L(", ", "，")) };
   const text = cardText(e?.text ?? ""), lines = text.split("\n").map(askLine).filter(Boolean);
   if (e?.kind === "login") return { icon, title: firstWords(text) || w.id, sub: L("The link to sign in works for 30 minutes", "登录链接 30 分钟内有效") };
-  const title = (w.question && !isHeadline(w.question) ? w.question : lines.find((l) => !isHeadline(l))) || w.question || lines[0] || w.id;
+  const asked = askLine(w.question ?? ""), title = (asked && !isHeadline(asked) ? asked : lines.find((l) => !isHeadline(l))) || asked || lines[0] || w.id;
   return { icon, title: shortGitHubRefs(title), sub: shortGitHubRefs(lines.find((l) => l !== title && !title.startsWith(l) && !isHeadline(l) && !/^\*?[DLP]-/.test(l)) ?? "") };
 }
 const model = (d: Desk) => {
