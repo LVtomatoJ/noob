@@ -173,9 +173,11 @@ test("Discord end to end: connected, watched messages → one standing task → 
   expect(v.guilds?.[0]?.channels.map((c) => c.name)).toEqual(["help", "questions"]); // text and forum only
 
   dispatch("GUILD_ROLE_CREATE", { role: { id: "42", name: "helpers" } });
-  await until(() => readState().roles?.["42"] === "helpers");
+  await confirmDispatch();
+  expect(readState().roles?.["42"]).toBe("helpers");
   dispatch("GUILD_ROLE_UPDATE", { role: { id: "42", name: "support" } });
-  await until(() => readState().roles?.["42"] === "support");
+  await confirmDispatch();
+  expect(readState().roles?.["42"]).toBe("support");
 
   const q = say(CH, "How do I set the window title in NSH?");
   say("301", "Forum post: Button press not firing on Linux"); // a thread under the watched forum
