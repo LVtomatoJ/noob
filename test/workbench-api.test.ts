@@ -81,7 +81,7 @@ test("the Worker: the owner edits and searches rules and knowledge; machines can
 test("the Worker reserves one run until the primary reports the queued task, including across two quick taps", async () => {
   const { owner, machine } = await localHub();
   const active = [{ source: "routine:links", id: "T-0001" }];
-  const push = (recent: unknown[]) => machine("/api/host/state", { method: "PUT", body: { status: { active, recent } } });
+  const push = (recent: unknown[]) => machine("/api/host/state", { method: "PUT", body: { status: { active, recent }, inbox: ["run_queued"] } });
   const run = () => owner("/api/routines/run", { body: { name: "links" } });
   await push([]);
   expect((await run()).json).toEqual({ ok: true, queued: true });

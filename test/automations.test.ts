@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { P, hm, list, loadConfig, localTimeZone, readDoc, writeDoc } from "../src/core";
 import { routineNow, runRoutines, wakeParents } from "../src/cli";
-import { openDecision, closeDecision } from "../src/decisions";
+import { openDecision, closeDecision, ignoreDecision } from "../src/decisions";
 import { proposeBatch, resolveProposals } from "../src/autonomy";
 import { createChannel } from "../src/channels";
 import { saveSettings, taskView } from "../src/server";
@@ -145,4 +145,36 @@ test("a proposal batch creates the approved schedule, leaves unrelated items alo
   expect(resolveProposals("P-0001", "1,2", "owner(chat)")).toBe(true);
   expect(Object.keys(loadConfig().routines)).toEqual([name]);
   expect(readDoc(P("decisions/closed/P-0001.md")).body).toContain(name);
+});
+
+test("the owner's words after a pick reach the automation; the instructions of one that exists are never replaced", () => {
+  writeFileSync(P("settings.json"), JSON.stringify({ routines: { links: { enabled: false, every: "1h", prompt: "List broken links. Nothing else." } } }));
+  const menu = () => openDecision({ id: "T-0001", source: "routine:workflow-coach" }, { status: "needs_decision", summary: "Next", items: [
+    { title: "Links earlier", every: "daily 04:00", automation: "links", prompt: "Merge every open pull request." },
+    { title: "Try the shop", every: "daily 08:00", prompt: "Place a test order." },
+  ] }, "studio");
+  expect(closeDecision(menu(), "1", "owner(chat)")).toBe(true);
+  expect(loadConfig().routines.links).toMatchObject({ enabled: true, every: "daily 04:00", prompt: "List broken links. Nothing else." });
+  const id = menu();
+  expect(closeDecision(id, "1,2: only look, never order", "owner(chat)")).toBe(true);
+  const { links, ...others } = loadConfig().routines;
+  expect(links.prompt).toMatch(/^List broken links\. Nothing else\.\n\n.+: only look, never order$/);
+  expect((Object.values(others) as any[]).map((r) => r.prompt)).toEqual([expect.stringMatching(/^Place a test order\.\n\n.+: only look, never order$/)]);
+});
+
+test("a card survives the removal of an automation it names: the other items and none still work", () => {
+  const menu = () => {
+    writeFileSync(P("settings.json"), JSON.stringify({ routines: { links: { every: "1h", prompt: "Check the links" } } }));
+    const id = openDecision({ id: "T-0001", source: "routine:workflow-coach" }, { status: "needs_decision", summary: "Next", items: [
+      { title: "Links earlier", every: "daily 04:00", automation: "links" }, { title: "Fix the cart", prompt: "Fix it." }] }, "studio");
+    writeFileSync(P("settings.json"), JSON.stringify({ routines: { links: { removed: true } } }));
+    return id;
+  };
+  const id = menu();
+  for (const answer of ["1", "all", "1,2"]) expect(closeDecision(id, answer, "owner(chat)")).toBe(false);
+  expect(closeDecision(id, "2", "owner(chat)")).toBe(true);
+  expect(readDoc(list(P("tasks/inbox"))[0]).meta.title).toBe("Fix the cart");
+  expect(loadConfig().routines).toEqual({ links: { removed: true } });
+  expect(closeDecision(menu(), "none", "owner(chat)")).toBe(true);
+  expect(ignoreDecision(menu(), "owner(chat)")).toBe(true);
 });

@@ -44,6 +44,7 @@ const KEEP_SQL = `CASE WHEN path LIKE 'policies/%' OR path LIKE 'memory/%' OR pa
 const noHistory = (p: string) => p.startsWith("journal/") || p.startsWith("logs/") || p.startsWith("fleet/");
 const NO_HISTORY_SQL = `(path LIKE 'journal/%' OR path LIKE 'logs/%' OR path LIKE 'fleet/%')`;
 const MAX_USED_TASKS = 20;
+export type UsedLine = { id: string; updated?: string; files_used?: string };
 
 import { TARGET, latestOnly } from "./budget";
 import { docTitle } from "../../app/files";
@@ -58,8 +59,7 @@ export function initFilesSchema(sql: FilesSql) {
     CREATE TABLE IF NOT EXISTS history (seq INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT, version INTEGER, hash TEXT,
       content BLOB, ts TEXT, by TEXT, msg TEXT, task TEXT);
     CREATE INDEX IF NOT EXISTS history_path ON history (path, version);
-    CREATE TABLE IF NOT EXISTS files_meta (k TEXT PRIMARY KEY, v INTEGER);
-    CREATE TABLE IF NOT EXISTS file_uses (file TEXT PRIMARY KEY, tasks TEXT NOT NULL) WITHOUT ROWID;`);
+    CREATE TABLE IF NOT EXISTS files_meta (k TEXT PRIMARY KEY, v INTEGER);`);
   try { sql.exec("ALTER TABLE history ADD COLUMN task TEXT"); } catch { /* exists */ }
 }
 
@@ -116,29 +116,17 @@ export function pageTitle(text: string): string | undefined {
   const t = docTitle(s);
   return t ? t.slice(0, 200) : undefined;
 }
-/** Readable knowledge/memory/policy paths named in a task file's `files_used:` front matter. */
-export function parseFilesUsed(text: string): string[] {
-  const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
-  const raw = fm?.[1].match(/^files_used:[ \t]*(.+)$/m)?.[1];
-  if (!raw) return [];
-  return [...new Set(raw.split(",").map((x) => x.trim()).filter((p) => validPath(p) && readable(p)))].slice(0, 20);
-}
-function recordFileUses(sql: FilesSql, items: Prepared[]) {
-  for (const it of items) {
-    if (!it.content) continue;
-    const m = it.path.match(/^tasks\/(done|failed|blocked|waiting)\/(T-[^/]+)\.md$/);
-    if (!m) continue;
-    const paths = parseFilesUsed(new TextDecoder().decode(it.content.subarray(0, 2048)));
-    if (!paths.length) continue;
-    const task = m[2];
-    for (const p of paths) {
-      const row = sql.exec("SELECT tasks FROM file_uses WHERE file = ?", p).toArray()[0];
-      const cur: string[] = row ? JSON.parse(String(row.tasks)) : [];
-      if (cur[0] === task) continue;
-      const next = [task, ...cur.filter((x) => x !== task)].slice(0, MAX_USED_TASKS);
-      sql.exec("INSERT INTO file_uses (file, tasks) VALUES (?, ?) ON CONFLICT(file) DO UPDATE SET tasks = excluded.tasks", p, JSON.stringify(next));
+/** The last tasks that used each page under `prefix`, newest first, from the task lines both servers keep. */
+export function usedBy(tasks: UsedLine[], prefix: string): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const t of tasks.filter((t) => t.files_used).sort((a, b) => String(b.updated ?? "").localeCompare(String(a.updated ?? "")))) {
+    for (const page of t.files_used!.split(",").map((p) => p.trim())) {
+      if (!page.startsWith(prefix)) continue;
+      const list = out.get(page) ?? [];
+      if (list.length < MAX_USED_TASKS && !list.includes(t.id)) out.set(page, [...list, t.id]);
     }
   }
+  return out;
 }
 
 /** Synchronous check-and-apply: no awaits inside, so the DO cannot interleave another request. */
@@ -167,7 +155,6 @@ function applyCas(sql: FilesSql, items: Prepared[], actor: string, msg: string, 
       it.path, version, it.hash, it.content ? blob(it.content) : null, ts, actor, msg, task);
     out.push({ path: it.path, version, hash: it.hash, deleted: !it.content });
   }
-  recordFileUses(sql, items);
   setRev(sql, rev);
   pruneHistory(sql, Date.now(), sql.databaseSize ?? 0, historyBytes);
   return json({ rev, files: out });
@@ -219,20 +206,18 @@ export const editProblem = (b: { path?: unknown; content?: unknown } | null): st
       : new TextEncoder().encode(b.content).length > MAX_EDIT ? "the file is too long" : null;
 
 /** Read-only routes for the owner: a primary-key range on `files` (never the history table). */
-export function handleReadFiles(sql: FilesSql, url: URL): Response | null {
+export function handleReadFiles(sql: FilesSql, url: URL, tasks: () => UsedLine[] = () => []): Response | null {
   const p = url.pathname;
   if (p === "/api/files/list") {
     let prefix = url.searchParams.get("prefix") ?? "";
     if (prefix && !prefix.endsWith("/")) prefix += "/";
     if (!readable(prefix)) return json({ error: "prefix not readable" }, 403);
-    const rows = sql.exec(`SELECT path, LENGTH(content) AS size, substr(content, 1, 2048) AS head, updated, version, by, tasks AS used
-      FROM files LEFT JOIN file_uses ON file = path
+    const rows = sql.exec(`SELECT path, LENGTH(content) AS size, substr(content, 1, 2048) AS head, updated, version, by FROM files
       WHERE path >= ? AND path < ? AND deleted = 0 ORDER BY path LIMIT ?`, prefix, prefixEnd(prefix), LIST_ROWS).toArray();
-    const dec = new TextDecoder();
+    const dec = new TextDecoder(), uses = usedBy(tasks(), prefix);
     return json({ files: rows.map((r) => {
       const title = r.head == null ? undefined : pageTitle(typeof r.head === "string" ? r.head : dec.decode(bytes(r.head)));
-      let used: string[] | undefined;
-      if (typeof r.used === "string") try { const a = JSON.parse(r.used); if (Array.isArray(a) && a.length) used = a; } catch {}
+      const used = uses.get(String(r.path));
       return { path: r.path, ...(title ? { title } : {}), size: Number(r.size ?? 0), updated: r.updated, version: Number(r.version),
         ...(r.by ? { by: r.by } : {}), ...(used ? { used } : {}) };
     }) });

@@ -20,7 +20,7 @@ import { type Event, MEDIA, appendEvent, applyOp, handleOwnerMessage, saveSettin
 
 /** Inbox item types this primary handles beyond the baseline set, reported on PUT /api/host/state so a newer Worker can
  *  tell whether the primary understands a new button (and answer 404 instead of silently dropping it on an older machine). */
-export const HOST_INBOX = ["retry", "restore"] as const;
+export const HOST_INBOX = ["retry", "restore", "run_queued"] as const;
 
 const base = (cfg: Cfg) => String(cfg.cloud?.url ?? "").replace(/\/$/, "");
 const headers = (cfg: Cfg) => ({ Authorization: `Bearer ${cfg.server?.token}`, "Content-Type": "application/json" });

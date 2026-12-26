@@ -113,3 +113,14 @@ test("GET /api/search: backfills pre-existing events in bounded newest-first ste
   expect(plan).toContain("VIRTUAL TABLE INDEX");
   expect(plan).not.toContain("TEMP B-TREE");
 });
+
+test("a copy of another Worker indexes the messages it brought, though its search was finished there", async () => {
+  const from = await localHub(), to = await localHub();
+  await from.machine("/api/events", { body: { from: "noob@h1", kind: "notice", text: "copied-message-token" } });
+  expect((await from.owner("/api/search?q=copied-message-token")).json.messages).toHaveLength(1);
+  for (const table of ["events", "kv"]) { // the order of scripts/cloud-copy.sh
+    const { rows } = (await from.machine(`/api/host/export?table=${table}`)).json;
+    expect((await to.machine("/api/host/import", { body: { table, rows, reset: true } })).status).toBe(200);
+  }
+  expect((await to.owner("/api/search?q=copied-message-token")).json.messages).toHaveLength(1);
+});

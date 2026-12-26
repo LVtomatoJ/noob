@@ -77,6 +77,13 @@ const cases: Record<string, string> = {
     assert.ok(!existsSync(file("inbox", "T-9612")));
     assert.ok(existsSync(card));
     assert.deepEqual(pendingInbound(), []);`,
+  "one message can add several things to a running task, each of them once": `
+    await run("T-9615", [async (steering) => {
+      for (const text of ["update the docs", "do not merge before Monday", "update the docs"]) assert.ok(await appendFollowUp(cfg, "T-9615", text, { message: "message-1" }));
+      const { body } = readDoc(steering.path);
+      assert.deepEqual([count(body, "> update the docs"), count(body, "> do not merge before Monday")], [1, 1]);
+      return result("done", "responded");
+    }]);`,
   "a late reply stays after the run note, only the reply Claude answered goes before it": `
     await run("T-9613", [(steering) => {
       addFollowUp(steering.path, "first", false, "message-1");

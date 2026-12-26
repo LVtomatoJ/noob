@@ -7,6 +7,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GUEST_IDLE_MS, LAZY_PUSH_MS, PULL_MIN_MS, TARGET } from "../cloud/src/budget";
+import { BACKFILL_BATCH, BACKFILL_DAILY_STEPS } from "../cloud/src/search";
 import * as sync from "../src/sync";
 import { runLogPath } from "../cloud/src/tools";
 
@@ -32,7 +33,10 @@ const GUESTS = 3, GUEST_ASKS = GUESTS * Math.ceil(DAY_MIN * 60_000 / GUEST_IDLE_
 const RECEIPT_ROWS = 50;
 // A new step log also enters files_live. At steady state one older log expires per new one (file and three indexes).
 const LOG_ROWS = HOSTS.length * TASKS_PER_HOST * (1 + 4);
-const OTHER_ROWS = RECEIPT_ROWS + (HOSTS.length * TASKS_PER_HOST * 2 + 96) * 2 + 50 * 6 + 2_000; // + events the fleet reports
+// Search: one row per event and two per uploaded report, and in the first days after an update an older hub's messages, at
+// most BACKFILL_DAILY_STEPS steps a day (a row per message and the cursor).
+const SEARCH_ROWS = 400 + 20 * 2 + BACKFILL_DAILY_STEPS * (BACKFILL_BATCH + 1);
+const OTHER_ROWS = SEARCH_ROWS + RECEIPT_ROWS + (HOSTS.length * TASKS_PER_HOST * 2 + 96) * 2 + 50 * 6 + 2_000; // + events the fleet reports
 
 let W = "", t: sync.Transport;
 const saved = { ...sync.syncTiming };

@@ -203,7 +203,8 @@ export function restoreTarget(
 ): { folder: "inbox" | "waiting" | "blocked" | "proposed" | "failed"; state: string } {
   const from = meta.cancelled_from;
   if (from === "failed" || (!from && meta.status === "failed")) return { folder: "failed", state: "failed" };
-  if (from === "proposed") return { folder: "proposed", state: "proposed" };
+  // an older version did not write down where a task was: one that never ran and waited for a yes goes on waiting for it
+  if (from === "proposed" || (!from && !meta.started && !meta.approval && meta.origin !== "owner" && /^(followup|routine):/.test(meta.source ?? ""))) return { folder: "proposed", state: "proposed" };
   if (from === "waiting") {
     const parked = !!(meta.cancelled_wake_at || meta.wake_at || meta.wait_kind);
     return { folder: "waiting", state: parked ? "parked" : "waiting" };
@@ -501,7 +502,7 @@ export const TOOLS: Tool[] = [
     description: "Correct or delete one existing memory entry, when the owner says it is wrong, outdated or should go. New facts go in remember." },
   { name: "answer_decision", title: "Answer a decision", annotations: RW, write: true,
     inputSchema: obj({ id: str("Decision id, e.g. D-0025"), answer: str("An option letter (A, B, …) or a free-text answer") }, ["id", "answer"]),
-    description: "Answer a decision card (or change the answer the owner gave minutes ago), exactly like tapping an option in the Noob app. For a proposals card (P-…) the answer must start with the item numbers to do, all or none, then a colon and the owner's words: \"1,3: skip the rest\", \"2: not 1\"." },
+    description: "Answer a decision card (or change the answer the owner gave minutes ago), exactly like tapping an option in the Noob app. For a proposals card (P-…) or a card whose items are picked by number, the answer must start with the item numbers to do, all or none, then a colon and the owner's words: \"1,3: skip the rest\", \"2: not 1\"." },
 ];
 
 export const toolsFor = (where: "mcp" | "brain") => TOOLS.filter((t) => !t.only || t.only === where);

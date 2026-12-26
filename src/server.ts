@@ -25,7 +25,7 @@ import { TITLES } from "./builtin-routines";
 import { type Cfg, type HostBeat, DATA, JOURNAL_DAY, L, P, _commitPush, _pull, agentActivity, hm, isAgentCli, allowedClis, hostName, hostPriority, ownerTags, TAG_GLOSSARY, locked, list, loadConfig, localTimeZone, onlineHosts, readDoc, UPDATE_REQUEST, watchCli } from "./core";
 import { mediaResponse, ownerAttachments, sniffImage, uploadId, uploadProblem } from "../cloud/src/uploads";
 import { timingSafeEqual } from "node:crypto";
-import { EDITABLE, READABLE, SEARCHED, b64enc, editProblem, pageTitle, prefixEnd, readable, searchFiles, taskOfMsg, validPath } from "../cloud/src/files";
+import { EDITABLE, READABLE, SEARCHED, b64enc, editProblem, pageTitle, prefixEnd, readable, searchFiles, taskOfMsg, usedBy, validPath } from "../cloud/src/files";
 import { REPORT_INDEX_BYTES, type SearchMessage, type SearchReport, type SearchResult, isSearchableEvent, isTextReport, matchLine, queryWords, reportSample, textHasAll } from "../cloud/src/search";
 import { attachmentName, docTitle } from "../app/files";
 import { channelDigest, channelEdit, channelFeed, channelsView, feedLimit, historyQuery, parseTaskBody, TASK_ID, taskHistory, taskInfo, taskOrigin, taskPlan, taskProducts } from "../cloud/src/tools";
@@ -35,6 +35,8 @@ import { AREA, type Brief, briefFeedback } from "./briefing";
 import { acceptRule, guardRules } from "./guard";
 import { nextRun, scheduleBase } from "./schedule";
 import { localSkills, skillStore } from "./skills";
+import { isPick } from "./autonomy";
+import { IGNORE } from "./decisions";
 import { level, routineOf } from "./work";
 import { ensureWebClient } from "./webclient";
 import { localSecretList, localSecretPut, localSecretReveal } from "./secrets";
@@ -596,8 +598,8 @@ export async function handleOwnerMessage(
   const m = replyTask ? null : text.match(ID);
   const id = m?.[1] ?? (reply_to && /^[DLP]-[A-Z]?\d{4,}$/.test(reply_to) ? reply_to : null);
   const answer = (m ? m[2] : text).trim();
-  // a proposals card takes item numbers, all or none; words ("just the docs one", "1 no 2 yes") go to the brain, which sees the items
-  const words = !!ownerTask && !!id?.startsWith("P-") && !/^(all|none)\b|^[\d\s,，]+$/i.test(answer);
+  // a card with items takes their numbers, all or none; words ("just the docs one", "1 no 2 yes") go to the brain, which sees the items
+  const words = !!ownerTask && !!id && (id.startsWith("P-") ? !/^(all|none)\b|^[\d\s,，]+$/i.test(answer) : openMenu(id) && answer !== IGNORE && !isPick(answer));
   if (id && !words && !wordsToAnsweredCard(id, answer)) {
     enqueue({ id, answer, source: "chat", ...(att.channel ? { channel: att.channel } : {}) });
     if (id.startsWith("D-")) lastAnswer = { id, at: Date.now() };
@@ -610,6 +612,12 @@ export async function handleOwnerMessage(
     const answered = !words && !noAmend && !replyTask && lastAnswer && Date.now() - lastAnswer.at < AMEND_MS ? lastAnswer.id : undefined;
     await ownerTask(words ? `${id} ${answer}` : text, { message: att.key, running, reply: replyTask, answered, sentAt: att.sentAt, thread: !!(att.thread && replyTask), ...(att.channel ? { channel: att.channel } : {}) });
   }
+}
+
+/** An open D- card whose items are picked by number. */
+function openMenu(id: string) {
+  const card = P("decisions", "open", `${id}.md`);
+  return id.startsWith("D-") && existsSync(card) && !!readDoc(card).meta.proposals;
 }
 
 /** The card was answered already and `text` is more than that answer again (a bare letter, the same words, 忽略):
@@ -809,18 +817,7 @@ export function listDataFiles(prefix: string, root = DATA) {
       .all(prefix, prefixEnd(prefix)) as { path: string; by: string }[];
     for (const r of rows) if (r.by) byMap.set(r.path, r.by);
   });
-  const usedMap = new Map<string, string[]>();
-  const tasks = localStore({ acts: {}, status: () => ({}), feed: () => [], root }).lines("tasks/")
-    .filter((t) => !!t.files_used)
-    .sort((a, b) => String(b.updated ?? "").localeCompare(String(a.updated ?? "")));
-  for (const t of tasks) {
-    for (const raw of t.files_used!.split(",")) {
-      const p = raw.trim();
-      if (!p.startsWith(prefix)) continue;
-      const list = usedMap.get(p) ?? [];
-      if (list.length < 20 && !list.includes(t.id)) { list.push(t.id); usedMap.set(p, list); }
-    }
-  }
+  const usedMap = usedBy(localStore({ acts: {}, status: () => ({}), feed: () => [], root }).lines("tasks/"), prefix);
   const dec = new TextDecoder();
   const out: { path: string; title?: string; size: number; updated: string; version: number; by?: string; used?: string[] }[] = [];
   const walk = (rel: string) => {
