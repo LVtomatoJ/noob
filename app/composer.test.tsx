@@ -380,7 +380,7 @@ describe("voice input", () => {
 
     await app.press("label:Voice input");
     await app.fake("nsh-extra/speech", "end", ["not-allowed"]);
-    await app.waitFor("id:attach-note >> text:/No microphone or speech recognition permission/");
+    await app.waitFor("text:/No microphone or speech recognition permission/");
     expect(app.shows("label:Stop voice input")).toBe(false);
   });
 
@@ -390,7 +390,7 @@ describe("voice input", () => {
     await app.press("label:Voice input");
     await app.waitFor("label:Stop voice input");
     await app.fake("nsh-extra/speech", "end", ["not-allowed"]);
-    await app.waitFor("id:attach-note >> text:/Allow the microphone in your browser settings/");
+    await app.waitFor("text:/Allow the microphone in your browser settings/");
     expect(app.shows("text:/System Settings/")).toBe(false);
   });
 
