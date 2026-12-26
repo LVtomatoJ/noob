@@ -58,7 +58,7 @@ export function pageOf(d: Desk, r: Route): JSX.Element {
     case "automation": return old(r.id, <AutomationPage desk={d} id={r.id} />);
     case "skill": return old(r.id, <SkillPage desk={d} id={r.id} />);
     case "doc": return old(r.path, <DocPage desk={d} path={r.path} />);
-    case "host": return old(r.host, <MachineDetail hub={d.hub} host={r.host} wide={d.wide()} onTask={(id) => d.open({ name: "task", id })} />);
+    case "host": return <MachineDetail desk={d} host={r.host} />;
     case "setting": return old(phoneSectionTitle(r.section as PhoneSection), r.section === "notify" ? <PhoneNotify push={d.push} settings={d.settings} /> : <PhoneSettingsSection section={r.section as PhoneSection} hub={d.hub} push={d.push} settings={d.settings} onOpen={d.open} onDisconnect={d.signOut} />);
     case "chat": return <ChatPage desk={d} at={r.at} />;
     case "noob": return null;

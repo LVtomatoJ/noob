@@ -227,6 +227,8 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
 
   // ---------------------------------------------------------------- views
   const count = (s: string) => tasks.filter((t) => t.state === s).length;
+  const modes = new Map<string, string>(), backupUntil = iso(-130);
+  let update: { at: string; ts: string; state: string } | undefined;
   function status(): Status & { hub: { online: boolean; seen: string } } {
     const active = tasks.filter((t) => t.state === "active");
     const host = (name: string, os: string, arch: string, clis: string[], primary: boolean) => ({
@@ -234,12 +236,12 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       busy: active.filter((t) => t.host === name).length, os, arch, clis, lan: primary ? "192.168.1.10" : "192.168.1.23",
       stats: { loadRatio: primary ? 0.31 : 0.58, cores: primary ? 12 : 16, memFreePct: 46, diskFreeGB: primary ? 412 : 180, diskFreePct: 58 },
       accounts: [
-        ...clis.map((cli) => ({ cli, name: "default", state: "ok" as const, auth: "oauth" as const, active: true })),
-        ...(primary ? [{ cli: "claude", name: "backup", label: L("Backup", "备用"), state: "cooldown" as const, auth: "oauth" as const, until: iso(-130) }] : []),
+        ...clis.map((cli) => ({ cli, name: "default", state: "ok" as const, auth: "oauth" as const, mode: modes.get(`${name}/${cli}`), active: modes.get(`${name}/${cli}`) !== "backup" })),
+        ...(primary ? [{ cli: "claude", name: "backup", label: L("Backup", "备用"), state: "cooldown" as const, auth: "oauth" as const, mode: modes.get(`${name}/claude`), until: backupUntil }] : []),
       ],
       running: active.filter((t) => t.host === name).map((t) => ({ id: t.id, title: t.title, agent: t.agent, started: t.started, activity: t.activity })),
       recent: tasks.filter((t) => t.host === name && t.state === "done").slice(0, 3).map((t) => ({ id: t.id, title: t.title, state: "done", finished: t.finished })),
-      slots: 3, free: Math.max(0, 3 - active.filter((t) => t.host === name).length),
+      update, slots: 3, free: Math.max(0, 3 - active.filter((t) => t.host === name).length),
       rev: "e2ddc14b7f0c3d9a8e6f5b4c3d2e1f0a9b8c7d6e", rev_url: "https://github.com/LVtomatoJ/noob",
     });
     return {
@@ -248,7 +250,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       recent: tasks.filter((t) => t.state !== "active" && t.state !== "cancelled" && !t.quiet).sort((a, b) => String(b.updated).localeCompare(String(a.updated))),
       decisions: cards.filter((c) => c.open).map(({ id, kind, question, held, task }) => ({ id, kind, question, held, ...(task ? { task } : {}) })),
       hosts: [host("studio", "macos", "arm64", ["claude", "codex", "agy"], true), host("linux-box", "linux", "x64", ["claude", "codex"], false)],
-      skills: skills.status(),
+      update, skills: skills.status(),
       hub: { online: true, seen: iso(0) },
     };
   }
@@ -478,7 +480,14 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         later(600, () => { const t = newTask(r.desc || String(b.name), r.prompt ?? "", r.project); t.source = source; if (busy) { t.state = "inbox"; delete t.activity; delete t.started; } pushStatus(); });
         return ok({ ok: true, queued: busy });
       }
+      case "POST /api/fleet/auth":
+        modes.set(`${b.host}/${b.cli}`, String(b.mode));
+        later(400, pushStatus);
+        return ok();
       case "POST /api/fleet/update":
+        update = { at: iso(), ts: iso(), state: "updating" };
+        pushStatus();
+        later(800, () => { update = { at: update!.at, ts: iso(), state: "current" }; pushStatus(); });
         later(800, () => say({ from: "hub", kind: "system", text: L("Every machine is already on the latest version.", "所有机器都已经是最新版本。") }));
         return ok();
       case "GET /api/files/list": {
