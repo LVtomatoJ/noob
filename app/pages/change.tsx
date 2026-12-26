@@ -60,7 +60,7 @@ function File(props: { file: FileChange; version: string }) {
 }
 
 type Source = { title: string; at?: string; answer?: string };
-function SourceRow(props: { d: Desk; text: string; lookup: boolean }) {
+function SourceRow(props: { d: Desk; text: string }) {
   const { d, text } = props, id = text.match(/\b[TD]-[A-Z]?\d{4,}\b/)?.[0];
   if (!id) return <Para>{noteWords(text)}</Para>;
   const task = id.startsWith("T-"), path = `decisions/closed/${id}.md`;
@@ -76,8 +76,7 @@ function SourceRow(props: { d: Desk; text: string; lookup: boolean }) {
     }
   };
   const read = signal<Source | null>(null);
-  effect(() => {
-    if (!props.lookup || untracked(known)) return;
+  if (!untracked(known)) {
     void d.hub.api("GET", task ? `/api/tasks/get?id=${id}` : `/api/files/read?path=${encodeURIComponent(path)}`).then((r) => {
       if (!r.ok) return;
       if (task && r.data.id === id && typeof r.data.title === "string") read.set({ title: r.data.title, at: typeof r.data.updated === "string" ? r.data.updated : undefined });
@@ -86,7 +85,7 @@ function SourceRow(props: { d: Desk; text: string; lookup: boolean }) {
         if (p) read.set({ title: p.question, answer: p.answer.trim(), at: typeof r.data.updated === "string" ? r.data.updated : undefined });
       }
     });
-  });
+  }
   const source = () => known() ?? read(), name = () => source()?.title || text;
   const sub = () => {
     const a = source()?.answer?.replace(/^[A-Z]\s*[:：.、)]\s*/, "");
@@ -101,6 +100,7 @@ function Why(props: { d: Desk; v: SkillVersion; previous?: SkillVersion }) {
   const { d, v, previous } = props, o = previous?.outcomes;
   const total = Object.values(o ?? {}).reduce((n, x) => n + x, 0);
   const evidence = [...new Set(v.evidence ?? [])];
+  const shown = signal(3);
   const note = () => noteWords(v.note);
   const why = () => <H gap={16}>
     <If when={o?.reopened}>
@@ -113,7 +113,10 @@ function Why(props: { d: Desk; v: SkillVersion; previous?: SkillVersion }) {
     <If when={evidence.length || !d.wide() && note()}>
       <Group title={d.wide() ? L("Evidence", "依据") : L("Why", "为什么")}>
         <If when={!d.wide() && note()}><Para>{why()}</Para></If>
-        <Each of={evidence} key={(e) => e}>{(e, i) => <SourceRow d={d} text={e()} lookup={i() < 3} />}</Each>
+        <Each of={evidence.slice(0, shown())} key={(e) => e}>{(e) => <SourceRow d={d} text={e()} />}</Each>
+        <If when={shown() < evidence.length}>
+          <Row testID="more-evidence" title={L("More evidence", "更多依据")} trail={String(evidence.length - shown())} onPress={() => shown.update((n) => n + 3)} />
+        </If>
       </Group>
     </If>
   </>;

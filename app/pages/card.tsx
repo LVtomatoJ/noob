@@ -1,5 +1,5 @@
 // The owner answers here. A replacement event starts afresh, including its picks.
-import { cleanup, computed, effect, openUrl, signal, untracked, View } from "nsh";
+import { cleanup, computed, effect, openUrl, signal, untracked, View, windowSize } from "nsh";
 import { readBlocks, siteOf } from "../blocks";
 import { Blocks } from "../blocks-view";
 import { Composer } from "../composer";
@@ -36,14 +36,16 @@ function Evidence(props: { d: Desk; e: HubEvent; task?: string; question: string
   const { d, e } = props;
   const local = () => [...(d.hub.status()?.active ?? []), ...(d.hub.status()?.recent ?? [])].find((x) => x.id === props.task);
   const full = signal<(TaskInfo & { events?: HubEvent[] }) | null>(null);
+  let requested: string | undefined;
   effect(() => {
     const id = props.task;
-    if (!id || !/^T-[A-Z]?\d{4,}$/.test(id) || untracked(local)?.request) return;
+    if (!id || id === requested || !/^T-[A-Z]?\d{4,}$/.test(id) || untracked(local)?.request) return;
+    requested = id; // a status push can replace the waiting row without changing its task
     void d.hub.api("GET", `/api/tasks/get?id=${id}`).then((r) => { if (r.ok && r.data.id === id && props.task === id) full.set(r.data as TaskInfo); });
   });
   const t = () => full()?.id === props.task ? full() ?? local() : local();
   const task = () => d.open({ name: "task", id: props.task! });
-  const related = computed(() => props.task ? [...(full()?.events ?? []), ...d.hub.events().filter((x) => x.ref === props.task && x.ts <= e.ts)] : []);
+  const related = computed(() => props.task ? [...(full()?.events ?? []), ...d.hub.events().filter((x) => x.ref === props.task)].filter((x) => x.ts <= e.ts) : []);
   const docs = computed(() => reports([...related(), e]));
   const go = (id: string) => d.open({ name: "card", id });
   const similar = (e.similar ?? []).filter((x) => /^D-[A-Z]?\d{4,}$/.test(x.id) && x.question && x.answer).slice(0, 3);
@@ -59,7 +61,7 @@ function Evidence(props: { d: Desk; e: HubEvent; task?: string; question: string
     const request = x?.request || (x?.message && d.hub.events().find((m) => m.id === x.message)?.text);
     if (request) steps.push({ time: ago(x?.created ?? x?.started), text: L("You asked: ", "你说：") + request.slice(0, 450) });
     const run = x?.runs?.findLast((r) => r.ts <= e.ts && !!r.summary);
-    const note = related().findLast((m) => m.kind === "notice" && m.ts <= e.ts);
+    const note = related().findLast((m) => m.kind === "notice");
     if (run || note) steps.push({ time: ago(run?.ts ?? note?.ts), text: (run?.summary ?? askLine(note!.text)).slice(0, 500) });
     if (steps.length) steps.push({ time: ago(e.ts), text: props.question });
     return steps;
@@ -75,7 +77,7 @@ function Evidence(props: { d: Desk; e: HubEvent; task?: string; question: string
   const more = () => docs().length || similar.length || (!d.wide() && props.task && !named());
   return (
     <>
-      <If when={d.wide() && props.task}><View style={{ alignItems: "flex-start", marginTop: -10 }}>
+      <If when={d.wide() && props.task}><View style={{ alignItems: "flex-start", marginTop: -14, marginLeft: -12 }}>
         <Button testID="card-task" size="sm" variant="ghost" label={[L("From task", "来自任务"), props.task, t()?.title].filter(Boolean).join(" ")} onPress={task} />
       </View></If>
       <If when={words()}>{d.rich(words())}</If>
@@ -124,6 +126,7 @@ function Question(props: { d: Desk; e: HubEvent }) {
   const pending = () => d.sender.outbox().find((o) => o.ref === id || o.text.startsWith(id + " "));
   const answer = () => answerOf([...d.hub.events(), ...d.sender.events()], id);
   const items = offersOf(e);
+  const media = (e.attachments ?? []).filter((p) => !isDoc(p) || items.length || e.kind === "login");
   const question = () => items.length && e.kind === "proposals" ? asks({ id, event: { ...e, items } }).title : title();
   const picked = signal(new Set(e.kind === "proposals" ? items.map((x) => x.n) : []));
   const approved = computed(() => {
@@ -135,7 +138,7 @@ function Question(props: { d: Desk; e: HubEvent }) {
   const said = () => {
     const a = answer();
     if (!a) return L("Already answered", "已经答复");
-    if (approved().length) return L(`Approved ${approved().length}`, `批准 ${approved().length} 件`);
+    if (approved().length) return L(`Approve ${approved().length}`, `批准 ${approved().length} 件`);
     if (items.length && /^(none|都不要)$/i.test(a)) return L("None", "都不要");
     return choicesOf(e).includes(a) ? option(e, a) : a === skip ? answerText(`${id} ${a}`) : a;
   };
@@ -159,8 +162,10 @@ function Question(props: { d: Desk; e: HubEvent }) {
   const no = () => <Button testID={`opt-${id}-none`} size="lg" grow={!d.wide()} label={L("None", "都不要")} onPress={() => choose(e.kind === "menu" ? "都不要" : "none")} />;
   const yes = () => <Button testID={`approve-${id}`} label={L(`Approve selected (${picked().size})`, `批准所选（${picked().size}）`)}
     size="lg" variant="you" disabled={!picked().size} onPress={() => choose([...picked()].sort((a, b) => a - b).join(","))} />;
-  const reply = () => <Button testID={`other-${id}`} size={items.length && !d.wide() ? "lg" : "md"} grow={!d.wide()} variant={items.length && !d.wide() ? "secondary" : "ghost"} label={other()} onPress={() => d.replying.set(id)} />;
+  const reply = () => <Button testID={`other-${id}`} size={items.length && !d.wide() ? "lg" : "md"} grow={!d.wide()} variant={items.length && !d.wide() ? "secondary" : "ghost"}
+    label={e.kind === "login" ? L("Reply…", "回复…") : items.length && !d.wide() ? L("Other…", "其他指示…") : other()} onPress={() => d.replying.set(id)} />;
   const leave = () => <Button size="md" variant="ghost" grow={!d.wide()} testID="later" label={later()} onPress={() => nextToday(d, id)} />;
+  const narrow = () => d.wide() && windowSize().width < 1060 && !items.length && !long() && ordered.length;
   const keys = () => <If when={d.wide()} else={
     <V gap={9}>
       <If when={items.length} else={<>
@@ -171,10 +176,15 @@ function Question(props: { d: Desk; e: HubEvent }) {
       </If>
     </V>
   }>
-    <H gap={8} style={{ flexWrap: "wrap" }}>
+    <If when={narrow()} else={<H gap={8} style={{ flexWrap: "wrap" }}>
       <If when={items.length} else={<If when={!long()}><Each of={ordered}>{(c) => <View style={{ minWidth: c() === rec ? 120 : undefined, maxWidth: "100%" }}>{button(c())}</View>}</Each></If>}>{yes()}{no()}</If>
       <View style={{ flex: 1 }} />{reply()}{leave()}
-    </H>
+    </H>}>
+      <V gap={8}>
+        <H gap={8}><Each of={ordered}>{(c, i) => button(c(), i() === 0)}</Each></H>
+        <H>{reply()}<View style={{ flex: 1 }} />{leave()}</H>
+      </V>
+    </If>
   </If>;
   const status = () => pending()?.state === "failed" ? L("Not sent", "没有发出去") : done() ? L("Answered", "已答复") : L("No longer waiting", "已经撤回");
   const foot = () => <If when={open()} else={<If when={done() && pending()?.state !== "failed"}>
@@ -188,14 +198,14 @@ function Question(props: { d: Desk; e: HubEvent }) {
       <V gap={6}>
         <H><T t="subh" c={colors.muted} lines={1} testID="reply-chip" style={{ flex: 1 }}>{title()}</T>
           <Button label={L("Cancel", "取消")} variant="ghost" onPress={() => d.replying.set(null)} /></H>
-        <Composer desk={d} box={box} about={id} autoFocus placeholder={other()} onSent={() => d.replying.set(null)} />
+        <Composer desk={d} box={box} about={id} autoFocus placeholder={e.kind === "login" ? L("Reply…", "回复…") : other()} onSent={() => d.replying.set(null)} />
       </V>
     </If>
   </If>;
   const pr = readBlocks(e.blocks, true).blocks.flatMap((b) => b.type === "sources" ? b.items : []).find((x) => x.url?.match(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/));
   const latest = () => {
     const events = d.hub.events(), replied = events.findLast((x) => x.kind === "owner" && (x.ref === id || x.text.startsWith(id + " ")));
-    return replied && events.findLast((x) => x.ts > replied.ts && x.kind === "notice" && (x.ref === id || (!!original()?.task && x.ref === original()?.task)));
+    return replied && events.findLast((x) => x.ts > replied.ts && (x.kind === "notice" || x.kind === "system") && (x.ref === replied.id || x.ref === id || (!!original()?.task && x.ref === original()?.task)));
   };
   return (
     <Screen testID={`card-${id}`} head="small" title={open() ? TAGS()[e.kind] ?? id : status()} sub={`${id} · ${ago(e.ts)}`} gap={dense() ? 22 : 16}
@@ -225,7 +235,10 @@ function Question(props: { d: Desk; e: HubEvent }) {
           toggle={(n) => picked.update((s) => { const set = new Set(s); if (set.has(n)) set.delete(n); else set.add(n); return set; })} /></If>
         <If when={open() && !writing() && picked().size < items.length}><Button testID={`opt-${id}-all`} variant="ghost" label={L("Approve all", "全部批准")} onPress={() => choose(e.kind === "menu" ? "全部" : "all")} /></If>
       </If>
-      <If when={e.attachments?.some((p) => !isDoc(p))}><MediaRow hub={d.hub} paths={(e.attachments ?? []).filter((p) => !isDoc(p))} gap={10} /></If>
+      <If when={(items.length || e.kind === "login") && e.blocks}>
+        <Blocks event={e} ask detail onTask={(id) => d.open({ name: "task", id })} onCard={(id) => d.open({ name: "card", id })} />
+      </If>
+      <If when={media.length}><MediaRow hub={d.hub} paths={media} gap={10} /></If>
       <If when={open() && !writing()}>
         <If when={!items.length && long()}><V gap={8}><Each of={ordered}>{(c) => button(c())}</Each></V></If>
         <If when={id.startsWith("D-")}><Button testID={`ignore-${id}`} label={L("Ignore", "忽略")} variant="ghost" onPress={() => choose(skip)} /></If>

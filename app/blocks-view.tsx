@@ -46,21 +46,26 @@ function Compare(props: { block: Of<"compare">; detail?: boolean }) {
   };
   const a = ratio(r.from), z = ratio(r.to);
   if (!props.detail || b.rows.length !== 1 || r.unit || !a || !z) return <Table block={b} />;
-  const one = (label: string, n: { ok: number; of: number }, before = false) => (
-    <View style={{ flexDirection: isWide() ? "row" : "column", flex: isWide() ? undefined : 1, alignItems: isWide() ? "center" : "stretch", gap: 12, minWidth: 0 }}>
-      <View style={{ width: isWide() ? 116 : undefined }}>
-        <Big label={label} n={String(n.ok)} unit={`/ ${n.of}`} c={before && isWide() ? colors.muted : colors.text} />
+  const one = (label: string, n: { ok: number; of: number }, before = false) => {
+    // As in Tries, spread the misses out. A count doesn't tell us which attempts failed.
+    const total = n.of, misses = total - n.ok;
+    const empty = new Set(Array.from({ length: misses }, (_, i) => Math.floor((i + 0.5) * total / misses)));
+    return (
+      <View style={{ flexDirection: isWide() ? "row" : "column", flex: isWide() ? undefined : 1, alignItems: isWide() ? "center" : "stretch", gap: 12, minWidth: 0 }}>
+        <View style={{ width: isWide() ? 116 : undefined }}>
+          <Big label={label} n={String(n.ok)} unit={`/ ${n.of}`} c={before && isWide() ? colors.muted : colors.text} />
+        </View>
+        <If when={!isWide() && n.of <= 100 && n.of % 10 === 0} else={<H style={{ flex: isWide() ? 1 : undefined }}><Tries label={label} ok={n.ok} of={n.of} quiet={before} /></H>}>
+          <V gap={5}>
+            {Array.from({ length: total / 10 }, (_, row) => (
+              <H gap={4}>{Array.from({ length: 10 }, (_, i) =>
+                <View style={{ flex: 1, maxWidth: 12, height: 11, borderRadius: 6, ...(empty.has(row * 10 + (i + row * 3) % 10) ? well() : key()) }} />)}</H>
+            ))}
+          </V>
+        </If>
       </View>
-      <If when={!isWide() && n.of <= 100 && n.of % 10 === 0} else={<H style={{ flex: isWide() ? 1 : undefined }}><Tries label={label} ok={n.ok} of={n.of} quiet={before} /></H>}>
-        <V gap={5}>
-          {Array.from({ length: Number(n.of) / 10 }, (_, row) => (
-            <H gap={4}>{Array.from({ length: 10 }, (_, i) =>
-              <View style={{ flex: 1, maxWidth: 12, height: 11, borderRadius: 6, ...(row * 10 + i < n.ok ? key() : well()) }} />)}</H>
-          ))}
-        </V>
-      </If>
-    </View>
-  );
+    );
+  };
   return (
     <V testID="block-compare" gap={8} style={{ padding: 16 }}>
       <T t="subh" w={600}>{[b.title, r.label].filter(Boolean).join(" · ")}</T>

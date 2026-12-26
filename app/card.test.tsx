@@ -361,3 +361,88 @@ test("a new interval counts from setup and the weekly count changes with it", as
   await app.press("id:proposal-P-0022-2");
   expect(app.shows("id:next-week")).toBe(false);
 });
+
+test("J and K move between cards, and going back to a card keeps its own draft", async () => {
+  const app = await open("./App.tsx", { ...wide, storage: demo });
+  await app.waitFor("id:card-D-0041");
+  await app.keyboard.press("r");
+  await app.type("id:composer", "Try both browsers");
+  await app.keyboard.press("alt+j");
+  await app.waitFor("id:card-P-0007");
+  await app.keyboard.press("r");
+  expect(app.value("id:composer")).toBe("");
+  await app.keyboard.press("escape");
+  await app.keyboard.press("k");
+  await app.waitFor("id:card-D-0041");
+  await app.keyboard.press("r");
+  expect(app.value("id:composer")).toBe("Try both browsers");
+});
+
+test("going back after publication asks first, and returning to the old version is shown in place", async () => {
+  const app = await open("./App.tsx", { ...phone, storage: demo });
+  await app.press("id:skill-changes");
+  await app.waitFor("id:publish");
+  await app.press("id:publish");
+  await app.waitFor("id:undo-publish");
+  app.onDialog(() => "取消");
+  await app.press("id:undo-publish");
+  await app.waitUntil(() => app.dialogs().length === 1);
+  expect(app.shows("id:undo-publish")).toBe(true);
+  app.onDialog(() => "回到 v2");
+  await app.press("id:undo-publish");
+  await app.waitFor("id:change-result >> text:已回到 v2");
+  expect(app.shows("id:undo-publish")).toBe(false);
+});
+
+test("the task behind a question supplies a report and story, and a missing task leaves the answer available", async () => {
+  for (const found of [false, true]) {
+    const reads: string[] = [];
+    const app = await open("./App.tsx", { ...wide, network: {
+      ...hub([]), [`GET ${URL}/api/status`]: { body: { ...status, decisions: [{ ...status.decisions[0], task: "T-0008" }] } },
+      [`GET ${URL}/api/tasks/get?*`]: (r: { url: string }) => {
+        reads.push(r.url);
+        return found ? { body: { id: "T-0008", title: "Review updates", request: "Review every update", created: ts(0), events: [
+          { id: "report", ref: "T-0008", ts: ts(1), from: "hub", kind: "notice", text: "Review done", attachments: ["/media/review.md", "/media/bad%2ffile.md"] },
+        ] } } : { status: 404, body: {} };
+      },
+    } });
+    await app.waitFor("id:opt-D-0001-B");
+    if (found) {
+      await app.waitFor("id:card-story >> text:/Review every update/");
+      await app.waitFor("id:card-report >> text:review.md");
+      expect(app.shows("id:card-report >> nth=1")).toBe(false);
+    }
+    await app.press("id:opt-D-0001-B");
+    await app.press("id:undo-answer");
+    expect(reads).toEqual([`${URL}/api/tasks/get?id=T-0008`]);
+  }
+});
+
+test("a new skill reads more evidence only on demand, and an older server can lack Undo", async () => {
+  const skill = { id: "review", name: "review", status: "draft", scope: "", description: "Review work", version: 0, pending: 1 };
+  const evidence = ["T-0101", "T-0102", "T-0103", "T-0104"], reads: string[] = [];
+  let rejected = false;
+  const app = await open("./App.tsx", { ...wide, network: {
+    ...quiet([]), [`GET ${URL}/api/status`]: { body: { ...status, decisions: [], skills: { pending: 1, rev: 1 } } },
+    [`GET ${URL}/api/skills`]: () => ({ body: { skills: rejected ? [] : [skill], rev: 1 } }),
+    [`GET ${URL}/api/skills/get?*`]: { body: { ...skill, shown: 1, versions: [{ version: 1, state: "proposed", evidence }], files: [{ path: "SKILL.md", text: "Review", size: 6 }] } },
+    [`GET ${URL}/api/tasks/get?*`]: (r: { url: string }) => {
+      const id = r.url.split("id=")[1]; reads.push(id);
+      return { body: { id, title: `Check ${id}` } };
+    },
+    [`POST ${URL}/api/skills/reject`]: () => { rejected = true; return { body: { ok: true } }; },
+    [`POST ${URL}/api/skills/reopen`]: { status: 404, body: {} },
+  } });
+  await app.waitFor("id:more-evidence");
+  expect(reads).toEqual(evidence.slice(0, 3));
+  await app.press("id:more-evidence");
+  await app.waitFor("id:evidence-T-0104 >> text:/Check T-0104/");
+  expect(reads).toEqual(evidence);
+  await app.press("id:refuse");
+  await app.press("id:refuse-confirm");
+  await app.waitFor("id:undo-reject");
+  await app.press("id:undo-reject");
+  await app.waitUntil(() => !app.shows("id:undo-reject"));
+  expect(app.shows("id:change-result >> text:/wasn’t published/")).toBe(true);
+  expect(app.shows("id:publish")).toBe(false);
+});
