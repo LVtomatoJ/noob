@@ -101,15 +101,25 @@ export function activityLine(a: Activity | undefined, now = Date.now()): { text:
   return { text: step ? L(`Latest: ${step} · ${when}`, `最近：${step} · ${when}`) : L(`Output · ${when}`, `最近有输出 · ${when}`), quiet: false };
 }
 
-/** A run that ended without a result carries what its CLI printed last (src/runner.ts). Why it stopped, in words; that text apart. */
+/** An error a program printed, to its end: behind a mark src/runner.ts or Claude Code puts right after the agent's words, or in a sentence only Claude Code writes. */
+const MARKED = /(?:^\[exit \d+\] |(?:^|[^\s"'“‘`(「])(?:ERROR|API Error): |Claude Code can['’]t use your |usually because a payment is past due).*/ms;
+/** The same, where nothing stands before it: in the middle of a sentence it is the agent that speaks of it. The third is a long sign-in link whose start was cut off. */
+const OPENS = /^(?:\w*[Ee]rror: |(?:read|write|connect|getaddrinfo) E(?:CONN|NOTFOUND|TIMEDOUT|AI_AGAIN|PIPE|HOST|NET)|(?!https?:)[!-~]*\/signin\/[!-~]+$|(?:Get|Post) "https?:[^"]*": |(?:Not logged in|Invalid API key|OAuth (?:token|session) (?:has )?expired)(?: ·|\.|$)|Failed to authenticate[:.]|Please run \/login|You['’]ve hit your (?:[\w-]+ )?limit|\d+-hour limit reached|Your credit balance is too low|\[?Request interrupted by user)/;
+/** Nothing, a piece of JSON, a line of a program's log. */
+const NO_WORDS = /^$|^\{|"\w+"\s*:.*"\w+"\s*:|^\d{4}-\d\d-\d\dT/s;
+/** What to say of a run by its summary. One that ended without a result carries the end of its output (src/runner.ts): what the agent said last, which stays as it is, or what
+ *  a program printed, which is `raw`. Only an error names a cause, never a word of the agent's. "" for a run that waits, asks or hands on without a word. */
 export function whyFailed(text: string): { text: string; raw?: string } {
-  const raw = (/^agent returned no result block\b[.:]?(?: tail:)?(.*)$/s.exec(text) ?? /^\((?!done|quiet)(.+), no summary\)$/s.exec(text))?.[1].trim();
+  const status = /^\((\w+), no summary\)$/.exec(text)?.[1], raw = status ?? /^agent returned no result block\b(?: \(exit \d+\))?[.:]?(?: tail:)?(.*)$/s.exec(text)?.[1].trim();
   if (raw === undefined) return { text };
-  const has = (r: RegExp) => r.test(raw);
-  return { raw, text: has(/\bEOF\b|ECONN|ENOTFOUND|ETIMEDOUT|timed out|connection (refused|reset)/) ? L("The AI service could not be reached", "连不上 AI 服务")
-    : has(/payment|past due|subscription/i) ? L("The AI account’s subscription has stopped, usually an unpaid bill", "AI 账号的订阅停了，多半是没付款")
-    : has(/RESOURCE_EXHAUSTED|quota|rate.?limit|usage limit/i) ? L("The AI account has used up its quota", "AI 账号的额度用完了")
-    : has(/sign.?in|log.?in|authenticat/i) ? L("The AI account has to sign in again", "AI 账号要重新登录")
+  if (status && /^(?:done|quiet|waiting|needs_decision|delegated)$/.test(status)) return { text: "" };
+  const error = status || OPENS.test(raw) ? raw : MARKED.exec(raw)?.[0] ?? "";
+  if (!error && !NO_WORDS.test(raw)) return { text: raw };
+  const has = (r: RegExp) => !/\br?mcp/i.test(error) && r.test(error); // a tool's server refusing says nothing of the account
+  return { raw, text: has(/payment is past due|use your \w+ subscription/i) ? L("The AI account’s subscription has stopped, usually an unpaid bill", "AI 账号的订阅停了，多半是没付款")
+    : has(/RESOURCE_EXHAUSTED|(?<!disk )quota|(?:usage|rate) limit|limit reached|hit your .*limit|out of credits|insufficient credits|credit balance|too many requests|\b(?:402|429)\b/i) ? L("The AI account has used up its quota", "AI 账号的额度用完了")
+    : has(/\b401\b|unauthorized|not logged in|\/login\b|\/signin\/|invalid api key|failed to authenticate|authentication[_ ](?:error|required)|oauth (?:token|session)|verify your account/i) ? L("The AI account has to sign in again", "AI 账号要重新登录")
+    : has(/\bEOF\b|ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|(?:request|connection|connect) timed out|connection (?:refused|reset|dropped)|stream disconnected|API Error: (?:5\d\d\b|Request blocked)/i) ? L("The AI service could not be reached", "连不上 AI 服务")
     : has(/interrupted/i) ? L("The run was interrupted", "运行被打断了") : L("It stopped without a result", "没有交出结果就停下了") };
 }
 export type TaskInfo = {
@@ -175,7 +185,7 @@ export function taskConversation(task: TaskInfo, events: HubEvent[]): HubEvent[]
     });
   }
   for (const [i, run] of (task.runs ?? []).entries()) {
-    if (!run.summary || shown(run.summary)) continue;
+    if (!whyFailed(run.summary ?? "").text || shown(run.summary)) continue;
     all.push({ id: `run:${task.id}:${i}:${run.ts}`, ts: run.ts, from: `${task.agent}@${run.host}`,
       kind: "notice", ref: task.id, text: run.summary });
   }

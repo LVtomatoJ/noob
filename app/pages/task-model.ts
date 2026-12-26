@@ -4,7 +4,7 @@ import { readBlocks } from "../blocks";
 import type { Desk } from "../desk";
 import { attachmentName, isImage } from "../files";
 import {
-  answeredIds, answerOf, asksOf, choicesOf, type HubEvent, isHub, isVideo, merge, taskConversation, type TaskInfo, whyFailed,
+  answeredIds, answerOf, asksOf, choicesOf, type HubEvent, isHub, isVideo, merge, taskConversation, type TaskInfo,
 } from "../hub";
 import { L } from "../i18n";
 import { answerText, askLine, IGNORE, optionName, optionWords, shortGitHubRefs } from "../message";
@@ -115,7 +115,7 @@ export function taskModel(d: Desk, id: string) {
   const conversation = computed(() => {
     const t = task();
     if (!t) return [];
-    const history = taskConversation(t, talk()).map((e) => { const why = e.id.startsWith("run:") ? whyFailed(e.text) : undefined; return why?.raw ? { ...e, text: why.text } : e; });
+    const history = taskConversation(t, talk());
     // Pending messages go last even if an old task file is ahead of this device's clock.
     const local = new Set(d.sender.events().map((e) => e.id));
     return local.size ? [...history.filter((e) => !local.has(e.id)), ...history.filter((e) => local.has(e.id))] : history;

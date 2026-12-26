@@ -1,5 +1,5 @@
 // One task. Phones separate live progress, talk and log. In a window they share the last column.
-import { cleanup, Clipboard, computed, effect, type JSX, keyboardFrame, lifecycle, List, type ListRef, reduceMotion, Scroll, signal, untracked, View } from "nsh";
+import { cleanup, Clipboard, computed, effect, type JSX, keyboardFrame, lifecycle, List, type ListRef, reduceMotion, Scroll, signal, untracked, View, type ViewStyle } from "nsh";
 import { Menu } from "nsh/base";
 import { Composer, composerNow } from "../composer";
 import type { Desk } from "../desk";
@@ -46,6 +46,8 @@ function controls(m: TaskModel) {
   const frame = Frame();
   const tab = signal<Tab>("progress"), writing = signal(false), choose = signal(false), details = signal(false);
   const log = signal(false), brief = signal(false), sent = signal("");
+  /** The run whose error text is shown. */
+  const raw = signal("");
   const failed = () => m.state() === "failed";
   const canEnd = () => m.active() || failed() || isQueued(m.state()) || m.state() === "blocked" || m.state() === "proposed";
   const hasLog = () => !!(m.steps() || m.task()?.log_more);
@@ -60,6 +62,7 @@ function controls(m: TaskModel) {
     if (!frame.top()) details.set(false);
     if (!frame.top() || !failed()) choose.set(false);
     if (!failed()) writing.set(false);
+    if (m.active() && !m.d.wide()) log.set(false); // else its sheet comes back over the page when the run ends
     if (!m.active() || tab() === "log" && !hasLog()) tab.set("progress");
   });
   const write = (line = "") => {
@@ -82,7 +85,7 @@ function controls(m: TaskModel) {
     if (failed() && !m.noRetry()) await m.act("retry", cli ? { cli } : {});
   }
   const restore = () => void m.act("restore");
-  return { m, tab, writing, choose, details, log, brief, sent, failed, canEnd, hasLog, phoneRun, alternatives, other, write, onSent, end, retry, restore };
+  return { m, tab, writing, choose, details, log, brief, raw, sent, failed, canEnd, hasLog, phoneRun, alternatives, other, write, onSent, end, retry, restore };
 }
 type Controls = ReturnType<typeof controls>;
 
@@ -251,17 +254,27 @@ function Toggle(props: { c: Controls }) {
 
 /** The first sentence of a result, or what it says before a colon, when that is short enough to stand large; and the rest. */
 export function headlineOf(result: string): { head: string; rest: string } {
-  const text = shortGitHubRefs(result.trim()), first = text.split("\n")[0];
-  const [, lead, after] = /^([^:：。\n]{2,40}?)(?:：|:\s+)\s*(\S[\s\S]*)$/.exec(text) ?? [];
-  if (lead && roomOf(lead) <= 40 && (/\p{Script=Han}/u.test(lead) || /\s/.test(lead))) return { head: askLine(lead), rest: after };
-  const said = /^(.+?)(?:[。！]|[.!](?=\s|$))\s*/.exec(first), head = said?.[1] ?? first;
+  const text = result.trim(), first = text.split("\n")[0];
+  const [, before, after] = /^((?:https:\/\/[^\s：]+?(?=[\s：]|:\s|$)|[^:：。\n]){2,40}?)(?:：|:\s+)\s*(\S[\s\S]*)$/.exec(text) ?? [], lead = shortGitHubRefs(before ?? "");
+  if (lead && roomOf(lead) <= 40 && !/https?:/.test(lead) && (/\p{Script=Han}/u.test(lead) || /\s/.test(lead))) return { head: askLine(lead), rest: after };
+  const said = /^(.+?)(?:[。！]|[.!](?=\s|$))\s*/.exec(first), head = shortGitHubRefs(said?.[1] ?? first);
   if (roomOf(head) > 56 || /\]\(|https?:/.test(head)) return { head: "", rest: text };
   return { head: askLine(head), rest: text.slice(said?.[0].length ?? first.length).trim() };
 }
 
+const LINK = /https?:\/\//;
+/** What a program printed when a run broke off, behind a press. */
+function RawText(props: { c: Controls; run: string; text: string; style?: ViewStyle }) {
+  const c = props.c, open = () => c.raw() === props.run;
+  return <>
+    <If when={open()}><If when={LINK.test(props.text)} else={<Code testID="task-raw">{props.text}</Code>}><View testID="task-raw">{c.m.d.rich(props.text)}</View></If></If>
+    <View style={{ alignSelf: "flex-start", marginLeft: dense() ? -12 : -14, marginBottom: -8, ...(open() ? {} : props.style) }}><Button testID="task-raw-toggle" size={dense() ? "sm" : "md"} variant="ghost" label={open() ? L("Hide the error text", "收起报错原文") : L("Show the error text", "看报错原文")} onPress={() => c.raw.set(open() ? "" : props.run)} /></View>
+  </>;
+}
+
 function Summary(props: { c: Controls }) {
   const c = props.c, m = c.m, t = () => m.task()!, wide = m.d.wide;
-  const done = () => m.state() === "done", result = () => { const r = t().runs?.at(-1)?.summary || t().summary || ""; return /^\(\w+, no summary\)$/.test(r) && !c.failed() ? "" : r; };
+  const done = () => m.state() === "done", result = () => { const r = t().runs?.at(-1)?.summary || t().summary || ""; return whyFailed(r).text ? r : ""; };
   const parts = () => !wide() && done() && result() ? headlineOf(result()) : { head: "", rest: result() };
   const title = () => parts().head || label(m.state());
   const stopped = () => m.plan().findIndex((x) => x.state === "active") + 1;
@@ -269,9 +282,11 @@ function Summary(props: { c: Controls }) {
   const took = () => { const s = duration(t()); return s && L(`Took ${s}`, `用时 ${s}`); };
   const machine = () => joined(project(m), automationName(m) === t().title ? undefined : automationName(m), m.active() && t().started ? L(`Started ${clock(t().started!)}`, `${clock(t().started!)} 开始`) : took(), host(m), cliName(runner(m)));
   const when = () => { const at = end() ? clock(end()!) : ""; return !at ? "" : done() ? L(`Finished ${at}`, `${at} 完成`) : c.failed() ? L(`Stopped ${at}`, `${at} 停下`) : m.state() === "cancelled" ? L(`Cancelled ${at}`, `${at} 取消`) : L(`Updated ${at}`, `${at} 更新`); };
-  const why = () => result() ? whyFailed(result()) : { text: L("No reason was recorded.", "没有留下原因。") };
-  const raw = signal(false);
-  const headline = () => c.failed() && result() && why().text.length <= 120 && !why().text.includes("\n") ? why().text : "";
+  const why = (): ReturnType<typeof whyFailed> => result() ? whyFailed(result()) : { text: L("No reason was recorded.", "没有留下原因。") };
+  /** Not a reason, but what the agent said last before the run ended without a result. */
+  const last = () => !!result() && why().raw === undefined && why().text !== result();
+  // a title has no links: a reason with one stands below it
+  const headline = () => c.failed() && result() && !last() && !LINK.test(why().text) && why().text.length <= 120 && !why().text.includes("\n") ? why().text : "";
   return (
     <V testID="task-head" gap={22}>
       <If when={wide()}>
@@ -303,11 +318,11 @@ function Summary(props: { c: Controls }) {
         <Card>
           <If when={!wide() || !headline() || why().raw}>
             <V gap={6} style={{ padding: 16 }}>
-              <If when={!wide() || !headline()}><T t="foot" w={600} c={colors.warn}>{L("Why", "为什么")}</T><T t={roomOf(why().text) > 160 ? "body" : "title3"} select>{shortGitHubRefs(why().text.slice(0, 1800))}</T></If>
-              <If when={why().raw}>
-                <If when={raw()}><Code testID="task-raw">{why().raw!}</Code></If>
-                <View style={{ alignSelf: "flex-start", marginLeft: dense() ? -12 : -14, marginBottom: -8, marginTop: wide() && headline() && !raw() ? -8 : 0 }}><Button testID="task-raw-toggle" size={dense() ? "sm" : "md"} variant="ghost" label={raw() ? L("Hide the error text", "收起报错原文") : L("Show the error text", "看报错原文")} onPress={() => raw.set(!raw())} /></View>
+              <If when={!wide() || !headline()}>
+                <T t="foot" w={600} c={colors.warn}>{last() ? L("It stopped without a result. The last it said:", "没有交出结果就停下了。它最后说的是：") : L("Why", "为什么")}</T>
+                <If when={LINK.test(why().text)} else={<T t={roomOf(why().text) > 160 ? "body" : "title3"} select>{why().text.slice(0, 1800)}</T>}>{m.d.rich(why().text.slice(0, 1800))}</If>
               </If>
+              <If when={why().raw}>{(raw) => <RawText c={c} run="last" text={raw()} style={{ marginTop: wide() && headline() ? -8 : 0 }} />}</If>
             </V>
           </If>
           <If when={t().changes?.files === 0}>
@@ -429,14 +444,17 @@ function Transcript(props: { c: Controls; bottom: number; alone: boolean }) {
         <If when={m.active() && m.task()?.activity?.heard === e.id}><T testID="task-heard" align="right" c={colors.muted} t="foot">{L("Seen by Noob", "Noob 已看到")}</T></If>
       </V>;
     }
-    return <Message hub={d.hub} event={e} answered={m.settled} target={() => null} among={m.conversation}
+    const why = e.id.startsWith("run:") ? whyFailed(e.text) : { text: e.text };
+    return <><Message hub={d.hub} event={{ ...e, text: why.text }} answered={m.settled} target={() => null} among={m.conversation}
       onAnswer={(ref, choice) => { if (!m.settled().has(ref)) c.onSent(d.sender.send({ text: `${ref} ${choice}`, ref, box: m.box })); }}
       onReply={(ref, note) => {
         const box = d.boxes.of(m.box);
         box.ref.set(ref === m.id ? null : ref);
         box.note.set(ref === m.id ? null : note ?? ref);
         c.write();
-      }} />;
+      }} />
+      <If when={why.raw}>{(raw) => <RawText c={c} run={e.id} text={raw()} />}</If>
+    </>;
   };
   const pad = () => d.wide() ? 32 : 16;
   return (

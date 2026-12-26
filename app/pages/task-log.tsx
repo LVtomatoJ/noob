@@ -139,7 +139,12 @@ export function TaskLog(props: { m: TaskModel }) {
   const m = props.m, task = () => m.task()!, groups = computed(() => {
     const out = runs(m.log()), now = m.active() ? task().activity : undefined;
     // the log is as old as the page; what it is doing now came with the status
-    if (now?.step && out.length && Date.parse(now.at) > Date.parse(out.at(-1)!.groups.at(-1)!.lines.at(-1)!.at)) out.at(-1)!.groups.at(-1)!.lines.push({ at: now.at, text: now.step, command: now.command });
+    if (now?.step && out.length && Date.parse(now.at) > Date.parse(out.at(-1)!.groups.at(-1)!.lines.at(-1)!.at)) {
+      // the Worker has the log of the runs that are over: this step begins the next one
+      const index = Math.max(out.at(-1)!.index, task().runs?.length ?? 0);
+      if (index > out.at(-1)!.index) out.push({ index, groups: [{ id: `${index}-0`, title: "", lines: [] }] });
+      out.at(-1)!.groups.at(-1)!.lines.push({ at: now.at, text: now.step, command: now.command });
+    }
     return out;
   });
   const expanded = signal<Record<string, boolean>>({});
