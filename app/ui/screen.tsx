@@ -207,8 +207,8 @@ function Phone(props: ScreenProps) {
   );
 }
 const barGround = (): ViewStyle => ({ backgroundColor: isDark() ? "rgba(14,14,16,0.88)" : "rgba(246,246,249,0.90)", backdropFilter: "blur(20px)", borderBottomWidth: 0.5, borderBottomColor: colors.line });
-/** Where the page scrolls by itself (a conversation), its top fades out by our hand. */
-const edge26 = (): ViewStyle => { const g = isDark() ? "#0e0e10" : "#f6f6f8"; return { backgroundImage: `linear-gradient(180deg, ${alpha(g, 0.98)} 0%, ${alpha(g, 0.9)} 55%, ${alpha(g, 0)} 100%)` }; };
+/** Where the page scrolls by itself (a conversation), its top fades out by our hand: below the title and the buttons, so no card's words run through them. */
+const edge26 = (): ViewStyle => { const g = isDark() ? "#0e0e10" : "#f6f6f8"; return { backgroundImage: `linear-gradient(180deg, ${alpha(g, 0.98)} 0%, ${alpha(g, 0.96)} 80%, ${alpha(g, 0)} 100%)` }; };
 /** What a phone's page fades into at the bottom, so its words never run under what floats there. */
 export const Fade = (props: { height: number }) => {
   const g = () => (isDark() ? "#050506" : "#eeeef2");
