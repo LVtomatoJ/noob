@@ -31,6 +31,8 @@ export type DocRef = {
   title?: string;
   /** When set, loaded via GET /api/files/read instead of a /media/ URL. */
   filePath?: string;
+  /** A saved file: the attachment it stands for, the same report sent with its message. */
+  sent?: string;
   /** Shown in the column beside the page, not over it. */
   beside?: boolean;
 };
@@ -46,11 +48,18 @@ const DOC_CACHE_MAX = 16;
 const docCache = new Map<string, Signal<DocBody>>();
 const docTitles = new Map<string, Signal<string | null>>();
 
+/** The files under `reports/` as last listed, shared by the list and a report's own page over it. */
+const saved = signal<DataFile[]>([]);
+
 export function clearDocCache() {
   docCache.clear();
   docTitles.clear();
+  saved.set([]);
   reading.set(null);
 }
+
+/** A later run writes over a saved file: each version is a text of its own. An upload never changes. */
+const cacheKey = (doc: DocRef) => (doc.filePath ? `${doc.src}@${doc.ts}` : doc.src);
 
 function noteTitle(src: string, title: string | null) {
   if (!title) return;
@@ -111,23 +120,23 @@ export function titleOf(src: string, known?: string): string | null {
 }
 
 function docBody(doc: DocRef, hub?: Hub) {
-  const hit = docCache.get(doc.src);
+  const key = cacheKey(doc), hit = docCache.get(key);
   if (hit) {
-    docCache.delete(doc.src);
-    docCache.set(doc.src, hit);
+    docCache.delete(key);
+    docCache.set(key, hit);
     if (untracked(hit).error) loadDoc(doc, hit, hub);
     return hit;
   }
   const body = signal<DocBody>({ text: null, error: "" });
-  docCache.set(doc.src, body);
+  docCache.set(key, body);
   while (docCache.size > DOC_CACHE_MAX) docCache.delete(docCache.keys().next().value!);
   loadDoc(doc, body, hub);
   return body;
 }
 
 function retryDoc(doc: DocRef, body: Signal<DocBody>, hub?: Hub) {
-  if (!docCache.has(doc.src)) {
-    docCache.set(doc.src, body);
+  if (!docCache.has(cacheKey(doc))) {
+    docCache.set(cacheKey(doc), body);
     while (docCache.size > DOC_CACHE_MAX) docCache.delete(docCache.keys().next().value!);
   }
   loadDoc(doc, body, hub);
@@ -153,7 +162,7 @@ export function readingMinutes(text: string): number {
 export type NumericCell = { text: string; bold: boolean };
 export type ReportChunk =
   | { kind: "md"; text: string }
-  | { kind: "table"; head: string[]; rows: NumericCell[][]; labelFirst: boolean };
+  | { kind: "table"; /** Its Markdown, for where it has no room. */ text: string; head: string[]; rows: NumericCell[][]; labelFirst: boolean };
 
 function parseTableRow(line: string): string[] {
   let s = line.trim();
@@ -169,6 +178,15 @@ function cleanCell(raw: string): NumericCell {
 }
 
 const isFigureOrBlank = (s: string) => !s || /^[-—–]$/.test(s) || FIGURE.test(s);
+/** Markdown inside a cell, which the large table would show as signs. */
+const MARKS = /`[^`]+`|\*[^*]+\*|~~|\]\(|(?<!\w)_[^_]+_(?!\w)/;
+
+/** Whether every value and every word of the headings keeps to one line in columns this wide: a number in pieces cannot be read. */
+function tableFits(t: Extract<ReportChunk, { kind: "table" }>, width: number, wide: boolean, scale: number): boolean {
+  const column = (width - 8 * (t.head.length - 1)) / t.head.length;
+  const fit = (words: string[], font: number) => words.every((w) => [...w].reduce((n, c) => n + (c > "\u2e7f" ? 1 : /[\s,.:/]/.test(c) ? 0.32 : 0.63), 0) * font * scale <= column);
+  return fit(t.rows.flatMap((r) => r.slice(t.labelFirst ? 1 : 0).map((c) => c.text)), wide ? 22 : 25) && fit(t.head.flatMap((h) => h.split(/\s+/)), wide ? 12.5 : 15);
+}
 
 /**
  * Splits a report into its leading `# ` heading (when it starts the document) and body chunks,
@@ -209,10 +227,10 @@ export function splitReport(text: string): { heading: string | null; chunks: Rep
       if (cols >= 2 && cols <= 6 && bodyRows.length >= 1 && bodyRows.every((r) => r.length === cols)) {
         const hasDigit = bodyRows.some((r) => r.some((c) => /\d/.test(c.text)));
         const allNumeric = hasDigit && bodyRows.every((r) => r.every((c) => isFigureOrBlank(c.text)));
-        const restNumeric = hasDigit && bodyRows.every((r) => r[0].text.length <= 36 && r.slice(1).every((c) => isFigureOrBlank(c.text)));
-        if (allNumeric || restNumeric) {
+        const restNumeric = hasDigit && bodyRows.every((r) => r[0].text.length <= 36 && !MARKS.test(r[0].text) && r.slice(1).every((c) => isFigureOrBlank(c.text)));
+        if ((allNumeric || restNumeric) && !head.some((h) => MARKS.test(h))) {
           flush();
-          chunks.push({ kind: "table", head, rows: bodyRows, labelFirst: !allNumeric });
+          chunks.push({ kind: "table", text: lines.slice(i, end + 1).join("\n"), head, rows: bodyRows, labelFirst: !allNumeric });
           i = end;
           continue;
         }
@@ -402,16 +420,16 @@ const DOC_LIST_MIN_PANE = 560;
 /** Whether the reader's report list is folded away for wider text; kept for the session. */
 const docListShut = signal(false);
 
-async function saveTextFile(name: string, text: string): Promise<boolean> {
+async function saveTextFile(name: string, text: string): Promise<"saved" | "cancelled" | "failed"> {
   const pick = (nshDesktop as { pickSavePath?: (o: { fileName?: string }) => Promise<string | null> }).pickSavePath;
-  if (!pick) return false;
+  if (!pick) return "failed";
   try {
     const path = await pick({ fileName: name });
-    if (!path) return true; // cancelled by owner
+    if (!path) return "cancelled";
     await fs.writeFile(path, text);
-    return true;
+    return "saved";
   } catch {
-    return false;
+    return "failed";
   }
 }
 
@@ -475,7 +493,7 @@ export function DocPane(props: DocPaneProps) {
   // Match the open doc back to an event when ts/task were not passed (e.g. opened from a message attachment).
   const inferred = computed(() => {
     const d = props.doc;
-    if ((d.ts && d.task) || !props.desk) return { ts: d.ts, task: d.task };
+    if ((d.ts && d.task) || d.filePath || !props.desk) return { ts: d.ts, task: d.task };
     const clean = d.src.split("?")[0];
     for (const e of [...props.desk.hub.events()].reverse()) {
       const hit = (e.attachments ?? []).some((p) => clean.endsWith(p))
@@ -522,15 +540,11 @@ export function DocPane(props: DocPaneProps) {
       void openUrl(d.src).catch(() => {});
       return;
     }
-    const text = untracked(() => body().text) ?? "";
-    if (text && (await saveTextFile(d.name, text))) {
-      note(L(`Saved ${d.name}`, `已保存 ${d.name}`));
-      return;
-    }
-    if (text) {
-      await Clipboard.writeText(text).catch(() => {});
-      note(L("Copied full text", "已拷贝全文"));
-    }
+    const text = untracked(() => body().text);
+    if (!text) return;
+    const r = await saveTextFile(d.name, text);
+    if (r === "saved") note(L(`Saved ${d.name}`, `已保存 ${d.name}`));
+    else if (r === "failed") await copyAll();
   };
 
   const renderMarkdown = (md: string) => (props.desk ? props.desk.rich(md, true, scale()) : <Rich text={md} scale={scale()} report />);
@@ -547,6 +561,11 @@ export function DocPane(props: DocPaneProps) {
   const btn = (p: { id: string; icon: IconName; label: string; on?: boolean; disabled?: boolean; onPress: () => void }) => (
     <IconButton testID={p.id} icon={p.icon} label={p.label} size="sm" selected={p.on} disabled={p.disabled} onPress={p.onPress} />
   );
+
+  const listW = () => (paneWidth() < 720 ? 228 : 248);
+  /** The room the text has: at most 760 with its margins, in a window also those of its sheet. */
+  const textWidth = () => (props.wide ? Math.min(760, paneWidth() - (listed() ? listW() : 0)) - 104 : Math.min(760, paneWidth()) - 32);
+  const large = (c: ReportChunk) => (c.kind === "table" && tableFits(c, textWidth(), props.wide, scale()) ? c : null);
 
   // Article body shared by phone and window layouts.
   const articleBody = () => (
@@ -585,17 +604,8 @@ export function DocPane(props: DocPaneProps) {
         <V gap={12}>
           <Each of={parsed().chunks}>
             {(c) => (
-              <If
-                when={c().kind === "table"}
-                else={renderMarkdown((c() as { kind: "md"; text: string }).text)}
-              >
-                <NumericTable
-                  head={(c() as Extract<ReportChunk, { kind: "table" }>).head}
-                  rows={(c() as Extract<ReportChunk, { kind: "table" }>).rows}
-                  labelFirst={(c() as Extract<ReportChunk, { kind: "table" }>).labelFirst}
-                  scale={scale()}
-                  wide={props.wide}
-                />
+              <If when={large(c())} else={renderMarkdown(c().text)}>
+                {(t) => <NumericTable head={t().head} rows={t().rows} labelFirst={t().labelFirst} scale={scale()} wide={props.wide} />}
               </If>
             )}
           </Each>
@@ -700,7 +710,7 @@ export function DocPane(props: DocPaneProps) {
         </View>
 
         <Scroll style={{ flex: 1 }} onTouchStartCapture={releaseKeyboard}>
-          <View selectable style={{ paddingHorizontal: 16, paddingTop: 22, paddingBottom: 64, gap: 28 }}>
+          <View selectable style={{ width: "100%", maxWidth: 760, alignSelf: "center", paddingHorizontal: 16, paddingTop: 22, paddingBottom: 64, gap: 28 }}>
             {articleBody()}
             {relatedFooter()}
           </View>
@@ -767,7 +777,6 @@ export function DocPane(props: DocPaneProps) {
   }
 
   // ---------------- window layout (M-Done / Reports split view) ----------------
-  const listW = () => (paneWidth() < 720 ? 228 : 248);
   return (
     <View
       testID="doc-reader"
@@ -933,50 +942,50 @@ export function DocPane(props: DocPaneProps) {
 
 /**
  * The Reports page: every Markdown report from messages and `reports/`, grouped by day with title and task.
- * In a window the list sits beside the open report; on a phone the list opens the report full screen.
+ * In a window the list sits beside the open report; on a phone the list opens the report (`src`) as a page of its own.
  */
-export function ReportsPage(props: { desk: Desk }) {
+export function ReportsPage(props: { desk: Desk; src?: string }) {
   const d = props.desk;
   const frame = Frame();
-  const picked = signal<string | null>(null);
-  const fileReports = signal<DataFile[]>([]);
+  const picked = signal<string | null>(props.src ?? null);
   const filesLoaded = signal(false);
 
   // One lightweight list call for reports saved under `reports/`; ignored on older servers that lack it.
   let alive = true;
   cleanup(() => { alive = false; });
-  void d.hub.api("GET", "/api/files/list?prefix=reports/").then((r) => {
+  const load = async () => {
+    const r = await d.hub.api("GET", "/api/files/list?prefix=reports/");
     if (!alive) return;
     if (r.ok && Array.isArray(r.data.files)) {
       const md = (r.data.files as DataFile[]).filter((f) => isDoc(f.path));
       for (const f of md) if (f.title) noteTitle(`file:${f.path}`, f.title);
-      fileReports.set(md);
+      saved.set(md);
     }
     filesLoaded.set(true);
-  });
+  };
+  // Also when the list is back on top; the page of one report has the list from the page below.
+  effect(() => { if (frame.top() && !props.src) untracked(() => void load()); });
 
   const docs = computed((): ReportEntry[] => {
-    const { docs: evDocs, taskByFile } = collectEventReports(d.hub.events(), d.hub.cfg.url, d.hub.cfg.token);
-    const seen = new Set(evDocs.map((x) => x.src));
-    const merged: ReportEntry[] = [...evDocs];
-    for (const f of fileReports()) {
-      const src = `file:${f.path}`;
-      if (seen.has(src)) continue;
-      seen.add(src);
-      const task = taskByFile.get(f.path) ?? f.used?.[0];
-      merged.push({
-        src,
-        name: attachmentName(f.path),
-        ts: f.updated ?? "",
-        filePath: f.path,
-        ...(f.title ? { title: f.title } : {}),
-        ...(task ? { task } : {}),
-      });
-    }
-    return merged.sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
+    const { docs: sent, taskByFile } = collectEventReports(d.hub.events(), d.hub.cfg.url, d.hub.cfg.token);
+    const files = saved().map((f): ReportEntry => {
+      const name = attachmentName(f.path), named = taskByFile.get(f.path), by = named ?? f.used?.[0];
+      // The run that saved it also sent it: one report, in the file's text, which a later run brings up to date.
+      const at = sent.findIndex((e) => e.name === name && ((!!by && e.task === by) || (!!f.updated && dayKey(e.ts) === dayKey(f.updated))));
+      const twin = at < 0 ? undefined : sent.splice(at, 1)[0], task = named ?? twin?.task ?? by;
+      return {
+        src: `file:${f.path}`, name, ts: f.updated ?? twin?.ts ?? "", filePath: f.path,
+        ...(twin ? { sent: twin.src } : {}), ...(f.title ? { title: f.title } : {}), ...(task ? { task } : {}),
+      };
+    });
+    return [...sent, ...files].sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
   });
 
-  const current = () => docs().find((x) => x.src === picked()) ?? docs()[0] ?? null;
+  // It may have been picked as a message's attachment before the files were listed.
+  const chosen = () => { const src = picked(); return src ? docs().find((x) => x.src === src || x.sent === src) ?? null : null; };
+  const current = () => chosen() ?? docs()[0] ?? null;
+  // A window opens with the newest one, and keeps it when another arrives.
+  effect(() => { if (d.wide() && d.hub.loaded() && filesLoaded() && !picked() && docs().length) picked.set(docs()[0].src); });
   const dayGroups = computed(() => groupByDay(docs(), (x) => x.ts, 1));
   const taskLabelOf = (tid?: string) => {
     if (!tid) return "";
@@ -1005,7 +1014,7 @@ export function ReportsPage(props: { desk: Desk }) {
         when={d.wide()}
         else={
           <If
-            when={picked() && current()}
+            when={chosen()}
             else={
               <Screen
                 testID="reports"
@@ -1028,7 +1037,7 @@ export function ReportsPage(props: { desk: Desk }) {
                               sub={taskLabelOf(r().task) || undefined}
                               trail={g().newest === g().oldest ? timeOf(r().ts) : docDay(r().ts)}
                               go
-                              onPress={() => picked.set(r().src)}
+                              onPress={() => d.open({ name: "reports", src: r().src })}
                             />
                           );
                         }}
@@ -1040,7 +1049,7 @@ export function ReportsPage(props: { desk: Desk }) {
             }
           >
             <View testID="reports" style={{ flex: 1, paddingTop: safeArea().top, paddingBottom: safeArea().bottom, backgroundColor: isDark() ? colors.window : colors.surface }}>
-              <DocPane desk={d} mode="page" wide={false} doc={current()!} docs={docs()} onPick={(x) => picked.set(x.src)} onBack={() => picked.set(null)} />
+              <DocPane desk={d} mode="page" wide={false} doc={current()!} docs={docs()} onPick={(x) => picked.set(x.src)} onBack={props.src ? frame.back() : () => picked.set(null)} />
             </View>
           </If>
         }

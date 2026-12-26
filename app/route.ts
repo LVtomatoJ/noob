@@ -16,7 +16,8 @@ export type Route =
   | { name: "task"; id: string }
   /** `state`: the status it opens filtered by. */
   | { name: "tasks"; state?: string }
-  | { name: "reports" }
+  /** `src`: the one being read, on a phone a page over the list. */
+  | { name: "reports"; src?: string }
   | { name: "project"; slug: string }
   /** What is known about a project: its goal, notes, repositories, how it works. "" opens a new one. */
   | { name: "about"; slug: string }

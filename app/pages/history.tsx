@@ -1,5 +1,5 @@
 // 全部任务: every task, with live counts per status as filters, debounced search and infinite scroll.
-import { cleanup, computed, signal, untracked, View } from "nsh";
+import { cleanup, computed, effect, signal, untracked, View } from "nsh";
 import { Menu } from "nsh/base";
 import type { Desk, Waiting } from "../desk";
 import {
@@ -10,7 +10,7 @@ import { clock, since, STATE_OF } from "../parts";
 import { HISTORY_PAGE } from "../reads";
 import { firstLine } from "../rich";
 import {
-  Button, colors, dense, float, focusRing, Group, H, hovered, Icon, Live, menuBox, menuEnter, MenuLabel, MenuPanel,
+  Button, colors, dense, float, focusRing, Frame, Group, H, hovered, Icon, Live, menuBox, menuEnter, MenuLabel, MenuPanel,
   MenuRow, Nothing, Ring, Row as ListItemRow, Screen, SearchField, T, thumb, touch, V, well,
 } from "../ui";
 import { asks } from "./today";
@@ -22,6 +22,8 @@ const WAITING_STATES = new Set(["inbox", "waiting", "nohost", "parked", "propose
 const FAILED_STATES = new Set(["failed", "cancelled"]);
 const FILTER_IDS: readonly FilterId[] = ["", "active", "waiting", "blocked", "done", "failed"];
 const SEARCH_DEBOUNCE_MS = 220;
+/** The most rows the server gives at once. */
+const MOST = 200;
 
 const normalizeState = (s?: string): FilterId => {
   const v = s ?? "";
@@ -128,8 +130,10 @@ function SortButton(props: { value: SortId; onPick: (v: SortId) => void; wide: b
 
 /** 全部任务: every task, newest first, filtered by status counts or live debounced search. */
 export function TaskHistory(props: { desk: Desk; state?: string }) {
-  const d = props.desk;
+  const d = props.desk, frame = Frame();
   const tasks = signal<TaskInfo[]>([]);
+  /** How many rows of the server's list have been read: the next page starts there. A task that moved up meanwhile came twice. */
+  const rowsRead = signal(0);
   const total = signal<number | null>(null);
   // Complete unfiltered catalog when all tasks fit in one response (exact counts across filters and searches).
   const fullCatalog = signal<TaskInfo[] | null>(null);
@@ -152,7 +156,22 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
   let alive = true;
   cleanup(() => { alive = false; clearTimeout(timer); want++; });
 
+  /** What the rows and the total answer: another filter, search or order shows neither until its own answer is in. */
+  let shown = "";
+  const forget = (q: string) => {
+    const key = JSON.stringify([q, untracked(state), untracked(sort)]);
+    if (key === shown) return;
+    shown = key;
+    if (q !== untracked(searched)) serverCounts.set(null);
+    searched.set(q);
+    tasks.set([]);
+    rowsRead.set(0);
+    total.set(null);
+  };
+
+  /** `reset`: the list from its start, as far as it was read. Else its next page. */
   async function run(reset: boolean) {
+    if (reset) forget(untracked(query).trim());
     if (inflight) {
       queued = queued === true || reset;
       if (reset) want++;
@@ -160,14 +179,22 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
     }
     inflight = true;
     const mine = reset ? ++want : want;
-    const q = reset ? untracked(query).trim() : untracked(searched);
+    const q = untracked(searched);
     const st = untracked(state);
     const so = untracked(sort);
-    const offset = reset ? 0 : untracked(tasks).length;
+    const from = reset ? 0 : untracked(rowsRead), end = reset ? Math.max(HISTORY_PAGE, untracked(rowsRead)) : from + HISTORY_PAGE;
     loading.set(true);
     loadingMore.set(!reset);
-    if (reset) { searched.set(q); error.set(""); }
-    const r = await d.hub.api("GET", `/api/tasks?limit=${HISTORY_PAGE}&offset=${offset}&q=${encodeURIComponent(q)}&state=${encodeURIComponent(st)}&sort=${encodeURIComponent(so)}`);
+    if (reset) error.set("");
+    const got: TaskInfo[] = [];
+    let r: Awaited<ReturnType<Desk["hub"]["api"]>>, full: boolean;
+    do {
+      const offset = from + got.length, limit = Math.min(MOST, end - offset);
+      r = await d.hub.api("GET", `/api/tasks?limit=${limit}&offset=${offset}&q=${encodeURIComponent(q)}&state=${encodeURIComponent(st)}&sort=${encodeURIComponent(so)}`);
+      const page = (r.data.tasks as TaskInfo[] | undefined) ?? [];
+      got.push(...page);
+      full = r.ok && page.length === limit;
+    } while (full && from + got.length < end && alive && mine === want);
     inflight = false;
     if (!alive) return;
     if (mine !== want) {
@@ -187,12 +214,12 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
       return;
     }
     error.set("");
-    const page = (r.data.tasks as TaskInfo[] | undefined) ?? [];
-    const n = Number(r.data.total ?? page.length);
-    const prev = untracked(tasks);
-    const seen = new Set(prev.map((x) => x.id));
-    const merged = reset ? page : [...prev, ...page.filter((t) => !seen.has(t.id))];
+    const n = Number(r.data.total ?? got.length);
+    const old = reset ? [] : untracked(tasks), byId = new Map([...old, ...got].map((t) => [t.id, t]));
+    const merged = [...byId.values()];
+    const moved = !reset && merged.length < old.length + got.length;
     tasks.set(merged);
+    rowsRead.set(from + got.length);
     total.set(n);
     if (r.data.counts && typeof r.data.counts === "object") {
       const c = r.data.counts as Record<string, unknown>;
@@ -209,12 +236,19 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
     }
     loading.set(false);
     loadingMore.set(false);
-    const next = queued;
+    // a row that came twice was pushed down by one that is now above: only the whole range has it
+    const next = queued ?? (moved || null);
     queued = null;
     if (next !== null) void run(next);
   }
 
-  void run(true);
+  // Also on the way back from a task, which may have been cancelled or restored there.
+  effect(() => {
+    if (frame.top()) untracked(() => {
+      if (state()) { fullCatalog.set(null); queryCatalog.set(null); } // a server without counts of its own: a filtered list does not bring these up to date
+      void run(true);
+    });
+  });
 
   const scheduleSearch = () => {
     clearTimeout(timer);
@@ -249,7 +283,7 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
   const loadMore = () => {
     if (untracked(loading) || untracked(error)) return;
     const t = untracked(total);
-    if (t === null || untracked(tasks).length >= t) return;
+    if (t === null || untracked(rowsRead) >= t) return;
     void run(false);
   };
 
@@ -320,14 +354,7 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
     const curState = state();
     const curTotal = shownTotal();
 
-    // 1. Complete catalog for this query (or complete unfiltered catalog filtered by `q`): exact for every bucket.
-    if (q && qc && qc.q === q) return countTasksByFilter(qc.tasks, openIds);
-    if (fc) {
-      const matched = q ? fc.filter((t) => taskMatchesQuery(t, q, open.get(t.id) ? asks(open.get(t.id)!).title : undefined)) : fc;
-      return countTasksByFilter(matched, openIds);
-    }
-
-    // 2. Newer server sent counts directly.
+    // 1. A newer server counts every filter for this query with each answer.
     const sc = serverCounts();
     if (sc) {
       const known = knownById();
@@ -342,6 +369,13 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
       };
       if (curTotal !== null) out[curState] = curTotal;
       return out;
+    }
+
+    // 2. Complete catalog for this query (or complete unfiltered catalog filtered by `q`): exact for every bucket.
+    if (q && qc && qc.q === q) return countTasksByFilter(qc.tasks, openIds);
+    if (fc) {
+      const matched = q ? fc.filter((t) => taskMatchesQuery(t, q, open.get(t.id) ? asks(open.get(t.id)!).title : undefined)) : fc;
+      return countTasksByFilter(matched, openIds);
     }
 
     // 3. Large hub without a full catalog: when unfiltered, derive from pushed status + current exact total; when searching, show only known counts.
@@ -403,9 +437,9 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
     return gs.length ? dayRangeLabel(gs[0].newest, gs[gs.length - 1].oldest, now) : "";
   });
 
-  const heading = () => headingFor(state(), shownTotal());
+  const heading = () => headingFor(state(), shownTotal() ?? counts()[state()]);
   const kindLabel = (id: FilterId) => FILTERS().find((f) => f.id === id)?.label ?? "";
-  const left = () => (total() !== null ? Math.max(0, total()! - tasks().length) : 0);
+  const left = () => (total() !== null ? Math.max(0, total()! - rowsRead()) : 0);
 
   const taskLead = (t: TaskInfo) => {
     const s = dense() ? 17 : 20;

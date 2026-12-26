@@ -49,7 +49,8 @@ function Days(props: { end: Deadline }) {
 function work(d: Desk, c: Channel) {
   const s = d.hub.status(), refs = new Set(c.refs ?? c.items.map((i) => i.id));
   const tasks = new Map<string, TaskInfo>();
-  for (const i of c.items) if (i.kind === "task") tasks.set(i.id, { ...i, agent: "" });
+  // a project's items name the folder a task is in, and cancelled ones are filed under "rejected"
+  for (const i of c.items) if (i.kind === "task") tasks.set(i.id, { ...i, state: i.state === "rejected" ? "cancelled" : i.state, agent: "" });
   for (const t of [...(s?.recent ?? []), ...(s?.active ?? []).map((t) => ({ ...t, state: "active" }))]) {
     if (t.channels?.includes(c.slug) ?? refs.has(t.id)) tasks.set(t.id, t);
   }

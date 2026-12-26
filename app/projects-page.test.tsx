@@ -324,6 +324,15 @@ describe("a project's tasks", () => {
     expect(app.value("id:composer")).toBe("half a thought");
   });
 
+  test("a cancelled task in the history says so, on a phone too, where the project's own items name its folder", async () => {
+    const app = await open("./App.tsx", { ...phone, network: { ...network([]), [`GET ${URL}/api/status`]: { body: { ...status, active: [], recent: [] } }, [`GET ${URL}/api/channels/feed?*`]: { body: { events: [] } },
+      [`GET ${URL}/api/channels`]: { body: { channels: [{ ...shop, count: 1, items: [task("T-0401", "rejected", { kind: "task" })] }] } } } });
+    await visit(app, "projects");
+    await app.waitFor("id:project-shop");
+    await app.press("id:project-shop");
+    await app.waitFor("id:project-past >> text:/Cancelled/");
+  });
+
   test("a failed read is said, beside the open work, and can be tried again", async () => {
     let down = true;
     const app = await hub([shop], { [`GET ${URL}/api/tasks?*`]: () => (down ? { status: 500, body: { error: "busy" } } : { body: { tasks: [task("T-0240", "done")], total: 1 } }) });
@@ -401,6 +410,34 @@ describe("a project's page", () => {
     await app.press("id:project-save");
     await app.waitFor("id:project-head >> text:网站改版二期");
     expect(app.shows("id:project-form")).toBe(false);
+  });
+
+  test("a save keeps what was changed elsewhere while the form was open: repositories are joined, a new goal is shown first", async () => {
+    const posts: unknown[] = [];
+    let now = { ...shop, repos: ["acme/a", "acme/old"] }, revision = 0;
+    const app = await open("./App.tsx", { ...desk, clock: {}, network: {
+      ...network([]), [`GET ${URL}/api/settings`]: { body: view }, [`GET ${URL}/api/channels/feed?*`]: { body: { events: [] } }, [`GET ${URL}/api/files/list?*`]: { body: { files: [] } }, [`GET ${URL}/api/tasks?*`]: { body: { tasks: [], total: 0 } },
+      [`GET ${URL}/api/status`]: () => ({ body: { ...status, channels_revision: String(revision) } }), [`GET ${URL}/api/channels`]: () => ({ body: { channels: [now] } }),
+      [`POST ${URL}/api/channels`]: (r: Req) => { posts.push(JSON.parse(r.body!)); return { body: { ok: true, slug: "shop" } }; },
+    } });
+    await app.waitFor("id:side-project-shop");
+    await app.press("id:side-project-shop");
+    await app.press("About");
+    await app.press("id:edit-project");
+    now = { ...now, repos: ["acme/a", "acme/old", "acme/elsewhere"], goal: "Sell abroad" };
+    revision++;
+    await app.clock!.runFor(130_000);
+    await app.waitFor("id:project-repositories >> text:acme/elsewhere");
+    await app.clear("id:project-repos");
+    await app.type("id:project-repos", "acme/a\nacme/mine");
+    await app.clear("id:project-goal");
+    await app.type("id:project-goal", "Sell more");
+    await app.press("id:project-save");
+    await app.waitFor("id:project-form-error >> text:/Sell abroad/");
+    expect(posts).toEqual([]);
+    await app.press("id:project-save");
+    await app.waitUntil(() => !app.shows("id:project-form"));
+    expect(posts).toEqual([{ slug: "shop", goal: "Sell more", repos: ["acme/a", "acme/elsewhere", "acme/mine"] }]);
   });
 
   test("notes being written outlast a change of tab, and a failed save keeps them", async () => {

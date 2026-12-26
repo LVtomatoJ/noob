@@ -45,7 +45,7 @@ export function pageOf(d: Desk, r: Route): JSX.Element {
     case "change": return <ChangePage desk={d} id={r.id} version={r.version} />;
     case "task": return <TaskPage desk={d} id={r.id} />;
     case "tasks": return <TaskHistory desk={d} state={r.state} />;
-    case "reports": return <ReportsPage desk={d} />;
+    case "reports": return <ReportsPage desk={d} src={r.src} />;
     case "project": return <ProjectPage desk={d} slug={r.slug} />;
     case "about": return <ProjectPage desk={d} slug={r.slug} about />;
     case "automation": return <AutomationPage desk={d} id={r.id} />;

@@ -16,7 +16,7 @@ type Action = "cancel" | "retry" | "restore";
 
 export function taskModel(d: Desk, id: string) {
   const frame = Frame(), hub = d.hub, box = `task:${id}`;
-  const detail = signal<Detail | null>(null), error = signal(""), busy = signal(false), note = signal("");
+  const detail = signal<Detail | null>(null), error = signal(""), sending = signal(false), note = signal("");
   const noRetry = signal(false), noRestore = signal(false);
   const listed = computed(() => {
     const s = hub.status(), active = s?.active?.find((x) => x.id === id);
@@ -28,10 +28,22 @@ export function taskModel(d: Desk, id: string) {
     const live = listed(), file = detail();
     if (!live || live.state && live.state === behind()) return file;
     if (!file) return live;
-    return { ...file, ...live, runs: file.runs ?? live.runs, request: file.request ?? live.request };
+    const same = live.state !== "active" || file.state === "active" && file.started === live.started; // an earlier run's findings are not this one's
+    return { ...file, ...live, runs: file.runs ?? live.runs, request: file.request ?? live.request, findings: live.findings ?? (same ? file.findings : undefined) };
   });
   const state = computed(() => task()?.state);
   const active = () => state() === "active";
+  /** An accepted request waits for the primary: the state it was made in, until the task leaves it. */
+  const asked = signal<string | undefined>(undefined);
+  const away = computed(() => hub.status()?.hub?.online === false);
+  const busy = () => sending() || !!asked();
+  effect(() => {
+    if (!asked()) return;
+    if (state() !== asked()) return asked.set(undefined);
+    if (away()) return;
+    const timer = setTimeout(() => asked.set(undefined), 30_000); // a primary that is there and leaves the task as it is has refused: the keys come back
+    cleanup(() => clearTimeout(timer));
+  });
   const plan = () => (active() ? task()?.activity?.plan : task()?.plan) ?? [];
   const steps = () => task()?.log?.length || task()?.steps?.length || 0;
   let revision = 0, timer: ReturnType<typeof setTimeout> | undefined, gone = false;
@@ -52,7 +64,7 @@ export function taskModel(d: Desk, id: string) {
   // A status can arrive before the file. Read the final log once, also when a cancelled task disappears.
   const refresh = (prefer = false) => {
     clearTimeout(timer);
-    timer = setTimeout(() => void read(prefer).finally(() => busy.set(false)), 2000);
+    timer = setTimeout(() => void read(prefer), 2000);
   };
   let previous = untracked(listed)?.state;
   effect(() => {
@@ -64,8 +76,8 @@ export function taskModel(d: Desk, id: string) {
   });
   async function act(action: Action, options: { done?: true; cli?: string } = {}) {
     if (busy() || gone) return;
-    const before = listed()?.state;
-    busy.set(true);
+    const before = listed()?.state, from = state();
+    sending.set(true);
     note.set("");
     const r = await hub.api("POST", `/api/tasks/${action}`, { id, ...options });
     if (gone) return;
@@ -79,10 +91,10 @@ export function taskModel(d: Desk, id: string) {
       note.set(L(`Couldn’t end this task (${r.data.result}).`, `没能结束任务（${r.data.result}）。`));
     } else {
       // The Worker accepted the request. Only a status or a fresh file can say it has taken effect.
+      asked.set(from);
       refresh(before === listed()?.state);
-      return;
     }
-    busy.set(false);
+    sending.set(false);
   }
 
   const cards = computed(() => {
@@ -136,6 +148,6 @@ export function taskModel(d: Desk, id: string) {
     }
     return out;
   });
-  return { d, id, box, task, state, active, plan, steps, error, read, act, busy, note, noRetry, noRestore, talk, conversation, settled, waiting, decisions, suggestions, outputs, pulls };
+  return { d, id, box, task, state, active, plan, steps, error, read, act, busy, away, note, noRetry, noRestore, talk, conversation, settled, waiting, decisions, suggestions, outputs, pulls };
 }
 export type TaskModel = ReturnType<typeof taskModel>;

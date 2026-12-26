@@ -18,6 +18,7 @@ const see = async (app: App, id = "running-T-0007") => {
   await app.waitFor("id:task-page");
 };
 const live = (t: object) => ({ ...hub([]), [`GET ${URL}/api/status`]: { body: { ...status, active: [t] } }, [get]: { body: t } });
+const fleet = (...clis: string[]) => [{ ...status.hosts[0], clis: ["gh", ...clis] }];
 const recent = (t: object) => ({ ...hub([]), [`GET ${URL}/api/status`]: { body: { ...status, recent: [t] } }, [get]: { body: t } });
 const record = (posts: unknown[]) => (r: { body?: string | null }) => {
   posts.push(JSON.parse(r.body!));
@@ -444,7 +445,7 @@ test("a cancelled task's open page says how it ended, restores it, and its skill
 test("a failed task shows where it stopped and retries once with the chosen runner", async () => {
   const posts: unknown[] = [];
   const t = { ...failed, plan: [{ text: "Read", state: "done" }, { text: "Build", state: "active" }] };
-  const app = await open("./App.tsx", { ...phone, network: { ...recent(t), [retry]: record(posts) } });
+  const app = await open("./App.tsx", { ...phone, network: { ...recent(t), [`GET ${URL}/api/status`]: { body: { ...status, recent: [t], hosts: fleet("claude", "codex", "agy") } }, [retry]: record(posts) } });
   await see(app, "problem-T-0005");
   await app.waitFor("Stopped at step 2");
   expect(app.shows("Stopped here")).toBe(true);
@@ -455,6 +456,70 @@ test("a failed task shows where it stopped and retries once with the chosen runn
   await app.press("id:retry-codex");
   await app.waitUntil(() => posts.length === 1);
   expect(posts).toEqual([{ id: failed.id, cli: "codex" }]);
+});
+
+test("another runner is offered only where a machine has one that takes tasks", async () => {
+  const at = (hosts: object[]) => open("./App.tsx", { ...phone, network: { ...recent(failed), [`GET ${URL}/api/status`]: { body: { ...status, recent: [failed], hosts } } } });
+  let app = await at([...fleet("claude", "codex"), { ...fleet("agy")[0], host: "scheduler", worker_disabled: true }]);
+  await see(app, "problem-T-0005");
+  await app.press("id:retry-other");
+  await app.waitFor("id:retry-codex");
+  expect(app.shows("id:retry-agy")).toBe(false);
+  app = await at(fleet("claude"));
+  await see(app, "problem-T-0005");
+  await app.waitFor("id:retry-task");
+  expect(app.shows("id:retry-other")).toBe(false);
+  expect(app.shows("What now?")).toBe(false);
+  await app.press("id:task-more");
+  await app.waitFor("id:finish-task");
+  expect(app.shows("Try another runner")).toBe(false);
+  app = await at([{ ...status.hosts[0], clis: undefined }]); // an older server
+  await see(app, "problem-T-0005");
+  await app.press("id:retry-other");
+  await app.waitFor("id:retry-agy");
+});
+
+test("a run started after a failure does not show the failed run's findings as its own", async () => {
+  const old = { findings: [{ text: "The format is missing", at: ts(25) }] };
+  let now: { state: string } = failed;
+  const app = await open("./App.tsx", { ...phone, clock: {}, network: {
+    ...hub([]), [`GET ${URL}/api/status`]: () => ({ body: { ...status, active: now.state === "active" ? [now] : [], recent: now.state === "active" ? [] : [now] } }),
+    [get]: () => ({ body: now.state === "active" ? now : { ...now, ...old } }), [retry]: record([]),
+  } });
+  await see(app, "problem-T-0005");
+  await app.waitFor("The format is missing");
+  now = { ...failed, state: "inbox" };
+  await app.press("id:retry-task");
+  await app.clock!.runFor(130_000); // the next status
+  await app.waitFor("Queued");
+  const run = { ...failed, state: "active", started: ts(59), activity: { at: ts(59), step: "Reading the notes" } };
+  now = run;
+  await app.clock!.runFor(130_000);
+  await app.waitFor("Reading the notes");
+  expect(app.shows("The format is missing")).toBe(false);
+  now = { ...run, findings: [{ text: "The header has two formats", at: ts(59) }] } as typeof now;
+  await app.clock!.runFor(130_000);
+  await app.waitFor("The header has two formats");
+});
+
+test("a request the primary has not seen stays announced, is sent once, and ends with the new state", async () => {
+  const posts: unknown[] = [];
+  let online = false, state = "active";
+  const now = () => ({ ...task, state });
+  const app = await open("./App.tsx", { ...wide, clock: {}, network: {
+    ...hub([]), [`GET ${URL}/api/status`]: () => ({ body: { ...status, active: state === "active" ? [now()] : [], hub: { online } } }), [get]: () => ({ body: now() }), [cancel]: record(posts),
+  } });
+  await see(app);
+  app.onDialog(() => "Cancel task");
+  await app.press("id:cancel-task");
+  await app.clock!.runFor(60_000);
+  expect(app.shows("The primary is offline. This happens when it is back.")).toBe(true);
+  await app.press("id:cancel-task").catch(() => {});
+  expect(posts).toEqual([{ id: task.id }]);
+  online = true; state = "cancelled";
+  await app.clock!.runFor(130_000);
+  await app.waitFor("id:restore-task");
+  expect(app.shows("text:/primary is offline|Waiting for the machine/")).toBe(false);
 });
 
 test("putting away failed work can be undone without starting a new run", async () => {
