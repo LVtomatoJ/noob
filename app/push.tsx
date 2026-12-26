@@ -4,17 +4,19 @@ import { hostCall, KEYS } from "./connect";
 import { type SettingsView, NOTIFY_KINDS, QUIET_PRESETS, quietKey, notifyPrefsOf, type NotifyPrefs, notifyPatch } from "./hub";
 import { L } from "./i18n";
 import { type Hub } from "./look";
+import { Push as phonePush, registerPhone } from "./native-push";
 import { Group, Chip } from "./settings/parts";
 import { tints, colors, cardEdge, Indicator, radius, Button, Switch } from "./ui";
 
 // ---------------------------------------------------------------- notifications (Web Push through host.js; the system's in an installed app)
 
-/** In an installed app (no page host) NSH shows the system's notifications; they appear while the app runs. */
+/** In an installed app (no page host) NSH shows the system's notifications; they appear while the app runs. The iPhone
+ *  app also gets Apple's pushes (`remote` below). */
 export const systemNotifications = () => !host.available();
 /** The notifications this run showed, by id, to take them back. Ones without an event to open start with `noob:`. */
 export const showing = new Set<string>();
 export const closeNotification = (id: string) => {
-  if (!showing.delete(id)) return;
+  if (!showing.delete(id) && !phonePush) return; // a push has its card's id, and nobody told this run about it
   Notifications.close(id).catch(() => {});
 };
 export function clearNotification(ref: string) {
@@ -41,11 +43,34 @@ async function systemInfo(): Promise<PushInfo | null> {
 }
 
 /** This device's push state and the steps that change it (the permission prompt needs the press that calls `enable`). */
-export function createPush(hub: Hub, success: (message: string) => void) {
+export function createPush(hub: Hub, success: (message: string) => void, native = phonePush) {
   const info = signal<PushInfo | null>(null);
   const busy = signal(false);
   const note = signal<string | null>(null);
-  const refresh = async () => info.set(systemNotifications() ? await systemInfo() : await hostCall<PushInfo>("pushState"));
+  /** The iPhone app only: "on" when the server pushes here, "unset" when that is not set up yet, null until it is known. */
+  const remote = signal<"on" | "unset" | null>(null);
+  let endpoint: string | null = null, registering: Promise<void> | null = null;
+  /** Once per run: Apple may have given the phone another token, and the server may have dropped it. */
+  const register = () => (registering ??= (async () => {
+    const r = await registerPhone(native!, hub.api);
+    endpoint = r.endpoint;
+    remote.set(r.state);
+    if (!r.state) registering = null; // not reached: again when the app is next in front
+    else if (await Storage.getItem(KEYS.notifyOff)) await unregister(); // turned off while Apple was asked
+  })());
+  /** Nothing on the phone stops Apple's pushes, so turning them off needs the server. */
+  async function unregister() {
+    if (endpoint) {
+      const r = await hub.api("POST", "/api/push/unsubscribe", { endpoint });
+      if (!r.ok) throw new Error(L(`Couldn’t turn off pushes (${r.status || "can’t reach the server"})`, `推送没有关掉（${r.status || "连不上服务器"}）`));
+    }
+    endpoint = registering = null;
+    remote.set(null);
+  }
+  const refresh = async () => {
+    info.set(systemNotifications() ? await systemInfo() : await hostCall<PushInfo>("pushState"));
+    if (native && untracked(info)?.subscribed) register().catch(() => {});
+  };
   refresh();
 
   async function run(work: () => Promise<string>) {
@@ -67,6 +92,8 @@ export function createPush(hub: Hub, success: (message: string) => void) {
         if (permission === "denied") throw new Error(L("Notifications are blocked. Allow Noob in System Settings, then come back and turn them on.", "通知被拦截了：请在系统设置里允许 Noob 发通知，再回来开启"));
         if (permission !== "granted") throw new Error(L("Notifications aren’t on", "没有开启通知"));
         await Storage.removeItem(KEYS.notifyOff);
+        if (native) await Promise.race([register(), new Promise((done) => setTimeout(done, 8000))]); // offline Apple does not answer
+        if (untracked(remote) === "on") return L("On. Decisions that need you are pushed to this device.", "已开启：需要你决定的事会推送到这台设备");
         return L("On. Decisions that need you appear as system notifications.", "已开启：需要你决定的事会发到系统通知");
       }
       // Ask the browser first, while the press still counts as the user's gesture.
@@ -84,6 +111,7 @@ export function createPush(hub: Hub, success: (message: string) => void) {
   const disable = () =>
     run(async () => {
       if (systemNotifications()) {
+        await unregister();
         await Storage.setItem(KEYS.notifyOff, "1");
         for (const id of [...showing]) closeNotification(id);
         return L("Notifications are off on this device", "已关闭这台设备的通知");
@@ -94,19 +122,20 @@ export function createPush(hub: Hub, success: (message: string) => void) {
     });
   const test = () =>
     run(async () => {
-      if (systemNotifications()) {
+      if (systemNotifications() && untracked(remote) !== "on") {
         showing.add("noob:test");
         if (!(await Notifications.show({ id: "noob:test", title: "Noob", body: L("Test notification: system notifications are working.", "测试通知：系统通知已开通。"), silent: true }))) throw new Error(L("The system didn’t accept the notification", "系统没有接收这条通知"));
         return L("Test notification sent", "测试通知已发出");
       }
       const r = await hub.api("POST", "/api/push/test");
       if (!r.ok) throw new Error(L(`Couldn’t send the test notification (${r.status || "can’t reach the server"})`, `测试通知发送失败（${r.status || "连不上服务器"}）`));
+      if (native && !r.data.sent) throw new Error(L(`The test notification wasn’t accepted (${r.data.error ?? "unknown"})`, `测试通知没有被接受（${r.data.error ?? "原因未知"}）`));
       return L("Test notification sent. It should arrive in a few seconds.", "测试通知已发出，几秒内会到");
     });
   /** iOS shows web push only to an app added to the home screen. */
   const needsHomeScreen = () => !!info()?.ios && !info()?.standalone;
   const canAsk = () => !!info()?.supported && !needsHomeScreen();
-  return { info, busy, note, refresh, enable, disable, test, needsHomeScreen, canAsk };
+  return { info, remote, busy, note, refresh, enable, disable, test, needsHomeScreen, canAsk };
 }
 export type Push = ReturnType<typeof createPush>;
 
@@ -216,6 +245,7 @@ export function notifyModel(push: Push, view: () => SettingsView | null, save: (
     if (push.needsHomeScreen()) return L("On iPhone, add Noob to the Home Screen first", "iPhone 需要先把 Noob 添加到主屏幕");
     if (!i.supported) return L("This browser doesn’t support web push", "这个浏览器不支持网页推送");
     if (i.permission === "denied") return systemNotifications() ? L("Blocked by the system", "通知被系统拦截了") : L("Blocked by the browser", "通知被浏览器拦截了");
+    if (i.subscribed && push.remote() === "unset") return L("On while Noob is open. Push isn’t set up yet.", "Noob 打开时可用，推送还没有设置好");
     return i.subscribed ? L("On", "已开启") : L("Off", "未开启");
   };
   /** The short form for a row's value. */
@@ -223,6 +253,7 @@ export function notifyModel(push: Push, view: () => SettingsView | null, save: (
     const i = push.info();
     if (!i || !i.supported || push.needsHomeScreen()) return L("Unavailable", "不可用");
     if (i.permission === "denied") return L("Blocked", "已拦截");
+    if (i.subscribed && push.remote() === "unset") return L("Push not set up yet", "推送还没设置好");
     return i.subscribed ? L("On", "已开启") : L("Off", "未开启");
   };
   return { prefs, setPrefs, state, short };

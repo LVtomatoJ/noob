@@ -305,8 +305,8 @@ const HELP = `noob skill list [--project <channel>] [--json]     skills in use, 
 noob skill show <id> [--version N] [--json]        one skill: text, versions, results, history
 noob skill get <id> <folder>                       copy it into <folder> to edit
 noob skill check <folder>                          is this folder a valid skill, and what in it needs the owner
-noob skill propose <folder> --note "what and why" --evidence T-1234[,D-0012,…] [--project <channel>]
-noob skill propose <id> --remove --note … --evidence …
+noob skill propose <folder> --note "what and why" --evidence T-1234[,D-0012,…] [--headline "short sentence"] [--project <channel>]
+noob skill propose <id> --remove --note … --evidence … [--headline "…"]
 noob skill rollback <id> --reason "…"              undo a learned version
 noob skill log                                     latest changes to the library
 <id> is <name>, or <channel>/<name> for a project's own. A proposal goes live when the owner approves it, or at once for
@@ -331,7 +331,7 @@ function skillFolder(dir: string) {
  *  skill (the shared one a project's own replaces), waits for the owner. */
 const BASE = ".version";
 /** Offer a folder as a skill's next version; says what became of it. */
-export async function proposeFolder(dir: string, o: { scope: string; note?: string; evidence: string[] }): Promise<string> {
+export async function proposeFolder(dir: string, o: { scope: string; note?: string; headline?: string; evidence: string[] }): Promise<string> {
   const { name, files } = skillFolder(dir);
   if (o.scope && !channels().some((c) => c.slug === o.scope)) throw new Error(`no channel "${o.scope}": a project's skills belong to its channel`);
   const [, from, v] = (existsSync(join(dir, BASE)) ? readFileSync(join(dir, BASE), "utf8") : "").match(/^(.+)@(\d+)$/) ?? [], base = from === skillId(o.scope, name) ? Number(v) : 0;
@@ -365,7 +365,7 @@ export async function skillCmd(argv: string[]): Promise<number> {
       if (opt.json) { say(d); return 0; }
       say(`${d.id} v${d.shown}${d.shown === d.version ? " (in use)" : ""}\n`);
       for (const f of d.files) say(f.path === "SKILL.md" ? `${f.text}\n` : `${f.path}  ${f.size} bytes`);
-      for (const v of d.versions) say(`v${v.version} ${v.state} ${v.ts} ${v.by}: ${v.note}${Object.keys(v.outcomes).length ? `  ${JSON.stringify(v.outcomes)}` : ""}`);
+      for (const v of d.versions) say(`v${v.version} ${v.state} ${v.ts} ${v.by}: ${v.headline ? `${v.headline} — ` : ""}${v.note}${Object.keys(v.outcomes).length ? `  ${JSON.stringify(v.outcomes)}` : ""}`);
       return 0;
     }
     if (act === "get" && pos.length === 2) {
@@ -380,7 +380,7 @@ export async function skillCmd(argv: string[]): Promise<number> {
     }
     if (act === "check" && pos[0]) { const s = skillFolder(pos[0]); const { reasons } = assess(null, s.files); say(`${s.name}: valid, ${s.files.length} file(s)${reasons.length ? `\nAs a new skill the owner has to look at this (for a new version only what changed counts):\n- ${reasons.join("\n- ")}` : ""}`); return 0; }
     if (act === "propose" && pos[0]) {
-      const about = { note: opt.note, evidence: String(opt.evidence ?? "").split(",").map((x) => x.trim()).filter(Boolean) };
+      const about = { note: opt.note, ...(opt.headline ? { headline: opt.headline } : {}), evidence: String(opt.evidence ?? "").split(",").map((x) => x.trim()).filter(Boolean) };
       say(opt.remove ? await ask(post("propose", { ...byId(pos[0]), remove: true, ...about, task: process.env.NOOB_TASK })) : await proposeFolder(pos[0], { scope: opt.project ?? "", ...about }));
       return 0;
     }

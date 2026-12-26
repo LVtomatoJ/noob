@@ -33,7 +33,7 @@ test("a machine's change waits for the owner; publishing moves every reader to i
   expect((await list()).skills[0]).toMatchObject({ id: "review", version: 1, pending: 2 });
   // the same proposal again is one proposal, and a machine cannot publish it
   expect((await learn("review", "Read the diff.\nRun the tests it touches.")).json).toMatchObject({ version: 2, duplicate: true });
-  for (const act of ["publish", "reject", "archive", "restore", "lock", "save"]) expect((await post(machine, act, { id: "review", name: "review", version: 2, files: files("review", "x") })).status).toBe(403);
+  for (const act of ["publish", "reject", "reopen", "archive", "restore", "lock", "save"]) expect((await post(machine, act, { id: "review", name: "review", version: 2, files: files("review", "x") })).status).toBe(403);
   expect((await post(machine, "mode", { mode: "auto" })).status).toBe(403);
 
   expect((await post(owner, "publish", { id: "review", version: 2 })).json).toMatchObject({ version: 2 });
@@ -216,4 +216,52 @@ test("a store that only holds proposals still takes its first fill, and a draft 
   expect((await list()).skills.map((s: any) => [s.id, s.version, s.origin])).toEqual([["gone", 0, ""], ["own", 0, "learned"], ["ship", 0, "learned"]]);
   expect((await post(machine, "seed", { skills: ["gone", "ship"].map((name) => ({ name, files: files(name, "Build.") })) })).json.added).toBe(1); // not the one the owner turned down
   expect((await list()).skills.find((s: any) => s.id === "ship")).toMatchObject({ status: "active", version: 2, pending: 1, origin: "builtin" });
+});
+
+test("reopen puts a rejected version back to waiting, unless it is not rejected or another waits; headline migrates cleanly", async () => {
+  await post(owner, "save", { name: "ship", files: files("ship", "One."), note: "x" });
+  const p = await learn("ship", "One.\nTwo.", { headline: "Check main first\nplease" });
+  expect(p.json).toMatchObject({ version: 2, state: "proposed" });
+  expect((await get("ship")).versions[0]).toMatchObject({ version: 2, headline: "Check main first please" });
+  expect((await get("ship")).versions[1].headline).toBeUndefined();
+  expect((await post(owner, "reopen", { id: "ship", version: 2 })).status).toBe(409); // still proposed
+  await post(owner, "reject", { id: "ship", version: 2 });
+  expect((await post(machine, "reopen", { id: "ship", version: 2 })).status).toBe(403);
+  expect((await post(owner, "reopen", { id: "ship", version: 2 })).status).toBe(200);
+  expect((await list()).skills[0]).toMatchObject({ id: "ship", version: 1, pending: 2 });
+  await post(owner, "reject", { id: "ship", version: 2 });
+  await learn("ship", "One.\nThree."); // v3 waits now
+  expect((await post(owner, "reopen", { id: "ship", version: 2 })).status).toBe(409); // another change waits
+  // a never-published skill rejected to archived comes back to draft when reopened
+  await learn("fresh", "Start.", { headline: "New method" });
+  await post(owner, "reject", { id: "fresh", version: 1 });
+  const fresh = (await list()).skills.find((s: any) => s.id === "fresh");
+  expect([fresh.status, fresh.pending]).toEqual(["archived", undefined]);
+  expect((await post(owner, "reopen", { id: "fresh", version: 1 })).status).toBe(200);
+  expect((await list()).skills.find((s: any) => s.id === "fresh")).toMatchObject({ status: "draft", pending: 1 });
+  // migration on an existing database without the headline column
+  const { Database } = await import("bun:sqlite");
+  const { initSkillsSchema } = await import("../cloud/src/skills");
+  const old = new Database(":memory:");
+  old.exec(`CREATE TABLE skills (id TEXT PRIMARY KEY, scope TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL,
+      version INTEGER NOT NULL, locked INTEGER NOT NULL DEFAULT 0, updated TEXT, by TEXT, uses INTEGER NOT NULL DEFAULT 0, last_used TEXT);
+    CREATE TABLE skill_versions (skill TEXT, version INTEGER, state TEXT NOT NULL, origin TEXT NOT NULL, description TEXT,
+      manifest TEXT NOT NULL, hash TEXT NOT NULL, note TEXT, evidence TEXT, risk TEXT, by TEXT, ts TEXT, prev INTEGER, PRIMARY KEY (skill, version));
+    INSERT INTO skills VALUES ('legacy', '', 'legacy', 'active', 1, 0, '2026-01-01T00:00:00Z', 'owner', 0, NULL);
+    INSERT INTO skill_versions VALUES ('legacy', 1, 'active', 'owner', 'Old.', '[]', 'h', 'n', '[]', 'null', 'owner', '2026-01-01T00:00:00Z', NULL);`);
+  const sql = { exec: (q: string, ...b: any[]) => {
+    if (!b.length && q.trim().replace(/;\s*$/, "").includes(";")) { old.exec(q); return { toArray: () => [] }; }
+    const rows = old.query(q).all(...b) as any[];
+    return { toArray: () => rows };
+  } };
+  initSkillsSchema(sql);
+  initSkillsSchema(sql); // idempotent
+  const cols = (old.query("PRAGMA table_info(skill_versions)").all() as { name: string }[]).map((c) => c.name);
+  expect(cols).toContain("headline");
+  expect((old.query("SELECT headline FROM skill_versions WHERE skill = 'legacy'").get() as any).headline).toBeNull();
+  const { handleSkills } = await import("../cloud/src/skills");
+  const url = new URL("http://hub/api/skills/get?id=legacy");
+  const got = await (await handleSkills(sql, new Request(url.href), url, { owner: true, actor: "owner" }))!.json() as any;
+  expect(got.versions[0]).toMatchObject({ version: 1, note: "n" });
+  expect(got.versions[0].headline).toBeUndefined();
 });

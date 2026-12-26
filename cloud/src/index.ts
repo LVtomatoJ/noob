@@ -13,13 +13,16 @@
 //   POST /api/auth/start {email} → mail code · POST /api/auth/verify {email, code} → {session} · POST /api/auth/logout
 // Web Push (owner session): GET /api/push/vapid · POST /api/push/subscribe {subscription, device_label}
 //   · POST /api/push/unsubscribe {endpoint} · POST /api/push/test · POST /api/push/answer {ref, answer}
+// Pushes to the iPhone app: POST /api/push/phone {token, device_label} → {ready}; its endpoint to unsubscribe is
+//   "apns:<token>". A tap on such a notification answers without a session: POST /api/push/answer {ref, answer, token}.
 // Guest workers (low-trust shared machines): /api/guest/* and /api/guests/* — see guests.ts.
 // MCP (Claude / ChatGPT connectors): /mcp + OAuth 2.1 at /oauth/* and /.well-known/oauth-* — see mcp.ts and docs/mcp.md.
 // Every other /api/* and /media/* needs Bearer <HUB_TOKEN|session> (or ?token= for WebSocket / <img>).
 import { DurableObject } from "cloudflare:workers";
 import { b64dec, b64enc, handleFiles, handleReadFiles, initFilesSchema, writeOwnerFile } from "./files";
+import { BACKFILL_DAILY_STEPS, REPORT_INDEX_BYTES, backfillEvents, ensureBackfillCursor, ftsTokens, indexEvent, indexReport, initSearchSchema, isTextReport, searchHub } from "./search";
 import { FREE, LEAN, PLANS, SHED, TARGET, latestOnly } from "./budget";
-import { type ChannelEdit, channelEdit, channelFeed, channelsView, feedLimit, historyQuery, listChannelRows, taskHistory, taskInfo } from "./tools";
+import { type ChannelEdit, channelEdit, channelFeed, channelsView, feedLimit, historyQuery, listChannelRows, parseDoc, restoreTarget, TASK_ID, taskHistory, taskInfo } from "./tools";
 import { CODE_RE, newCode, normCode } from "./authcode";
 import { newSecret, otpauthUri, totpMatch } from "./totp";
 import { mediaResponse, ownerAttachments, sniffImage, uploadId, uploadProblem } from "./uploads";
@@ -41,6 +44,7 @@ async function cfMail(binding: SendEmail, from: string, to: string, subject: str
   await binding.send(new EmailMessage(from, to, raw));
 }
 import { sendPush, type PushSub, type Vapid } from "./push";
+import { type Apns, IPHONE, cardToken, letters, providerToken, readCardToken, sendApns } from "./apns";
 import { CORS, Mcp, forgetLines } from "./mcp";
 import { L, setLang } from "./i18n";
 import { checkAllowEdit, ipAllowed, normalizeAllowList, parseAllowList } from "./ipallow";
@@ -54,6 +58,7 @@ interface Env {
   HUB_MAIL_FROM?: string;   // sender on a domain with Email Routing on, e.g. noob@example.com
   HUB_VAPID_PUBLIC?: string;  // b64url raw P-256 point
   HUB_VAPID_PRIVATE?: string; // JWK JSON
+  APNS_KEY?: string; APNS_KEY_ID?: string; APNS_TEAM_ID?: string; // pushes to the iPhone app (apns.ts), set by hand
   HUB_MOVED_TO?: string;    // the hub moved to another Worker (e.g. another account): forward every request there
   HUB_LANG?: string;        // [owner] language: "en" gives English text, otherwise Simplified Chinese
   HUB_ALLOW_IPS?: string;   // optional source-IP allow-list (IPs / CIDRs, comma or space separated); set → everyone else gets 403
@@ -201,6 +206,7 @@ export class Hub extends DurableObject<Env> {
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
     this.sql.exec(`CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, json TEXT);
       CREATE TABLE IF NOT EXISTS inbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, json TEXT);
+      CREATE INDEX IF NOT EXISTS inbox_run ON inbox (json_extract(json, '$.name')) WHERE json_extract(json, '$.type') = 'run_routine';
       CREATE INDEX IF NOT EXISTS events_ts ON events (ts);
       CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
       CREATE TABLE IF NOT EXISTS media (id TEXT, n INTEGER, type TEXT, data BLOB, PRIMARY KEY (id, n));
@@ -214,6 +220,7 @@ export class Hub extends DurableObject<Env> {
     initFilesSchema(this.sql);
     initGuestSchema(this.sql);
     initSkillsSchema(this.sql);
+    initSearchSchema(this.sql);
     // scope: "owner" (app / browser) or "mcp" (an OAuth access token for a Claude / ChatGPT connector: /mcp only)
     try { this.sql.exec("ALTER TABLE sessions ADD COLUMN scope TEXT"); } catch { /* exists */ }
     try { Object.assign(this.usage, JSON.parse(String(raw.exec("SELECT v FROM kv WHERE k = 'usage'").toArray()[0]?.v ?? "{}"))); } catch { /* fresh */ }
@@ -418,16 +425,35 @@ export class Hub extends DurableObject<Env> {
 
   append(e: Partial<Ev>): Ev {
     const ev = { id: crypto.randomUUID(), ts: new Date().toISOString(), ...e } as Ev;
-    this.sql.exec("INSERT INTO events (ts, json, ref) VALUES (?, ?, ?)", ev.ts, JSON.stringify(ev), typeof ev.ref === "string" ? ev.ref : null);
+    const cur = ensureBackfillCursor(this.sql, (k) => this.get(k), (k, v) => this.set(k, v));
+    const seq = Number(this.sql.exec("INSERT INTO events (ts, json, ref) VALUES (?, ?, ?) RETURNING seq", ev.ts, JSON.stringify(ev), typeof ev.ref === "string" ? ev.ref : null).toArray()[0]?.seq ?? 0);
+    if (seq) indexEvent(this.sql, seq, ev);
+    if (!cur.done && this.level() === "ok") backfillEvents(this.sql, (fn) => this.ctx.storage.transactionSync(fn), (k) => this.get(k), (k, v) => this.set(k, v), { dailyCap: BACKFILL_DAILY_STEPS });
     // what was said in a project stays. Only as far back as an earlier tidy-up can have missed: the kept ones are not read each time
-    if (Math.random() < 0.02) this.sql.exec("DELETE FROM events WHERE seq <= (SELECT MAX(seq) - 5000 FROM events) AND seq > (SELECT MAX(seq) - 10000 FROM events) AND json_extract(json, '$.channel') IS NULL");
+    if (Math.random() < 0.02) this.pruneEvents();
     const s = JSON.stringify(ev);
     for (const ws of this.ctx.getWebSockets("owner")) try { ws.send(s); } catch {}
     try { this.mcp.onEvent(ev); } catch (err) { console.error(`mcp: ${err}`); }
     this.pruneMedia();
     const n = this.notification(ev);
-    if (n) this.ctx.waitUntil(this.pushAll(n.payload, n.urgency).catch((err) => console.error(`push: ${err}`)));
+    if (n) this.ctx.waitUntil(this.pushAll(n.payload, n.urgency, undefined, n.options).catch((err) => console.error(`push: ${err}`)));
     return ev;
+  }
+
+  /** Drops old non-channel events (past `keep`) and their FTS entries in one bounded transaction. */
+  pruneEvents(keep = 5000, batch = 200): number {
+    const hi = Number(this.sql.exec("SELECT MAX(seq) AS n FROM events").toArray()[0]?.n ?? 0);
+    if (hi <= keep) return 0;
+    const doomed = this.sql.exec("SELECT seq FROM events WHERE seq <= ? AND seq > ? AND json_extract(json, '$.channel') IS NULL LIMIT ?",
+      hi - keep, hi - keep * 2, batch).toArray().map((r) => Number(r.seq));
+    if (!doomed.length) return 0;
+    this.ctx.storage.transactionSync(() => {
+      for (const seq of doomed) {
+        this.sql.exec("DELETE FROM events WHERE seq = ?", seq);
+        this.sql.exec("DELETE FROM events_fts WHERE rowid = ?", seq);
+      }
+    });
+    return doomed.length;
   }
 
   /** Media older than settings `media_days` (7, 14, 30 or 90; 7 by default) goes, checked at most hourly. Ids start with Date.now(). */
@@ -438,7 +464,15 @@ export class Hub extends DurableObject<Env> {
     const s = this.get("settings");
     const want = Number(s?.current?.media_days ?? s?.effective?.media_days);
     const days = [7, 14, 30, 90].includes(want) ? want : 7;
-    this.sql.exec("DELETE FROM media WHERE instr(id, '-') = 14 AND CAST(substr(id, 1, 13) AS INTEGER) < ?", now - days * 86_400_000);
+    const cutoff = now - days * 86_400_000;
+    this.sql.exec("DELETE FROM media WHERE instr(id, '-') = 14 AND CAST(substr(id, 1, 13) AS INTEGER) < ?", cutoff);
+    const old = this.sql.exec("SELECT seq FROM media_docs WHERE ts < ? LIMIT 200", new Date(cutoff).toISOString()).toArray();
+    if (old.length) this.ctx.storage.transactionSync(() => {
+      for (const r of old) {
+        this.sql.exec("DELETE FROM media_docs_fts WHERE rowid = ?", r.seq);
+        this.sql.exec("DELETE FROM media_docs WHERE seq = ?", r.seq);
+      }
+    });
   }
 
   /** Projects the owner opened that the primary has not written yet: it may be asleep, and what the owner says there waits behind them. */
@@ -478,7 +512,7 @@ export class Hub extends DurableObject<Env> {
   }
 
   /** Which events become a phone notification, honoring settings.current.notify_prefs. */
-  notification(ev: Ev): { payload: Record<string, unknown>; urgency: "normal" | "high" } | null {
+  notification(ev: Ev): { payload: Record<string, unknown>; urgency: "normal" | "high"; options: string[] } | null {
     const kind = ev.kind;
     const note = notificationFor(ev, (this.get("settings")?.current?.notify_prefs ?? {}) as NotifyRules);
     if (!note) return null;
@@ -487,6 +521,7 @@ export class Hub extends DurableObject<Env> {
     const decisions = (this.get("status")?.decisions ?? []) as { held?: boolean }[];
     return {
       urgency: kind === "decision" || kind === "login" ? "high" : "normal",
+      options: kind === "decision" && ref && Array.isArray(ev.options) ? (ev.options as unknown[]).map((o) => String(o).slice(0, 60)) : [],
       payload: {
         ...note,
         ref, kind, options: kind === "decision" || kind === "menu" ? opts : [],
@@ -496,20 +531,59 @@ export class Hub extends DurableObject<Env> {
     };
   }
 
-  async pushAll(payload: unknown, urgency: "normal" | "high", only?: string) {
-    const v = this.vapid();
-    if (!v) return { sent: 0, removed: 0, error: "vapid not configured" };
-    const rows = only ? this.sql.exec("SELECT * FROM push_subs WHERE session = ?", only).toArray() : this.sql.exec("SELECT * FROM push_subs").toArray();
-    let sent = 0, removed = 0;
+  apns(): Apns | null {
+    const { APNS_KEY: key, APNS_KEY_ID: keyId, APNS_TEAM_ID: team } = this.env;
+    return key && keyId && team ? { key, keyId, team } : null;
+  }
+  /** Apple refuses pushes when the provider token changes more than once in 20 minutes or is older than an hour, and
+   *  this object is evicted between two pushes: so one is kept, sealed with a key no machine has. */
+  apnsToken?: Promise<string>;
+  async keptApnsToken(a: Apns): Promise<string> {
+    const name = `apns:${a.team}:${a.keyId}`, kept = this.get("apns_token");
+    const old = kept && Date.now() - kept.at < 45 * 60_000 ? await unseal(a.key, name, kept.sealed) : null;
+    if (old) return old;
+    const at = Date.now(), made = await providerToken(a, at);
+    this.set("apns_token", { at, sealed: await seal(a.key, name, made) });
+    return made;
+  }
+  /** `row.p256dh` is the address the phone registered at, where its answers go. */
+  async pushPhone(a: Apns, row: Record<string, unknown>, payload: Record<string, unknown>, urgency: "normal" | "high", options: string[]) {
+    const jwt = await (this.apnsToken ??= this.keptApnsToken(a).finally(() => { this.apnsToken = undefined; }));
+    const answers = letters(options), { title, body, ref, tag, badge } = payload as { title: string; body: string; ref?: string; tag: string; badge: number };
+    return sendApns((row.endpoint as string).slice(IPHONE.length), jwt, {
+      aps: { alert: { title, body: answers ? [body, ...options].join("\n") : body }, badge, "thread-id": tag, ...(answers ? { category: `noob.${answers}` } : {}) },
+      ref, tag,
+      ...(answers ? { answer: { url: `${row.p256dh}/api/push/answer`, token: await cardToken(a.key, row.session as string, ref!, answers), failed: L("Your answer didn’t arrive. Open Noob to answer.", "你的回答没有送到，请打开 Noob 再答一次。") } } : {}),
+    }, { urgency, tag });
+  }
+
+  /** `options`: a card's, for the iPhone (a browser gets the first ones in the payload). */
+  async pushAll(payload: Record<string, unknown>, urgency: "normal" | "high", only?: string, options: string[] = []) {
+    const all = only ? this.sql.exec("SELECT * FROM push_subs WHERE session = ?", only).toArray() : this.sql.exec("SELECT * FROM push_subs").toArray();
+    const v = this.vapid(), a = this.apns(), phone = (r: Record<string, unknown>) => (r.endpoint as string).startsWith(IPHONE);
+    const rows = all.filter((r) => (phone(r) ? a : v));
+    let sent = 0, removed = 0, error = rows.length < all.length || (!all.length && !v) ? "push not configured" : undefined;
     await Promise.all(rows.map(async (r) => {
-      const sub: PushSub = { endpoint: r.endpoint as string, keys: { p256dh: r.p256dh as string, auth: r.auth as string } };
-      const tag = (payload as { tag?: string }).tag;
-      const st = await sendPush(sub, payload, v, { ttl: 86400, urgency, topic: tag }).catch(() => 0);
-      if (st === 404 || st === 410) { this.sql.exec("DELETE FROM push_subs WHERE endpoint = ?", sub.endpoint); removed++; }
-      else if (st >= 200 && st < 300) sent++;
-      else console.error(`push ${new URL(sub.endpoint).host}: HTTP ${st}`);
+      const web = async () => ({ status: await sendPush({ endpoint: r.endpoint as string, keys: { p256dh: r.p256dh as string, auth: r.auth as string } } satisfies PushSub, payload, v!, { ttl: 86400, urgency, topic: payload.tag as string }), reason: "" });
+      const { status: st, reason } = await (phone(r) ? this.pushPhone(a!, r, payload, urgency, options) : web()).catch((err) => ({ status: 0, reason: String(err) }));
+      if (st >= 200 && st < 300) { sent++; return; }
+      error = `${phone(r) ? "Apple" : new URL(r.endpoint as string).host}: HTTP ${st} ${reason}`.trim();
+      if (st === 404 || st === 410 || reason === "BadDeviceToken") { this.sql.exec("DELETE FROM push_subs WHERE endpoint = ?", r.endpoint); removed++; }
+      else console.error(`push ${error}`);
     }));
-    return { sent, removed, total: rows.length };
+    return { sent, removed, total: all.length, ...(error ? { error } : {}) };
+  }
+
+  /** A button on an iPhone's notification (native/push-answers): no session, only the token that came with that card. */
+  async cardAnswer(req: Request): Promise<Response> {
+    const b = (await req.json().catch(() => null)) as { ref?: unknown; answer?: unknown; token?: unknown } | null;
+    const ref = String(b?.ref ?? ""), answer = String(b?.answer ?? ""), token = String(b?.token ?? ""), a = this.apns();
+    const { until, answers, session } = readCardToken(token);
+    if (!a || !(until > Date.now()) || answer.length !== 1 || !answers.includes(answer) || !sameStr(token, await cardToken(a.key, session, ref, answers, until))) return json({ error: "unauthorized" }, 401);
+    const s = this.sql.exec("SELECT s.email, s.last_seen FROM sessions s JOIN push_subs p ON p.session = s.id WHERE s.id = ? AND p.endpoint LIKE 'apns:%'", session).toArray()[0];
+    if (!s || !this.ownerOk(s.email) || Date.now() - (s.last_seen as number) > SESSION_IDLE_MS) return json({ error: "unauthorized" }, 401);
+    const text = `${ref} ${answer}`, ev = this.ownerMessage(text, ref, undefined, false, `card:${token.slice(-43)}`); // one use: a repeat gets the first answer back
+    return ev.text === text ? json({ ok: true }) : json({ error: "already answered" }, 409);
   }
 
   async push(p: string, req: Request, who: "machine" | { session: string; scope: string }): Promise<Response> {
@@ -531,6 +605,16 @@ export class Hub extends DurableObject<Env> {
         s.endpoint, who.session, s.keys.p256dh, s.keys.auth, String(b.device_label ?? "").slice(0, 80), Date.now());
       return json({ ok: true });
     }
+    if (p === "/api/push/phone") {
+      const device = String(b?.token ?? "").toLowerCase();
+      if (!/^[0-9a-f]{64,200}$/.test(device)) return json({ error: "invalid token" }, 400);
+      this.sql.exec("DELETE FROM push_subs WHERE session = ? AND endpoint LIKE 'apns:%' AND endpoint <> ?", who.session, IPHONE + device); // Apple gave this phone another token
+      // the app registers at every start: the same again writes nothing
+      this.sql.exec(`INSERT INTO push_subs (endpoint, session, p256dh, auth, label, created) VALUES (?, ?, ?, '', ?, ?)
+        ON CONFLICT(endpoint) DO UPDATE SET session = excluded.session, p256dh = excluded.p256dh WHERE session <> excluded.session OR p256dh <> excluded.p256dh`,
+        IPHONE + device, who.session, new URL(req.url).origin, String(b.device_label ?? "").slice(0, 80), Date.now());
+      return json({ ok: true, ready: !!this.apns() });
+    }
     if (p === "/api/push/unsubscribe") {
       this.sql.exec("DELETE FROM push_subs WHERE endpoint = ? AND session = ?", String(b?.endpoint ?? ""), who.session);
       return json({ ok: true });
@@ -543,6 +627,12 @@ export class Hub extends DurableObject<Env> {
   }
 
   hostOnline() { if (this.ctx.getWebSockets("host").length) return true; const seen = this.get("host_seen"); return !!seen && Date.now() - seen < STALE_MS; }
+  /** Whether the primary understands this inbox item type; false when a primary pushed state without announcing it (older version). */
+  hostSupports(action: string): boolean {
+    const caps = this.get("host_inbox") as string[] | null;
+    if (Array.isArray(caps)) return caps.includes(action);
+    return !this.get("status");
+  }
   /** The primary pushes live agent activity only while someone looks: tell it when that changes. */
   tellWatchers() {
     const n = this.ctx.getWebSockets("owner").filter((ws) => ws.readyState === WebSocket.OPEN).length;
@@ -719,6 +809,7 @@ export class Hub extends DurableObject<Env> {
       if (!g) return json({ error: "unauthorized" }, 401);
       return guestApi(this.sql, req, url, g, (id, guest) => this.append({ from: "hub", kind: "notice", ref: id, text: L(`Guest machine ${guest} returned the result of ${id} (not reviewed).`, `访客机器 ${guest} 交回了 ${id} 的结果（未经审查）。`) }));
     }
+    if (p === "/api/push/answer" && m === "POST" && !gt) return this.cardAnswer(req);
     // the browser lands here after signing in to an MCP server: no session, the one-time state is the credential
     if (p === "/api/mcp-oauth/callback" && m === "GET") return this.mcpOAuthCallback(url);
     if (isMcpPath(p)) return this.mcp.fetch(req, await this.who(req, url));
@@ -824,7 +915,7 @@ export class Hub extends DurableObject<Env> {
     if (p === "/api/host/export" && m === "GET") {
       if (who !== "machine") return json({ error: "forbidden" }, 403);
       const t = url.searchParams.get("table");
-      const names = this.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'").toArray().map((r) => r.name as string);
+      const names = this.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT LIKE '%_fts' AND name NOT LIKE '%_fts_%'").toArray().map((r) => r.name as string);
       if (!t) return json({ tables: Object.fromEntries(names.map((n) => [n, this.sql.exec(`SELECT COUNT(*) AS n FROM "${n}"`).one().n])) });
       if (!names.includes(t)) return json({ error: "no such table" }, 404);
       // ?after=<rowid of the last row> walks the table by key; ?offset= (old copiers) re-reads every skipped row
@@ -838,15 +929,24 @@ export class Hub extends DurableObject<Env> {
     if (p === "/api/host/import" && m === "POST") {
       if (who !== "machine") return json({ error: "forbidden" }, 403);
       const { table: t, rows, reset } = (await req.json()) as { table: string; rows: Record<string, unknown>[]; reset?: boolean };
-      const known = new Set(this.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'").toArray().map((r) => r.name as string));
+      const known = new Set(this.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT LIKE '%_fts' AND name NOT LIKE '%_fts_%'").toArray().map((r) => r.name as string));
       if (!known.has(t)) return json({ error: "no such table" }, 404);
       this.ctx.storage.transactionSync(() => {
-        if (reset) this.sql.exec(`DELETE FROM "${t}"`);
+        if (reset) {
+          this.sql.exec(`DELETE FROM "${t}"`);
+          if (t === "events") this.sql.exec("DELETE FROM events_fts");
+          if (t === "media_docs") this.sql.exec("DELETE FROM media_docs_fts");
+        }
         for (const r of rows) {
           const cols = Object.keys(r).filter((c) => c !== "_rowid"); // the export's paging key
           const vals = cols.map((c) => { const v = r[c] as any; return v && typeof v === "object" && "$b64" in v ? b64dec(v.$b64) : v; });
           this.sql.exec(`INSERT OR REPLACE INTO "${t}" (${cols.map((c) => `"${c}"`).join(",")}) VALUES (${cols.map(() => "?").join(",")})`, ...vals);
+          if (t === "media_docs" && r.seq != null) {
+            const tok = ftsTokens(`${String(r.title ?? "")}\n${String(r.text ?? "")}`, REPORT_INDEX_BYTES, 600);
+            if (tok) { this.sql.exec("DELETE FROM media_docs_fts WHERE rowid = ?", r.seq); this.sql.exec("INSERT INTO media_docs_fts (rowid, body) VALUES (?, ?)", r.seq, tok); }
+          }
         }
+        if (t === "events") { this.sql.exec("DELETE FROM kv WHERE k = 'events_fts_cursor'"); this.mem.delete("events_fts_cursor"); }
         if (t === "files") forgetLines(this.sql);
       });
       return json({ ok: true, n: rows.length });
@@ -865,6 +965,11 @@ export class Hub extends DurableObject<Env> {
       const since = url.searchParams.get("since") ?? "";
       const rows = this.sql.exec("SELECT json FROM (SELECT seq, json FROM events WHERE ts > ? ORDER BY ts DESC LIMIT 300) ORDER BY seq", since).toArray();
       return json({ events: rows.map((r) => JSON.parse(r.json as string)) });
+    }
+    if (p === "/api/search" && m === "GET") {
+      if (who === "machine") return json({ error: "forbidden" }, 403);
+      if (this.level() !== "shed") backfillEvents(this.sql, (fn) => this.ctx.storage.transactionSync(fn), (k) => this.get(k), (k, v) => this.set(k, v));
+      return json(searchHub(this.sql, url.searchParams.get("q") ?? ""));
     }
 
     if (p === "/api/messages" && m === "POST") { // the owner's words answer cards: a run that finds the machine key cannot speak for them
@@ -990,7 +1095,8 @@ export class Hub extends DurableObject<Env> {
       // its whole conversation, however far back: the feed the app holds only has the newest events
       const refs = [t.id, ...t.decisions];
       const rows = this.sql.exec(`SELECT json FROM events WHERE ref IN (${refs.map(() => "?").join(",")}) ORDER BY seq`, ...refs).toArray();
-      return json({ ...t, events: rows.map((r) => JSON.parse(r.json as string)) });
+      const live = t.state === "active" ? this.get("status")?.active?.find((a: any) => a.id === t.id && a.started === t.started) : undefined;
+      return json({ ...t, ...(live ? { activity: live.activity, findings: live.findings } : {}), events: rows.map((r) => JSON.parse(r.json as string)) });
     }
     if (p === "/api/tasks/cancel" && m === "POST") { // owner: cancel a task; the primary host acts on it
       if (who === "machine") return json({ error: "forbidden" }, 403);
@@ -999,12 +1105,41 @@ export class Hub extends DurableObject<Env> {
       this.toInbox({ type: "cancel", id, done: done === true });
       return json({ ok: true });
     }
+    if (p === "/api/tasks/retry" && m === "POST") { // owner: retry a failed task; the primary host puts it back in the queue
+      if (who === "machine") return json({ error: "forbidden" }, 403);
+      const { id, cli } = (await req.json().catch(() => ({}))) as { id?: unknown; cli?: unknown };
+      if (typeof id !== "string" || !TASK_ID.test(id)) return json({ error: "id required" }, 400);
+      if (!this.hostSupports("retry"))
+        return json({ error: L("The primary machine runs an older Noob and cannot retry tasks yet", "主控机还是旧版 Noob，还不支持重试任务") }, 404);
+      const t = taskInfo(this.mcp.store(), id);
+      if (!t || t.state !== "failed") return json({ error: "not failed" }, 409);
+      const runner = cli === "claude" || cli === "codex" || cli === "agy" ? cli : undefined;
+      this.toInbox({ type: "retry", id, ...(runner ? { cli: runner } : {}) });
+      return json({ ok: true });
+    }
+    if (p === "/api/tasks/restore" && m === "POST") { // owner: undo a cancel; the primary host puts the task back
+      if (who === "machine") return json({ error: "forbidden" }, 403);
+      const { id } = (await req.json().catch(() => ({}))) as { id?: unknown };
+      if (typeof id !== "string" || !TASK_ID.test(id)) return json({ error: "id required" }, 400);
+      if (!this.hostSupports("restore"))
+        return json({ error: L("The primary machine runs an older Noob and cannot restore tasks yet", "主控机还是旧版 Noob，还不支持恢复任务") }, 404);
+      const store = this.mcp.store();
+      const t = taskInfo(store, id);
+      const f = t?.state === "cancelled" ? store.read(`tasks/rejected/${id}.md`) : null;
+      const meta = f ? parseDoc(f.text).meta : null;
+      if (!meta?.cancelled) return json({ error: "not cancelled" }, 409);
+      const closedCard = meta.decision ? store.read(`decisions/closed/${meta.decision}.md`) : null;
+      const hasCard = !!(meta.decision && (store.read(`decisions/open/${meta.decision}.md`) || (closedCard && parseDoc(closedCard.text).meta.cancelled_with === id)));
+      const { state } = restoreTarget(meta, hasCard);
+      this.toInbox({ type: "restore", id });
+      return json({ ok: true, state });
+    }
     if (p === "/api/channels" && m === "GET") {
       const v = channelsView(this.mcp.store(), undefined, undefined, (slug) =>
         this.sql.exec("SELECT ts FROM events WHERE json_extract(json, '$.channel') = ? ORDER BY seq DESC LIMIT 1", slug).toArray()[0]?.ts as string | undefined);
       const now = new Date().toISOString();
       return json({ channels: [...v.channels, ...this.newChannels().filter((n) => !v.channels.some((c) => c.slug === n.slug)).map((n) => ({ slug: n.slug, name: n.name ?? n.slug, goal: n.goal ?? "",
-        status: n.archived ? "archived" : "active", created: now, repos: n.repos ?? [], notes: n.notes ?? "", last_activity: now, stale: false, count: 0, refs: [], items: [] }))] });
+        status: n.archived ? "archived" : "active", created: now, repos: n.repos ?? [], notes: n.notes ?? "", ...(n.due ? { due: n.due } : {}), last_activity: now, stale: false, count: 0, refs: [], items: [] }))] });
     }
     if (p === "/api/channels/feed" && m === "GET") { // the channel's digest, however far back the app's feed doesn't reach
       const slug = url.searchParams.get("slug"), c: { slug: string; refs?: string[] } | undefined = channelsView(this.mcp.store()).channels.find((c) => c.slug === slug) ?? this.newChannels().find((c) => c.slug === slug);
@@ -1026,8 +1161,13 @@ export class Hub extends DurableObject<Env> {
       if (who === "machine") return json({ error: "forbidden" }, 403);
       const { name } = (await req.json().catch(() => ({}))) as { name?: unknown };
       if (typeof name !== "string" || !name || name.length > 80) return json({ error: "name required" }, 400);
+      // The primary pushes status before acknowledging the inbox. Cover the gap between the tap and that push too.
+      const st = this.get("status"), mine = (t: { source?: string }) => t.source === `routine:${name}` || t.source === `approved:routine:${name}`;
+      const pending = this.sql.exec("SELECT 1 FROM inbox WHERE json_extract(json, '$.type') = 'run_routine' AND json_extract(json, '$.name') = ? LIMIT 1", name).toArray();
+      if (pending.length || st?.recent?.some((t: { source?: string; state: string }) => mine(t) && (t.state === "inbox" || t.state === "nohost")))
+        return json({ error: L("Already queued", "已在排队") }, 409);
       this.toInbox({ type: "run_routine", name });
-      return json({ ok: true });
+      return json({ ok: true, queued: !!st?.active?.some(mine) });
     }
     if (p === "/api/briefing/feedback" && m === "POST") { // owner: "useful" / "not important" on an agent's flag
       if (who === "machine") return json({ error: "forbidden" }, 403);
@@ -1071,8 +1211,10 @@ export class Hub extends DurableObject<Env> {
       if (f.size > MAX_MEDIA) return json({ error: "file too large" }, 413);
       const id = `${Date.now()}-${f.name.replace(/[^\w.\-]/g, "_")}`;
       const buf = new Uint8Array(await f.arrayBuffer());
+      const type = f.type || "application/octet-stream";
       for (let i = 0, n = 0; i < buf.length; i += CHUNK, n++)
-        this.sql.exec("INSERT INTO media (id, n, type, data) VALUES (?, ?, ?, ?)", id, n, f.type || "application/octet-stream", buf.slice(i, i + CHUNK));
+        this.sql.exec("INSERT INTO media (id, n, type, data) VALUES (?, ?, ?, ?)", id, n, type, buf.slice(i, i + CHUNK));
+      if (isTextReport(id, type)) indexReport(this.sql, id, buf, new Date().toISOString());
       return json({ url: `/media/${id}` });
     }
     if (p.startsWith("/media/")) {
@@ -1097,9 +1239,11 @@ export class Hub extends DurableObject<Env> {
       return json(this.append(e));
     }
     if (p === "/api/host/state" && m === "PUT") {
-      const { status, settings } = (await req.json()) as { status?: unknown; settings?: unknown };
+      const { status, settings, inbox } = (await req.json()) as { status?: unknown; settings?: unknown; inbox?: unknown };
       // over budget the dashboard refreshes at most every 10 minutes
       const shed = this.level() === "shed" && Date.now() - (this.flushed.get("status_at") ?? 0) < 10 * 60_000;
+      if (Array.isArray(inbox)) this.set("host_inbox", inbox.filter((x): x is string => typeof x === "string").slice(0, 40));
+      else if (status) this.set("host_inbox", []);
       if (settings) this.set("settings", settings);
       if (status && !shed) { this.flushed.set("status_at", Date.now()); this.set("status", status); this.mcp.onChanged(["noob://status"]); this.pushStatus(); }
       else if (settings) this.pushStatus(); // the primary has taken over what the owner saved: open pages read it again

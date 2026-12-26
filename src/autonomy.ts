@@ -1,8 +1,10 @@
 // Graduated autonomy. Start conservative ("onboarding"): self-generated work needs owner approval,
 // the judge only shadows. The weekly review may propose graduation from the metrics; the owner decides.
 import { existsSync, unlinkSync } from "node:fs";
-import { type Cfg, L, P, fileId, journal, list, nextId, now, readDoc, writeDoc } from "./core";
+import { type Cfg, L, P, fileId, journal, list, newTask, nextId, now, readDoc, writeDoc } from "./core";
+import { cardOffers, howToPick, proposal, proposalLine, publicItems, schedulePicks, type Proposal } from "./proposals";
 import { notify } from "./notify";
+import { guardRules } from "./guard";
 import { type Level, areaOf, level, startLevel } from "./work";
 
 export { type Level, level };
@@ -24,7 +26,7 @@ export function needsApproval(cfg: Cfg, source: string, channels?: string, filed
   return !/^(?:idle|routine:(?:evolve|evolve-deep|triage-inbound|daily-report|learn|workflow-coach))$/.test(source);
 }
 
-const QUEUED = ["inbox", "active", "waiting", "blocked"];
+const QUEUED = ["inbox", "waiting", "blocked", "active"]; // a waiting copy takes precedence over an active one
 const isRoutine = (m: Record<string, string>, name: string) => (m.source ?? "").replace(/^approved:/, "") === `routine:${name}`;
 
 /** A copy parked by the work-limit checkpoint (src/cli.ts checkpointFallback): its pass is NOT finished — the daemon
@@ -34,14 +36,14 @@ const isCheckpointWait = (m: Record<string, string>) =>
 
 /** Id of a copy of this routine that is queued or running (so a new run would be redundant), else "".
  *  `host`: a per-machine routine (scheduler "each") only counts its own machine's copies. */
-export function routineQueued(name: string, host?: string): string {
+export function routineQueued(name: string, host?: string, except?: string): string {
   for (const s of QUEUED) for (const p of list(P("tasks", s), /^T-.*\.md$/)) {
     const m = readDoc(p).meta;
-    if (!isRoutine(m, name) || (host && m.host !== host)) continue;
+    if (m.id === except || !isRoutine(m, name) || (host && m.host !== host)) continue;
     // a copy parked on something slow (CI, the owner clicking merge) has finished its pass: the next run must still
     // pick up new PRs/issues instead of the backlog piling up behind it. A work-limit checkpoint is the exception:
     // it resumes, so minting now gives the same routine two concurrent runs (T-2270 + T-2274, 2026-11-21).
-    if ((s === "waiting" || s === "blocked") && !isCheckpointWait(m)) continue;
+    if ((s === "waiting" || s === "blocked") && !m.after_run && !isCheckpointWait(m)) continue;
     return m.id;
   }
   return "";
@@ -253,17 +255,21 @@ export async function proposeBatch(cfg: Cfg, host: string) {
     if (Date.now() - oldest < batchWait && items.length < 5) return; // let a few accumulate
   }
   const id = nextId("P", P("decisions"));
-  const lines = items.map((p, i) => {
-    const m = readDoc(p).meta;
-    return `${i + 1}. ${m.title}`;
+  const proposals = items.map((p, i) => {
+    const { meta: m, body } = readDoc(p);
+    // A scheduled copy waiting for approval is a single run, never an offer to change the schedule.
+    const every = /^routine:/.test(m.source) ? undefined : m.every;
+    const why = m.why || (/^routine:/.test(m.source) ? L("This run needs your approval.", "这次运行需要你批准。") : body.trim().split(/[。！？!?]|\.\s|\n/)[0]);
+    return proposal({ title: m.title || m.id, why, project: m.project || m.channels?.split(",")[0], every, automation: m.automation, prompt: every ? m.prompt || body : undefined }, i + 1);
   });
+  const lines = proposals.map(proposalLine);
   writeDoc(P("decisions", "open", `${id}.md`), {
-    id, kind: "proposals", created: now(), notified: now(), host, items: itemIds.join(","),
+    id, kind: "proposals", created: now(), notified: now(), host, items: itemIds.join(","), proposals: JSON.stringify(proposals),
     question: L("Which of these should go ahead?", "要做哪几项？"),
   }, L(`## To confirm\n${lines.join("\n")}\n`, `## 待确认\n${lines.join("\n")}\n`));
   await notify([L(`*${id}* would like to do the following, please confirm:`, `*${id}* 想做这几件事，请确认：`), ...lines,
-    L(`Reply \`${id} 1,3\`, \`${id} all\` (do all) or \`${id} none\` (do none)`, `回复 \`${id} 1,3\`、\`${id} all\`（全做）或 \`${id} none\`（都不做）`)].join("\n"), cfg,
-    { kind: "proposals", ref: id, options: ["all", "none", ...lines.map((_, i) => String(i + 1))] });
+    howToPick(id, lines.length)].join("\n"), cfg,
+    { kind: "proposals", ref: id, items: publicItems(proposals), options: ["all", "none", ...lines.map((_, i) => String(i + 1))] });
   journal(host, `${id} asked owner to approve ${items.length} proposed tasks`);
 }
 
@@ -276,7 +282,7 @@ function closeBatch(path: string, answer: string) {
 
 /** One-based selections in a batch reply. An empty set represents an explicit "none". */
 export function proposalPicks(answer: string, items: string[]) {
-  const a = answer.trim().toLowerCase();
+  const a = answer.trim() === "全部" ? "all" : answer.trim() === "都不要" ? "none" : answer.trim().toLowerCase();
   // words without a pick are not "none": keep the card open rather than reject every item.
   // numbers count only when nothing but a colon follows them: "1、不做 2、做" or "1 no 2 yes" are words, not a pick of 1
   if (!/^(all|none)\b|^\d[\d,\s，]*($|[:：])/.test(a)) return undefined;
@@ -297,16 +303,49 @@ const taskHome = (tid: string): string => {
   return "gone";
 };
 
+/** A structured menu is complete once its picks are made. Never resume the author with a gate override. */
+function applyMenu(meta: Record<string, string>, picked: Proposal[], note: string) {
+  const { id, task } = meta;
+  const pending = P("tasks", "blocked", `${task}.md`);
+  // Only a restart partway through the answer needs a search. The task may have finished on another machine by now.
+  const made = new Set<string>();
+  if (meta.applying) for (const folder of [...QUEUED, "done", "failed", "rejected"]) {
+    for (const f of list(P("tasks", folder), /^T-.*\.md$/)) {
+      const m = readDoc(f).meta;
+      if (m.approval === id) made.add(m.item);
+    }
+  }
+  for (const p of picked) if (!p.every && !made.has(String(p.n))) {
+    newTask(p.title, (p.prompt || p.title) + note, { source: `approved:followup:${task}`, gate: meta.gate_channels ?? meta.channels,
+      extra: { origin: "owner", approval: id, item: String(p.n), ...(p.project ? { channels: p.project } : {}) } });
+  }
+  if (existsSync(pending)) {
+    const d = readDoc(pending);
+    writeDoc(P("tasks", "done", `${task}.md`), { ...d.meta, status: "done", finished: now(), gate_override: undefined }, d.body);
+    unlinkSync(pending);
+  }
+}
+
 /** Owner's answer to a proposals batch: approve picked ones, reject the rest (rejections are a learning signal). */
 export function resolveProposals(id: string, answer: string, by: string): boolean {
   const f = P("decisions", "open", `${id}.md`);
   if (!existsSync(f)) return false;
   const { meta, body } = readDoc(f);
-  // keep empty slots: card line n is items[n-1], so dropping an empty id would shift every later pick by one
-  const ids = (meta.items ?? "").split(",");
-  const picked = proposalPicks(answer, ids);
-  if (!picked) return false;
-  const note = answer.replace(/^([\d,\s，]+|all|none)\s*[:：]?/i, "").trim(); // "1,3: 2 waits" picks 1 and 3, the rest is the note
+  if (meta.proposals && !/^owner(?:\(|$)/.test(by)) return false;
+  if (meta.proposals) guardRules(); // validate existing automation names against the owner's settings
+  const proposals = cardOffers(meta), menu = meta.kind === "menu";
+  if (meta.proposals && (!proposals.length || /^(all|none)\b(?!\s*[:：]|\s*$)/i.test(answer.trim()))) return false;
+  // Keep empty slots, or every later pick would shift by one.
+  const ids = menu ? [] : (meta.items ?? "").split(",");
+  const picked = proposalPicks(answer, menu ? proposals.map((p) => p.title) : ids);
+  if (!picked || (meta.proposals && [...picked].some((n) => n < 1 || n > proposals.length))) return false;
+  // "1,3: 2 waits" picks 1 and 3, the rest is the note
+  const note = answer.replace(/^([\d,\s，]+|all|none|全部|都不要)\s*[:：]?/i, "").trim();
+  const chosen = proposals.filter((p) => picked.has(p.n) && (menu || existsSync(P("tasks", "proposed", `${ids[p.n - 1]}.md`))));
+  if (menu && !meta.applying) writeDoc(f, { ...meta, applying: now() }, body);
+  schedulePicks(id, chosen);
+  const ownerNote = note ? `\n\n## Owner note (${id})\n${note}\n` : "";
+  if (menu) applyMenu(meta, chosen, ownerNote);
   const vanished: string[] = [];
   ids.forEach((tid, i) => {
     if (!tid) return;
@@ -314,14 +353,26 @@ export function resolveProposals(id: string, answer: string, by: string): boolea
     const ok = picked.has(i + 1);
     // A picked task that was approved elsewhere, superseded or finished between the menu and the answer used to
     // disappear silently: the card closed as if the pick had run. Record where it went instead.
-    if (!existsSync(p)) { if (ok) vanished.push(`${tid}（${taskHome(tid)}）`); return; }
+    if (!existsSync(p)) {
+      const done = P("tasks", "done", `${tid}.md`);
+      if (ok && proposals[i]?.every && existsSync(done)) {
+        const m = readDoc(done).meta;
+        if (m.approval === id && m.automation) { proposals[i].automation = m.automation; chosen.push(proposals[i]); return; }
+      }
+      if (ok) vanished.push(`${tid}（${taskHome(tid)}）`);
+      return;
+    }
     const { meta: tm, body: tb } = readDoc(p);
-    writeDoc(P("tasks", ok ? "inbox" : "rejected", `${tid}.md`), { ...tm, source: ok ? `approved:${tm.source}` : tm.source, approval: ok ? id : `rejected:${id}` },
-      tb + (note && ok ? `\n\n## Owner note (${id})\n${note}\n` : ""));
+    const automation = ok && proposals[i]?.every && proposals[i].automation;
+    if (automation) writeDoc(P("tasks", "done", `${tid}.md`), { ...tm, automation, approval: id, finished: now(), status: "done" }, tb);
+    else writeDoc(P("tasks", ok ? "inbox" : "rejected", `${tid}.md`), { ...tm, source: ok ? `approved:${tm.source}` : tm.source, approval: ok ? id : `rejected:${id}` },
+      tb + (ok ? ownerNote : ""));
     unlinkSync(p);
   });
   const gone = vanished.length ? "\n" + L("## Picked but no longer proposed", "## 已选中，但已不在待确认") + "\n" + vanished.map((v) => `- ${v}`).join("\n") + "\n" : "";
-  writeDoc(P("decisions", "closed", `${id}.md`), { ...meta, answer, answered_by: by, answered: now() }, body + `\n## Answer\n${answer}\n` + gone);
+  const made = chosen.filter((p) => p.automation).map((p) => `${p.n} → ${p.automation}`).join("\n");
+  writeDoc(P("decisions", "closed", `${id}.md`), { ...meta, applying: undefined, proposals: proposals.length ? JSON.stringify(proposals) : undefined,
+    answer, answered_by: by, answered: now() }, body + `\n## Answer\n${answer}\n` + gone + made);
   unlinkSync(f);
   return true;
 }

@@ -26,7 +26,7 @@ function chat(calls: string[], over: Partial<MenuChat> = {}): MenuChat {
   return {
     sidebar: true, pending: 2,
     settings: c("settings"), toggleSidebar: c("sidebar"), go: (place) => calls.push(`go:${place}`), tasks: c("tasks"),
-    next: c("next"), previous: c("previous"), reply: c("reply"), bottom: c("bottom"), compose: c("compose"), shortcuts: c("shortcuts"),
+    next: c("next"), previous: c("previous"), reply: c("reply"), bottom: c("bottom"), compose: c("compose"), search: c("search"), shortcuts: c("shortcuts"),
     ...over,
   };
 }

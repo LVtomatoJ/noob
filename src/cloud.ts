@@ -16,7 +16,11 @@ import { ensureWebClient } from "./webclient";
 import { checkSlack, slackStatus } from "./slack";
 import { discordStatus } from "./discord";
 import { acceptRule } from "./guard";
-import { type Event, MEDIA, appendEvent, applyOp, handleOwnerMessage, saveSettings, setMirror, settingsView, status, cancelTask, setHostAuth, updateFleet, runRoutineNow } from "./server";
+import { type Event, MEDIA, appendEvent, applyOp, handleOwnerMessage, saveSettings, setMirror, settingsView, status, cancelTask, restoreTask, retryTask, setHostAuth, updateFleet, runRoutineNow } from "./server";
+
+/** Inbox item types this primary handles beyond the baseline set, reported on PUT /api/host/state so a newer Worker can
+ *  tell whether the primary understands a new button (and answer 404 instead of silently dropping it on an older machine). */
+export const HOST_INBOX = ["retry", "restore"] as const;
 
 const base = (cfg: Cfg) => String(cfg.cloud?.url ?? "").replace(/\/$/, "");
 const headers = (cfg: Cfg) => ({ Authorization: `Bearer ${cfg.server?.token}`, "Content-Type": "application/json" });
@@ -87,10 +91,11 @@ export function startCloudBridge(cfg: Cfg) {
   const pushStatus = async (force = false) => {
     const s = status();
     const st = JSON.stringify(s);
-    const shape = JSON.stringify({ ...s, active: s.active.map(({ activity: _, ...t }) => t) });
+    // The host's running list repeats each activity. Neither copy nor a finding should trigger an extra write.
+    const shape = JSON.stringify(s, (key, value) => key === "activity" || key === "findings" ? undefined : value);
     const due = shape !== lastShape || (watchers > 0 && st !== lastStatus && Date.now() - lastPush > 60_000) || force;
     if (!due) return;
-    const r = await call(cfg, "/api/host/state", { method: "PUT", body: JSON.stringify({ status: s, settings: settingsView() }) });
+    const r = await call(cfg, "/api/host/state", { method: "PUT", body: JSON.stringify({ status: s, settings: settingsView(), inbox: HOST_INBOX }) });
     if (r) { lastStatus = st; lastShape = shape; lastPush = Date.now(); if (typeof r.watchers === "number") watchers = r.watchers; }
   };
   // housekeeping every few seconds: mirror events up, push the dashboard (both cost nothing when nothing changed)
@@ -122,6 +127,10 @@ export function startCloudBridge(cfg: Cfg) {
       await applyOp(it.op);
     } else if (it.type === "cancel" && typeof it.id === "string") {
       await cancelTask(it.id, it.done === true);
+    } else if (it.type === "retry" && typeof it.id === "string") {
+      await retryTask(it.id, typeof it.cli === "string" ? it.cli : undefined);
+    } else if (it.type === "restore" && typeof it.id === "string") {
+      await restoreTask(it.id);
     } else if (it.type === "channel" && typeof it.slug === "string") {
       await locked(async () => { if (typeof updateChannel(it.slug, it) !== "string") await _commitPush(`channel ${it.slug}`); });
     } else if (it.type === "run_routine" && typeof it.name === "string") {

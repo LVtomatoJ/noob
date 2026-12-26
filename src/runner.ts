@@ -2,6 +2,7 @@
 import { leaseHeld, registerAgent, unregisterAgent } from "./bench";
 import { scoped, stopScope } from "./scope";
 import { usesTaskTmp } from "./tasktmp";
+import { claudeInput, type Steering } from "./steer";
 import { stallCheck } from "./stall";
 import { FLAGS_PER_DAY } from "./briefing";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -17,11 +18,14 @@ import { mergePrompt } from "./merge";
 import { projectPrompt } from "./channels";
 import { recall } from "./recall";
 import { AGENT } from "./work";
+import type { Suggestion } from "./proposals";
 import { type Block, readBlocks } from "../app/blocks";
 import { claudeMcpConfig, codexMcpLaunch, mcpServers, usableMcp, withOAuth } from "../app/mcp-servers";
 import { accountEnv, claudeAuthArgs, claudeAuthSettings, onAccounts } from "./accounts";
 import { type SkillSet, noteSkillUse, skillArgs, skillNote } from "./skills";
 import { sharedSecrets } from "./secrets";
+import { redact } from "./sessions";
+import { RUNS_KEPT, type RunLog } from "../cloud/src/tools";
 
 export type Result = {
   status: "done" | "needs_decision" | "failed" | "delegated" | "waiting";
@@ -34,6 +38,7 @@ export type Result = {
   question?: string;
   owner_approval_required?: boolean;
   options?: string[];
+  items?: Suggestion[];
   recommendation?: string;
   lessons?: string[];
   attachments?: string[];
@@ -43,7 +48,7 @@ export type Result = {
   /** Ask for a place in the owner's Briefing (src/briefing.ts); rationed per area of work. */
   attention?: { reason: "risk" | "milestone" | "blocker"; why: string };
   channels?: unknown[];
-  followups?: { title: string; body?: string; priority?: string; repo?: string; requires?: string; host?: string; channels?: unknown }[];
+  followups?: (Suggestion & { body?: string; priority?: string; repo?: string; requires?: string; host?: string; channels?: unknown })[];
 };
 
 export type RunLimits = {
@@ -83,13 +88,14 @@ End your final reply with EXACTLY one fenced \`\`\`json block; leave out what do
   "question": "needs_decision: what to decide, one sentence under 30 characters; name PRs and issues by full URL in summary and options",
   "options": ["A: <recommended> — consequence", "B: ... — consequence"],
   "recommendation": "A",
+  "items": [{"title": "short outcome", "why": "one sentence on why now", "project": "existing slug if any", "prompt": "what to do and verify", "every": "only if repeating: daily 08:00, weekly FRI 17:00 or 30m", "automation": "only to enable or change an existing automation: its exact name"}],
   "owner_approval_required": true,   // needs_decision, rare: the answer approves an action only the owner may approve and no precedent can stand in for (switching a running service, production config, permissions, secrets, money). Merge cards are held for the owner already
   "waiting_on": "waiting: what you wait for, with its link",
   "wait_kind": "human" | "ci" | "event",   // what ends it: a person acting (never woken by a timer), machines, or an outside event days away
   "wait_check": "a quick read-only shell command whose exit code changes when the wait is over; the daemon runs it and wakes you",
   "wait_minutes": 15,   // ci: wake you by then at the latest (5-120)
   "wait_until": "event: ISO date it is expected",
-  "followups": [{"title": "...", "body": "the goal, what done means and how to check it", "repo": "...", "requires": "only when it cannot run elsewhere: os:macos, ios, android, os:windows|windows-vm, bench; one machine must have all you name", "priority": "normal", "difficulty": "hard if it needs deep engineering or design", "channels": ["existing-slug: the project it belongs to, when that is not simply this task's own"]}],
+  "followups": [{"title": "...", "why": "one sentence on why now", "body": "the goal, what done means and how to check it", "repo": "...", "requires": "only when it cannot run elsewhere: os:macos, ios, android, os:windows|windows-vm, bench; one machine must have all you name", "priority": "normal", "difficulty": "hard if it needs deep engineering or design", "channels": ["existing-slug: the project it belongs to, when that is not simply this task's own"]}],
   "lessons": ["what a later run needs and cannot find in the code or the docs: the trap, when it applies, what to do instead. Most runs have none"],
   "attachments": ["/abs/path/screenshot.png", "/abs/path/report.md"],   // shown to the owner; a long report goes here, never as \"see file\"
   "attention": {"reason": "risk" | "milestone" | "blocker", "why": "one sentence"},   // rare, see below
@@ -102,6 +108,7 @@ The owner's app can draw a few things under the summary. When one reads faster t
  {"type": "next", "items": ["what the owner may want to say next, in their words"]}]   // 1-4 lines of at most 80 characters that name no D-, P- or L- id; not with needs_decision; pressing one only fills their message box
 Only figures you measured or read. Notifications, chat apps and the judge get the text alone: the summary stays complete without them, and what a yes approves stands in the option.
 Write summary, question and options in the owner's language (${L("English", "Simplified Chinese")} unless the owner writes otherwise), plain text, no emoji; keep identifiers, links and code as they are.
+For an idle menu or to suggest an automation, use needs_decision with items instead of options or followups. Each item stands alone in the owner's language. Numbering follows array order. The machine makes exactly the picked tasks and automations. Do not set them up yourself, even if an older instruction says to. For a followup proposing recurring work use the same every and automation fields and the body as its prompt.
 needs_decision: only after all preparation that does not depend on the answer. delegated: the followups are pieces of this task and you are woken with their results. A check only another machine can do is a followup with \`requires\`; say in the summary that it is open.
 waiting: never sit idle for something slow (CI, a review, a release, a deploy). First do every part that does not depend on it, then return waiting; other work runs and you are woken with your notes.
 The run ends when your own turn ends with none of your background tasks left. A sub-agent's background commands are killed then: have sub-agents finish their commands before they report.
@@ -122,20 +129,45 @@ const memoryIndex = () => [...list(P("memory")).filter((p) => !ALWAYS.includes(b
 const alsoRunning = (id: string) => list(P("tasks", "active"), /^T-.*\.md$/).map((p) => readDoc(p).meta).filter((m) => m.id !== id).slice(0, 8)
   .map((m) => `- ${m.id} ${m.title}${m.claimed_by ? ` (${m.claimed_by})` : ""}`).join("\n");
 
+const USED_PAGE = /^(?:memory|knowledge|policies|decisions\/closed|agents)\//;
+/** Record hub knowledge/memory/rule pages observed in a tool call's arguments (paths under `root`). */
+export function noteFileUse(used: Set<string> | undefined, text: string, root = ROOT) {
+  if (!used || !text) return;
+  const norm = text.replace(/\\+/g, "/"), base = root.replace(/\\/g, "/").replace(/\/+$/, "");
+  for (const rest of norm.split(`${base}/`).slice(1)) {
+    const m = /^((?:memory|knowledge|policies|decisions\/closed|agents)\/[\p{L}\p{N}._\/-]+\.md)/u.exec(rest);
+    if (m && !m[1].includes("..")) used.add(m[1]);
+  }
+}
+/** The task's `files_used` after this run: pages given in the prompt/recall or observed opened in a tool call. */
+export function filesUsed(before: string | undefined, used: Set<string>): string | undefined {
+  return [...new Set([...String(before ?? "").split(",").map((x) => x.trim()).filter((p) => USED_PAGE.test(p)), ...used])].sort().slice(0, 20).join(", ") || undefined;
+}
+
 /** Every run is the same agent: a goal, the rules it may not break, who it works for, what is known about this kind of
  *  work, and skills to choose from. How to do the work is left to it. Whatever is only sometimes needed (memory files,
  *  journals, methods) is named here, not pasted.
  *  `names`: skills Codex would load from a `$name` in this text (see `unmentionSkills`); the task itself keeps its `$`. */
 export function buildPrompt(meta: Record<string, string>, body: string, cfg: Cfg, resourceNote = "", limits = runLimits(cfg),
-  names = codexSkillNames(meta.workspace || ROOT), set?: SkillSet, cli = "codex"): string {
+  names = codexSkillNames(meta.workspace || ROOT), set?: SkillSet, cli = "codex", usedFiles?: Set<string>): string {
   const owner = cfg.owner?.name ?? "the owner";
-  const about = `${opening(P("memory", "owner.md"), 3000) || "(nothing recorded yet)"}\n${opening(P("memory", "focus.md"), 2500)}`;
+  const ownerText = opening(P("memory", "owner.md"), 3000), focusText = opening(P("memory", "focus.md"), 2500);
+  const about = `${ownerText || "(nothing recorded yet)"}\n${focusText}`;
   const known = recall(`${meta.title ?? ""}\n${body.slice(0, 6000)}`, { projects: (meta.channels ?? "").split(","), shown: about });
+  if (usedFiles) {
+    if (ownerText) usedFiles.add("memory/owner.md");
+    if (focusText) usedFiles.add("memory/focus.md");
+    for (const h of known) {
+      if (USED_PAGE.test(h.src)) usedFiles.add(h.src);
+      else if (/^[DP]-[\w]*\d+$/.test(h.src)) usedFiles.add(`decisions/closed/${h.src}.md`);
+    }
+  }
   const others = alsoRunning(meta.id);
-  const shared = `You are Noob, ${owner}'s autonomous AI agent, running headless on host \`${meta.claimed_by || "?"}\`. Nobody watches this run: what you return is all the owner and the next run see.
+  const shared = `You are Noob, ${owner}'s autonomous AI agent, running headless on host \`${meta.claimed_by || "?"}\`. Work independently and leave a complete result for the owner and the next run.
 
 # How to work
 Take the task from its goal to a verified result. The way there is yours: what to look at, the plan and when to change it, which skills to use, how much effort it deserves. A small clear request is done end to end without ceremony.
+- As you work, share up to six useful findings in your normal assistant text, each on its own line starting with \`FINDING: \`. Use one short plain sentence in the owner's language, without secrets.
 - Do the work yourself in this run. A sub-agent pays when independent pieces can run at the same time, or when a risky result needs a reader who has not seen your reasoning. A followup is for what this run cannot do: another machine's capability, a separate deliverable, work that has to happen later.
 - Done means the task's definition of done holds and you saw it hold; without one, settle on one first. Check once at the end, with the check that would catch how this could be wrong. If it fails, fix the cause and check again; when the same cause beats you three times, stop and report what you know.
 - Assume what is reasonable and say so in the summary. Ask the owner only for what is theirs to decide (see # Policy), as a choice they can answer in one word.
@@ -211,7 +243,7 @@ export function cliCommand(cli: string, cfg: Cfg, gateOverride = false, mcpArgs:
   const c = cfg.clis?.[cli] ?? {};
   if (Array.isArray(c.command)) return c.command;
   if (cli === "claude") {
-    const cmd = ["claude", "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", c.permission_mode ?? "bypassPermissions"];
+    const cmd = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--replay-user-messages", "--verbose", "--permission-mode", c.permission_mode ?? "bypassPermissions"];
     cmd.push("--model", c.model ?? "claude-opus-5-6");
     const effort = claudeEffort(c.effort);
     if (effort) cmd.push("--effort", effort);
@@ -318,24 +350,116 @@ export function workspaceNote(meta: Record<string, string | undefined>, root = R
 /** Running agent processes by task id (so the owner can cancel one). */
 export const agentProcs = new Map<string, { kill: (sig?: number | NodeJS.Signals) => void }>();
 
-/** One line saying what a tool call does ("gh pr checks 814 -R longbridge/nsh", "读 src/cli.ts"), for "最近在做". */
-/** A TodoWrite call's list as the run's plan; null when it carries none. Long items are cut so the heartbeat stays small. */
+const short = (s: string, n = 120) => s.length > n ? s.slice(0, n - 1) + "…" : s;
+const plain = (s: unknown) => typeof s === "string" ? redact(s).replace(/[\s\x00-\x1f]+/g, " ").trim() : "";
+const FINDING = /^\s*FINDING[:：]\s*(.+)$/i;
+
+/** Claude gives each todo a status. Codex exec gives only a completed bit, so show the first open item as current. */
 export function planOf(input: any): PlanItem[] | null {
-  const todos = Array.isArray(input?.todos) ? input.todos : null;
-  if (!todos?.length) return null;
-  return todos.slice(0, 20).flatMap((t: any) => {
-    const text = String(t?.status === "in_progress" && t?.activeForm ? t.activeForm : t?.content ?? "").trim();
-    if (!text) return [];
-    const state = t.status === "completed" ? "done" : t.status === "in_progress" ? "active" : "todo";
-    return [{ text: text.length > 120 ? text.slice(0, 119) + "…" : text, state } as PlanItem];
-  });
+  const todos = input?.todos ?? input?.items ?? input?.plan;
+  if (!Array.isArray(todos) || !todos.length) return null;
+  const plan: PlanItem[] = [];
+  for (const t of todos.slice(0, 20)) {
+    const active = t?.status === "in_progress";
+    const text = plain(active && t.activeForm ? t.activeForm : t?.content ?? t?.text ?? t?.step);
+    if (!text) continue;
+    plan.push({ text: short(text), state: t.status === "completed" || t.completed === true ? "done" : active ? "active" : "todo" });
+  }
+  const current = plan.find((t) => t.state === "todo");
+  if (current && todos.every((t: any) => typeof t?.completed === "boolean" && !t.status)) current.state = "active";
+  return plan.length ? plan : null;
 }
 
-function toolStep(name: string, input: any): string {
-  const i = input ?? {};
-  const v = i.description || i.command || i.CommandLine || i.file_path || i.path || i.Path || i.TargetFile || i.pattern || i.Pattern || i.url || i.Url || i.query || i.Query || i.prompt || i.Prompt || "";
-  return `${name}${v ? ` · ${String(v).split("\n")[0].slice(0, 120)}` : ""}`;
+type Step = { at: string; text: string; command?: string; item?: string };
+const MAX_STEPS = 120;
+
+/** One task run can span an account switch or a checkpoint. Only its latest activity goes into the heartbeat. */
+export class RunProgress {
+  plan?: PlanItem[];
+  findings: { at: string; text: string }[] = [];
+  log: Step[] = [];
+  more = false;
+  steps = 0;
+  private activeTodo?: string;
+
+  /** Match the zero-based indices in tasks/get. Only a new result bumps an old run out of its five summaries. */
+  withLog(previous: RunLog, run: number, finished = false): RunLog {
+    const shift = finished && run === RUNS_KEPT ? 1 : 0;
+    const lines = [...(previous.log ?? []), ...this.log.map((s) => ({ ...s, run }))];
+    let bytes = 0, keep = 0;
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const l = lines[i];
+      if (l.run < shift || (l.run === run && keep >= MAX_STEPS)) break;
+      bytes += Buffer.byteLength(JSON.stringify(l)) + 1;
+      if (bytes > 32_000) break;
+      keep++;
+    }
+    return { log: lines.slice(lines.length - keep).map((l) => ({ ...l, run: l.run - shift })),
+      log_more: this.more || keep < lines.length || previous.log_more || undefined };
+  }
+
+  updatePlan(input: any) {
+    const next = planOf(input);
+    if (!next) return;
+    const at = new Date().toISOString();
+    for (const t of next) if (t.state === "done") t.at = this.plan?.find((p) => p.text === t.text && p.state === "done")?.at ?? at;
+    // Claude changes "Reading the tests" back to "Read the tests" on completion. Keep its steps under that item.
+    const was = this.plan?.find((t) => t.state === "active");
+    if (was && this.activeTodo && next.some((t) => t.text === this.activeTodo))
+      for (const l of this.log) if (l.item === was.text) l.item = this.activeTodo;
+    this.activeTodo = Array.isArray(input.todos) ? short(plain(input.todos.find((t: any) => t?.status === "in_progress")?.content)) : undefined;
+    this.plan = next;
+  }
+
+  report(message: string) {
+    for (const line of message.split("\n")) {
+      if (this.findings.length >= 6) break;
+      const m = FINDING.exec(line.trimEnd());
+      if (!m) continue;
+      const text = short(plain(m[1]), 180);
+      if (text && !this.findings.some((f) => f.text === text)) this.findings.push({ at: new Date().toISOString(), text });
+    }
+  }
+
+  tool(name: string, input: any, prior?: Step) {
+    const i = input ?? {};
+    const raw = i.command ?? i.CommandLine;
+    const command = typeof raw === "string" ? redact(raw).trim() : "";
+    // Codex reports the launching shell too. Keep it on the command, skip it in the caption.
+    const summary = command.replace(/\s+/g, " ").replace(/^(?:\S*[\\/])?(?:bash|zsh|sh) -l?c (['"])(.*)\1$/, "$2");
+    const detail = plain(i.file_path || i.path || i.Path || i.TargetFile || i.pattern || i.Pattern || i.url || i.Url || i.query || i.Query);
+    const description = plain(i.description || i.Description || i.Explanation);
+    if (prior && !command && !detail && !description) return prior;
+    const text = description || summary || [plain(name), detail].filter(Boolean).join(" · ");
+    const step = prior ?? { at: new Date().toISOString(), text: "", item: this.plan?.find((t) => t.state === "active")?.text };
+    step.text = short(text);
+    if (command) step.command = short(command, 400);
+    if (text.length > 120 || command.length > 400) this.more = true;
+    if (!prior) {
+      this.steps++;
+      this.log.push(step);
+      if (this.log.length > MAX_STEPS) { this.log.shift(); this.more = true; }
+    }
+    return step;
+  }
+
+  codex(item: any, prior?: Step) {
+    switch (item?.type) {
+      case "todo_list": case "plan": this.updatePlan(item); return;
+      case "command_execution": return this.tool("Shell", item, prior);
+      case "file_change": {
+        const changes = Array.isArray(item.changes) ? item.changes : [];
+        const kind = changes.length === 1 ? changes[0]?.kind : "";
+        const name = kind === "add" ? L("Add", "新增") : kind === "delete" ? L("Delete", "删除") : L("Edit", "编辑");
+        return this.tool(name, { path: changes.map((c: any) => c?.path).filter(Boolean).join(", ") }, prior);
+      }
+      case "web_search": return this.tool(L("Search", "搜索"), { query: item.query }, prior);
+      case "mcp_tool_call": case "tool_call": case "collab_tool_call":
+        return this.tool([item.server, item.tool].filter(Boolean).join(" · "), item.arguments, prior);
+    }
+  }
 }
+export const liveRuns = new Map<string, RunProgress>();
 
 /** One stream-json line as it goes into the run log: base64 images (a Read of a screenshot carries each one twice,
  * in `source.data` and `tool_use_result.file.base64`) become a short placeholder. Any other line is returned as is. */
@@ -388,7 +512,7 @@ export async function mcpLaunch(cli: string, cfg: Cfg, secrets?: Record<string, 
 
 /** `retryEmpty` is internal: an empty completion gets exactly one rerun (see the end of the function). */
 export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cfg, logFile: string, gateOverride = false,
-  extraEnv: Record<string, string> = {}, retryEmpty = true, skills?: SkillSet): Promise<string> {
+  extraEnv: Record<string, string> = {}, retryEmpty = true, skills?: SkillSet, steering?: Steering, usedFiles?: Set<string>): Promise<string> {
   const mcp = await mcpLaunch(cli, cfg).catch(() => ({ args: [] as string[], env: {} as Record<string, string>, file: undefined }));
   const cmd = cliCommand(cli, cfg, gateOverride, [...mcp.args, ...skillArgs(skills, cli, cfg)], extraEnv);
   const timeoutMs = (cfg.clis?.timeout_minutes ?? 60) * 60_000;
@@ -399,40 +523,50 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   // a measurement holds this host (src/bench.ts): a new agent would run unpaused through it, so start after it
   while (leaseHeld()) await Bun.sleep(2000);
   const agyJson = cli === "agy" && cmd.includes("stream-json");
-  const input = promptStdin(agyJson ? agyUserMessage(prompt) : prompt);
+  const streamed = cli === "claude" && cmd.includes("--input-format") && cmd[cmd.indexOf("--input-format") + 1] === "stream-json";
+  const input = streamed ? undefined : promptStdin(agyJson ? agyUserMessage(prompt) : prompt);
   const scope = `${logFile.split("/").pop()!.replace(/\.log$/, "")}-${Date.now()}`;
   const proc = Bun.spawn(scoped(unshim(cmd), scope), {
-    cwd: existsSync(dir) ? dir : ROOT, stdin: input.stdin, stdout: "pipe", stderr: "pipe",
+    cwd: existsSync(dir) ? dir : ROOT, stdin: input?.stdin ?? "pipe", stdout: "pipe", stderr: "pipe",
     // Claude -p stops background subagents 10 min after the last turn; our own run limit bounds the run instead
     // NOOB_MODEL: the run's model, for signatures the agent's commands add (`noob slack reply`)
     env: { ...process.env, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "0", NOOB_MODEL: startModel(cli, cmd, extraEnv.CODEX_HOME) ?? "", ...mcp.env, ...extraEnv, HUB_DATA: ROOT },
   });
-  input.done();
+  input?.done();
+  const stream = streamed ? claudeInput(proc.stdin as import("bun").FileSink, prompt, steering) : undefined;
   if (mcp.file) void proc.exited.finally(() => { try { rmSync(mcp.file!, { force: true }); } catch {} });
-  const tid = logFile.split("/").pop()!.match(/^([A-Z]-[\w]*?\d{4})-\d{10,}/)?.[1];
+  const tid = extraEnv.NOOB_TASK || basename(logFile).match(/^([A-Z]-[\w-]*?\d{4})-\d{10,}/)?.[1];
   if (tid) { agentProcs.set(tid, proc); try { registerAgent(tid, proc.pid); } catch {} }
   // from here on, not after the streams end: a command the killed agent left behind may hold them open
   const swept = proc.exited.then((code) => (code === 137 ? stopScope(scope) : undefined));
   void proc.exited.then(() => {
+    stream?.close();
     if (tid && agentProcs.get(tid) === proc) agentProcs.delete(tid);
     if (tid) try { unregisterAgent(tid, proc.pid); } catch {}
   });
 
-  // what the agent is doing: every chunk of output is a sign of life; Claude/Agy streams also name each step
+  // Every chunk of output is a sign of life. Only assistant messages can report findings.
   const codexJson = cli === "codex" && cmd.includes("--json");
   const json = cmd.includes("stream-json") || codexJson;
-  const act = { at: Date.now(), step: undefined as string | undefined, steps: 0, model: startModel(cli, cmd, extraEnv.CODEX_HOME), plan: undefined as PlanItem[] | undefined };
-  const inFlight = new Map<string, string>(); // tool_use id → tool name, until its result comes back
+  const act = { at: Date.now(), model: startModel(cli, cmd, extraEnv.CODEX_HOME) };
+  const progress = (tid && liveRuns.get(tid)) || new RunProgress(), before = progress.steps, reported = progress.findings.length;
+  const inFlight = new Map<string, { name: string; step: Step }>();
+  let partial = ""; // agy sends its response a few characters at a time
   let resultText: string | undefined, assistantText = "", turnErrors = "", seenTurnError = "";
   let promptBlocked = false, eligibilityEOF = false;
   const touch = () => {
     act.at = Date.now();
-    if (tid) agentActivity.set(tid, { at: new Date(act.at).toISOString(), step: act.step, steps: act.steps, model: act.model, plan: act.plan });
+    const last = progress.log.at(-1);
+    if (tid) agentActivity.set(tid, { heard: stream?.heard, at: new Date(act.at).toISOString(), step: last?.text, command: last?.command, steps: progress.steps, model: act.model,
+      plan: progress.plan, findings: progress.findings.length ? progress.findings : undefined });
   };
   touch();
   const onLine = (line: string) => {
     let e: any;
     try { e = JSON.parse(line); } catch { return line; }
+    const inputEvent = stream?.event(e);
+    if (inputEvent === "replay") return "";
+    if (inputEvent === "failed") resultText = undefined; // an earlier result mustn't hide a quota wall on the owner's next turn
     if (cli === "claude") {
       const field = e.type === "result" && e.num_turns === 0 ? "result"
         : e.type === "system" && e.subtype === "informational" && e.level === "warning" ? "content" : undefined;
@@ -447,9 +581,14 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
       }
     }
     if (codexJson) {
-      if (e.type === "item.completed" && e.item?.type === "command_execution" && e.item.exit_code === 0) noteSkillUse(skills, { text: String(e.item.command ?? "") });
+      if (e.item && ["item.started", "item.updated", "item.completed"].includes(e.type)) {
+        const id = e.item.id, step = progress.codex(e.item, inFlight.get(id)?.step);
+        if (e.type === "item.completed") inFlight.delete(id);
+        else if (step && id) inFlight.set(id, { name: e.item.type, step });
+      }
+      if (e.type === "item.completed" && e.item?.type === "command_execution" && e.item.exit_code === 0) { const text = String(e.item.command ?? ""); noteSkillUse(skills, { text }); noteFileUse(usedFiles, text); }
       const text = codexMessage(e);
-      if (text !== undefined) assistantText += text + "\n\n";
+      if (text !== undefined) { progress.report(text); assistantText += text + "\n\n"; }
       // quota/auth walls arrive here, not as assistant text. Keep them out of assistantText so an
       // empty run can still be retried, but put them in the text classify reads.
       const failure = codexTurnError(e);
@@ -461,22 +600,27 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
       if (m) act.model = m;
       const step = agyToolStep(e);
       if (step) {
+        if (partial) { progress.report(partial); partial = ""; }
+        const prev = inFlight.get(step.id);
         if (step.state === "ACTIVE") {
-          const first = !inFlight.has(step.id);
-          inFlight.set(step.id, step.isSubagent ? "Agent" : step.name);
-          act.step = toolStep(step.name, step.input);
-          if (first) act.steps++;
+          inFlight.set(step.id, { name: step.isSubagent ? "Agent" : step.name, step: progress.tool(step.name, step.input, prev?.step) });
         } else {
-          if (step.state === "DONE") noteSkillUse(skills, { text: JSON.stringify(step.input) });
-          if (!inFlight.has(step.id) && step.state === "DONE") { act.step = toolStep(step.name, step.input); act.steps++; }
+          if (step.state === "DONE") { const text = JSON.stringify(step.input); noteSkillUse(skills, { text }); noteFileUse(usedFiles, text); }
+          if (step.state === "DONE" || step.state === "ERROR") progress.tool(step.name, step.input, prev?.step);
           inFlight.delete(step.id);
         }
         return line;
       }
       const delta = agyTextDelta(e);
-      if (delta !== undefined) { assistantText += delta; return line; }
+      if (delta !== undefined || e.step_update?.step_type === "agent_response") {
+        assistantText += delta ?? "";
+        partial += delta ?? "";
+        const end = e.step_update.state === "DONE" ? partial.length : delta?.includes("\n") ? partial.lastIndexOf("\n") + 1 : 0;
+        if (end) { progress.report(partial.slice(0, end)); partial = partial.slice(end); }
+        return line;
+      }
       const text = agyResult(e);
-      if (text) resultText = resultText === undefined ? text : `${resultText}\n\n${text}`;
+      if (text) { progress.report(text); resultText = resultText === undefined ? text : `${resultText}\n\n${text}`; }
       const failure = agyError(e);
       if (failure && agyEligibilityEOF(failure)) eligibilityEOF = true;
       if (failure && failure !== seenTurnError) { seenTurnError = failure; turnErrors += `ERROR: ${failure}\n`; }
@@ -487,11 +631,17 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
       if (e.message?.model && !e.parent_tool_use_id) act.model = String(e.message.model);
       for (const c of e.message?.content ?? []) {
         if (c.type === "tool_use") {
-          inFlight.set(c.id, c.name); act.step = toolStep(c.name, c.input); act.steps++;
-          noteSkillUse(skills, { skill: c.name === "Skill" ? c.input?.skill : undefined, text: JSON.stringify(c.input ?? {}) });
-          if (c.name === "TodoWrite" && !e.parent_tool_use_id) act.plan = planOf(c.input) ?? act.plan;
+          let label = c.name;
+          if (c.name === "TodoWrite" && !e.parent_tool_use_id) {
+            progress.updatePlan(c.input);
+            label = progress.plan?.find((t) => t.state === "active")?.text ?? L("Update plan", "更新计划");
+          }
+          inFlight.set(c.id, { name: c.name, step: progress.tool(label, c.input) });
+          const text = JSON.stringify(c.input ?? {});
+          noteSkillUse(skills, { skill: c.name === "Skill" ? c.input?.skill : undefined, text });
+          noteFileUse(usedFiles, text);
         }
-        else if (c.type === "text" && !e.parent_tool_use_id) assistantText += c.text;
+        else if (c.type === "text" && !e.parent_tool_use_id && typeof c.text === "string") { progress.report(c.text); assistantText += c.text; }
       }
     } else if (e.type === "user") {
       for (const c of e.message?.content ?? []) if (c.type === "tool_result") inFlight.delete(c.tool_use_id);
@@ -499,6 +649,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
       // a background task finishing starts another turn with its own result, so keep every turn's text: the real report
       // may be followed by "that notification changes nothing"
       const text = typeof e.result === "string" ? e.result : "";
+      progress.report(text);
       resultText = resultText === undefined ? text : `${resultText}\n\n${text}`;
     }
     return line;
@@ -545,7 +696,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   // a run that has gone quiet: no output at all, and nothing slow in flight (a sub-agent may work quietly for long)
   const sleepState = { lastActivity: act.at, lastTick: Date.now() };
   const watch = setInterval(() => {
-    const slow = [...inFlight.values()].some((n) => /^(Task|Agent)$/.test(n));
+    const slow = [...inFlight.values()].some(({ name }) => /^(Task|Agent)$/.test(name));
     if (act.at > sleepState.lastActivity) sleepState.lastActivity = act.at;
     const lease = leaseHeld();
     if (lease) sleepState.lastActivity = Date.now(); // a measurement holds the host (src/bench.ts): quiet is expected
@@ -559,31 +710,34 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   await swept;
   clearTimeout(timer);
   clearInterval(watch);
+  if (partial) progress.report(partial);
   if (tid) agentActivity.delete(tid);
   writeFileSync(logFile, `$ ${cmd.join(" ")}\n(exit ${code})\n\n${raw}\n\n[stderr]\n${err}`);
-  const response = resultText ?? assistantText;
+  // A claim can quote JSON. Never let it become the result (or a wait_check) through the bare-JSON fallback.
+  const response = (resultText ?? assistantText).split("\n").filter((line) => !FINDING.test(line.trimEnd())).join("\n");
   const blockedResult: Result = { status: "failed", summary: CLAUDE_PROMPT_BLOCKED };
   const text = promptBlocked && !response.trim()
     ? `\`\`\`json\n${JSON.stringify(blockedResult)}\n\`\`\``
     : response;
   const out = json ? text + turnErrors : raw;
-  if (timedOut) return `${out}${RUN_LIMIT} hit the ${Math.round(timeoutMs / 60_000)}-minute work limit${act.step ? `; last step: ${act.step}` : ""}`;
-  if (stalled) return `${out}${STALLED} no output for ${Math.round(stallMs / 60_000)} minutes${act.step ? `; last step: ${act.step}` : ""}`;
+  const last = progress.log.at(-1)?.text;
+  if (timedOut) return `${out}${RUN_LIMIT} hit the ${Math.round(timeoutMs / 60_000)}-minute work limit${last ? `; last step: ${last}` : ""}`;
+  if (stalled) return `${out}${STALLED} no output for ${Math.round(stallMs / 60_000)} minutes${last ? `; last step: ${last}` : ""}`;
   // A provider occasionally answers with an empty completion (no text, no tool call, exit 0) and Claude Code's own
   // "no visible output" retry gets nothing either. That is a flake of the tool chain, not the task failing: rerun the
   // same prompt once, and never hand the empty run back to the caller as the task's result.
   // Do not retry when the run already used a tool or printed visible assistant text: an empty final result can still
   // sit on top of side effects (a posted comment, a commit), and replaying the prompt would repeat them. `out` is only
-  // the final/assistant text, so also require act.steps === 0 and no accumulated assistantText.
+  // the final/assistant text, so also require no new steps and no accumulated assistantText.
   // The same holds for a run that never reached the provider: a DNS or connection failure kills every task running at
   // that moment, and the CLI exits non-zero having burnt no tokens and touched nothing, so replaying is free of side
   // effects. The second spawn re-resolves DNS and walks the CLI's own connect retries again.
-  const nothingRan = !act.steps && !assistantText.trim();
+  const nothingRan = progress.steps === before && progress.findings.length === reported && !assistantText.trim();
   // A separate transport warning must not override evidence that an agy session already ran.
   const unreachable = nothingRan && !!code && (eligibilityEOF ? agyStartupDisconnect(raw) : UNREACHABLE.test(`${out}\n${err}`));
   if (retryEmpty && nothingRan && (unreachable || (!out.trim() && !code))) {
     const first = readFileSync(logFile, "utf8");
-    const again = await runAgent(cli, prompt, cwd, cfg, logFile, gateOverride, extraEnv, false, skills);
+    const again = await runAgent(cli, prompt, cwd, cfg, logFile, gateOverride, extraEnv, false, skills, steering, usedFiles);
     const why = unreachable ? "an unreachable API" : "an empty response";
     writeFileSync(logFile, `${first}\n\n[retried after ${why}]\n${readFileSync(logFile, "utf8")}`); // keep both attempts
     return again;

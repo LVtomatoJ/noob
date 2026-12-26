@@ -13,7 +13,7 @@ export const unb64u = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").r
 const cat = (...a: Uint8Array[]) => { const o = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let i = 0; for (const x of a) { o.set(x, i); i += x.length; } return o; };
 const u8 = (b: ArrayBuffer) => new Uint8Array(b);
 
-async function hmac(key: Uint8Array, data: Uint8Array) {
+export async function hmac(key: Uint8Array, data: Uint8Array) {
   const k = await crypto.subtle.importKey("raw", key as BS, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   return u8(await crypto.subtle.sign("HMAC", k, data as BS));
 }

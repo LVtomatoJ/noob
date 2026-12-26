@@ -685,7 +685,14 @@ export function firstUnread(events: HubEvent[], seenTs: string | null): string |
 
 // ---------------------------------------------------------------- the team's rules and memory (read-only views)
 
-export type DataFile = { path: string; size: number; updated?: string; version?: number };
+export type DataFile = { path: string; size: number; updated?: string; version?: number;
+  /** Settled decision's question, else the page's first level-1 heading. */
+  title?: string;
+  /** Host or "owner" that last changed the page. */
+  by?: string;
+  /** Tasks whose runs were given this page (in the prompt or via recall) or observed opening it in a tool call, newest first. */
+  used?: string[];
+};
 export type RuleItem = { path: string; title: string; detail: string };
 /** `older` is history (archived memory, older precedents, former roles): folded under one row so the files in force stay on screen. */
 export type RuleGroup = { key: string; title: string; hint: string; items: RuleItem[]; older: RuleItem[] };

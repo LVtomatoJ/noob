@@ -6,10 +6,11 @@ import type { Block } from "../app/blocks";
 import type { Brief } from "./briefing";
 import { appendEvent, type Event, forwardEvent, storeMedia, uploadMedia } from "./server";
 
-export type NotifyOpts = { kind?: Event["kind"]; ref?: string; options?: string[]; attachments?: string[]; from?: string;
+export type NotifyOpts = { kind?: Event["kind"]; ref?: string; priority?: string; options?: string[]; items?: Event["items"]; attachments?: string[]; from?: string;
   /** Said inside this project, not in the main chat. */ channel?: string;
   /** Team channel only: no ntfy / Slack / Discord (agents' routine results). */ quiet?: boolean; brief?: Brief;
-  /** Drawn under the text in the app; the other channels get the text alone. */ blocks?: (Block | null)[] };
+  /** Drawn under the text in the app; the other channels get the text alone. */ blocks?: (Block | null)[];
+  /** Earlier owner-answered decisions like this one (at most 3). */ similar?: Event["similar"] };
 
 
 async function slackUpload(n: Cfg, file: string, thread?: string) {
@@ -39,7 +40,7 @@ export async function notify(text: string, cfg: Cfg, o: NotifyOpts = {}): Promis
   const ids: string[] = [];
   const files = (o.attachments ?? []).filter((f) => existsSync(f)), hosted = (o.attachments ?? []).filter((f) => f.startsWith("/media/") && !existsSync(f));
   // 1) the hub's own chat timeline (primary-local; workers forward to the primary server)
-  const ev = { from: o.from ?? `hub@${hostName(cfg)}`, kind: o.kind ?? "notice", text, ref: o.ref, options: o.options, ...(o.channel ? { channel: o.channel } : {}), ...(o.brief ? { brief: o.brief } : {}), ...(o.blocks?.length ? { blocks: o.blocks } : {}) } as Omit<Event, "id" | "ts">;
+  const ev = { from: o.from ?? `hub@${hostName(cfg)}`, kind: o.kind ?? "notice", text, ref: o.ref, ...(o.priority ? { priority: o.priority } : {}), options: o.options, ...(o.items?.length ? { items: o.items } : {}), ...(o.channel ? { channel: o.channel } : {}), ...(o.brief ? { brief: o.brief } : {}), ...(o.blocks?.length ? { blocks: o.blocks } : {}), ...(o.similar?.length ? { similar: o.similar } : {}) } as Omit<Event, "id" | "ts">;
   if (isPrimary(cfg)) { appendEvent({ ...ev, attachments: [...hosted, ...files.map(storeMedia)] }); ids.push("hub"); }
   else {
     const urls = (await Promise.all(files.map((f) => uploadMedia(f, cfg)))).filter(Boolean) as string[];

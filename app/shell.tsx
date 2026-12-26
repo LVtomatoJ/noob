@@ -16,6 +16,7 @@ import { asksOf, choicesOf, choiceLabel } from "./hub";
 import { L, lang } from "./i18n";
 import { type Hub, READER_WIDTH, toggleTheme } from "./look";
 import { answerText, optionText, type Outgoing } from "./message";
+import { Push as phonePush } from "./native-push";
 import { type NotifyRules, notificationFor } from "./notify";
 import { AskPanel, openAsk } from "./pages/ask";
 import { PLACE, pageOf } from "./pages";
@@ -164,6 +165,17 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
       if (untracked(hub.loaded)) setTimeout(() => goto(id), 50);
       else wanted = id;
     }));
+    if (phonePush) {
+      // In front the app shows a card itself; only the test from the settings has nothing else to be seen by.
+      phonePush.setForegroundPresentation({ banner: false, list: false, sound: false, badge: false });
+      phonePush.setForegroundPresentation({ banner: true, list: true, sound: false, badge: false }, { threadId: "test" });
+      cleanup(phonePush.on("press", ({ payload }) => {
+        const ref = (payload as { ref?: unknown } | null)?.ref;
+        if (typeof ref !== "string") return;
+        if (untracked(hub.loaded)) setTimeout(() => goto(ref), 50);
+        else wanted = ref;
+      }));
+    }
     effect(() => { if (lifecycle() === "active") void push.refresh(); }); // the owner may have changed the permission in the system's settings
     // While the app is not in front, what would reach a browser as Web Push shows as a system notification.
     let latest: string | null = null;
@@ -175,7 +187,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
       const since: string = latest, fresh = evs.filter((e) => e.ts > since);
       if (!fresh.length) return;
       latest = newest;
-      if (untracked(lifecycle) === "active" || !untracked(push.info)?.subscribed) return;
+      if (untracked(lifecycle) === "active" || !untracked(push.info)?.subscribed || untracked(push.remote) === "on") return;
       void hub.api("GET", "/api/settings").then((r) => {
         const prefs = (r.data.current as { notify_prefs?: NotifyRules } | undefined)?.notify_prefs ?? {};
         // Waking from sleep can bring many: the latest few say enough, the badge counts the rest.
@@ -188,7 +200,15 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
         }
       });
     });
-    effect(() => { const done = sender.answered(); for (const id of [...showing]) if (done.has(id)) closeNotification(id); }); // answered, here or elsewhere
+    const gone = new Set<string>(); // the iPhone shows pushes this run knows nothing of: each answered card is taken back once
+    effect(() => { // answered, here or elsewhere: the notification has done its job
+      const done = sender.answered();
+      for (const id of phonePush ? done : [...showing]) {
+        if (!done.has(id) || gone.has(id)) continue;
+        if (phonePush) gone.add(id);
+        closeNotification(id);
+      }
+    });
   }
   // A new card while the app is open and today's list is out of sight: a short note, and a short vibration.
   const fresh = signal<{ id: string; text: string } | null>(null);

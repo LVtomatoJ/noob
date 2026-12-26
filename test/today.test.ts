@@ -42,13 +42,6 @@ test("the headline says what waits for the owner before what is wrong", () => {
   expect(headline(0, 0)).toBe("Nothing waits for you");
   expect(results(status({ recent: [task("T-1", "done", { quiet: true }), task("T-2", "done"), task("T-3", "failed")] })).map((t) => t.id)).toEqual(["T-2"]);
 });
-  expect(headline(busy, 2, 1)).toEqual({ title: "2 things need you", detail: "1 running · 1 waiting · 1 machine online" });
-  // the primary sends the list, so it stays in it after it went away
-  expect(headline({ ...busy, hub: { online: false }, hosts: [{ host: "a", caps: [], primary: true }, { host: "b", caps: [] }] }, 0, 1)!.detail).toContain("1 machine online");
-  expect(headline(busy, 0, 1).title).toBe("1 problem to look at");
-  expect(headline(busy, 0, 0).title).toBe("Work is under way, nothing needs you");
-  expect(results(status({ recent: [task("T-1", "done", { quiet: true }), task("T-2", "done"), task("T-3", "failed")] })).map((t) => t.id)).toEqual(["T-2"]);
-});
 
 test("knowledge: archives and former roles are history, the owner's files come first", () => {
   lang.set("en");

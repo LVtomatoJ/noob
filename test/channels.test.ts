@@ -1,9 +1,9 @@
 import { afterAll, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { DATA, P, writeDoc } from "../src/core";
-import { channelPrompt, channels, createChannel, resolveChannels, taskChannels, updateChannel } from "../src/channels";
+import { channelPrompt, channels, createChannel, projectPrompt, resolveChannels, taskChannels, updateChannel } from "../src/channels";
 import { context, localStore } from "../src/brain";
-import { channelsView, listTasks, slugify, writeOp } from "../cloud/src/tools";
+import { channelEdit, channelsView, listTasks, slugify, writeOp } from "../cloud/src/tools";
 
 const reset = () => { rmSync(P("channels"), { recursive: true, force: true }); rmSync(P("tasks"), { recursive: true, force: true }); rmSync(P("decisions"), { recursive: true, force: true }); };
 afterAll(reset); // later files share DATA: a leftover D-0001 card leaks into their searches
@@ -115,4 +115,20 @@ test("ended tasks are listed by when they ended, not by when their file last cha
   writeDoc(P("tasks", "done", "T-0002.md"), { id: "T-0002", title: "new", finished: "2026-11-08T02:00:00Z" }, "x");
   writeDoc(P("tasks", "done", "T-0001.md"), { id: "T-0001", title: "old", finished: "2026-11-07T02:00:00Z", channels: "filed-today" }, "x");
   expect(listTasks(store(), "done").map((t) => t.id)).toEqual(["T-0002", "T-0001"]);
+});
+
+test("project due date: validated, stored in the project file, cleared with empty string, and shown with the goal", () => {
+  reset();
+  for (const bad of ["2026-02-29", "2026-04-31", "2026-13-01", "2026-1-5", "2026-12-31T00:00:00Z", "soon", 20261231, null])
+    expect(channelEdit({ name: "Website", due: bad })).toBe("due must be YYYY-MM-DD");
+  expect(channelEdit({ name: "Website", due: "2028-02-29" })).toMatchObject({ slug: "website", due: "2028-02-29" });
+  const made = channelEdit({ name: "Website", goal: "Launch the new site", due: "2026-12-31" }) as any;
+  expect(updateChannel(made.slug, made)).toMatchObject({ slug: "website", due: "2026-12-31" });
+  expect(channelsView(store()).channels[0]).toMatchObject({ slug: "website", due: "2026-12-31" });
+  expect(projectPrompt("website")).toContain("Website (`website`): Launch the new site (due 2026-12-31)");
+  expect(channelPrompt()).toContain("- `website` Website: Launch the new site (due 2026-12-31)");
+  expect(context(store(), { text: "status?", channel: { slug: "website", name: "Website", goal: "Launch the new site", due: "2026-12-31" } })).toContain("goal: Launch the new site, due: 2026-12-31");
+  expect(updateChannel("website", channelEdit({ slug: "website", due: "" }) as any)).not.toHaveProperty("due");
+  expect(channelsView(store()).channels[0].due).toBeUndefined();
+  expect(projectPrompt("website")).not.toContain("due 2026-12-31");
 });

@@ -231,8 +231,8 @@ test("an agent proposes a change from a folder, with its reason and evidence", a
   writeFileSync(join(W, "ship", "SKILL.md"), readFileSync(join(W, "ship", "SKILL.md"), "utf8") + "Check the size.\n");
   expect(await skillCmd(["propose", join(W, "ship"), "--note", "size errors were missed"])).toBe(1); // no evidence
   process.env.NOOB_TASK = "T-5";
-  try { expect(await skillCmd(["propose", join(W, "ship"), "--note", "size errors were missed", "--evidence", "T-1,T-2"])).toBe(0); } finally { delete process.env.NOOB_TASK; }
-  expect((await owner("/api/skills/get?id=ship&version=2"))!.json.versions[0]).toMatchObject({ state: "proposed", by: "h1/T-5", evidence: ["T-1", "T-2"], note: "size errors were missed" });
+  try { expect(await skillCmd(["propose", join(W, "ship"), "--headline", "Check output size", "--note", "size errors were missed", "--evidence", "T-1,T-2"])).toBe(0); } finally { delete process.env.NOOB_TASK; }
+  expect((await owner("/api/skills/get?id=ship&version=2"))!.json.versions[0]).toMatchObject({ state: "proposed", by: "h1/T-5", evidence: ["T-1", "T-2"], headline: "Check output size", note: "size errors were missed" });
 });
 
 test("an edit of a copy that is no longer current waits, also with learning on auto", async () => {

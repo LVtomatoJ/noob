@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GUEST_IDLE_MS, LAZY_PUSH_MS, PULL_MIN_MS, TARGET } from "../cloud/src/budget";
 import * as sync from "../src/sync";
+import { runLogPath } from "../cloud/src/tools";
 
 const HOSTS = ["h1", "h2", "h3"], TASKS_PER_HOST = 40, DAY_MIN = 24 * 60;
 /** Cloudflare bills index rows too: files (pk + rev index) and history (pk + path index) roughly triple SQLite's count. */
@@ -24,6 +25,8 @@ const OTHER_REQUESTS = SKILL_REQUESTS + CHANNEL_REQUESTS + (HOSTS.length * TASKS
 const GUESTS = 3, GUEST_ASKS = GUESTS * Math.ceil(DAY_MIN * 60_000 / GUEST_IDLE_MS);
 // The receipt index only includes owner sends with client_id; fleet events add no index rows.
 const RECEIPT_ROWS = 50;
+// A new step log also enters files_live. At steady state one older log expires per new one (file and three indexes).
+const LOG_ROWS = HOSTS.length * TASKS_PER_HOST * (1 + 4);
 const OTHER_ROWS = RECEIPT_ROWS + (HOSTS.length * TASKS_PER_HOST * 2 + 96) * 2 + 50 * 6 + 2_000; // + events the fleet reports
 
 let W = "", t: sync.Transport;
@@ -65,6 +68,8 @@ test("a fleet day stays under the free-plan target", async () => {
         appendFileSync(join(d, "journal", "2026-11-07.md"), `- ${minute} [${h}] ✅ ${id}\n`);
         writeFileSync(join(d, "tasks", "active", `${id}.md`), `---\nid: ${id}\nchannels: ${h}-quality\nstatus: done\nskills_used: one@1, two@1, three@1\n---\nwork\n`);
         renameSync(join(d, "tasks", "active", `${id}.md`), join(d, "tasks", "done", `${id}.md`));
+        mkdirSync(join(d, "fleet", "runlogs"), { recursive: true });
+        writeFileSync(join(d, runLogPath(id)), JSON.stringify({ log: [{ at: new Date(clock).toISOString(), text: "Check", run: 0 }] }));
         await sync.pull(); expect(await sync.commitPush(`done ${id}`)).toBe(true);
       }
       await sync.commitPush("tick");
@@ -74,7 +79,7 @@ test("a fleet day stays under the free-plan target", async () => {
 
   expect((await t("/api/skills"))!.json.skills[0].uses).toBe(HOSTS.length * TASKS_PER_HOST); // the day did record its skill use
   const requests = t.meter!.requests + OTHER_REQUESTS + GUEST_ASKS;
-  const rowsWritten = t.meter!.rowsWritten * INDEX_FACTOR + OTHER_ROWS + GUEST_ASKS;
+  const rowsWritten = t.meter!.rowsWritten * INDEX_FACTOR + LOG_ROWS + OTHER_ROWS + GUEST_ASKS;
   console.log(`fleet day: ${requests} requests (target ${TARGET.requests}), ~${rowsWritten} rows written (target ${TARGET.rowsWritten})`);
   expect(requests).toBeLessThanOrEqual(TARGET.requests);
   expect(rowsWritten).toBeLessThanOrEqual(TARGET.rowsWritten);

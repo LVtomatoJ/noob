@@ -13,7 +13,10 @@ unset ANTHROPIC_API_KEY ANTHROPIC_BASE_URL OPENAI_API_KEY CODEX_HOME CLAUDE_CONF
 cat > "$W/bin/agent.ts" <<'F'
 // claude: --plugin-dir names the skills, a Skill call opens one. codex: the prompt lists them with their paths.
 import { existsSync, readFileSync } from "node:fs";
-const cli = process.argv[2], args = process.argv.slice(3), p = await Bun.stdin.text();
+import { createInterface } from "node:readline";
+const cli = process.argv[2], args = process.argv.slice(3);
+// Streamed task input stays open until our result. Judge and planner prompts still end at EOF.
+const p = args.includes("--input-format") ? JSON.parse((await createInterface({ input: process.stdin })[Symbol.asyncIterator]().next()).value).message.content : await Bun.stdin.text();
 const say = (o: unknown) => console.log(JSON.stringify(o));
 const end = (text: string) => { cli === "claude" ? say({ type: "result", num_turns: 2, result: text }) : say({ type: "item.completed", item: { type: "agent_message", text } }); process.exit(0); };
 const result = (o: object) => end("```json\n" + JSON.stringify(o) + "\n```");

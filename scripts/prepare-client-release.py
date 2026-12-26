@@ -39,5 +39,14 @@ elif args.channel == 'testflight':
     # Answered in the package: the upload-only key of the release job may not answer it in App Store Connect.
     uses = config['store']['ios']['usesNonExemptEncryption']
     config.setdefault('ios', {}).setdefault('infoPlist', {})['ITSAppUsesNonExemptEncryption'] = uses
+    # Pushes from Apple: nsh-extra's `Push`, and our crate for the buttons on them. Only here: a crate or a part more in
+    # nsh.json changes every desktop build, and the installed apps would refuse the update package.
+    config['dependencies']['nsh-extra']['features'].append('push')
+    config['rust'] = 'native/push-answers'
+    source, none = args.app / 'native-push.ts', 'export const Push: NativePush | null = null;'
+    text = source.read_text()
+    if none not in text:
+        parser.error(f'{source} has no line "{none}"')
+    source.write_text(text.replace(none, 'import { Push as native } from "nsh-extra";\nexport const Push: NativePush | null = native;'))
 path.write_text(json.dumps(config, indent=2) + '\n')
 (args.app / 'version.ts').write_text(f'export const CLIENT_VERSION = "{args.version}";\n')

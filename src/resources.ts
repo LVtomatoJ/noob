@@ -88,13 +88,19 @@ export function sample(cfg: Cfg): Stats {
   };
 }
 
-/** How many agents may run concurrently right now. */
-export function allowedParallel(s: Stats, cfg: Cfg, running: number): number {
+/** How many tasks this host may run at once from config (`host.max_parallel`), CPU cores and RAM. */
+export function maxSlots(s: Stats, cfg: Cfg): number {
   const r = cfg.resources ?? {};
   // An agent that builds Rust needs about 6 GB with its compilers: many cores with little memory must not start more
   // agents than fit (24 cores and 33 GB ran 8 and more, and systemd-oomd killed them all, seven times in one day).
   const fits = s.memTotalGB ? Math.floor(s.memTotalGB / (r.mem_per_agent_gb ?? 6)) : Infinity;
-  const max = cfg.host?.max_parallel ?? Math.max(2, Math.min(Math.floor(s.cores / 3), fits));
+  return Math.max(0, cfg.host?.max_parallel ?? Math.max(2, Math.min(Math.floor(s.cores / 3), fits)));
+}
+
+/** How many agents may run concurrently right now. */
+export function allowedParallel(s: Stats, cfg: Cfg, running: number): number {
+  const r = cfg.resources ?? {};
+  const max = maxSlots(s, cfg);
   if (max <= 0) return 0; // explicitly disabled (e.g. a coordinator-only primary)
   // Judge headroom by CPU actually spent, not by loadavg: on macOS loadavg counts every runnable thread of every
   // GUI app, so a Mac at two thirds idle reads 2-4x its core count and used to pin the fleet to one agent forever.
@@ -103,6 +109,14 @@ export function allowedParallel(s: Stats, cfg: Cfg, running: number): number {
   if (pressure > (r.load_high ?? 0.9)) return Math.max(1, Math.min(running, max - 1));
   if (pressure > (r.load_mid ?? 0.7)) return Math.max(1, Math.ceil(max / 2));
   return max;
+}
+
+/** Total parallel slots for this host and how many more tasks it would take now (`blocked`: draining, exclusive task,
+ *  benchmark lease, or no usable AI account). */
+export function hostSlots(s: Stats, cfg: Cfg, running: number, blocked = false): { slots: number; free: number } {
+  const slots = maxSlots(s, cfg);
+  const allowed = blocked ? 0 : allowedParallel(s, cfg, running);
+  return { slots, free: Math.max(0, allowed - running) };
 }
 
 /** Heavy tasks (benchmarks, full builds, perf validation) only start with real headroom. */

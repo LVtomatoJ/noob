@@ -10,7 +10,7 @@
 //        `base`: the version the change was made from; one that is no longer in use makes it wait
 //   POST /api/skills/seed {skills:[{name, files}]}   first fill of an empty store; refused once any skill is in use
 //   POST /api/skills/rollback {id, reason}           a machine may only undo a learned version, to the one before it
-//   owner only: /save /publish /reject /archive /restore /lock /mode
+//   owner only: /save /publish /reject /reopen /archive /restore /lock /mode
 //
 // A version is immutable; publishing and rolling back only move the skill's `version` pointer. File contents are stored
 // once by hash. What a skill says never grants anything: hard gates (src/gates.ts), approvals and the judge do not read
@@ -42,7 +42,7 @@ export function initSkillsSchema(sql: FilesSql) {
   sql.exec(`CREATE TABLE IF NOT EXISTS skills (id TEXT PRIMARY KEY, scope TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL,
       version INTEGER NOT NULL, locked INTEGER NOT NULL DEFAULT 0, updated TEXT, by TEXT, uses INTEGER NOT NULL DEFAULT 0, last_used TEXT);
     CREATE TABLE IF NOT EXISTS skill_versions (skill TEXT, version INTEGER, state TEXT NOT NULL, origin TEXT NOT NULL, description TEXT,
-      manifest TEXT NOT NULL, hash TEXT NOT NULL, note TEXT, evidence TEXT, risk TEXT, by TEXT, ts TEXT, prev INTEGER, PRIMARY KEY (skill, version));
+      manifest TEXT NOT NULL, hash TEXT NOT NULL, note TEXT, evidence TEXT, risk TEXT, by TEXT, ts TEXT, prev INTEGER, headline TEXT, PRIMARY KEY (skill, version));
     CREATE INDEX IF NOT EXISTS skill_pending ON skill_versions (skill) WHERE state = 'proposed';
     CREATE TABLE IF NOT EXISTS skill_blobs (hash TEXT PRIMARY KEY, content BLOB);
     CREATE TABLE IF NOT EXISTS skill_uses (skill TEXT, version INTEGER, task TEXT, host TEXT, cli TEXT, outcome TEXT, ts TEXT, PRIMARY KEY (skill, version, task));
@@ -50,6 +50,7 @@ export function initSkillsSchema(sql: FilesSql) {
     CREATE TABLE IF NOT EXISTS skill_log (seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, skill TEXT, version INTEGER, action TEXT, by TEXT, note TEXT);
     CREATE INDEX IF NOT EXISTS skill_log_skill ON skill_log (skill, seq);
     CREATE TABLE IF NOT EXISTS skills_meta (k TEXT PRIMARY KEY, v TEXT);`);
+  try { sql.exec("ALTER TABLE skill_versions ADD COLUMN headline TEXT"); } catch { /* exists */ }
 }
 
 // ---------------------------------------------------------------- SKILL.md
@@ -150,7 +151,7 @@ export const learningMode = (sql: FilesSql): Mode => (meta(sql, "mode") === "aut
 export const pendingSkills = (sql: FilesSql) => Number(sql.exec("SELECT COUNT(*) AS n FROM skill_versions WHERE state = 'proposed'").toArray()[0]?.n ?? 0);
 
 type Skill = { id: string; scope: string; name: string; status: string; version: number; locked: number; updated: string; by: string; uses: number; last_used: string | null };
-type Version = { skill: string; version: number; state: string; origin: string; description: string; manifest: string; hash: string; note: string; evidence: string; risk: string; by: string; ts: string; prev: number | null };
+type Version = { skill: string; version: number; state: string; origin: string; description: string; manifest: string; hash: string; note: string; evidence: string; risk: string; by: string; ts: string; prev: number | null; headline?: string | null };
 const skillOf = (sql: FilesSql, id: string) => sql.exec("SELECT * FROM skills WHERE id = ?", id).toArray()[0] as Skill | undefined;
 const versionOf = (sql: FilesSql, id: string, v: number) => sql.exec("SELECT * FROM skill_versions WHERE skill = ? AND version = ?", id, v).toArray()[0] as Version | undefined;
 
@@ -174,11 +175,11 @@ export async function hashed(files: SkillFile[]): Promise<Hashed> {
   return { files: sorted, manifest, hash: await sha256hex(new TextEncoder().encode(digest)), description: (md && frontMatter(text(md.content))?.description?.trim()) || "" };
 }
 
-function addVersion(sql: FilesSql, id: string, h: Hashed, v: Pick<Version, "state" | "origin" | "note" | "evidence" | "risk" | "by">): number {
+function addVersion(sql: FilesSql, id: string, h: Hashed, v: Pick<Version, "state" | "origin" | "note" | "evidence" | "risk" | "by"> & { headline?: string | null }): number {
   const version = Number(sql.exec("SELECT COALESCE(MAX(version), 0) AS n FROM skill_versions WHERE skill = ?", id).toArray()[0]?.n ?? 0) + 1;
   for (const [i, e] of h.manifest.entries()) sql.exec("INSERT OR IGNORE INTO skill_blobs (hash, content) VALUES (?, ?)", e.hash, blob(h.files[i].content));
-  sql.exec(`INSERT INTO skill_versions (skill, version, state, origin, description, manifest, hash, note, evidence, risk, by, ts, prev)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, version, v.state, v.origin, h.description, JSON.stringify(h.manifest), h.hash, v.note, v.evidence, v.risk, v.by, new Date().toISOString(), null);
+  sql.exec(`INSERT INTO skill_versions (skill, version, state, origin, description, manifest, hash, note, evidence, risk, by, ts, prev, headline)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, version, v.state, v.origin, h.description, JSON.stringify(h.manifest), h.hash, v.note, v.evidence, v.risk, v.by, new Date().toISOString(), null, v.headline || null);
   return version;
 }
 
@@ -305,7 +306,7 @@ export async function handleSkills(sql: FilesSql, req: Request, url: URL, who: {
   if (req.method === "GET" && act === "get") {
     const id = url.searchParams.get("id") ?? "", s = skillOf(sql, id);
     if (!s) return json({ error: "no such skill" }, 404);
-    const versions = sql.exec("SELECT version, state, origin, description, hash, note, evidence, risk, by, ts, prev FROM skill_versions WHERE skill = ? ORDER BY version DESC LIMIT 100", id).toArray();
+    const versions = sql.exec("SELECT version, state, origin, description, hash, note, evidence, risk, by, ts, prev, headline FROM skill_versions WHERE skill = ? ORDER BY version DESC LIMIT 100", id).toArray();
     const want = Number(url.searchParams.get("version")) || s.version || Number(versions[0]?.version ?? 0);
     const v = versionOf(sql, id, want);
     if (!v) return json({ error: "no such version" }, 404);
@@ -313,7 +314,7 @@ export async function handleSkills(sql: FilesSql, req: Request, url: URL, who: {
     return json({
       ...catalogue(sql).find((x) => x.id === id), shown: want,
       files: filesOf(sql, v).map((f) => (isText(f.path) || !f.content.includes(0) ? { path: f.path, text: text(f.content), size: f.content.length, exec: f.exec } : { path: f.path, size: f.content.length, exec: f.exec })),
-      versions: versions.map((x) => ({ ...x, evidence: JSON.parse(x.evidence || "[]"), risk: JSON.parse(x.risk || "null"), outcomes: stats[Number(x.version)] ?? {} })),
+      versions: versions.map(({ headline, ...x }) => ({ ...x, ...(headline ? { headline } : {}), evidence: JSON.parse(x.evidence || "[]"), risk: JSON.parse(x.risk || "null"), outcomes: stats[Number(x.version)] ?? {} })),
       recent: sql.exec("SELECT version, task, host, cli, outcome, ts FROM skill_uses WHERE skill = ? ORDER BY ts DESC LIMIT 30", id).toArray(),
       log: sql.exec("SELECT ts, version, action, by, note FROM skill_log WHERE skill = ? ORDER BY seq DESC LIMIT 60", id).toArray(),
     });
@@ -369,6 +370,7 @@ export async function handleSkills(sql: FilesSql, req: Request, url: URL, who: {
   const scope = str(b.scope, 60), name = str(b.name, 64);
   const id = str(b.id, 130) || skillId(scope, name);
   const note = str(b.note, 2000);
+  const headline = str(b.headline, 140).replace(/\s+/g, " ");
 
   if (act === "propose" || act === "save") {
     if (act === "save" && !who.owner) return json({ error: "owner only: propose the change instead" }, 403);
@@ -382,7 +384,7 @@ export async function handleSkills(sql: FilesSql, req: Request, url: URL, who: {
       const v = versionOf(sql, id, s.version)!;
       if (v && sql.exec("SELECT version FROM skill_versions WHERE skill = ? AND state = 'proposed' AND manifest = '[]'", id).toArray().length) return json({ id, state: "proposed", duplicate: true });
       retireProposals(sql, id);
-      const version = addVersion(sql, id, { files: [], manifest: [], hash: "", description: v.description }, { state: "proposed", origin: "learned", note, evidence, risk: JSON.stringify(assess([], null)), by });
+      const version = addVersion(sql, id, { files: [], manifest: [], hash: "", description: v.description }, { state: "proposed", origin: "learned", note, headline, evidence, risk: JSON.stringify(assess([], null)), by });
       log(sql, id, version, "removal proposed", by, note); bump(sql);
       return json({ id, version, state: "proposed", risk: assess([], null) });
     }
@@ -412,7 +414,7 @@ export async function handleSkills(sql: FilesSql, req: Request, url: URL, who: {
       return json({ error: `${LIMITS.pending} changes already wait for the owner` }, 429);
     if (!s) create(sql, scope, name, by);
     retireProposals(sql, id);
-    const version = addVersion(sql, id, h, { state: "proposed", origin: act === "save" ? "owner" : b.shipped === true && (!cur || cur.origin === "builtin") ? "builtin" : "learned", note, evidence, risk: JSON.stringify(risk), by });
+    const version = addVersion(sql, id, h, { state: "proposed", origin: act === "save" ? "owner" : b.shipped === true && (!cur || cur.origin === "builtin") ? "builtin" : "learned", note, headline, evidence, risk: JSON.stringify(risk), by });
     if (live) activate(sql, id, version, by, act === "save" ? "saved" : "published by learning", note);
     else { log(sql, id, version, "proposed", by, note); bump(sql); }
     return json({ id, version, state: live ? "active" : "proposed", risk });
@@ -448,6 +450,17 @@ export async function handleSkills(sql: FilesSql, req: Request, url: URL, who: {
     }
     activate(sql, id, v.version, who.actor, "approved", note);
     return json({ ok: true, version: Number(v.version) });
+  }
+  if (act === "reopen") {
+    const v = versionOf(sql, id, Number(b.version));
+    if (!v) return json({ error: "no such version" }, 404);
+    if (v.state !== "rejected") return json({ error: `version ${v.version} is ${v.state}` }, 409);
+    if (sql.exec("SELECT version FROM skill_versions WHERE skill = ? AND state = 'proposed' LIMIT 1", id).toArray().length)
+      return json({ error: "another change waits already" }, 409);
+    sql.exec("UPDATE skill_versions SET state = 'proposed' WHERE skill = ? AND version = ?", id, v.version);
+    if (!s.version) sql.exec("UPDATE skills SET status = 'draft' WHERE id = ?", id);
+    log(sql, id, v.version, "proposed", who.actor, note); bump(sql);
+    return json({ ok: true });
   }
   if (act === "archive" || act === "restore") {
     if (act === "restore" && !s.version) return json({ error: "it was never published" }, 409);
