@@ -116,11 +116,11 @@ export function agyInput(stdin: import("bun").FileSink, prompt: string, run: Ste
     event(e) {
       const text = agyResult(e);
       if (text === undefined) return undefined;
-      const reply = open.shift();
-      if (reply && text.trim() && !agyError(e)) run.answered.add(reply.quote);
+      const reply = open.shift(), failed = agyError(e);
       if (open.length) heard = open[0]!.id; // its turn starts now
       else out.close();
-      return undefined;
+      if (reply && failed) return "failed";
+      if (reply && text.trim()) run.answered.add(reply.quote);
     },
   };
 }

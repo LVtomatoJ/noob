@@ -141,6 +141,30 @@ test.skipIf(process.platform === "win32")("a server stopped from outside ends wi
   }
 }, 25_000);
 
+const RESULT = `
+    const fence = (status, summary) => "\`\`\`json\\n" + JSON.stringify({ status, summary }) + "\\n\`\`\`\\n";
+    const result = (response, error) => {
+      if (response) send({ event: "step_update", step_update: { step_type: "agent_response", state: "DONE", text_delta: response } });
+      send({ event: "result", result: { status: error ? "ERROR" : "SUCCESS", response, ...(error ? { error } : {}) } });
+    };
+    assert.equal((await next()).message.content, "do it");
+    send({ event: "init", init: { model: "ready" } });
+    await next();`;
+test.skipIf(process.platform === "win32")("Antigravity's later result is the task's, and an earlier one does not hide a usage limit", async () => {
+  for (const [first, then, status] of [["waiting", `result(fence("done", "with the docs"))`, "done"], ["done", `result("", "RESOURCE_EXHAUSTED: You have exhausted your quota")`, "failed"]] as const) {
+    fake("agy", `${RESULT} result(fence("${first}", "the task")); ${then}; assert.ok(await over());`);
+    writeDoc(path, { id, claimed_by: host, started }, "the task");
+    const { work, answered } = run();
+    await until(() => agentActivity.get(id)?.model === "ready");
+    addFollowUp(path, "also the docs", false, "first");
+    const out = await work;
+    expect(parseResult(out).status).toBe(status);
+    expect(answered.size).toBe(status === "done" ? 1 : 0);
+    if (status === "failed") expect(classify(out)).toBe("quota");
+    else expect(parseResult(out).summary).toBe("with the docs");
+  }
+}, 25_000);
+
 test.skipIf(process.platform === "win32")("Antigravity takes a message as its next turn; one whose turn failed stays for the next run", async () => {
   fake("agy", `
     const result = (response, error) => send({ event: "result", result: { status: error ? "ERROR" : "SUCCESS", response, ...(error ? { error } : {}) } });
@@ -157,7 +181,7 @@ test.skipIf(process.platform === "win32")("Antigravity takes a message as its ne
   addFollowUp(path, "also the docs", false, "first");
   addFollowUp(path, "and the site", false, "second");
   const out = await work;
-  expect(out).toContain("the docs");
+  expect(out).toBe("ERROR: connection lost\n");
   expect(left()).toContain("> and the site");
   expect(left()).not.toContain("> also the docs");
 }, 25_000);
