@@ -26,10 +26,10 @@ Then let each one earn its place:
 
 ## The menu of an idle task
 
-The task that asks for a menu (source `idle`) gets a card of its own kind: the app shows the options as a checklist and several can be ticked. It shows neither `summary` nor `recommendation` there, so the text and the order of the options carry everything. Links and evidence still go into `summary`: the run that gets the pick reads them.
+For an idle menu return `needs_decision` with one to seven `items`, strongest first. The app numbers them as a checklist. Each stands alone without the summary.
 
-- One to seven options, the strongest first, ranked by the current focus. Each fits into two lines on a phone, the app cuts the rest: `1. <what will be true afterwards> — <effort>, <why now>`.
-- The form `1.` matters. With `1:` or `1)` the checkboxes are missing. One word in square brackets at the start or in round ones at the end is cut off, and ` | ` inside an option splits it.
+- Give each a short `title`, a one-sentence `why`, the `project` slug if any, and a `prompt` with the goal, evidence, links and how to check the result.
+- For recurring work add `every` (for example `daily 08:00`, `weekly FRI 17:00` or `30m`). To change or enable an existing automation give its exact name in `automation`.
 - Write the outcome the owner will notice: "Checkout works on iPhone again — 1 h, 3 reports since Monday", not "Refactor the cart module". Who or what will do it is of no interest.
 - `recommendation` may be several numbers, `"1,3"`. Chat channels show it.
 - While `[autonomy] level` is `onboarding`, prefer small things that can be checked quickly. They are how trust starts.
@@ -40,7 +40,7 @@ If the owner asks in the chat, the answer is the ranked list itself with your re
 
 ## After the pick
 
-Return `done` with one followup per picked number and nothing else. Followups of a picked menu count as the owner's own request and skip approval, so an extra one would be work nobody agreed to. Each body has the goal, what done means and how to check it, the links and what you already know: the next run starts cold.
+Noob makes the picked tasks and automations directly. Only if resumed from an older menu, return `done` with one followup per picked number and nothing else. Followups of a picked menu count as the owner's own request and skip approval, so an extra one would be work nobody agreed to. Each body has the goal, what done means and how to check it, the links and what you already know: the next run starts cold.
 
 Put what was offered twice and not picked into `lessons`, in one line with the reason if the owner gave one. Later menus find it there.
 

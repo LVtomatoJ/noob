@@ -9,12 +9,12 @@ import { choice } from "../src/waits";
 const W = mkdtempSync(join(tmpdir(), "hub-decisions-"));
 let judgeReply: any = null;
 const sent: string[] = [];
-let drawn: unknown;
+let drawn: unknown, items: unknown;
 let onSent: (() => void) | undefined;
 const realRunner = await import("../src/runner");
 mock.module("../src/runner", () => ({ ...realRunner, ask: async () => judgeReply }));
 const realNotify = await import("../src/notify");
-mock.module("../src/notify", () => ({ ...realNotify, openDecisionIds: () => new Set<string>(), pollReplies: async () => [], notify: async (t: string, _: unknown, o?: { blocks?: unknown }) => { sent.push(t); drawn = o?.blocks; onSent?.(); return ["test"]; } }));
+mock.module("../src/notify", () => ({ ...realNotify, openDecisionIds: () => new Set<string>(), pollReplies: async () => [], notify: async (t: string, _: unknown, o?: { blocks?: unknown; items?: unknown }) => { sent.push(t); drawn = o?.blocks; items = o?.items; onSent?.(); return ["test"]; } }));
 
 let core: typeof import("../src/core"), dec: typeof import("../src/decisions"), auto: typeof import("../src/autonomy");
 beforeAll(async () => {
@@ -368,4 +368,22 @@ test("a card carries what the agent wants drawn, and a refreshed one none of the
   core.writeDoc(p, { ...meta, blocks: '[{"type":"next","items":["Merge it"]}, {' }, body);
   await dec.routeDecision(id, cfg, "h");
   expect(drawn).toEqual([]);
+});
+
+test("the idle menu sends validated items to the app and the same choices in numbered text", async () => {
+  const id = dec.openDecision({ id: "T-0310", kind: "menu", source: "idle" }, { status: "needs_decision", summary: "Next", items: [
+    { title: "Check links", why: "Two links broke.", every: "daily 08:00", prompt: "Check the links and report failures." },
+    { title: "Ship notes", why: "The release is ready.", every: "0m" },
+  ] }, "studio");
+  await dec.routeDecision(id, { autonomy: { level: "autonomous" } }, "studio", { verdict: "decided", answer: "all", reason: "test" });
+  expect(JSON.parse(JSON.stringify(items))).toEqual([
+    { n: 1, title: "Check links", why: "Two links broke.", every: "daily 08:00" },
+    { n: 2, title: "Ship notes", why: "The release is ready." },
+  ]);
+  expect(sent.at(-1)).toContain("1. Check links");
+  expect(sent.at(-1)).toContain("daily 08:00");
+  expect(sent.at(-1)).toContain("2. Ship notes");
+  expect(sent.at(-1)).not.toContain("0m");
+  expect(sent.at(-1)).not.toContain("1,3");
+  expect(existsSync(core.P("decisions/open", `${id}.md`))).toBe(true);
 });

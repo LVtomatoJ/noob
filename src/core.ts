@@ -204,6 +204,7 @@ export type TaskOpts = {
   agent?: string; cli?: string; host?: string; requires?: string; soft_pins?: string; prefer?: string; weight?: string; repo?: string; priority?: string; source?: string;
   /** The projects whose autonomy level counts (kept as `gate_channels`), where that is not simply the task's: a run may file its follow-up under any project, not start it under that one's level. */
   gate?: string;
+  propose?: boolean;
   extra?: Record<string, string>;
 };
 
@@ -335,7 +336,8 @@ export function newTask(title: string, body = "", o: TaskOpts = {}): string {
   const requires = normalizeRequires(optText(o.requires)), repo = optText(o.repo);
   const id = nextId("T", P("tasks"));
   // work the owner asked for (directly or via a delegated parent) never needs re-approval
-  const folder = o.extra?.origin !== "owner" && ("gate" in o ? approvalGate(o.source ?? "owner", o.gate, optText(o.extra?.channels) ?? "") : approvalGate(o.source ?? "owner", optText(o.extra?.channels))) ? "proposed" : "inbox";
+  const ask = o.extra?.origin !== "owner" && ("gate" in o ? approvalGate(o.source ?? "owner", o.gate, optText(o.extra?.channels) ?? "") : approvalGate(o.source ?? "owner", optText(o.extra?.channels)));
+  const folder = o.propose || ask ? "proposed" : o.extra?.after_run ? "waiting" : "inbox";
   writeDoc(P("tasks", folder, `${id}.md`), {
     id, title, agent: optText(o.agent) || AGENT, cli: o.cli ?? "auto", host: optText(o.host) ?? "any",
     // stored at creation so hosts without the repo checked out still know what it needs

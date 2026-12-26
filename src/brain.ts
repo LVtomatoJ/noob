@@ -111,7 +111,7 @@ export function addFollowUp(file: string, text: string, waiting: boolean, messag
   const mark = message && /^[\w:-]{1,100}$/.test(message) ? messageMark(message) : "";
   if (mark && body.includes(`\n${mark}\n`)) return;
   const added = `${body}\n\n## Owner follow-up ${now()}\n> ${text.replace(/\n/g, "\n> ")}\n${mark}`;
-  if (!waiting) return writeDoc(file, meta, added);
+  if (!waiting || meta.after_run) return writeDoc(file, meta, added);
   const kids = meta.children ? ` Its sub-tasks (${meta.children}) may still be open: check them, don't start them again.` : "";
   writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, claimed_by: undefined, status: undefined, wake_at: undefined, resumed: "yes" },
     `${added}\nWoken from waiting by the owner's message above: act on it now.${kids}\n`);

@@ -150,7 +150,9 @@ Know them first: memory/owner.md, memory/focus.md, last week's journal and tasks
 If memory/owner.md lacks what matters most (job, a normal week, recurring chores, tools), ask for the one or two most
 important gaps, as numbered options plus "other: tell me".
 Otherwise offer the one next step that would save them the most time, from what they really asked for lately: a recurring job
-(what, how often, what they get), a skill for work that keeps coming back, or a default to change or switch off. Return
+(what, how often, what they get), a skill for work that keeps coming back, or a default to change or switch off.
+For a recurring job return needs_decision with one item (title, why, project if any, prompt, every and, when changing
+an existing automation, its name in automation). Noob sets it up on approval. For other choices return
 needs_decision with 2-3 options, the best first, and "not now"; the card says what would change and names the file it is in
 (config.toml or settings.json), else the change is undone. Once they agree, set it up and say in one line what was added.
 Something they declined is not offered again. When the setup fits, say so and suggest switching this automation off."""

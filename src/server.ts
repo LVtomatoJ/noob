@@ -15,11 +15,12 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import type { ProposalItem } from "../app/hub";
 import type { ServerWebSocket } from "bun";
 import { type AccountInfo, type AuthMode, AUTH_FILE, accountsInfo, validMode } from "./accounts";
 import { cliCommand, liveRuns, startModel } from "./runner";
 import { TITLES } from "./builtin-routines";
-import { type Cfg, type HostBeat, DATA, JOURNAL_DAY, L, P, _commitPush, _pull, agentActivity, hm, isAgentCli, allowedClis, hostName, hostPriority, ownerTags, TAG_GLOSSARY, locked, list, loadConfig, onlineHosts, readDoc, UPDATE_REQUEST, watchCli } from "./core";
+import { type Cfg, type HostBeat, DATA, JOURNAL_DAY, L, P, _commitPush, _pull, agentActivity, hm, isAgentCli, allowedClis, hostName, hostPriority, ownerTags, TAG_GLOSSARY, locked, list, loadConfig, localTimeZone, onlineHosts, readDoc, UPDATE_REQUEST, watchCli } from "./core";
 import { mediaResponse, ownerAttachments, sniffImage, uploadId, uploadProblem } from "../cloud/src/uploads";
 import { timingSafeEqual } from "node:crypto";
 import { SEARCHED, editProblem, readable, searchFiles, validPath } from "../cloud/src/files";
@@ -28,7 +29,7 @@ import { channels, updateChannel } from "./channels";
 import { localStore } from "./brain";
 import { AREA, type Brief, briefFeedback } from "./briefing";
 import { acceptRule, guardRules } from "./guard";
-import { nextRun } from "./schedule";
+import { nextRun, scheduleBase } from "./schedule";
 import { localSkills, skillStore } from "./skills";
 import { level, routineOf } from "./work";
 import { ensureWebClient } from "./webclient";
@@ -40,7 +41,7 @@ import { type McpServer, mcpProblem, mcpServers } from "../app/mcp-servers";
 
 export type Event = {
   id: string; ts: string; from: string; kind: "notice" | "decision" | "menu" | "proposals" | "login" | "owner" | "system";
-  text: string; ref?: string; client_id?: string; options?: string[]; attachments?: string[];
+  text: string; ref?: string; client_id?: string; options?: string[]; items?: ProposalItem[]; attachments?: string[];
   /** Said inside a task's own conversation: shown on the task page, not in the main channel. */
   thread?: boolean;
   /** Said in a channel (its slug): shown in that channel only, never in the main chat. */
@@ -235,6 +236,7 @@ export function taskView(path: string, state: string, log = new Map<string, stri
       const text = raw.slice(lead.length).replace(new RegExp(`^${m.id}\\b[:：]?\\s*`), "").trim();
       return { day: x[1], time: x[2], host: x[3], kind, text };
     });
+  if (state === "waiting" && m.after_run) state = "inbox";
   if (state === "waiting" && (m.wake_at || m.wait_kind)) state = "parked"; // waiting on something slow (CI, a release), not on sub-tasks
   // queued, but no online machine can run it (a task that needs Windows while none is up): it waits for one, not for a turn
   const needs = state === "inbox" && m.parked && m.requires ? String(m.requires) : undefined;
@@ -346,6 +348,7 @@ export function settingsView() {
   return {
     current: saved,
     effective: {
+      tz: localTimeZone(),
       agents: [], // apps from before skills list the fleet's roles from here
       autonomy: cfg.autonomy?.level ?? "onboarding",
       /** The CLIs of work nobody set a list for, in order. */
@@ -358,7 +361,7 @@ export function settingsView() {
           titles: r.desc ? undefined : TITLES[r.name], // the app has a language of its own
           every: r.every, enabled: r.enabled !== false, builtin: !!r.builtin, custom: !!r.custom, readonly: !!r.readonly,
           prompt: r.prompt, project: r.project, requires: r.requires, only_if: r.only_if, on_change: !!r.signal, each: (r.scheduler ?? (r.kind === "learn" ? "each" : "")) === "each", task: !r.kind || r.kind === "learn",
-          last: last[r.name], next: r.enabled === false ? undefined : nextRun(r.every, last[r.name]),
+          last: last[r.name], next: r.enabled === false ? undefined : nextRun(r.every, scheduleBase(last[r.name], r.created)),
           clis: r.cli ? [r.cli] : allowedClis(meta, cfg), clis_own: own(cfg.clis, r.name), autonomy: level(cfg, meta), autonomy_own: own(cfg.autonomy, r.name),
         };
       }),
@@ -400,7 +403,8 @@ export function accountPrefsPatch(v: unknown): Record<string, unknown> {
   return out;
 }
 
-export async function saveSettings(patch: Record<string, unknown>) {
+/** A card answer commits its settings together with the card. A direct save calls the hook below. */
+export function writeSettings(patch: Record<string, unknown>) {
   guardRules(); // the owner's change must not carry an agent's along
   const cur = existsSync(P("settings.json")) ? JSON.parse(readFileSync(P("settings.json"), "utf8")) : {};
   const deep = (a: any, b: any): any => {
@@ -433,8 +437,20 @@ export async function saveSettings(patch: Record<string, unknown>) {
     clean.mcp_servers = list;
   }
   const next = deep(cur, clean);
+  if (clean.routines) {
+    const known = new Set(loadConfig().routine.map((r: any) => r.name));
+    for (const name of Object.keys(clean.routines)) {
+      const r = next.routines[name];
+      if (r?.every && r.prompt && !r.removed && !known.has(name)) r.created = new Date().toISOString();
+    }
+  }
   writeFileSync(P("settings.json"), JSON.stringify(next, null, 2) + "\n");
   acceptRule("settings.json");
+  return clean;
+}
+
+export async function saveSettings(patch: Record<string, unknown>) {
+  const clean = writeSettings(patch);
   await settingsHook?.(JSON.stringify(clean));
   return settingsView();
 }
@@ -454,12 +470,13 @@ export const setApplyOp = (fn: (op: any) => Promise<unknown>) => { opHook = fn; 
 export const applyOp = async (op: any) => (opHook ? opHook(op) : null);
 let updateHook: (() => Promise<number>) | null = null;
 export const setUpdateFleet = (fn: () => Promise<number>) => { updateHook = fn; };
-let routineHook: ((name: string) => Promise<string>) | null = null;
-export const setRunRoutine = (fn: (name: string) => Promise<string>) => { routineHook = fn; };
+type RunRoutine = (name: string) => Promise<{ id: string; queued: boolean } | string>;
+let routineHook: RunRoutine | null = null;
+export const setRunRoutine = (fn: RunRoutine) => { routineHook = fn; };
 /** The owner runs an automation now (Automations → Run now): the new task's id, or why there is none, told in the chat. */
-export async function runRoutineNow(name: string): Promise<{ id?: string; error?: string }> {
+export async function runRoutineNow(name: string): Promise<{ id?: string; queued?: boolean; error?: string }> {
   const r = routineHook ? await routineHook(name) : "not available";
-  if (/^T-/.test(r)) return { id: r };
+  if (typeof r !== "string") return r;
   appendEvent({ from: "hub", kind: "system", text: L(`Automation ${name} was not started: ${r}`, `自动化 ${name} 没有启动：${r}`) });
   return { error: r };
 }
@@ -731,7 +748,7 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
       }
       if (url.pathname === "/api/routines/run" && req.method === "POST") {
         const r = await runRoutineNow(String(((await req.json().catch(() => ({}))) as { name?: unknown }).name ?? ""));
-        return r.error ? json(r, 409) : json({ ok: true, id: r.id });
+        return r.error ? json(r, 409) : json({ ok: true, ...r });
       }
       if (url.pathname === "/api/briefing/feedback" && req.method === "POST") {
         const { agent, useful } = (await req.json().catch(() => ({}))) as { agent?: unknown; useful?: unknown };

@@ -1,7 +1,7 @@
 // What the app's pages ask for: a project's edits, the owner's file edits and search, one automation's runs, "run now".
 import { afterAll, beforeEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
-import { channelEdit, parseChannel, taskHistory } from "../cloud/src/tools";
+import { channelEdit, historyQuery, parseChannel, taskHistory } from "../cloud/src/tools";
 import { localStore } from "../src/brain";
 import { channels, projectPrompt, updateChannel } from "../src/channels";
 import { DATA, P, writeDoc } from "../src/core";
@@ -39,6 +39,18 @@ test("the history narrows to one automation or project, and says which runs foun
   expect(taskHistory(st, { channel: "mail-app" }).tasks.map((t) => t.id)).toEqual(["T-3", "T-2"]);
 });
 
+test("automation history includes only its direct follow-ups on request, even if a filter hides the run", () => {
+  for (const [id, source, folder] of [["T-0001", "approved:routine:watch", "done"], ["T-0002", "approved:followup:T-0001", "active"],
+    ["T-0003", "followup:T-0002", "active"], ["T-0004", "followup:T-0001", "inbox"]])
+    writeDoc(P("tasks", folder, `${id}.md`), { id, title: id, source }, "");
+  const st = localStore({ acts: {}, status: () => ({}), feed: () => [], root: DATA });
+  const get = (params: string) => taskHistory(st, historyQuery(new URLSearchParams("routine=watch" + params)));
+  expect(get("").total).toBe(1);
+  expect(get("").tasks[0]).not.toHaveProperty("parent");
+  expect(get("&followups=1").total).toBe(3);
+  expect(get("&followups=1&state=active")).toMatchObject({ total: 1, tasks: [{ id: "T-0002", parent: "T-0001" }] });
+});
+
 test("an area set back to the default (null) uses the default again", () => {
   const at = (watch: unknown) => level({ autonomy: { level: "onboarding", areas: { watch } } } as any, { source: "routine:watch" });
   expect([at("autonomous"), at(null), at(undefined)]).toEqual(["autonomous", "onboarding", "onboarding"]);
@@ -60,4 +72,21 @@ test("the Worker: the owner edits and searches rules and knowledge; machines can
   expect((await owner("/api/channels", { body: { name: "Mail app" } })).json).toEqual({ ok: true, slug: "mail-app" });
   expect((await owner("/api/routines/run", { body: { name: "watch" } })).status).toBe(200);
   expect((await owner("/api/routines/run", { body: {} })).status).toBe(400);
+});
+
+test("the Worker reserves one run until the primary reports the queued task, including across two quick taps", async () => {
+  const { owner, machine } = await localHub();
+  const active = [{ source: "routine:links", id: "T-0001" }];
+  const push = (recent: unknown[]) => machine("/api/host/state", { method: "PUT", body: { status: { active, recent } } });
+  const run = () => owner("/api/routines/run", { body: { name: "links" } });
+  await push([]);
+  expect((await run()).json).toEqual({ ok: true, queued: true });
+  expect((await run()).status).toBe(409);
+  const { items } = (await machine("/api/host/inbox")).json;
+  expect(items).toHaveLength(1);
+  await push([{ source: "approved:routine:links", state: "inbox" }]);
+  await machine(`/api/host/inbox?after=${items[0].seq}`);
+  expect((await run()).status).toBe(409);
+  await push([]);
+  expect((await run()).status).toBe(200);
 });

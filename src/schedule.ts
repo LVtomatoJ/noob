@@ -11,14 +11,19 @@ function intervalMinutes(every: string): number | undefined {
  *  silently; the scheduler reports it instead. "1h" and "1d" were set from settings on 2026-11-10 and were read
  *  as clock times, which stopped issue-triage, triage-inbound and focus-check for over two weeks. */
 export function validEvery(every: string | undefined): boolean {
-  if (!every) return false;
-  if (intervalMinutes(every) !== undefined) return true;
+  if (typeof every !== "string" || !every) return false;
+  const mins = intervalMinutes(every);
+  if (mins !== undefined) return mins > 0 && Number.isFinite(+new Date(Date.now() + mins * 60_000));
   const parts = every.trim().split(/\s+/);
   const clock = /^([01]?\d|2[0-3]):[0-5]\d$/.test(parts.at(-1)!);
   if (parts.length === 2) return clock && (parts[0] === "daily" || parts[0] === "weekdays");
-  if (parts.length === 3) return clock && parts[0] === "weekly" && /^(SUN|MON|TUE|WED|THU|FRI|SAT)/i.test(parts[1]);
+  if (parts.length === 3) return clock && parts[0] === "weekly" && /^(SUN(DAY)?|MON(DAY)?|TUE(SDAY)?|WED(NESDAY)?|THU(RSDAY)?|FRI(DAY)?|SAT(URDAY)?)$/i.test(parts[1]);
   return false;
 }
+
+/** A new automation counts from creation. Older ones have just the scheduler's local timestamp. */
+export const scheduleBase = (last?: string, created?: string) =>
+  created && (!last || Date.parse(created) > Date.parse(last)) ? created : last;
 
 /** every: "15m" | "2h" | "1d" | "hourly" | "daily HH:MM" | "weekdays HH:MM" | "weekly MON HH:MM" */
 export function due(every: string, last: string | undefined, t = new Date()): boolean {
