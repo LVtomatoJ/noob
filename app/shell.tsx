@@ -132,7 +132,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
     search: () => openSearch(),
     help: () => helping.set(true),
     read: (d) => reading.set({ ...d, at: untracked(readerAt) }),
-    rich: (text, report) => <Rich text={text} report={report} />,
+    rich: (text, report, scale) => <Rich text={text} report={report} scale={scale} />,
     waiting, card,
     waits: () => waiting().length + skills.pending(),
     answered: sender.answered,
@@ -284,7 +284,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
   const enlarge = () => { if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(180, "easeInEaseOut")); large.set(!untracked(large)); };
   dialogLayer(() => !!doc(), () => reading.set(null));
   keymap.bind("shift+escape", () => { if (!touch && untracked(doc)) enlarge(); }, { when: "always" });
-  const pane = () => <If when={doc()}>{(d) => <DocPane mode="dialog" doc={d()} wide={!touch} expanded={large()} onExpand={enlarge} onClose={() => reading.set(null)} />}</If>;
+  const pane = () => <If when={doc()}>{(d) => <DocPane desk={desk} mode="dialog" doc={d()} wide={!touch} expanded={large()} onExpand={enlarge} onClose={() => reading.set(null)} />}</If>;
 
   // ---- the pages
   const Root = () => (

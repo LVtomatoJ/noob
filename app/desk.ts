@@ -75,7 +75,7 @@ export type Desk = {
   /** Reads a report, over the page. */
   read: (doc: { src: string; name: string }) => void;
   /** Markdown, as messages show it; `report`: as a document does, where a single line break is only a wrapped line. */
-  rich: (text: string, report?: boolean) => JSX.Element;
+  rich: (text: string, report?: boolean, scale?: number) => JSX.Element;
 
   /** Cards that wait for the owner, oldest first; `id` alone while its event has not arrived. */
   waiting: () => Waiting[];
