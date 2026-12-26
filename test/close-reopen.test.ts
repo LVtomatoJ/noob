@@ -40,7 +40,7 @@ test("closing a task discards only the run that was alive: the run after a reope
       reset(); writeFileSync(go, "");
       reopenTask(file("done", id), "one more thing");
       // a run that was just stopped may still be ending: the task is picked up once it has
-      for (let i = 0; i < 100 && !started(); i++) { await tick(cfg, false); if (!started()) await Bun.sleep(200); }
+      for (let i = 0; i < 200 && !started(); i++) { await tick(cfg, false); if (!started()) await Bun.sleep(50); }
       assert.equal(started(), 1, id + " agent starts");
       assert.ok(existsSync(file("done", id)), id + ": the reopened run's result was dropped");
       assert.match(readDoc(file("done", id)).body, /agent result/);
