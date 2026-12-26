@@ -159,6 +159,14 @@ for (const alt of [false, true]) test(alt ? "Alt+number answers while the cursor
   expect(posts[0].text).toBe("D-0001 B");
 });
 
+test("a short answer stays centred beside an answer that wraps on a phone", async () => {
+  const app = await open("./App.tsx", { ...phone, width: 402, storage: { ...demo, "hub.lang": "en" } });
+  await app.press("id:first-open");
+  await app.waitFor("id:opt-D-0041-C");
+  const button = app.layout("id:opt-D-0041-C")!, text = app.layout("id:opt-D-0041-C >> text:Close the PR")!;
+  expect(Math.abs(text.y + text.height / 2 - button.y - button.height / 2)).toBeLessThan(1);
+});
+
 test("the phone shows the answer, Undo and its sources without leaving the page", async () => {
   const app = await open("./App.tsx", { ...phone, storage: demo });
   await app.press("id:first-open");
@@ -322,6 +330,7 @@ test("a quiet window shows the next automation, and suggestions put words in a b
   const posts: Posts = [];
   const app = await open("./App.tsx", { ...wide, network: quiet(posts) });
   await app.waitFor("id:today-summary");
+  expect(app.accessibility("id:composer")?.label).toBe("Hand over a job…");
   await app.waitFor("id:up-next >> text:Check links");
   expect(app.shows("id:next-paused")).toBe(false);
   expect(app.shows("id:tile-T-0007")).toBe(true);
