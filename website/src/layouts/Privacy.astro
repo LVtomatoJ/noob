@@ -56,10 +56,10 @@ const home = zh ? `${base}/zh-CN/` : `${base}/`;
         <li><strong>你连接的服务。</strong>如果你连接了 GitHub、Slack、Discord 或 MCP 服务器，Noob 会用你的账号与它们交换工作所需的内容。</li>
         <li><strong>更新。</strong>你的机器从本项目的 GitHub 仓库获取新版本。桌面应用向开发者维护的一个地址查询最新版本，这个地址只负责转到 GitHub。这些请求不带个人数据；和任何网络请求一样，对方服务器能看到你的 IP 地址。</li>
         <li><strong>修复。</strong>如果更新因为 Noob 自身的问题而失败，负责修复的 Agent 可能会用你的 GitHub 账号，在本项目的公开仓库提交带有修复的 PR。在 config.toml 的 <code>[medic]</code> 下写 <code>push = false</code> 即可关闭。</li>
-        <li><strong>在你的设备上。</strong>服务器地址、登录状态和应用偏好保存在设备上，退出登录或删除应用时一并清除。</li>
-        <li><strong>语音输入。</strong>使用麦克风按钮时，语音由设备自带的语音识别转成文字，可能由 Apple 或 Google 按它们的隐私政策处理。Noob 不录音，也不保存音频。</li>
+        <li><strong>在你的设备上。</strong>服务器地址、邮箱地址、登录状态、应用偏好、最近的搜索，以及最近消息和任务的一份副本保存在设备上。退出登录会清除登录状态、搜索和副本，其余的留到下次登录。删除 iPhone 或 iPad 应用会全部清除；桌面应用删除后会留下数据文件夹，可以自行删除。</li>
+        <li><strong>语音输入。</strong>使用麦克风按钮时，语音由设备自带的语音识别转成文字，可能由 Apple、Google 或 Microsoft 按它们的隐私政策处理。Noob 不录音，也不保存音频。</li>
         <li><strong>照片和文件。</strong>应用只读取你自己选择的图片或文件，而且只用于发到你的服务器。</li>
-        <li><strong>通知。</strong>如果你打开通知，你的服务器会通过设备平台的推送服务发送。你可以随时关闭。</li>
+        <li><strong>通知。</strong>如果你打开通知，应用运行时会自己显示通知；你的服务器设置了推送时，还会通过 Apple 或浏览器的推送服务发送。你可以随时关闭。</li>
       </ul>
 
       <h2>演示模式</h2>
@@ -86,10 +86,10 @@ const home = zh ? `${base}/zh-CN/` : `${base}/`;
         <li><strong>Services you connect.</strong> If you connect GitHub, Slack, Discord or an MCP server, Noob exchanges with them what the work needs, using your accounts.</li>
         <li><strong>Updates.</strong> Your machines get new versions from this project's repository on GitHub. The desktop apps ask an address run by the developer for the latest version; it only redirects to GitHub. No personal data is sent with these requests; as with any request, the servers see your IP address.</li>
         <li><strong>Repairs.</strong> When an update breaks because of a fault in Noob itself, its repair agent may open a pull request with the fix in the project's public repository, using your GitHub account. You can turn this off with <code>push = false</code> under <code>[medic]</code> in config.toml.</li>
-        <li><strong>On your device.</strong> The server address, your sign-in session and app preferences are stored on the device and removed when you sign out or delete the app.</li>
-        <li><strong>Dictation.</strong> If you use the microphone button, speech is turned into text by your device's built-in speech recognition, which may be processed by Apple or Google under their own privacy policies. Noob does not record or keep audio.</li>
+        <li><strong>On your device.</strong> The server address, your email address, your sign-in session, app preferences, recent searches and a copy of your latest messages and tasks are stored on the device. Signing out removes the session, the searches and the copy; the rest stays for your next sign-in. Deleting the iPhone or iPad app removes everything; the desktop apps leave their data folder, which you can delete.</li>
+        <li><strong>Dictation.</strong> If you use the microphone button, speech is turned into text by your device's built-in speech recognition, which may be processed by Apple, Google or Microsoft under their own privacy policies. Noob does not record or keep audio.</li>
         <li><strong>Photos and files.</strong> The app only reads images or files you pick yourself, and only to send them to your server.</li>
-        <li><strong>Notifications.</strong> If you turn on notifications, your server sends them through your platform's push service. You can turn them off at any time.</li>
+        <li><strong>Notifications.</strong> If you turn on notifications, the app shows them itself while it runs. Where push is set up on your server, the server also sends them through the push service of Apple or your browser. You can turn them off at any time.</li>
       </ul>
 
       <h2>Demo mode</h2>
