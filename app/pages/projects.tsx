@@ -1,85 +1,259 @@
-// 项目: topics of work, each kept apart. The list of them, one project's tasks, and everything the owner sets for it.
-// A project is a "channel" in files and code.
-import { cleanup, computed, effect, signal, untracked, View } from "nsh";
-import { type Channel } from "../channels";
-import { type Desk } from "../desk";
-import { activityLine, needsLabel, type TaskInfo } from "../hub";
+// Projects are channels on the wire. The list uses the pushed status and the projects the sidebar already has.
+import { cleanup, computed, effect, type JSX, signal, untracked, View } from "nsh";
+import { readBlocks } from "../blocks";
+import type { Channel } from "../channels";
+import { Composer } from "../composer";
+import { Conversation, conversationNow } from "../conversation";
+import type { Desk, Route } from "../desk";
+import { activityLine, choicesOf, dayKey, isQueued, needsLabel, type TaskInfo } from "../hub";
 import { L } from "../i18n";
-import { ago, Block, Empty, failure, Head, Line, Page, Problem, TaskLine } from "../parts";
-import { Details, type Form, newProject, ProjectForm } from "./project-about";
-import { Button, Indicator, Screen, SearchField } from "../ui";
+import { ago, Block, Empty, failure, Page, Problem, since, STATE_OF, TaskLine } from "../parts";
+import { BarButton, Button, Card, colors, corner, dense, Dot, Group, H, Icon, ListColumn, ListRow, Live, Nothing, Ring, Row, RowLine, Screen, SearchField, Segmented, size, soft, T, touch, V, well } from "../ui";
+import { Details, type Form, newProject, ProjectForm, validDate } from "./project-about";
 
-/** What stands in a block's place while it has nothing to list: why it could not be read, that it is on its way, or what will appear. */
-const Nothing = (props: { loaded: boolean; error: string; none: string; again?: () => unknown }) => (
-  <If when={!props.loaded && props.error} else={<Empty text={props.loaded ? props.none : L("Loading…", "读取中…")} />}>
-    <Problem text={props.error} again={props.again} />
-  </If>
-);
-// ---------------------------------------------------------------- the list
+const ORDER = ["blocked", "proposed", "active", "waiting", "parked", "nohost", "inbox"];
+const byState = (t: TaskInfo) => ORDER.indexOf(t.state ?? "");
+const byTime = (a: TaskInfo, b: TaskInfo) => (b.updated ?? "").localeCompare(a.updated ?? "");
+const weekday = (day: number) => L(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][day], "周" + "日一二三四五六"[day]);
 
-/** A list this long gets a search field. */
-const SEARCH_FROM = 8;
+/** Compare local calendar days, not the number of hours until midnight. */
+function deadline(due?: string) {
+  if (!due || !validDate(due)) return null;
+  const now = new Date(), days = (Date.parse(due) - Date.parse(dayKey(now.toISOString()))) / 86400000;
+  const text = days < 0 ? L(`${-days} ${days === -1 ? "day" : "days"} overdue`, `已过 ${-days} 天`) : days ? L(`${days} ${days === 1 ? "day" : "days"} left`, `还有 ${days} 天`) : L("Due today", "今天到期");
+  return { text, days, start: now.getDay(), due };
+}
+type Deadline = NonNullable<ReturnType<typeof deadline>>;
 
-function ProjectLine(props: { desk: Desk; project: Channel }) {
-  const d = props.desk, c = () => props.project;
-  const mine = computed(() => new Set(c().refs ?? c().items.map((i) => i.id)));
-  const waiting = () => d.waiting().filter((w) => mine().has(w.id) || mine().has(w.task ?? "")).length;
-  const running = () => (d.hub.status()?.active ?? []).filter((t) => mine().has(t.id)).length;
-  const unread = () => d.projects.unread(c());
-  const archived = () => c().status === "archived";
-  const going = () => [
-    waiting() ? L(`${waiting()} waiting for you`, `${waiting()} 件等你决定`) : "",
-    running() ? L(`${running()} running`, `${running()} 个进行中`) : "",
-    unread() ? L(`${unread()} unread`, `${unread()} 条未读`) : "",
-  ].filter(Boolean).join(" · ");
+function Days(props: { end: Deadline }) {
+  const e = () => props.end;
   return (
-    <Line testID={`project-${c().slug}`} title={c().name} end={ago(c().last_activity)} dim={archived()}
-      detail={[going(), c().goal].filter(Boolean).join("\n")} label={[c().name, going(), c().goal].filter(Boolean).join(L(", ", "，"))}
-      mark={<Indicator status={waiting() ? "waiting" : running() ? "running" : "idle"} />}
-      onPress={() => d.pick({ name: archived() ? "about" : "project", slug: c().slug })} />
+    <If when={e().days > 0 && e().days <= 6}>
+      <H testID="due-week" style={{ padding: 3, borderRadius: 18, ...well() }}>
+        <Each of={Array.from({ length: e().days + 1 }, (_, i) => i)}>{(i) => {
+          const last = () => i() === e().days;
+          return (
+            <V gap={4} style={{ flex: 1, minHeight: dense() ? 56 : 50, alignItems: "center", justifyContent: "center", borderRadius: 15, ...(last() ? soft() : {}) }}>
+              <T t="cap" w={last() || !i() ? 600 : 400} c={i() && !last() ? colors.muted : colors.text}>{!dense() && !i() ? L("Today", "今天") : weekday((e().start + i()) % 7)}</T>
+              <View style={{ height: 16, justifyContent: "center" }}>
+                <If when={last()} else={<If when={dense() && !i()} else={<Dot size={i() ? 4 : 8} c={i() ? colors.faint : colors.text} />}><T t="cap">{L("Today", "今天")}</T></If>}>
+                  <Icon name="flag" size={15} tint={colors.text} weight={2} />
+                </If>
+              </View>
+            </V>
+          );
+        }}</Each>
+      </H>
+    </If>
   );
 }
 
+function work(d: Desk, c: Channel) {
+  const s = d.hub.status(), refs = new Set(c.refs ?? c.items.map((i) => i.id));
+  const tasks = new Map<string, TaskInfo>();
+  for (const i of c.items) if (i.kind === "task") tasks.set(i.id, { ...i, agent: "" });
+  for (const t of [...(s?.recent ?? []), ...(s?.active ?? []).map((t) => ({ ...t, state: "active" }))]) {
+    if (t.channels?.includes(c.slug) ?? refs.has(t.id)) tasks.set(t.id, t);
+  }
+  const all = [...tasks.values()].sort(byTime);
+  const running = all.filter((t) => t.state === "active"), queued = all.filter((t) => isQueued(t.state));
+  const done = all.filter((t) => t.state === "done");
+  // The server caps items, and refs also include decisions. A count here can be a lower bound.
+  const count = String(done.length) + (c.count > c.items.length ? "+" : "");
+  const waiting = d.waiting().filter((w) => refs.has(w.id) || refs.has(w.task ?? "") || w.event?.channel === c.slug).length;
+  const unread = d.projects.unread(c);
+  const attention = [waiting ? L(`${waiting} waiting for you`, `${waiting} 件等你决定`) : "", unread ? L(`${unread} unread`, `${unread} 条未读`) : ""].filter(Boolean).join(" · ");
+  const counts = [L(`${running.length} running`, `${running.length} 件在做`), L(`${queued.length} in line`, `${queued.length} 件排队`), L(`${count} done`, `${count} 件做完了`)];
+  return { all, running, done, numbers: [String(running.length), String(queued.length), count], counts, attention, end: deadline(c.due) };
+}
+type Work = ReturnType<typeof work>;
+
+/** Only a result's own comparison, with bars only for two nonnegative numbers in the same unit. */
+function comparison(d: Desk, slug: string, id: string) {
+  const e = d.hub.events().findLast((e) => e.ref === id && !e.thread && (!e.channel || e.channel === slug) && e.kind === "notice" && e.blocks);
+  const b = readBlocks(e?.blocks).blocks.find((b) => b.type === "compare");
+  if (!b) return null;
+  const r = b.rows[0], values = [r.from, r.to];
+  const max = values.every((v) => typeof v === "number" && v >= 0) ? Math.max(Number(r.from), Number(r.to)) : 0;
+  return { label: r.label, rows: values.map((v, i) => ({ name: i ? b.to : b.from, text: [v, r.unit].filter((s) => s !== undefined).join(" "), pct: max ? Number(v) / max * 100 : null })) };
+}
+
+function Figures(props: { data: NonNullable<ReturnType<typeof comparison>> }) {
+  const rows = () => props.data.rows;
+  return (
+    <V testID="project-figures" gap={6} style={{ marginTop: 10 }}>
+      <Each of={rows()}>{(r, i) => (
+        <H gap={12}>
+          <If when={r().pct !== null} else={<T t="subh" c={colors.muted} style={{ flex: 1 }}>{r().name}</T>}>
+            <View style={{ flex: 1, height: dense() ? 10 : 16, borderRadius: corner.item, overflow: "hidden", ...(i() ? well() : {}) }}>
+              <View style={{ width: `${r().pct ?? 0}%`, height: "100%", borderRadius: corner.item, backgroundColor: i() ? colors.text : colors.press }} />
+            </View>
+          </If>
+          <T t={dense() ? "title2" : "subh"} label={`${props.data.label} · ${r().name} ${r().text}`} w={i() ? 700 : 400} num align="right" c={i() ? colors.text : colors.muted} style={{ minWidth: 66, maxWidth: "55%" }}>{r().text}</T>
+        </H>
+      )}</Each>
+    </V>
+  );
+}
+
+const step = (t: TaskInfo) => {
+  const a = t.activity, line = activityLine(a);
+  return line?.quiet ? line.text : a?.command || a?.step || line?.text;
+};
+function Running(props: { desk: Desk; task: TaskInfo; big?: boolean }) {
+  const d = props.desk, t = () => props.task;
+  const duration = () => since(t().started), number = () => duration().match(/^\d+/)?.[0];
+  const where = () => [duration().slice(number()?.length ?? 0).trim(), t().host ? L(`on ${t().host}`, `在 ${t().host} 上`) : ""].filter(Boolean).join(L(" ", "，"));
+  const live = () => <If when={step(t())}>{(s) => <Live mono={s() === t().activity?.command} lines={props.big ? 3 : 1}>{s().slice(0, 240)}</Live>}</If>;
+  return (
+    <Row testID="task-row" lead={<Ring size={dense() ? 17 : 20} />} go onPress={() => d.open({ name: "task", id: t().id })}
+      label={[t().title, duration(), step(t())].filter(Boolean).join(" · ")}
+      title={<T t={props.big ? "title2" : "row"} lines={2}>{t().title}</T>} minHeight={props.big ? 136 : dense() ? 54 : 66}
+      trail={props.big ? undefined : [dense() ? t().host : "", duration()].filter(Boolean).join(" · ")}
+      below={<V gap={3}>
+        <If when={props.big}>
+          <H gap={10} style={{ alignItems: "baseline", marginTop: 4 }}>
+            <If when={number()}><T t="huge" num>{number()}</T></If>
+            <T t="subh" c={colors.muted} lines={2} style={{ flex: 1 }}>{where()}</T>
+          </H>
+        </If>
+        {live()}
+      </V>} />
+  );
+}
+
+function ProjectCard(props: { desk: Desk; project: Channel }) {
+  const d = props.desk, c = () => props.project, m = computed(() => work(d, c()));
+  const route = (): Route => ({ name: "project", slug: c().slug });
+  const pick = () => d.pick(route());
+  const label = () => [c().name, m().attention, c().goal, m().end?.text, ...m().counts].filter(Boolean).join(" · ");
+  const first = () => m().running[0], last = () => m().done[0];
+  const note = () => <If when={m().attention}><T t="subh" w={600}>{m().attention}</T></If>;
+  const figures = computed(() => last() && comparison(d, c().slug, last().id));
+  if (d.wide()) return (
+    <Card>
+      <ListRow testID={`project-${c().slug}`} selected={d.selected(route())} label={label()} onPress={pick}
+        title={<V gap={3} style={{ padding: 4 }}>
+          <H gap={8}>
+            <T t="head" lines={2} style={{ flex: 1 }}>{c().name}</T>
+            <T t="subh" c={colors.muted} num>{ago(c().last_activity)}</T>
+          </H>
+          {note()}
+          <If when={c().goal}><T t="subh" c={colors.muted} lines={2}>{c().goal}</T></If>
+          <H gap={6} style={{ flexWrap: "wrap", marginTop: 6 }}>
+            <If when={first()}><Ring size={14} /></If>
+            <T t="cap">{m().counts[0]}</T><Icon name="clock" size={14} tint={colors.muted} /><T t="cap">{m().counts[1]}</T>
+            <T t="cap">{m().counts[2]}</T>
+          </H>
+          <If when={first()}>{(t) => <Live t="cap">{[step(t()) || t().title, since(t().started)].filter(Boolean).join(" · ")}</Live>}</If>
+          <If when={last()}>{(t) => <T t="cap" lines={1} c={colors.muted}>{L(`Last done · ${t().title}`, `刚做完 · ${t().title}`)}</T>}</If>
+          <If when={m().end}>{(e) => <T t="subh" w={600}>{e().text}</T>}</If>
+        </V>} />
+    </Card>
+  );
+  return (
+    <V gap={18}>
+      <Card>
+        <Row testID={`project-${c().slug}`} label={label()} onPress={pick}
+          title={<V gap={3} style={{ paddingVertical: 7 }}>
+            <H gap={8}><T t="title" lines={2} style={{ flex: 1 }}>{c().name}</T><Icon name="chevron" size={18} tint={colors.faint} weight={2.4} /></H>
+            {note()}
+            <H gap={10}>
+              <T t="subh" c={colors.muted} lines={2} style={{ flex: 1 }}>{c().goal}</T>
+              <If when={m().end}>{(e) => <T t="subh" num w={600}>{e().text}</T>}</If>
+            </H>
+            <If when={m().end && m().end!.days > 0 && m().end!.days <= 6}><View style={{ paddingTop: 12 }}><Days end={m().end!} /></View></If>
+          </V>} />
+        <Each of={m().running} key={(t) => t.id}>{(t) => <Running desk={d} task={t()} />}</Each>
+        <Row label={m().counts.join(" · ")} onPress={pick} minHeight={54} title={<H testID={`counts-${c().slug}`}>
+          <Each of={[0, 1, 2]}>{(i) => (
+            <H gap={6} style={{ flex: 1, justifyContent: "center", alignItems: "baseline", borderLeftWidth: i() ? 0.75 : 0, borderLeftColor: colors.line }}>
+              <T t="title2" num>{m().numbers[i()]}</T>
+              <T t="subh" c={colors.muted} style={{ flexShrink: 1 }}>{[L("running", "在做"), L("in line", "排队"), L("done", "做完")][i()]}</T>
+            </H>
+          )}</Each>
+        </H>} />
+      </Card>
+      <If when={last()}>{(t) => (
+        <Group testID={`last-${c().slug}`} title={L("Last done", "刚做完")}>
+          <Row label={t().title} onPress={() => d.open({ name: "task", id: t().id })} title={<V style={{ paddingVertical: 5 }}>
+            <H gap={10}><T t="row" lines={2} style={{ flex: 1 }}>{t().title}</T><T t="subh" num c={colors.muted}>{ago(t().updated)}</T></H>
+            <If when={figures()}>{(f) => <Figures data={f()} />}</If>
+          </V>} />
+        </Group>
+      )}</If>
+    </V>
+  );
+}
+
+export const firstProject = (d: Desk): Route | null => {
+  const c = d.projects.list().find((c) => c.status === "active");
+  return c ? { name: "project", slug: c.slug } : null;
+};
+
 export function ProjectsPage(props: { desk: Desk }) {
-  const d = props.desk;
-  d.settings.load(); // the names of the automations, for a new project
-  const form = signal<Form | null>(null);
-  const query = signal("");
-  const showArchived = signal(false);
+  const d = props.desk, form = signal<Form | null>(null), query = signal(""), expanded = signal(false);
   const asked = () => query().trim().toLowerCase();
   const found = (status: Channel["status"]) => d.projects.list().filter((c) => c.status === status && `${c.name}\n${c.goal}`.toLowerCase().includes(asked()));
   const active = computed(() => found("active")), archived = computed(() => found("archived"));
-  return (
-    <Page testID="projects" wide={d.wide()}>
-      <Head detail={L("One for each long-running piece of work: its goal, notes and tasks.", "长期的事分开管：各有目标、说明和任务。")}
-        aside={<Button testID="new-project" icon="plus" label={L("New project", "新建项目")} onPress={() => form.set(newProject())} />} />
-      <If when={d.projects.list().length > SEARCH_FROM}>
-        <SearchField testID="project-search" value={query()} onChange={query.set} onSubmit={() => {}} onClear={() => query.set("")} placeholder={L("Search by name or goal", "搜索名称或目标")} clearLabel={L("Clear search", "清除搜索")} />
-      </If>
-      <View testID="projects-active">
-        <Each of={active()} key={(c) => c.slug}>{(c) => <ProjectLine desk={d} project={c()} />}</Each>
-        <If when={!active().length}>
-          <If when={d.projects.list().length} else={<Nothing loaded={d.projects.error() === ""} error={d.projects.error() ?? ""} again={d.projects.load} none={L("No projects yet. Make one for work that goes on for a while: its runs then know the goal, the repositories and your notes.", "还没有项目。给一件要做一阵子的事建一个，之后每次运行都知道目标、仓库和你的说明。")} />}>
-            <Empty text={asked() ? L("No project matches", "没有匹配的项目") : L("No project is under way.", "没有进行中的项目。")} />
+  const show = () => expanded() || !!asked();
+  const title = () => L("Projects", "项目"), create = () => L("New project", "新建项目");
+  const make = () => { d.settings.load(); form.set(newProject()); };
+  const bar = () => <BarButton testID="new-project" icon="plus" label={create()} onPress={make} />;
+  const big = () => {
+    const n = active().length;
+    return n ? L(`${n} active ${n === 1 ? "project" : "projects"}`, `${n} 个项目在做`) : title();
+  };
+  const sub = () => {
+    const at = ago(active()[0]?.last_activity);
+    return at ? L(`${weekday(new Date().getDay())} · Active ${at}`, `${weekday(new Date().getDay())} · ${at}有动静`) : undefined;
+  };
+  const body = () => <>
+    <If when={d.projects.list().length > 8 || query()}>
+      <SearchField testID="project-search" value={query()} onChange={query.set} onSubmit={() => {}} onClear={() => query.set("")} placeholder={L("Search by name or goal", "搜索名称或目标")} clearLabel={L("Clear search", "清除搜索")} />
+    </If>
+    <If when={!d.projects.list().length && d.projects.error() !== ""} else={
+      <>
+        <V testID="projects-active" gap={d.wide() ? 12 : 22}>
+          <Each of={active()} key={(c) => c.slug}>{(c) => <ProjectCard desk={d} project={c()} />}</Each>
+          <If when={!active().length && !(asked() && archived().length)}>
+            <Nothing title={asked() ? L("No project matches", "没有匹配的项目") : archived().length ? L("No active projects", "没有在做的项目") : L("No projects yet", "还没有项目")}
+              text={asked() ? undefined : L("Keep the goal, notes and tasks of a longer job together.", "长期的事分开管，各有目标、说明和任务。")} />
           </If>
+        </V>
+        <If when={!d.wide() || archived().length}>
+          <Group testID="projects-archived">
+            <If when={!asked()}>
+              <Row testID="show-archived" icon="archive" title={L("Archived", "已归档")} trail={archived().length ? String(archived().length) : L("None", "没有")}
+                end={<Icon name={expanded() ? "chevron-up" : "chevron-down"} size={16} tint={colors.muted} />} onPress={() => expanded.update((v) => !v)} />
+            </If>
+            <If when={show()}>
+              <Each of={archived()} key={(c) => c.slug}>{(c) => <Row testID={`project-${c().slug}`} title={c().name} sub={c().goal} trail={ago(c().last_activity)} go onPress={() => d.pick({ name: "about", slug: c().slug })} />}</Each>
+              <If when={!archived().length && !asked()}><Row title={L("Archive a finished project in About. You can restore it here.", "做完的项目可以在资料里归档，随时可以在这里恢复。")} c={colors.muted} lines={0} /></If>
+            </If>
+          </Group>
         </If>
-      </View>
-      <If when={archived().length}>
-        <Block testID="projects-archived" title={L("Archived", "已归档")} count={archived().length}
-          aside={<If when={!asked()}><Button testID="show-archived" size="sm" variant="ghost" label={showArchived() ? L("Hide", "收起") : L("Show", "展开")} onPress={() => showArchived.set(!showArchived())} /></If>}>
-          <If when={showArchived() || asked()}><View><Each of={archived()} key={(c) => c.slug}>{(c) => <ProjectLine desk={d} project={c()} />}</Each></View></If>
-        </Block>
-      </If>
-      <ProjectForm desk={d} form={form()} onChange={form.set} onSaved={(slug) => d.pick({ name: "about", slug })} />
-    </Page>
+      </>
+    }>
+      <If when={d.projects.error()} else={<T c={colors.muted}>{L("Loading…", "读取中…")}</T>}><Problem text={d.projects.error()!} again={d.projects.load} /></If>
+    </If>
+    <If when={d.wide()}><ListRow testID="make-project" icon="plus" title={create()} c={colors.muted} onPress={make} /></If>
+    <ProjectForm desk={d} form={form()} onChange={form.set} onSaved={(slug) => d.pick({ name: "about", slug })} />
+  </>;
+  return (
+    <If when={d.wide()} else={<Screen testID="projects" title={title()} root head="huge" heading={big()} sub={sub()} actions={bar()} gap={16}>{body()}</Screen>}>
+      <ListColumn testID="projects-list" title={title()} big={big()} sub={L("Each project has its own goal, notes and tasks.", "长期的事分开管，各有目标、说明和任务。")} bar={bar()}>{body()}</ListColumn>
+    </If>
   );
 }
 
+export function NoProject(props: { desk: Desk }) {
+  return <Screen title={L("Projects", "项目")}><If when={props.desk.projects.error() === ""}><Nothing icon="project" title={L("Choose a project or create one", "选择或新建项目")} /></If></Screen>;
+}
 // ---------------------------------------------------------------- one project's tasks
 
 const PAGE = 30, MOST = 200; // the server's largest page
 /** What needs the owner first, then what runs, then what waits its turn. */
-const ORDER = ["blocked", "proposed", "active", "waiting", "parked", "nohost", "inbox"];
 
 /** One line on how a task stands: its agent's last step, the machine it waits for, or its latest result. */
 const latest = (t: TaskInfo) => (t.activity ? activityLine(t.activity)?.text : t.state === "nohost" ? needsLabel(t.needs) : t.summary ?? t.runs?.at(-1)?.summary?.split("\n")[0]);

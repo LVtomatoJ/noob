@@ -14,7 +14,7 @@ import { TaskHistory } from "./history";
 import { DocPage, KnowledgePage } from "./knowledge";
 import { MachineDetail } from "./machine";
 import { MachinesPage } from "./machines";
-import { ProjectAbout, ProjectsPage, ProjectTasks } from "./projects";
+import { firstProject, NoProject, ProjectAbout, ProjectsPage, ProjectTasks } from "./projects";
 import { SkillPage, SkillsPage } from "./skills";
 import { TaskDetail } from "./task";
 import { firstToday, TodayList, TodayPage } from "./today";
@@ -33,7 +33,7 @@ const old = (title: string, page: JSX.Element, root = false) => <Screen title={t
 
 export const PLACE: Record<Place, PlaceView> = {
   today: { page: (d) => <TodayPage desk={d} />, List: (d) => <TodayList desk={d} />, first: firstToday },
-  projects: { page: (d) => old(L("Projects", "项目"), <ProjectsPage desk={d} />, true) },
+  projects: { page: (d) => <ProjectsPage desk={d} />, List: (d) => <ProjectsPage desk={d} />, first: firstProject, none: (d) => <NoProject desk={d} /> },
   automations: { page: (d) => old(L("Automations", "自动化"), <AutomationsPage desk={d} />, true) },
   skills: { page: (d) => old("Skills", <SkillsPage desk={d} />) },
   knowledge: { page: (d) => old(L("Knowledge", "知识库"), <KnowledgePage desk={d} />) },
