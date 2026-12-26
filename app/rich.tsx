@@ -3,15 +3,19 @@ import { type ViewStyle, View, Text, platform, openUrl, token } from "nsh";
 import { type MarkdownExtension, type TextViewInline, type TextViewBlock, type TextViewCustomNode, TextView } from "nsh/base";
 import { L } from "./i18n";
 import { parseHubMarkdown } from "./markdown";
-import { messageTags, taskTagId } from "./message-tags";
-import { STATE_OF, MONO, linkColor } from "./parts";
-import { corner, alpha, colors, size } from "./ui";
+import { cardTagId, messageTags, taskTagId } from "./message-tags";
+import { linkColor, MONO } from "./parts";
+import { colors, corner, size, ty, type TypeName } from "./ui";
 
 /** Opens a task's page from a T-0000 in any text (set by the channel). */
 export let taskLink: (id: string) => void = () => {};
 export const setTaskLink = (f: typeof taskLink) => { taskLink = f; };
 
-/** A task's state from the hub's status (set by the channel), for the chips' dots. */
+/** Opens a card (a decision, a list to approve) from its id in any text (set by the shell). */
+export let cardLink: (id: string) => void = () => {};
+export const setCardLink = (f: typeof cardLink) => { cardLink = f; };
+
+/** A task's state from the hub's status (set by the channel). */
 export let taskState: (id: string) => string | undefined = () => undefined;
 export const setTaskState = (f: typeof taskState) => { taskState = f; };
 
@@ -163,63 +167,52 @@ function linkRepoRefs(text: string, context = ""): string {
 export const chipText = { cursor: "pointer", userSelect: "none" } as const;
 /** A message's first line, without markdown marks, for a one-line quote. */
 export const firstLine = (t: string) => (t.split("\n").find((l) => l.trim()) ?? "").replace(/^\s*(#+|>)\s*/, "").replace(/[*_`]/g, "").trim().slice(0, 80);
-const chipFrame = (): ViewStyle => ({
-  cursor: "pointer", verticalAlign: "middle", flexDirection: "row", alignItems: "center", gap: 5, marginHorizontal: 2, height: 20,
-  borderRadius: corner.badge, borderCurve: "continuous", backgroundColor: alpha(colors.text, 0.07),
+const chipFrame = (you?: boolean): ViewStyle => ({
+  cursor: "pointer", verticalAlign: "middle", justifyContent: "center", marginHorizontal: 2, height: 20, paddingHorizontal: 6,
+  borderRadius: corner.badge, borderCurve: "continuous", backgroundColor: you ? colors.youFill : colors.wash,
 });
-const chipHover = (): ViewStyle => ({ backgroundColor: alpha(colors.text, 0.12) });
 
-function Custom(props: { node: TextViewCustomNode; small: boolean }) {
-  const n = props.node;
-  const fs = props.small ? 12 : 13;
-  if (n.name === "task") {
-    const st = () => STATE_OF()[taskState(n.text!) ?? ""];
-    return (
-      <View role="link" testID={`task-chip-${n.text}`} accessibilityLabel={L(`Task ${n.text}`, `任务 ${n.text}`)} onPress={() => taskLink(n.text!)}
-        hoverStyle={chipHover()} style={{ ...chipFrame(), paddingHorizontal: 6 }}>
-        <If when={st()}>
-          <View style={{ cursor: "pointer", width: 6, height: 6, borderRadius: 3, backgroundColor: st()?.[1] ?? colors.muted }} />
-        </If>
-        <Text style={{ ...chipText, fontFamily: MONO, fontSize: fs, lineHeight: 16, color: colors.text }}>{n.text}</Text>
-      </View>
-    );
-  }
+/** The id of a task or a card, pressed to open it. */
+function Custom(props: { node: TextViewCustomNode; fontSize: number; you?: boolean }) {
+  const id = props.node.text!, task = props.node.name === "task";
   return (
-    <View style={{ verticalAlign: "middle", height: 20, justifyContent: "center", marginHorizontal: 2, paddingHorizontal: 6, borderRadius: corner.badge, backgroundColor: alpha(colors.text, 0.07) }}>
-      <Text style={{ fontFamily: MONO, fontSize: fs, lineHeight: 16, color: colors.muted }}>{n.text}</Text>
+    <View role="link" testID={`${task ? "task" : "card"}-chip-${id}`} accessibilityLabel={task ? L(`Task ${id}`, `任务 ${id}`) : L(`Card ${id}`, `卡片 ${id}`)} onPress={() => (task ? taskLink(id) : cardLink(id))}
+      hoverStyle={props.you ? { opacity: 0.86 } : { backgroundColor: colors.press }} style={chipFrame(props.you)}>
+      <Text style={{ ...chipText, fontFamily: MONO, fontSize: props.fontSize, lineHeight: 16, color: props.you ? colors.onYou : colors.text }}>{id}</Text>
     </View>
   );
 }
 
-/** Selectable message Markdown. */
-export function Rich(props: { text: string; muted?: boolean; quiet?: boolean; context?: string; scale?: number; report?: boolean }) {
-  const small = !!(props.muted || props.quiet);
+/** Selectable message Markdown. `muted`, `quiet`: smaller and grey; `you`: on the red slab; `w`: its weight. */
+export function Rich(props: { text: string; muted?: boolean; quiet?: boolean; context?: string; scale?: number; report?: boolean; you?: boolean; w?: number; t?: TypeName }) {
   const k = () => props.scale ?? 1;
-  const fontSize = () => (props.quiet ? 13 : props.muted ? size.small : size.text) * k();
-  const lineHeight = () => (props.quiet ? 19 : small ? 21 : size.line) * k();
+  // a report keeps the size its reader scales; what is said takes the text styles of the screen it is on
+  const type = () => (props.report ? { fontSize: size.text, lineHeight: size.line } : ty(props.t ?? (props.quiet ? "foot" : props.muted ? "subh" : "body")));
+  const fontSize = () => type().fontSize as number * k(), lineHeight = () => type().lineHeight as number * k();
+  const code = () => Math.round(fontSize() * 0.87 * 2) / 2;
+  const ink = () => (props.you ? colors.onYou : props.muted || props.quiet ? colors.muted : colors.text);
   const doc = () => {
     // Reports preserve identifiers as text; chat-only chips can replace a heading prefix with an invisible attachment.
     const d = parseHubMarkdown(linkRepoRefs(props.text, props.context), props.report, props.report ? [] : EXTENSIONS);
     return messageTags({ ...d, blocks: ghBlocks(d.blocks) }, platform.os);
   };
   return (
-    <View style={{ gap: 6 }}>
-      <TextView
-        document={doc()}
-        selectable
-        onLinkPress={({ url }) => {
-          const task = taskTagId(url);
-          if (task) taskLink(task);
-          else if (/^(https?|mailto):/i.test(url)) void openUrl(url).catch(() => {});
-        }}
-        renderCustom={(node) => <Custom node={node} small={small} />}
-        styles={{
-          root: { gap: 8 * k(), fontSize: fontSize(), lineHeight: lineHeight(), color: small ? colors.muted : colors.text },
-          code: { fontFamily: MONO, fontSize: (small ? 13 : 14.5) * k(), color: colors.text, backgroundColor: alpha(colors.text, 0.07) },
-          emphasis: { fontStyle: "normal", fontWeight: "600" },
-          link: { color: linkColor(), textDecorationColor: token("link-underline") },
-        }}
-      />
-    </View>
+    <TextView
+      document={doc()}
+      selectable
+      onLinkPress={({ url }) => {
+        const task = taskTagId(url), card = cardTagId(url);
+        if (task) taskLink(task);
+        else if (card) cardLink(card);
+        else if (/^(https?|mailto):/i.test(url)) void openUrl(url).catch(() => {});
+      }}
+      renderCustom={(node) => <Custom node={node} fontSize={code()} you={props.you} />}
+      styles={{
+        root: { gap: 8 * k(), fontSize: fontSize(), lineHeight: lineHeight(), color: ink(), ...(props.w ? { fontWeight: props.w } : {}) },
+        code: { fontFamily: MONO, fontSize: code(), color: props.you ? colors.onYou : colors.text, backgroundColor: props.you ? colors.youFill : colors.codeFill },
+        emphasis: { fontStyle: "normal", fontWeight: "600" },
+        link: props.you ? { color: colors.onYou, textDecorationColor: colors.onYou } : { color: linkColor(), textDecorationColor: token("link-underline") },
+      }}
+    />
   );
 }

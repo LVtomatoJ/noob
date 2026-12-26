@@ -49,10 +49,10 @@ export function createSender(hub: Hub, putBack: (o: Outgoing) => void) {
     holds.set(id, setTimeout(() => { holds.delete(id); void deliver(id); }, UNDO_MS));
     return id;
   }
-  /** Takes back one that has not left (the latest without an id): its words return to the box they were written in. */
+  /** Takes back one that has not left (the latest without an id) or could not: its words return to the box they were written in. */
   function undo(id?: string): boolean {
     const o = id ? untracked(outbox).find((x) => x.id === id) : untracked(outbox).findLast((x) => x.state === "held");
-    if (!o || !holds.has(o.id)) return false;
+    if (!o || !(holds.has(o.id) || o.state === "failed")) return false;
     clearTimeout(holds.get(o.id));
     holds.delete(o.id);
     outbox.update((l) => l.filter((x) => x.id !== o.id));

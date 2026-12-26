@@ -12,10 +12,12 @@ import { Problem } from "./parts";
 import { isRead } from "./read";
 import { releaseKeyboard } from "./reader";
 import { createTimelineWindow } from "./timeline";
-import { Button, colors, dense, float, focusRing, Frame, Icon, size, Spinner, T, touch } from "./ui";
+import { Button, colors, dense, float, focusRing, Frame, Icon, size, T, touch } from "./ui";
 
 /** Newest messages shown; older ones wait behind a button, so the list stays short. */
 const PAGE = 200;
+/** How long a card may be missing from the hub's list of open ones before it counts as settled. */
+const SETTLED_MS = 120_000;
 /** This close to the end the list follows it. */
 const AT_END = 24;
 type TimelineRow = Row | { key: string; unread: true } | { key: string; more: number; asks?: boolean };
@@ -68,10 +70,9 @@ export function Conversation(props: {
   });
   // one answer state for every view: the owner may answer a card in the main chat that a project also shows
   const answered = computed(() => {
-    if (!slug) return d.answered();
-    const here = shown(), done = new Set([...d.answered(), ...answeredIds(here)]), open = hub.status()?.decisions, from = hub.events()[0]?.ts;
-    // of a card older than what this device holds the answer may be missing: the hub lists every open card
-    if (open) for (const e of here) if (isAsk(e) && (!from || e.ts < from) && !open.some((x) => x.id === e.ref)) done.add(e.ref!);
+    const here = shown(), done = new Set([...d.answered(), ...(slug ? answeredIds(here) : [])]), open = hub.status()?.decisions;
+    // the hub lists every open card: one it no longer has was settled elsewhere. A new one may be here before that list is.
+    if (open) for (const e of here) if (isAsk(e) && Date.now() - Date.parse(e.ts) > SETTLED_MS && !open.some((x) => x.id === e.ref)) done.add(e.ref!);
     return done;
   });
 
@@ -218,7 +219,7 @@ export function Conversation(props: {
     );
   };
   const none = () => (
-    <If when={hub.loaded() && feed().state !== "loading"} else={<View testID="conversation-loading" style={{ alignItems: "center", paddingTop: 80 }}><Spinner size={22} tint={colors.muted} /></View>}>
+    <If when={hub.loaded() && feed().state !== "loading"} else={<T testID="conversation-loading" c={colors.muted}>{L("Loading…", "读取中…")}</T>}>
       <View testID="conversation-empty" style={{ gap: 6, paddingVertical: 32 }}>
         <T t="title3">{slug ? L("Nothing here yet", "这里还没有动静") : L("Say what you need", "说说你要做什么")}</T>
         <T c={colors.muted}>{slug ? L("This project’s results and decisions land here. What you say here stays with the project.", "这个项目的结果和决定会出现在这里。在这里说的话只留在项目里。") : L("Noob works in the background and answers here.", "Noob 在后台工作，会在这里回答。")}</T>
