@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { alertStatePath, allowedParallel, busyShare, canRunHeavy, cleanupLine, diskAlertDue, hostSlots, pressureOf, readAlertState, staleDerivedData, writeAlertState } from "../src/resources";
@@ -270,6 +270,65 @@ test("reapScratch keeps fresh plain dirs and loose files, drops stale ones, and 
     expect(existsSync(join(root, "t10504-deep", "apps", "repo"))).toBe(true);
   } finally { rmSync(root, { recursive: true, force: true }); }
 }, 180_000); // dozens of git processes: seconds on an idle machine, over a minute on a busy one
+
+test("reapScratch deletes read-only dirs and says which dirs it could not delete and why", async () => {
+  const { reapScratch, undeletedText } = require("../src/resources");
+  const root = mkdtempSync(join(tmpdir(), "noob-undeleted-"));
+  const old = new Date(Date.now() - 30 * 86400e3);
+  const path = process.env.PATH;
+  const bin = mkdtempSync(join(tmpdir(), "noob-no-docker-"));
+  writeFileSync(join(bin, "docker"), "#!/bin/sh\necho no daemon >&2\nexit 1\n", { mode: 0o755 });
+  const make = (name: string) => {
+    mkdirSync(join(root, name, "sub"), { recursive: true });
+    writeFileSync(join(root, name, "sub", "f"), "x");
+    for (const p of ["sub/f", "sub", ""]) utimesSync(join(root, name, p), old, old);
+  };
+  const pass = () => reapScratch({ resources: { scratch_dirs: [root] } }, new Set(), true);
+  try {
+    make("t10500-read-only");
+    chmodSync(join(root, "t10500-read-only", "sub"), 0o555);
+    expect(await pass()).toMatchObject({ removed: 1, kept: 0 });
+    expect(undeletedText()).toBeNull();
+    make("t10501-stuck");
+    chmodSync(root, 0o555); // nobody but root can take the dir itself out of here
+    process.env.PATH = `${bin}:${path}`;
+    expect(await pass()).toMatchObject({ removed: 0, kept: 1 });
+    expect(undeletedText()!.en).toContain(`${join(root, "t10501-stuck")} (E`);
+    expect(undeletedText()!.en).toContain("docker: no daemon");
+  } finally { process.env.PATH = path; chmodSync(root, 0o755); for (const d of [root, bin]) rmSync(d, { recursive: true, force: true }); }
+  expect(undeletedText()).toBeNull(); // gone since: no longer reported
+});
+
+// needs a Docker that can run alpine:3
+const alpine = Bun.which("docker") && Bun.spawnSync(["docker", "image", "inspect", "alpine:3"]).exitCode === 0;
+test.skipIf(!alpine)("reapScratch deletes files a container left as root, but not under a running container", async () => {
+  const { reapScratch, undeletedText } = require("../src/resources");
+  const root = mkdtempSync(join(tmpdir(), "noob-root-owned-"));
+  const dir = join(root, "t10500-build");
+  const docker = (...args: string[]) => { const r = Bun.spawnSync(["docker", ...args]); expect(r.exitCode).toBe(0); return r.stdout.toString().trim(); };
+  const pass = () => reapScratch({ resources: { scratch_dirs: [root] } }, new Set(), true);
+  let id = "";
+  try {
+    mkdirSync(dir);
+    writeFileSync(join(root, "outside"), "x");
+    id = docker("run", "-d", "--network", "none", "-v", `${dir}:/d`, "alpine:3", "sh", "-c",
+      "mkdir -p /d/a/b && echo x > /d/a/b/f && ln -s /d/../outside /d/a/link && chmod 700 /d/a && touch -d '2020-01-01' /d/a/b/f /d/a/b /d/a /d && touch /tmp/ready && sleep 300");
+    for (let i = 0; Bun.spawnSync(["docker", "exec", id, "test", "-e", "/tmp/ready"]).exitCode !== 0; i++) { if (i > 50) throw new Error("not ready"); await Bun.sleep(100); }
+    const name = docker("inspect", "-f", "{{.Name}}", id).slice(1);
+    expect(await pass()).toMatchObject({ removed: 0 });
+    expect(existsSync(join(dir, "a"))).toBe(true);
+    expect(undeletedText()!.en).toMatch(new RegExp(`\\((container|容器) ${name} `));
+    docker("rm", "-f", id); id = "";
+    expect(await pass()).toMatchObject({ removed: 1 });
+    expect(existsSync(dir)).toBe(false);
+    expect(existsSync(join(root, "outside"))).toBe(true);
+    expect(undeletedText()).toBeNull();
+  } finally {
+    if (id) Bun.spawnSync(["docker", "rm", "-f", id]);
+    if (existsSync(dir)) Bun.spawnSync(["docker", "run", "--rm", "-v", `${root}:/r`, "alpine:3", "rm", "-rf", "/r/t10500-build"]);
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 60_000);
 
 test("reapScratch spreads a pass over ticks by its time budget and reports the totals once", async () => {
   const { reapScratch } = require("../src/resources");
