@@ -348,6 +348,32 @@ describe("machines", () => {
     expect(app.shows("id:slots-studio >> text:1 / 4")).toBe(true);
   });
 
+  test("the same runners line up even when one machine does not report capacity", async () => {
+    const app = await page({}, { hosts: [machine("box", { slots: 2, free: 2 }), machine("tower")] });
+    await app.waitFor("id:machine-claude-tower");
+    expect(app.shows("id:slots-tower")).toBe(false);
+    expect(app.layout("id:machine-claude-tower")!.y).toBe(app.layout("id:machine-claude-box")!.y);
+  });
+
+  test("saving tags on one machine leaves drafts for other machines alone", async () => {
+    const puts: unknown[] = [];
+    const app = await page({ [`PUT ${URL}/api/settings`]: (r: { body?: string | null }) => {
+      const current = JSON.parse(r.body!);
+      puts.push(current);
+      return { body: { ...view, current } };
+    } });
+    await app.type("id:tags-mini", "bench");
+    await app.press("id:machine-open-box");
+    await app.waitFor("id:page-host");
+    await app.type("id:page-host >> id:tags-box", "docker");
+    await app.press("id:page-host >> id:tags-save");
+    await app.waitUntil(() => puts.length > 0);
+    expect(puts).toEqual([{ fleet: { host_tags: { box: ["docker"] } } }]);
+    await app.press("id:back");
+    await app.waitFor("id:tags-save");
+    expect(app.value("id:tags-mini")).toBe("bench");
+  });
+
   test("joining shows both installers and the command for an existing install", async () => {
     const app = await page({}, {}, phone);
     await app.press("id:join-machine");

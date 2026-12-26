@@ -41,12 +41,13 @@ export function fleet(d: Desk) {
   // The list is pushed by the primary. If it goes away its last push still calls it online.
   const online = computed((): Machine[] => (s()?.hosts ?? []).filter((h) => !(lost() && h.primary)));
   const offline = computed(() => {
+    if (!s()) return [];
     const all = new Map<string, HostRow>(known().map((h) => [h.host, h]));
     for (const h of s()?.hosts ?? []) {
-      if (lost() && h.primary) all.set(h.host, { priority: 0, ...all.get(h.host), ...h, seen: s()?.hub?.seen ?? h.seen });
+      if (lost() && h.primary) all.set(h.host, { priority: 0, ...all.get(h.host), ...h });
       else all.delete(h.host);
     }
-    return [...all.values()];
+    return [...all.values()].map((h) => lost() && h.primary ? { ...h, seen: s()?.hub?.seen ?? h.seen } : h);
   });
   const workers = () => online().filter((h) => !h.worker_disabled);
   const free = () => !lost() && workers().length && workers().every((h) => h.free != null) ? workers().reduce((n, h) => n + h.free!, 0) : undefined;
@@ -327,16 +328,18 @@ export function Running(props: { desk: Desk; h: Machine; detail?: boolean; rows?
   );
 }
 
+const factHeight = () => dense() ? 32 : 52;
 function Fact(props: { title: string; testID?: string; children: JSX.Element }) {
-  return <H testID={props.testID} gap={8} style={{ minHeight: dense() ? 32 : 52 }}>
+  return <H testID={props.testID} gap={8} style={{ minHeight: factHeight() }}>
     <RowLine /><T t="row" style={{ flexGrow: 1 }}>{props.title}</T>{props.children}
   </H>;
 }
 
-export function Slots(props: { h: Machine }) {
+const hasCapacity = (h: Machine) => h.slots != null || h.free != null;
+export function Slots(props: { h: Machine; align?: boolean }) {
   const h = () => props.h;
   return (
-    <If when={h().slots != null || h().free != null}>
+    <If when={hasCapacity(h())} else={<If when={props.align}><View style={{ height: factHeight() }} /></If>}>
       <Fact title={L("Running", "同时在做")} testID={`slots-${h().host}`}>
         <If when={h().free != null}><T t="subh" c={colors.muted} num>{L(`${h().free} free`, `还能接 ${h().free} 件`)}</T></If>
         <If when={h().slots}>
@@ -366,7 +369,7 @@ function Entry(props: { desk: Desk; h: Machine; now: number; edit: Edits; fleet:
       <Running desk={d} h={h()} rows={props.rows} now={props.now} />
       <If when={d.wide()}>
         <V style={{ paddingHorizontal: 18, paddingBottom: 6 }}>
-          <Slots h={h()} />
+          <Slots h={h()} align={f.online().some(hasCapacity)} />
           <Each of={RUNNERS} key={(c) => c}>{(c) => <Runner cli={c()} h={h()} now={props.now} />}</Each>
           <If when={f.row(h().host)}>{(r) => <>
             <Tags row={r()} edit={props.edit} />
