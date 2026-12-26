@@ -275,7 +275,8 @@ export function Composer(props: {
   }
   function deliver(text: string, attached: Attachment[]) {
     if (props.send) return props.send(text, attached);
-    props.onSent?.(d.sender.send({ text, files: attached, ref: untracked(box.ref) ?? props.about, channel: props.channel, box: props.box }));
+    const id = d.sender.send({ text, files: attached, ref: untracked(box.ref) ?? props.about, channel: props.channel, box: props.box });
+    props.onSent?.(id);
   }
   function submit() {
     speech.stop(true);
