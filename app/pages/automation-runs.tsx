@@ -1,4 +1,4 @@
-// A manual run can be requested from the timeline, the list or the detail. They share one pending request.
+// A manual run can be requested from the list or the detail. They share one pending request.
 import { computed, effect, signal, untracked, View } from "nsh";
 import { type Desk, keepsWriting } from "../desk";
 import { type Automation, automationOf, automationTitle, cliName, doing, isQueued, type TaskInfo } from "../hub";
@@ -10,7 +10,7 @@ import { confirmEndTask } from "./task";
 
 const FIRST = 5;
 const waiting = (t: TaskInfo) => t.state === "inbox" || t.state === "nohost";
-export const canRun = (a: Automation) => a.task !== false && !a.each && !!a.prompt;
+const canRun = (a: Automation) => a.task !== false && !a.each && !!a.prompt;
 export const running = (d: Desk, id: string) => d.hub.status()?.active.filter((t) => automationOf(t) === id) ?? [];
 const live = (d: Desk, id: string) => [
   ...running(d, id).map((t) => ({ ...t, state: "active" })),
@@ -33,7 +33,7 @@ keepsWriting(() => { requests.set(new Map()); unavailable.set(false); });
 /** This long without a sign of the run, it has come and gone unseen: a status leaves out quiet ones. Counted up so its page reads the runs again. */
 const ANSWER = 2 * 60_000, unseen = signal(0);
 const forget = (id: string) => requests.update((all) => { const rest = new Map(all); rest.delete(id); return rest; });
-export function manual(d: Desk, id: string) {
+function manual(d: Desk, id: string) {
   const request = () => requests().get(id);
   const queued = () => live(d, id).some(waiting);
   const more = () => !!running(d, id).length;

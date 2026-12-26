@@ -42,6 +42,7 @@ How Noob looks and why. [`app/ui/README.md`](app/ui/README.md) covers the compon
 
 - Things that are happening move: a turning ring, a step whose words breathe. Nothing else moves by itself, except the propeller when the sign-in page opens.
 - What the system asks for as "less movement" is respected everywhere.
+- In Automations the time ruler follows a horizontal drag. A tap or release settles on a start with the `move` spring, instantly with reduced motion. Each stop has the same room, even a minute apart. The time, count and rows change together at the stop. Only live runs get the ring and breathing step. The usual row press, hover and keyboard focus apply.
 
 ## The mark
 
