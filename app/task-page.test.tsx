@@ -1,0 +1,425 @@
+// One task in Today, opened from a message, and through a run changing state.
+import { expect, open, test } from "nsh/test";
+import { go, here, hub, status, STORAGE, ts, URL } from "./testing";
+
+const wide = { width: 1280, height: 860, platform: "macos" as const, storage: STORAGE };
+const phone = { width: 390, height: 844, platform: "ios" as const, storage: STORAGE };
+const demo = { "hub.url": "http://demo", "hub.token": "demo", "hub.notifyAsked": "1", "hub.lang": "zh" };
+const task = { ...status.active[0], state: "active", started: ts(40) };
+const done = status.recent[0];
+const failed = { ...done, state: "failed", cli: "claude", summary: "Missing a format" };
+const get = `GET ${URL}/api/tasks/get?*`, cancel = `POST ${URL}/api/tasks/cancel`;
+const retry = `POST ${URL}/api/tasks/retry`, restore = `POST ${URL}/api/tasks/restore`;
+const notice = (i: number, text: string, extra = {}) => ({ id: `note-${i}`, ts: ts(i), from: "noob@linux-box", kind: "notice", ref: done.id, text, ...extra });
+type App = Awaited<ReturnType<typeof open>>;
+const see = async (app: App, id = "running-T-0007") => {
+  await app.press(`id:${id}`);
+  await app.waitFor("id:task-page");
+};
+const live = (t: object) => ({ ...hub([]), [`GET ${URL}/api/status`]: { body: { ...status, active: [t] } }, [get]: { body: t } });
+const recent = (t: object) => ({ ...hub([]), [`GET ${URL}/api/status`]: { body: { ...status, recent: [t] } }, [get]: { body: t } });
+const record = (posts: unknown[]) => (r: { body?: string | null }) => {
+  posts.push(JSON.parse(r.body!));
+  return { body: { ok: true } };
+};
+
+test("a running task shows its agent's plan as a checklist and times the finished steps", async () => {
+  const plan = [{ text: "Read the files", state: "done", at: ts(30) }, { text: "Test on a phone", state: "active" }, { text: "Open a PR", state: "todo" }];
+  const app = await open("./App.tsx", { ...phone, network: live({ ...task, activity: { at: ts(59), command: "bun test", step: "Checking the gallery", plan }, findings: [{ text: "Images fit", at: ts(57) }] }) });
+  await see(app);
+  await app.waitFor("id:task-plan");
+  expect(app.shows("1 of 3 done")).toBe(true);
+  expect(app.shows("id:task-plan >> text:Test on a phone")).toBe(true);
+  expect(app.shows("id:task-plan >> text:Open a PR")).toBe(true);
+  expect(app.shows("id:task-plan >> text:/[0-9]{2}:[0-9]{2}/")).toBe(true);
+  expect(app.shows("id:task-activity >> text:bun test")).toBe(true);
+  expect(app.shows("Checking the gallery")).toBe(true);
+  expect(app.shows("Images fit")).toBe(true);
+});
+
+test("a task page labels its conversation and folds the old activity log behind a counted section head", async () => {
+  const t = { ...task, request: "Start on the gallery", steps: [{ day: "12-12", time: "15:01", text: "Read the screenshots" }, { day: "12-12", time: "15:04", text: "Opened the PR" }] };
+  const app = await open("./App.tsx", { ...wide, network: live(t) });
+  await see(app);
+  await app.waitFor("id:task-activity-toggle >> text:2");
+  expect(app.shows("id:task-talk-head")).toBe(true);
+  expect(app.shows("Opened the PR")).toBe(false);
+  await app.press("id:task-activity-toggle");
+  await app.waitFor("Opened the PR");
+});
+
+test("the log separates runs, opens a plan step and expands a long command", async () => {
+  const cmd = "bun test " + "example.test.ts ".repeat(8);
+  const log = [{ at: ts(1), run: 0, text: "First pass", item: "Test" }, { at: ts(5), run: 1, text: "Second pass", item: "Test", command: cmd }];
+  const app = await open("./App.tsx", { ...phone, network: live({ ...task, log, log_more: true }) });
+  await see(app);
+  await app.press("id:task-activity-toggle");
+  await app.waitFor("Earlier steps are unavailable.");
+  expect(app.shows("Run 1")).toBe(true);
+  expect(app.shows("Run 2")).toBe(true);
+  expect(app.shows("First pass")).toBe(false);
+  await app.press("id:log-group-0-0");
+  await app.waitFor("First pass");
+  const before = app.layout("id:log-command")!.height;
+  await app.press("id:log-expand");
+  await app.waitUntil(() => app.layout("id:log-command")!.height > before);
+});
+
+test("a task page's box puts what was said last, though the device's clock is behind the hub's", async () => {
+  const ahead = notice(1, "Ahead of this clock", { ref: task.id, thread: true, ts: new Date(Date.now() + 90_000).toISOString() });
+  const app = await open("./App.tsx", { ...wide, network: { ...live(task), [get]: { body: { ...task, events: [ahead] } } }, clock: {} });
+  await see(app);
+  await app.waitFor("Ahead of this clock");
+  await app.type("id:composer", "Look again");
+  await app.press("id:send");
+  await app.waitFor("Look again");
+  expect(app.layout("Look again")!.y).toBeGreaterThan(app.layout("Ahead of this clock")!.y);
+});
+
+test("a task page is its conversation, with old runs, an undoable reply and its own draft", async () => {
+  const posts: { text: string }[] = [];
+  const events = [notice(10, "Check the phone too", { from: "owner", kind: "owner" }), notice(11, "Looks good on phones"), notice(12, "Hub receipt", { from: "hub", kind: "system" })];
+  const app = await open("./App.tsx", { ...wide, clock: {}, network: {
+    ...hub(posts, events), [get]: { body: { ...done, created: ts(1), request: "Fix the layout", runs: [{ ts: ts(5), host: "linux-box", cli: "codex", status: "done", summary: "Fixed the layout" }] } },
+  } });
+  await see(app, "done-T-0005");
+  await app.waitFor("Fix the layout");
+  expect(app.shows("Fixed the layout")).toBe(true);
+  expect(app.shows("Check the phone too")).toBe(true);
+  expect(app.shows("Looks good on phones")).toBe(true);
+  expect(app.shows("Hub receipt")).toBe(false);
+  await app.type("id:composer", "Check on a tablet");
+  await app.press("id:send");
+  expect(app.value("id:composer")).toBe("");
+  await app.waitFor("Check on a tablet");
+  await app.press("id:sent-note >> text:Undo");
+  expect(app.value("id:composer")).toBe("Check on a tablet");
+  await see(app);
+  expect(app.value("id:composer")).toBe("");
+  await see(app, "done-T-0005");
+  expect(app.value("id:composer")).toBe("Check on a tablet");
+  await app.press("id:send");
+  await app.clock!.runFor(8000);
+  await app.waitUntil(() => posts.length === 1);
+  expect(posts[0]).toMatchObject({ text: "Check on a tablet", reply_to: done.id, thread: true });
+});
+
+test("a short task conversation sits on the box and the agent acknowledges the message it took in", async () => {
+  const message = notice(11, "Please check checkout", { ref: task.id, kind: "owner", from: "owner", thread: true });
+  const app = await open("./App.tsx", { ...phone, network: live({ ...task, activity: { at: ts(59), heard: message.id }, events: [message] }) });
+  await see(app);
+  await app.press("id:task-talk");
+  await app.waitFor("id:task-heard");
+  const last = app.layout("Please check checkout")!;
+  expect(app.layout("id:composer")!.y - last.y - last.height).toBeLessThan(120);
+});
+
+test("a running task takes words from Progress, opens Talk and shows when Noob heard them", async () => {
+  const app = await open("./App.tsx", { ...phone, storage: demo, clock: {} });
+  await see(app, "running-T-0118");
+  await app.type("id:composer", "价格页也看看");
+  await app.press("id:send");
+  await app.waitFor("价格页也看看");
+  expect(app.shows("id:task-heard")).toBe(false);
+  await app.clock!.runFor(8000);
+  await app.waitFor("id:task-heard");
+});
+
+test("a task page lists its reports and files under Outputs, newest first, and opens a report in the reader", async () => {
+  const events = [
+    notice(5, "First pass", { attachments: ["/media/1762650000000-first-pass.md", "/media/shot.png"] }),
+    notice(6, "Logs", { attachments: ["/media/log.txt", "/media/build.log"] }),
+    notice(7, "Final", { attachments: ["/media/final-review.md", "/media/1762650000009-first-pass.md"] }),
+    notice(8, "Mine", { from: "owner", kind: "owner", attachments: ["/media/owner-notes.md"] }),
+  ];
+  const app = await open("./App.tsx", { ...wide, network: {
+    ...hub([], events), [get]: { body: done }, [`GET ${URL}/media/1762650000009-first-pass.md*`]: { body: "# Acceptance\n\nAll checks pass." },
+  } });
+  await see(app, "done-T-0005");
+  await app.waitFor("id:task-outputs");
+  expect(app.count("id:task-output")).toBe(3);
+  const y = (name: string) => app.layout(`id:task-outputs >> text:${name}`)!.y;
+  expect(y("first-pass")).toBeLessThan(y("final-review"));
+  expect(y("final-review")).toBeLessThan(y("build.log"));
+  await app.press("id:task-outputs-more");
+  await app.waitFor("id:task-outputs >> text:log.txt");
+  expect(app.count("id:task-output")).toBe(4);
+  await app.press("id:task-output >> nth=0");
+  await app.waitFor("All checks pass.");
+});
+
+test("a report on a task page opens in a dialog that belongs to that page", async () => {
+  const r = notice(9, "Findings", { thread: true, attachments: ["/media/task-report.md"] });
+  const app = await open("./App.tsx", { ...wide, platform: "linux", network: { ...hub([], [r]), [get]: { body: done }, [`GET ${URL}/media/*`]: { body: "# Task findings" } } });
+  await go(app, "chat");
+  await app.press("id:task-chip-T-0005 >> nth=0");
+  await app.waitFor("id:doc-attachment");
+  expect(app.shows("id:doc-reader")).toBe(false);
+  await app.press("id:doc-attachment");
+  await app.waitFor("id:doc-dialog");
+  await app.waitFor("Task findings");
+  await app.keyboard.press("Escape");
+  await app.waitUntil(() => !app.shows("id:doc-reader"));
+  expect(app.shows("id:task-page")).toBe(true);
+  await app.press("id:back");
+  await app.waitFor("id:timeline");
+  expect(app.shows("id:doc-reader")).toBe(false);
+});
+
+test("on macOS a press on a task page's messages or report takes the keyboard from its box", async () => {
+  const events = [notice(11, "Phone layout works"), notice(12, "Report", { attachments: ["/media/acceptance.md"] })];
+  const app = await open("./App.tsx", { ...wide, network: { ...hub([], events), [get]: { body: done }, [`GET ${URL}/media/*`]: { body: "# Acceptance\n\nCopy works here." } } });
+  await see(app, "done-T-0005");
+  await app.waitFor("Phone layout works");
+  await app.type("id:composer", "Draft");
+  await app.keyboard.press("a");
+  await app.waitUntil(() => app.value("id:composer") === "Drafta");
+  await app.drag("Phone layout works", { x: 40, y: 0 });
+  await app.keyboard.press("b");
+  expect(app.value("id:composer")).toBe("Drafta");
+  await app.press("id:doc-attachment");
+  await app.waitFor("Copy works here.");
+  await app.drag("Copy works here.", { x: 40, y: 0 });
+  await app.keyboard.press("c");
+  expect(app.value("id:composer")).toBe("Drafta");
+});
+
+test("a task page sums up its decisions, their answers and the last result under Decisions & updates", async () => {
+  const events = [
+    notice(5, "Merge now?", { kind: "decision", ref: "D-0101", options: ["A: Merge now", "B: Wait"] }),
+    { id: "answer", ts: ts(6), kind: "owner", from: "owner", text: "D-0101 A" },
+    notice(7, "Release this week?", { kind: "decision", ref: "D-0102", options: ["A: Yes", "B: No"] }),
+  ];
+  const app = await open("./App.tsx", { ...wide, network: {
+    ...hub([], events), [get]: { body: { ...done, decisions: ["D-0101", "D-0102"], runs: [{ ts: ts(8), status: "done", summary: "Opened a pull request" }] } },
+  } });
+  await see(app, "done-T-0005");
+  await app.waitFor("id:task-decisions");
+  expect(app.count("id:task-decision")).toBe(2);
+  expect(app.shows("D-0101 · A: Merge now")).toBe(true);
+  expect(app.shows("D-0102 · Needs your decision")).toBe(true);
+  expect(app.shows("id:task-result >> text:Opened a pull request")).toBe(true);
+});
+
+test("a task page's box takes a pasted image and sends it with the words, landing on the end", async () => {
+  const posts: { text: string }[] = [];
+  const events = Array.from({ length: 32 }, (_, i) => notice(i, `Task line ${i}\n${"Longer progress text. ".repeat(6)}`));
+  const app = await open("./App.tsx", { ...wide, clock: {}, network: {
+    ...hub(posts, events), [get]: { body: done }, [`POST ${URL}/api/uploads`]: { body: { url: "/media/shot-1.png" } },
+  } });
+  await see(app, "done-T-0005");
+  await app.paste("id:composer", { files: [here("icon.png")] });
+  await app.waitFor("id:attachment");
+  await app.paste("id:composer", { files: [here("hub.ts")] });
+  await app.waitFor("id:attach-note");
+  await app.type("id:composer", "See the photo");
+  await app.press("id:send");
+  expect(app.count("id:attachment")).toBe(0);
+  await app.clock!.runFor(8000);
+  await app.waitUntil(() => posts.length === 1);
+  expect(posts[0]).toMatchObject({ text: "See the photo", reply_to: done.id, thread: true, attachments: ["/media/shot-1.png"] });
+  await app.waitFor("See the photo");
+});
+
+test("a task's conversation stays on its page, old messages load, and its cards can be answered there", async () => {
+  const posts: { text: string }[] = [];
+  const events = [notice(20, "Private words", { from: "owner", kind: "owner", thread: true }), notice(21, "Private reply", { from: "hub", kind: "system", thread: true }), notice(22, "Public result")];
+  const app = await open("./App.tsx", { ...wide, height: 1300, clock: {}, network: {
+    ...hub(posts, events), [get]: { body: { ...done, decisions: ["D-0701"], events: [notice(1, "An earlier message"), notice(2, "Merge it?", { ref: "D-0701", kind: "decision", options: ["A: Merge", "B: Wait"] })] } },
+  } });
+  await go(app, "chat");
+  await app.waitFor("Public result");
+  expect(app.shows("Private words")).toBe(false);
+  expect(app.shows("Private reply")).toBe(false);
+  await app.press("text:T-0005 >> nth=0");
+  await app.waitFor("An earlier message");
+  expect(app.shows("Private words")).toBe(true);
+  expect(app.shows("Private reply")).toBe(true);
+  await app.press("id:opt-D-0701-A");
+  await app.clock!.runFor(8000);
+  await app.waitUntil(() => posts.length === 1);
+  expect(posts[0]).toMatchObject({ text: "D-0701 A", reply_to: "D-0701", thread: true });
+});
+
+test("a finished task pairs the comparison and open question with its changed files, report and PR", async () => {
+  const app = await open("./App.tsx", { ...wide, storage: demo });
+  await see(app, "done-T-0116");
+  await app.waitFor("id:task-compare >> text:45");
+  expect(app.shows("id:task-compare >> text:50")).toBe(true);
+  expect(app.shows("id:task-changes >> text:+11")).toBe(true);
+  expect(app.shows("id:task-pull >> text:待合并")).toBe(true);
+  await app.press("id:task-pull");
+  expect(app.openedUrls()).toEqual(["https://github.com/acme/website/pull/42"]);
+  await app.press("id:task-waiting >> id:task-decision");
+  await app.waitFor("id:page-card");
+});
+
+const suggestion = notice(30, "Ready", { blocks: [{ type: "next", items: ["Do this weekly"] }] });
+test("a task's page fills its own box and never sends suggested words by itself", async () => {
+  const posts: { text: string }[] = [];
+  const app = await open("./App.tsx", { ...wide, clock: {}, network: { ...hub(posts), [get]: { body: { ...done, events: [suggestion] } } } });
+  await see(app, "done-T-0005");
+  await app.type("id:composer", "Look here first");
+  await app.press("id:next-say");
+  expect(app.value("id:composer")).toBe("Look here first\nDo this weekly");
+  await app.clock!.runFor(8000);
+  expect(posts).toEqual([]);
+});
+
+test("suggested lines go once the task says more or has a question open", async () => {
+  for (const reason of ["later", "blocked", "pending"]) {
+    const t = reason === "blocked" ? { ...done, state: "blocked" } : done;
+    const decisions = reason === "pending" ? [{ ...status.decisions[0], task: done.id }] : status.decisions;
+    const events = [suggestion, ...reason === "later" ? [notice(31, "More")] : []];
+    const app = await open("./App.tsx", { ...wide, network: {
+      ...hub([], events), [`GET ${URL}/api/status`]: { body: { ...status, recent: [t], decisions } }, [get]: { body: { ...t, events } },
+    } });
+    await see(app, reason === "blocked" ? "problem-T-0005" : "done-T-0005");
+    await app.waitFor("Ready");
+    expect(app.shows("id:block-next")).toBe(false);
+  }
+});
+
+test("a stuck task can be ended on its page, and cancelling a running task asks first", async () => {
+  const posts: unknown[] = [];
+  const stuck = { ...done, state: "blocked" };
+  const app = await open("./App.tsx", { ...wide, network: { ...recent(stuck), [cancel]: record(posts) } });
+  await see(app);
+  app.onDialog(() => "Keep");
+  await app.press("id:cancel-task");
+  expect(posts).toEqual([]);
+  app.onDialog((dlg) => dlg.title === "Cancel T-0007?" ? "Cancel task" : null);
+  await app.press("id:cancel-task");
+  await app.waitUntil(() => posts.length === 1);
+  await see(app, "problem-T-0005");
+  await app.waitFor("Stopped, with no open question to answer");
+  app.onDialog((dlg) => dlg.title === "Cancel T-0005?" ? "Cancel task" : null);
+  await app.press("id:cancel-task");
+  await app.waitUntil(() => posts.length === 2);
+  expect(posts).toEqual([{ id: task.id }, { id: stuck.id }]);
+});
+
+test("a phone can mark a running task done from More", async () => {
+  const posts: unknown[] = [];
+  const app = await open("./App.tsx", { ...phone, network: { ...live(task), [cancel]: record(posts) } });
+  await see(app);
+  app.onDialog((dlg) => dlg.title === "Mark T-0007 as done?" ? "Mark as done" : null);
+  await app.press("id:task-more");
+  await app.press("id:finish-task");
+  await app.waitUntil(() => posts.length === 1);
+  expect(posts).toEqual([{ id: task.id, done: true }]);
+});
+
+test("a task that could not be cancelled says so and keeps its buttons", async () => {
+  const app = await open("./App.tsx", { ...wide, network: { ...live(task), [cancel]: { status: 503, body: { error: "down" } } } });
+  await see(app);
+  app.onDialog(() => "Cancel task");
+  await app.press("id:cancel-task");
+  await app.waitFor("down");
+  expect(app.shows("id:cancel-task")).toBe(true);
+  await app.press("id:task-more");
+  await app.waitFor("id:finish-task");
+});
+
+test("a task no online machine can run says which machine it waits for", async () => {
+  const t = { ...done, state: "nohost", needs: "os:windows" };
+  const app = await open("./App.tsx", { ...wide, network: recent(t) });
+  await see(app, "problem-nohost:os:windows");
+  await app.waitFor("id:task-nohost >> text:Waiting for Windows machine");
+  expect(app.shows("id:cancel-task")).toBe(true);
+  await app.press("id:task-more");
+  await app.waitFor("id:finish-task");
+});
+
+test("queued and parked tasks say what they are waiting for, even with no detail endpoint", async () => {
+  for (const [state, title] of [["inbox", "Queued"], ["parked", "Waiting on external result"], ["waiting", "Waiting on subtasks"]]) {
+    const app = await open("./App.tsx", { ...wide, network: { ...recent({ ...done, state }), [get]: { status: 404, body: {} } } });
+    await see(app, "queued-T-0005");
+    await app.waitFor(`id:task-page >> text:${title}`);
+    expect(app.shows("id:cancel-task")).toBe(true);
+    expect(app.shows("id:task-plan")).toBe(false);
+    expect(app.shows("id:task-activity-toggle")).toBe(false);
+    expect(app.shows("Reload")).toBe(false);
+  }
+});
+
+test("a cancelled task's open page says how it ended, restores it, and its skills open their page", async () => {
+  const app = await open("./App.tsx", { ...wide, storage: demo, clock: {} });
+  await see(app, "running-T-0117");
+  app.onDialog(() => "取消任务");
+  await app.press("id:cancel-task");
+  await app.clock!.runFor(4000);
+  await app.waitFor("已取消");
+  expect(app.shows("id:cancel-task")).toBe(false);
+  await app.press("id:restore-task");
+  await app.clock!.runFor(4000);
+  await app.waitFor("id:task-page >> text:排队中");
+  await see(app, "done-T-0116");
+  await app.scroll("id:task-conversation", 620);
+  await app.press("id:task-skills >> text:deliver-change v2");
+  await app.waitFor("id:page-skill");
+});
+
+test("a failed task shows where it stopped and retries once with the chosen runner", async () => {
+  const posts: unknown[] = [];
+  const t = { ...failed, plan: [{ text: "Read", state: "done" }, { text: "Build", state: "active" }] };
+  const app = await open("./App.tsx", { ...phone, network: { ...recent(t), [retry]: record(posts) } });
+  await see(app, "problem-T-0005");
+  await app.waitFor("Stopped at step 2");
+  expect(app.shows("Stopped here")).toBe(true);
+  expect(app.shows("Missing a format")).toBe(true);
+  await app.press("id:retry-other");
+  await app.waitFor("id:retry-agy");
+  expect(app.shows("id:retry-claude")).toBe(false);
+  await app.press("id:retry-codex");
+  await app.waitUntil(() => posts.length === 1);
+  expect(posts).toEqual([{ id: failed.id, cli: "codex" }]);
+});
+
+test("putting away failed work can be undone without starting a new run", async () => {
+  const app = await open("./App.tsx", { ...phone, storage: demo, clock: {} });
+  await see(app, "problem-T-0112");
+  app.onDialog(() => "取消任务");
+  await app.press("id:away-task");
+  await app.clock!.runFor(4500);
+  await app.waitFor("id:restore-task");
+  await app.press("id:restore-task");
+  await app.clock!.runFor(4500);
+  await app.waitFor("id:retry-task");
+  expect(app.shows("停在第 2 步")).toBe(true);
+  await app.press("id:retry-task");
+  await app.clock!.runFor(3000);
+  await app.waitFor("看上次哪里出了错");
+  expect(app.shows("id:retry-task")).toBe(false);
+  expect(app.shows("id:task-plan")).toBe(false);
+});
+
+test("an older server leaves instructions available after retry returns 404", async () => {
+  const posts: unknown[] = [];
+  const app = await open("./App.tsx", { ...phone, network: {
+    ...recent(failed), [retry]: (r: { body?: string | null }) => { record(posts)(r); return { status: 404, body: { error: "too old" } }; },
+  } });
+  await see(app, "problem-T-0005");
+  await app.press("id:retry-task");
+  await app.waitFor("id:composer");
+  expect(posts).toEqual([{ id: failed.id }]);
+  expect(app.shows("id:retry-other")).toBe(false);
+  expect(app.shows("too old")).toBe(false);
+});
+
+test("a conflicting retry reads the task again, and an old server hides restore", async () => {
+  let reads = 0;
+  const app = await open("./App.tsx", { ...wide, network: {
+    ...recent(failed), [get]: () => ({ body: ++reads === 1 ? failed : { ...failed, state: "cancelled" } }),
+    [retry]: { status: 409, body: { error: "not failed" } }, [restore]: { status: 404, body: { error: "too old" } },
+  } });
+  await see(app, "problem-T-0005");
+  await app.waitUntil(() => reads === 1);
+  await app.press("id:retry-task");
+  await app.waitFor("id:restore-task");
+  expect(reads).toBe(2);
+  expect(app.shows("id:retry-task")).toBe(false);
+  await app.press("id:restore-task");
+  await app.waitUntil(() => !app.shows("id:restore-task"));
+  expect(app.shows("too old")).toBe(false);
+});

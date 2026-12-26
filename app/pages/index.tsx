@@ -16,7 +16,7 @@ import { MachineDetail } from "./machine";
 import { MachinesPage } from "./machines";
 import { ProjectAbout, ProjectsPage, ProjectTasks } from "./projects";
 import { SkillPage, SkillsPage } from "./skills";
-import { TaskDetail } from "./task";
+import { TaskPage } from "./task";
 import { firstToday, TodayList, TodayPage } from "./today";
 
 export type PlaceView = {
@@ -50,7 +50,7 @@ export function pageOf(d: Desk, r: Route): JSX.Element {
   switch (r.name) {
     case "card": return <CardPage desk={d} id={r.id} />;
     case "change": return old(r.id, <SkillPage desk={d} id={r.id} />);
-    case "task": return old(r.id, <TaskDetail hub={d.hub} id={r.id} wide={d.wide()} onSkill={(id) => d.open({ name: "skill", id })} />);
+    case "task": return <TaskPage desk={d} id={r.id} />;
     case "tasks": return old(L("All tasks", "全部任务"), <TaskHistory hub={d.hub} wide={d.wide()} state={r.state} onTask={(id) => d.open({ name: "task", id })} />);
     case "reports": return old(L("Reports", "报告"), <ReportsPage docs={[]} wide={false} width={0} onOpen={d.read} />);
     case "project": return old(r.slug, <ProjectTasks desk={d} slug={r.slug} />);

@@ -17,7 +17,7 @@ export function taskModel(d: Desk, id: string) {
   const detail = signal<Detail | null>(null), error = signal(""), busy = signal(false), note = signal("");
   const noRetry = signal(false), noRestore = signal(false);
   const listed = computed(() => {
-    const s = hub.status(), active = s?.active.find((x) => x.id === id);
+    const s = hub.status(), active = s?.active?.find((x) => x.id === id);
     return active ? { ...active, state: "active" } : s?.recent?.find((x) => x.id === id);
   });
   // A conflict means the last status is behind the machine. Prefer the fresh read until another status arrives.
