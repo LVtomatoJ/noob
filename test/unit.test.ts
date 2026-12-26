@@ -369,6 +369,8 @@ test("a release's test suite that never exits is stopped at its deadline, childr
   expect(Date.now() - started).toBeLessThan(10_000);
   const ok = await runWithDeadline(["sh", "-c", "echo done"], tmpdir(), 5_000);
   expect(ok).toEqual({ exitCode: 0, stdout: "done\n", stderr: "", timedOut: false });
+  const env = await runWithDeadline(["sh", "-c", 'echo "$TMPDIR:${PATH:+path}"'], tmpdir(), 5_000, { TMPDIR: "/elsewhere" }); // self-update keeps the suite out of /tmp
+  expect(env.stdout).toBe("/elsewhere:path\n");
 });
 
 test("a release refused only on timeouts is retried after a cooldown", async () => {
