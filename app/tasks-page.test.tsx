@@ -45,7 +45,8 @@ describe("tasks helpers", () => {
     expect(resultLine("https://status.example.com/incidents/77 ：三台机器都恢复了")).toBe("三台机器都恢复了");
     expect(resultLine('agent returned no result block (exit 1): {"type":"result","is_error":true}')).toBe("It stopped without a result");
     expect(resultLine("agent returned no result block. tail: read ECONNRESET")).toBe("The AI service could not be reached");
-    expect(resultLine("(done, no summary)")).toBe("");
+    expect(resultLine("agent returned no result block. tail: Added logging to the importer, see https://github.com/acme/shop/pull/1042")).toBe("Added logging to the importer, see shop#1042");
+    for (const status of ["done", "waiting", "needs_decision", "delegated"]) expect(resultLine(`(${status}, no summary)`)).toBe("");
     expect(resultLine()).toBe("");
   });
 
@@ -387,6 +388,77 @@ describe("tasks page", () => {
     await app.waitFor("id:task-history >> text:19 in line");
     expect(app.shows("id:task-history >> text:1 finished today")).toBe(true);
     expect(app.shows("id:task-under-way")).toBe(false);
+  });
+
+  /** All tasks with a list that is read once, and a status that moves on: what a page left open in a window goes through. */
+  const left = async (all: Item[], counts: Record<string, number>, first: object, size: object = wide) => {
+    let now = first, reads = 0;
+    const net = big(all, counts), list = net[`GET ${URL}/api/tasks?*`] as (r: { url: string }) => object;
+    const app = await open("./App.tsx", { ...size, clock: { time: NOON }, network: { ...net, [`GET ${URL}/api/tasks?*`]: (r: { url: string }) => { reads++; return list(r); }, [`GET ${URL}/api/status`]: () => ({ body: { ...status, active: [], decisions: [], recent: [], ...now } }) } });
+    await toAllTasks(app);
+    return { app, reads: () => reads, goes: async (next: object) => { now = next; await app.clock!.runFor(125_000); } };
+  };
+  const later = (min: number) => at(-min);
+  const chip = (app: App, id: string) => app.accessibility(`id:task-filter-${id}`)!.label;
+
+  test("all tasks: a task that starts after the list was read goes into its day when it ends, without another request", async () => {
+    const page = await left([ended(1, 5)], { ...COUNTS, active: 0 }, {}), { app } = page;
+    await app.waitFor("Job 1");
+    await page.goes({ active: [{ ...running, started: later(1), updated: later(1) }] });
+    await app.waitFor("id:task-under-way >> text:Move the checkout to the new payment form");
+    await page.goes({ recent: [{ ...running, state: "failed", updated: later(3), runs: [{ ts: later(3), host: "linux-box", cli: "claude", status: "failed", summary: "The form has no test account" }] }] });
+    await app.waitUntil(() => !app.shows("id:task-under-way"));
+    expect(app.count("id:task-row")).toBe(2);
+    expect(app.shows("id:task-row >> text:The form has no test account")).toBe(true);
+    expect(app.layout("id:task-history >> text:Move the checkout to the new payment form")!.y).toBeLessThan(app.layout("id:task-history >> text:Job 1")!.y);
+    expect(app.count("id:task-history >> text:Today")).toBe(1);
+    expect(chip(app, "failed")).toBe("Failed 212");
+    expect(page.reads()).toBe(1);
+    // the status leaves out a run that found nothing to do: how it ended is on its own page
+    await page.goes({ active: [{ ...running, id: "T-9002", title: "Watch the inbox", source: "routine:inbox", started: later(5), updated: later(5) }] });
+    await app.waitFor("id:task-under-way >> text:Watch the inbox");
+    await page.goes({});
+    await app.waitUntil(() => !app.shows("id:task-under-way"));
+    expect(app.shows("id:task-row >> text:Watch the inbox")).toBe(true);
+    // nor does it name what ended a while ago for ever
+    expect(app.shows("id:task-row >> text:The form has no test account")).toBe(true);
+    expect(chip(app, "failed")).toBe("Failed 212");
+    // a filter and a search show what the server found
+    await app.press("id:task-filter-done");
+    await app.waitUntil(() => page.reads() === 2 && app.shows("Job 1"));
+    expect(app.count("id:task-row")).toBe(1);
+  });
+
+  test("all tasks: a queued task that starts is no longer in line, and has its result when it ends", async () => {
+    const queued: Item = { ...running, state: "inbox", updated: at(9), started: undefined, host: undefined };
+    const ends = { ...running, state: "done", updated: later(5), runs: [{ ts: later(5), host: "linux-box", cli: "claude", status: "done", summary: "All good" }] };
+    // read in the list, or further down than the list was read
+    for (const all of [[queued, ended(1, 20)], [...Array.from({ length: 60 }, (_, i) => ended(i, 1)), queued]]) {
+      const page = await left(all, { ...COUNTS, active: 0, waiting: 1 }, { recent: [queued] }), { app } = page;
+      await app.waitFor("id:task-history >> text:1 in line");
+      expect(chip(app, "waiting")).toBe("Queued 1");
+      await page.goes({ active: [{ ...running, started: later(1), updated: later(1) }] });
+      await app.waitFor("id:task-history >> text:1 running");
+      expect(app.shows("id:task-history >> text:1 in line")).toBe(false);
+      expect([chip(app, "active"), chip(app, "waiting")]).toEqual(["Running 1", "Queued"]);
+      await page.goes({ recent: [ends] });
+      await app.waitUntil(() => !app.shows("id:task-under-way"));
+      expect([chip(app, "active"), chip(app, "waiting")]).toEqual(["Running", "Queued"]);
+      expect(app.shows("id:task-row >> text:All good")).toBe(true);
+      expect(app.count("id:task-history >> text:Move the checkout to the new payment form")).toBe(1);
+      expect(page.reads()).toBe(1);
+    }
+  });
+
+  test("all tasks: the days stay one each and in order when a task from an earlier day ends", async () => {
+    const long: Item = { ...running, title: "Long night job", updated: at(1000), started: at(1000) }, activity = { step: "Copying", at: at(1) };
+    const page = await left([ended(1, 5), ended(2, 9), ended(3, 900), long, ended(4, 1100), ended(5, 1200)], COUNTS, { active: [{ ...long, activity }] }), { app } = page;
+    await app.waitFor("id:task-under-way >> text:Long night job");
+    await page.goes({ recent: [{ ...long, state: "done", updated: later(1), summary: "Copied" }] });
+    await app.waitUntil(() => !app.shows("id:task-under-way"));
+    for (const day of ["Today", "Yesterday"]) expect([day, app.count(`id:task-history >> text:${day}`)]).toEqual([day, 1]);
+    const y = ["Long night job", "Job 1", "Job 2", "Job 3", "Job 4", "Job 5"].map((t) => app.layout(`id:task-history >> text:${t}`)!.y);
+    expect(y).toEqual([...y].sort((a, b) => a - b));
   });
 
   test("all tasks: five-digit counts and larger text leave every filter whole on a small phone, and the last one can be reached", async () => {

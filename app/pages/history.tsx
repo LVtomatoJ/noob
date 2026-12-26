@@ -83,12 +83,8 @@ const stateWord = (t: TaskInfo): string =>
   t.state === "nohost" && t.needs ? L(`Waiting for ${needsWords(t.needs)}`, `等 ${needsWords(t.needs)}`) : stateText(t.state);
 
 /** What came of a task, in one line that can be read: no addresses, and nothing of what a run that broke off had printed. */
-export function resultLine(summary?: string): string {
-  if (!summary) return "";
-  const why = whyFailed(summary);
-  if (why.raw !== undefined) return why.text;
-  if (/^\(\w+, no summary\)$/.test(summary)) return "";
-  return askLine(shortGitHubRefs(summary)).replace(/(#\d+)#[\w-]+/g, "$1")
+export function resultLine(summary = ""): string {
+  return askLine(shortGitHubRefs(whyFailed(summary).text)).replace(/(#\d+)#[\w-]+/g, "$1")
     .replace(/https?:\/\/[^\s，。；、）)]*/g, "").replace(/\s*[（(][\s、,，和]*(?:[）)]|$)/g, "").replace(/^[\s，。；：、,;:.]+/, "");
 }
 
@@ -203,6 +199,8 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
   // Complete query catalog when a search returned all matches in one response.
   const queryCatalog = signal<{ q: string; tasks: TaskInfo[] } | null>(null);
   const serverCounts = signal<Partial<Record<FilterId, number>> | null>(null);
+  /** What was known from the status when the last answer came: also what waits in line further down than the list was read. */
+  const knownThen = signal<TaskInfo[]>([]);
   const error = signal("");
   const loading = signal(false);
   const loadingMore = signal(false);
@@ -278,12 +276,14 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
     }
     error.set("");
     const n = Number(r.data.total ?? got.length);
-    const old = reset ? [] : untracked(tasks), byId = new Map([...old, ...got].map((t) => [t.id, t]));
+    // the rows that stay are brought up to the counts of this answer
+    const old = reset ? [] : untracked(() => tasks().map(asNow)), byId = new Map([...old, ...got].map((t) => [t.id, t]));
     const merged = [...byId.values()];
     const moved = !reset && merged.length < old.length + got.length;
     tasks.set(merged);
     rowsRead.set(from + got.length);
     total.set(n);
+    knownThen.set(untracked(() => [...heard.values()].map(asNow)));
     if (r.data.counts && typeof r.data.counts === "object") {
       const c = r.data.counts as Record<string, unknown>;
       const parsed: Partial<Record<FilterId, number>> = {};
@@ -357,12 +357,21 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
     return m;
   });
   const liveById = computed(() => new Map((d.hub.status()?.active ?? []).map((t) => [t.id, t])));
-  const recentById = computed(() => new Map((d.hub.status()?.recent ?? []).map((t) => [t.id, t])));
-  /** A task as the pushed status has it, which is newer than the list: it started or ended since the list was read. */
+  // the status has a task's runs, the list what came of the last one
+  const recentById = computed(() => new Map((d.hub.status()?.recent ?? []).map((t) => [t.id, { ...t, summary: t.summary ?? t.runs?.at(-1)?.summary }])));
+  /** The last the status said of each task while the page is open: it names what ended only for a while. `ran`: what the page has shown under way. */
+  const heard = new Map<string, TaskInfo>(), ran = new Set<string>();
+  effect(() => {
+    for (const t of recentById().values()) heard.set(t.id, t);
+    for (const t of d.hub.status()?.active ?? []) { heard.set(t.id, { ...t, state: "active" }); ran.add(t.id); }
+  });
+  /** A task as the status has it, where that is newer than the list: it started or ended since the list was read. */
   const asNow = (t: TaskInfo): TaskInfo => {
-    const a = liveById().get(t.id);
+    const a = liveById().get(t.id), r = recentById().get(t.id) ?? heard.get(t.id);
     if (a) return { ...t, state: "active", activity: a.activity, started: a.started ?? t.started };
-    return t.state === "active" ? { ...t, ...recentById().get(t.id) } : t;
+    if (!r || (t.state !== "active" && (r.updated ?? "") <= (t.updated ?? ""))) return t;
+    // of what ends, the status leaves out an automation's run that found nothing to do, and what was cancelled
+    return { ...t, ...r, summary: r.summary ?? t.summary, ...(r.state !== "active" ? {} : automationOf(r) ? { state: "done", quiet: true } : { state: "cancelled" }) };
   };
   const knownById = computed(() => {
     const m = new Map<string, TaskInfo>();
@@ -390,13 +399,11 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
     return out;
   });
 
+  const dateOf = (t: TaskInfo) => (sort() === "created" ? t.created ?? t.updated ?? "" : t.updated ?? "");
   const shownTasks = computed((): TaskInfo[] => {
-    const base = tasks().map(asNow);
-    if (state() !== "blocked") return base;
-    const extras = extraWaiting().map(asNow);
-    if (!extras.length) return base;
-    const key = sort() === "created" ? "created" : "updated";
-    return [...base, ...extras].sort((a, b) => String(b[key] ?? b.updated ?? "").localeCompare(String(a[key] ?? a.updated ?? "")));
+    const live = liveById(), have = new Set(tasks().map((t) => t.id));
+    const more = state() === "blocked" ? extraWaiting() : state() || searched() || total() === null ? [] : [...ran].filter((id) => !have.has(id) && !live.has(id)).map((id) => heard.get(id)!);
+    return [...tasks(), ...more].map(asNow).sort((a, b) => dateOf(b).localeCompare(dateOf(a)));
   });
 
   const shownTotal = computed((): number | null => {
@@ -469,11 +476,16 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
     return out;
   });
 
-  /** What runs is known as it changes; the rest as of the last answer. */
-  const counts = () => {
-    const active = d.hub.status()?.active.length;
-    return active === undefined || searched() || state() === "active" ? counted() : { ...counted(), active };
-  };
+  /** Of the whole list, what runs is known as it changes. The rest is as of the last answer, moved by what is known to have started or ended since: a task counts once. */
+  const counts = computed((): Record<FilterId, number | null> => {
+    const out = counted(), active = d.hub.status()?.active.length;
+    if (active === undefined || searched() || state()) return out;
+    if (!serverCounts() && !fullCatalog()) return { ...out, active }; // counted from the status itself
+    const open = new Set(openByTask().keys()), count = (list: TaskInfo[]) => countTasksByFilter([...new Map(list.map((t) => [t.id, t])).values()], open);
+    const was = count([...knownThen(), ...tasks()]), is = count([...knownThen().map(asNow), ...shownTasks()]);
+    const moved = (id: FilterId) => (out[id] === null ? null : out[id]! + is[id] - was[id]);
+    return { ...out, active, waiting: moved("waiting"), blocked: moved("blocked"), failed: moved("failed") };
+  });
 
   /** The whole list, neither filtered nor searched: what runs now stands on top of the days. */
   const underWay = computed((): TaskInfo[] => {
@@ -481,7 +493,6 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
     const read = new Map(tasks().map((t) => [t.id, t]));
     return (d.hub.status()?.active ?? []).map((a) => ({ ...read.get(a.id), ...a, state: "active" }));
   });
-  const dateOf = (t: TaskInfo) => (sort() === "created" ? t.created ?? t.updated ?? "" : t.updated ?? "");
   const groups = computed(() => {
     const above = new Set(underWay().map((t) => t.id));
     return groupByDay(shownTasks().filter((t) => !above.has(t.id)), dateOf, 1)
@@ -503,7 +514,7 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
     const s = state(), c = counts();
     if (searched() || (s && s !== "done")) return "";
     const today = dayKey(new Date().toISOString());
-    const done = sort() ? 0 : tasks().filter((t) => t.state === "done" && dayKey(t.updated ?? "") === today).length;
+    const done = sort() ? 0 : shownTasks().filter((t) => t.state === "done" && dayKey(t.updated ?? "") === today).length;
     return [
       !s && c.active && c.waiting ? headingFor("waiting", c.waiting) : "",
       done ? L(`${ofDay(done, today)} finished today`, `今天做完 ${ofDay(done, today)} 件`) : "",

@@ -82,6 +82,41 @@ test("the log separates runs, opens a plan step and expands a long command", asy
   await app.waitFor("id:log-command");
 });
 
+test("the step a task takes now is no part of a run that is over", async () => {
+  const run = { host: "linux-box", cli: "codex", status: "failed", summary: "The build failed" };
+  const log = [{ at: ts(1), run: 0, text: "First pass" }, { at: ts(5), run: 1, text: "Second pass" }], activity = { at: ts(59), step: "Looking at the third way" };
+  const app = await open("./App.tsx", { ...phone, network: live({ ...task, log, activity, runs: [{ ...run, ts: ts(2) }, { ...run, ts: ts(6) }] }) });
+  await see(app);
+  await app.press("id:task-activity-toggle");
+  await app.waitFor("id:log-group-2-0 >> text:Run 3");
+  expect(app.shows("id:log-group-1-0 >> text:/1 step$/")).toBe(true);
+  expect(app.shows("id:log-line >> text:Looking at the third way")).toBe(true);
+  // the log of the run that is under way takes it in
+  const same = await open("./App.tsx", { ...phone, network: live({ ...task, log, activity, runs: [{ ...run, ts: ts(2) }] }) });
+  await see(same);
+  await same.press("id:task-activity-toggle");
+  await same.waitFor("id:log-group-1-0 >> text:/2 steps$/");
+  expect(same.shows("id:log-group-2-0")).toBe(false);
+});
+
+test("the log a phone had open does not come back by itself after another run", async () => {
+  const log = [{ at: ts(1), run: 0, text: "First pass" }];
+  for (const size of [phone, wide]) {
+    let now: object = { ...status, active: [], recent: [done] };
+    const app = await open("./App.tsx", { ...size, clock: {}, network: { ...hub([]), [`GET ${URL}/api/status`]: () => ({ body: now }), [get]: { body: { ...done, log } } } });
+    await see(app, "done-T-0005");
+    await app.press("id:task-activity-toggle");
+    await app.waitFor("First pass");
+    now = { ...status, active: [{ ...done, state: "active", started: ts(59) }], recent: [] };
+    await app.clock!.runFor(125_000);
+    if (size === phone) await app.waitFor("id:task-progress"); // one page of a phone's three
+    now = { ...status, active: [], recent: [done] };
+    await app.clock!.runFor(125_000);
+    if (size === phone) await app.waitUntil(() => !app.shows("id:task-progress"));
+    expect(app.shows("First pass")).toBe(size === wide); // in a window it unfolds in the page, and stays as the owner left it
+  }
+});
+
 test("an expired log does not claim that the machine took zero steps", async () => {
   const app = await open("./App.tsx", { ...phone, network: live({ ...task, log_more: true }) });
   await see(app);
@@ -617,16 +652,126 @@ test("the first words of a result stand large only when they say something short
   expect(headlineOf("Nothing new")).toEqual({ head: "Nothing new", rest: "" });
   expect(headlineOf("Checkout：三张账单还没有寄到，要等下个月一号以后，银行把上个月的流水全部给出来才能对账，现在没有结论。").head).toBe(""); // a project's name is no result
   expect(headlineOf(`Merged in ${repo}/pull/2044 today.`).head).toBe("Merged in checkout-service#2044 today");
+  // the head has no links; what follows it keeps its own
+  expect(headlineOf(`Fixed the cart. The change is in [the pull request](${repo}/pull/2044) and in ${repo}/pull/2045.`)).toEqual({ head: "Fixed the cart", rest: `The change is in [the pull request](${repo}/pull/2044) and in ${repo}/pull/2045.` });
+  expect(headlineOf(`Merged ${repo}/pull/2044: the cart is quicker, see ${repo}/issues/2041.`)).toEqual({ head: "Merged checkout-service#2044", rest: `the cart is quicker, see ${repo}/issues/2041.` });
+  expect(headlineOf(`Looked at [the cart](${repo}/pull/2044) again.`)).toEqual({ head: "", rest: `Looked at [the cart](${repo}/pull/2044) again.` });
 });
 
+test("the links in a finished task's result open", async () => {
+  const summary = `Fixed the cart. The change is in [the pull request](${repo}/pull/2044) and waits for ${repo}/pull/2045.`;
+  const t = { ...done, title: "Mend the cart", runs: [{ ts: ts(9), host: "linux-box", cli: "claude", status: "done", summary }] };
+  const app = await open("./App.tsx", { ...phone, network: recent(t) });
+  await see(app, "done-T-0005");
+  await app.waitFor("Fixed the cart");
+  await app.waitFor("id:task-summary");
+  expect(app.shows("text:/github\\.com/")).toBe(false); // a bare address reads as its short name
+  await app.press("text:the pull request");
+  await app.press("text:checkout-service#2045");
+  await app.waitUntil(() => app.openedUrls().length === 2);
+  expect(app.openedUrls()).toEqual([`${repo}/pull/2044`, `${repo}/pull/2045`]);
+});
+
+const broke = (raw: string) => `agent returned no result block. tail: ${raw}`;
+
 test("why a run stopped is said in words, and what its CLI printed is kept apart", () => {
-  const tail = (raw: string) => whyFailed(`agent returned no result block. tail: ${raw}`);
-  expect(tail("mple.com/v3/signin/continue?plt=AbC_d-3f&continue=https://example.com/auth")).toEqual({ text: "The AI account has to sign in again", raw: "mple.com/v3/signin/continue?plt=AbC_d-3f&continue=https://example.com/auth" });
-  expect(tail('ERROR: Get "https://example.com/oauth2/userinfo": EOF').text).toBe("The AI service could not be reached");
-  expect(tail("usually because a payment is past due").text).toMatch(/subscription/);
+  const tail = (raw: string) => whyFailed(broke(raw));
+  const link = "mple.com/v3/signin/continue?plt=AbC_d-3f&continue=https://example.com/auth"; // the end of a long one
+  expect(tail(link)).toEqual({ text: "The AI account has to sign in again", raw: link });
+  for (const [raw, text] of [
+    ['ERROR: Get "https://example.com/oauth2/userinfo": EOF', /could not be reached/],
+    ["Looked at the cart first.ERROR: stream disconnected before completion", /could not be reached/], // the runner puts the error right behind the agent's words
+    ["API Error: 503 No available accounts. This is a server-side issue, usually temporary", /could not be reached/],
+    ["API Error: Request blocked before it reached the API (HTTP 403) · signing in again won't change this · check your VPN", /could not be reached/],
+    ["Claude Code can't use your Claude subscription, usually because a payment is past due · Pay or renew", /subscription/],
+    ["usually because a payment is past due", /subscription/],
+    ["You've hit your 5-hour limit · resets 3pm", /quota/],
+    ["ERROR: Your workspace is out of credits. Ask your workspace owner to refill in order to continue.", /quota/],
+    ["Not logged in · Please run /login", /sign in again/],
+    ["Pushed the login page.ERROR: unexpected status 401 Unauthorized", /sign in again/],
+    ["[Request interrupted by user]", /interrupted/],
+    ["McpError: HTTP 401 Unauthorized (token_expired)", /^It stopped without a result$/],
+    ["Error: EDQUOT: disk quota exceeded, write", /^It stopped without a result$/],
+    ["Error: EACCES: permission denied, open '/srv/shop/deploy.key'", /^It stopped without a result$/],
+    ["2026-01-05T08:00:00.123Z ERROR models::manager: failed to refresh available models: request timed out", /^It stopped without a result$/],
+    ['ed the cart", "followups": [], "channels": ["shop"]}', /^It stopped without a result$/],
+  ] as const) {
+    expect(tail(raw).text).toMatch(text);
+    expect(tail(raw).raw).toBe(raw);
+  }
   expect(whyFailed("(RESOURCE_EXHAUSTED, no summary)").text).toBe("The AI account has used up its quota");
-  expect(tail("…and then nothing").text).toBe("It stopped without a result");
+  expect(tail("")).toEqual({ text: "It stopped without a result", raw: "" });
   expect(whyFailed("Missing a format")).toEqual({ text: "Missing a format" });
+});
+
+test("a cause is never guessed from a word in what the agent said last: that is shown as it is", () => {
+  for (const said of [
+    "Added logging to the importer and pushed the branch.", "Designing the new menu now, two of five pages are ready.",
+    "All 42 tests of the subscription page pass; the PR is open.", "cat > notes.md <<EOF", "The import timed out twice, so I made it smaller.",
+    "The page now says that a payment is past due.", "I added a rate limit of 5 requests to the form.", "The upload goes on after it was interrupted.",
+    "A shop answering ECONNRESET is asked again, and so is one with a 401.", "Next I look at the authentication of the login page.", "登录页的错误提示改好了，还差一张截图。", "…and then nothing",
+    "The form showed \"Error: connection refused\" and I fixed it.", "The shop answers \"Invalid API key\" when the key is empty.",
+    "The log says ERROR: connection refused when the shop is closed.", "Without a key the page shows `API Error: 401`.", "Not logged in users now see the form.", "Invalid API key messages are in both languages now.", "https://shop.example.com/signin/new",
+  ]) expect(whyFailed(broke(said))).toEqual({ text: said });
+});
+
+test("a run that waits, asks or hands on without a word has not stopped without a result", () => {
+  for (const status of ["done", "waiting", "needs_decision", "delegated"]) expect(whyFailed(`(${status}, no summary)`)).toEqual({ text: "" });
+  expect(whyFailed("(failed, no summary)").text).toBe("It stopped without a result");
+});
+
+test("a run that ended in the middle of its work shows the agent's last words, on the page and in the conversation", async () => {
+  const said = "Added logging to the importer and pushed the branch.", run = { ts: ts(9), host: "linux-box", cli: "codex", status: "failed", summary: broke(said) };
+  for (const size of [phone, wide]) {
+    const app = await open("./App.tsx", { ...size, network: recent({ ...failed, summary: broke(said), runs: [run, { ...run, ts: ts(12), summary: broke("Looking at the cart now.") }] }) });
+    await app.waitFor("id:problem-T-0005");
+    expect(app.shows("text:/sign in/")).toBe(false);
+    await see(app, "problem-T-0005");
+    await app.waitFor("id:task-head >> text:Looking at the cart now.");
+    expect(app.shows("id:task-head >> text:/^It stopped without a result/")).toBe(true);
+    expect(app.shows(`text:${said}`)).toBe(true); // the first run, in the conversation
+    expect(app.shows("text:/no result block/")).toBe(false);
+    expect(app.shows("id:task-raw-toggle")).toBe(false);
+  }
+});
+
+test("what an earlier run printed when it broke off is behind a press in the conversation, and stays open while the task goes on", async () => {
+  const run = { ts: ts(9), host: "linux-box", cli: "codex", status: "failed", summary: broke("Error: EACCES: permission denied, open '/srv/shop/deploy.key'") };
+  for (const size of [phone, wide]) for (const state of ["active", "done"]) {
+    let step = 1;
+    const now = () => ({ ...(state === "active" ? { ...task, activity: { at: ts(59), step: `Step ${step}` } } : done), runs: state === "active" ? [run] : [run, { ...run, ts: ts(20), status: "done", summary: "Deployed the shop." }] });
+    const app = await open("./App.tsx", { ...size, clock: {}, network: { ...hub([]), [get]: () => ({ body: now() }), [`GET ${URL}/api/status`]: () => ({ body: { ...status, ...(state === "active" ? { active: [now()] } : { recent: [now()] }) } }) } });
+    await see(app, state === "active" ? "running-T-0007" : "done-T-0005");
+    if (state === "active" && size === phone) await app.press("id:task-talk");
+    await app.waitFor("text:It stopped without a result");
+    expect(app.shows("text:/EACCES/")).toBe(false);
+    await app.press("id:task-raw-toggle");
+    await app.waitFor("text:/EACCES/");
+    step++;
+    await app.clock!.runFor(125_000);
+    expect(app.shows("text:/EACCES/")).toBe(true);
+    await app.press("id:task-raw-toggle");
+    await app.waitUntil(() => !app.shows("text:/EACCES/"));
+  }
+});
+
+test("a link in why a task failed opens", async () => {
+  const page = "https://hosting.example.com/approve/12";
+  for (const size of [phone, wide]) {
+    const app = await open("./App.tsx", { ...size, network: recent({ ...failed, summary: `Allow it at ${page} first.`, runs: [{ ts: ts(9), host: "linux-box", cli: "claude", status: "failed", summary: `Allow it at ${page} first.` }] }) });
+    await see(app, "problem-T-0005");
+    await app.waitFor("id:task-head >> text:Why");
+    await app.press(`id:task-head >> text:${page}`);
+    await app.waitUntil(() => app.openedUrls().length === 1);
+    expect(app.openedUrls()).toEqual([page]);
+  }
+  // also one a CLI printed, behind its press
+  const said = broke(`Claude Code can't use your Claude subscription, usually because a payment is past due · Pay or renew at ${page} (if you just paid, try again shortly)`);
+  const app = await open("./App.tsx", { ...phone, network: recent({ ...failed, summary: said, runs: [{ ts: ts(9), host: "linux-box", cli: "claude", status: "failed", summary: said }] }) });
+  await see(app, "problem-T-0005");
+  await app.press("id:task-raw-toggle");
+  await app.press(`text:${page}`);
+  await app.waitUntil(() => app.openedUrls().length === 1);
 });
 
 test("a phone shows a finished task by what came out of it: the title whole, links short, the machine's part folded", async () => {
