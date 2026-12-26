@@ -2,7 +2,7 @@
 import { computed, effect, signal, untracked, View } from "nsh";
 import { AlertDialog } from "nsh/base";
 import { type Desk, keepsWriting } from "../desk";
-import { areaAutonomy, type Automation, automationOf, autonomyLabel, cliKey, cliLabel, dayKey, dayLabel, everyLabel, needsLabel, patches, type TaskInfo, timeOf } from "../hub";
+import { areaAutonomy, type Automation, automationOf, automationTitle, autonomyLabel, cliKey, cliLabel, dayKey, dayLabel, everyLabel, needsLabel, patches, type TaskInfo, timeOf } from "../hub";
 import { L } from "../i18n";
 import { ago, AutonomyPick, Block, clock, Dropdown, Empty, failure, Field, FieldHint, giveUp, Head, Line, Page, Problem, RunnerPick, TaskLine, TextArea } from "../parts";
 import { Button, colors, Icon, Input as TextField, NumberField, size, Switch, TaskMark } from "../ui";
@@ -39,7 +39,8 @@ export function everyOf(p: Plan): string {
 
 // ---------------------------------------------------------------- one automation in words
 
-const titleOf = (a: Automation) => a.desc || a.name;
+/** What stands in its name field. */
+const named = (a?: Automation) => (a?.titles || a?.desc ? automationTitle(a) : "");
 const nextOf = (a: Automation) => {
   if (!a.enabled || !a.next) return "";
   const day = dayKey(a.next);
@@ -54,7 +55,7 @@ const whenOf = (a: Automation) => {
 };
 
 // names the primary, its statistics and the settings already give a meaning to
-const TAKEN = /^(?:general|constructor|learn|evolve.*|triage-inbound|daily-report|slack-watch|discord-watch|discord-digest|security-check|usage-report)$/;
+const TAKEN = /^(?:general|constructor|learn|evolve.*|triage-inbound|daily-report|slack-watch|discord-watch|discord-digest|security-check|usage-report|workflow-coach)$/;
 /** The key of a new automation, made from its description. The primary writes it into task titles and sources, so it keeps the letters of any script. */
 export function automationName(desc: string, used: (name: string) => boolean): string {
   const words = [...desc.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-")].slice(0, 40).join("").replace(/^-+|-+$/g, "") || "automation";
@@ -62,7 +63,7 @@ export function automationName(desc: string, used: (name: string) => boolean): s
   for (let i = 1; ; i++) { const name = i === 1 ? base : `${base}-${i}`; if (!used(name)) return name; }
 }
 /** Runs that never wait for approval, whatever the level (src/autonomy.ts needsApproval). One that works without a prompt learns from the machine’s own history. */
-const neverWaits = (a: Automation) => !!a.readonly || /^(?:evolve|evolve-deep|triage-inbound|daily-report|learn)$/.test(a.name) || (!!a.task && !a.prompt);
+const neverWaits = (a: Automation) => !!a.readonly || /^(?:evolve|evolve-deep|triage-inbound|daily-report|learn|workflow-coach)$/.test(a.name) || (!!a.task && !a.prompt);
 /** Why the primary did not start a run it was asked for: it answers in the chat (src/server.ts `runRoutineNow`). */
 const refusal = (text: string, name: string) => [`Automation ${name} was not started: `, `自动化 ${name} 没有启动：`].filter((s) => text.startsWith(s)).map((s) => text.slice(s.length))[0];
 
@@ -91,7 +92,7 @@ const drop = (id: string) => drafts.update(({ [id]: _, ...rest }) => rest);
 const written = <K extends keyof Written>(id: string, key: K) => Object.assign((): Written[K] => drafts()[id]?.[key], { set: (v: Written[K]) => drafts.update((all) => ({ ...all, [id]: { ...all[id], [key]: v } })) });
 
 const OnOff = (props: { a: Automation; save: Save }) => (
-  <Switch testID={`switch-${props.a.name}`} label={L(`Run “${titleOf(props.a)}”`, `运行「${titleOf(props.a)}」`)} checked={props.a.enabled} onChange={(enabled) => void props.save(patches.routine(props.a.name, { enabled }))} />
+  <Switch testID={`switch-${props.a.name}`} label={L(`Run “${automationTitle(props.a)}”`, `运行「${automationTitle(props.a)}」`)} checked={props.a.enabled} onChange={(enabled) => void props.save(patches.routine(props.a.name, { enabled }))} />
 );
 
 // ---------------------------------------------------------------- the list
@@ -117,7 +118,7 @@ export function AutomationsPage(props: { desk: Desk }) {
         {(a) => (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 22 }}>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Line testID={`automation-${a().name}`} title={titleOf(a())} dim={quiet} mark={a().enabled && planOf(a().every).kind === "other" ? <Icon name="warning" size={16} tint={colors.warn} /> : undefined} end={d.wide() ? nextOf(a()) : undefined} onPress={() => d.open({ name: "automation", id: a().name })}
+              <Line testID={`automation-${a().name}`} title={automationTitle(a())} dim={quiet} mark={a().enabled && planOf(a().every).kind === "other" ? <Icon name="warning" size={16} tint={colors.warn} /> : undefined} end={d.wide() ? nextOf(a()) : undefined} onPress={() => d.open({ name: "automation", id: a().name })}
                 detail={[whenOf(a()), d.wide() ? "" : nextOf(a()), project(a().project), d.wide() || !nextOf(a()) ? lastOf(a()) : ""].filter(Boolean).join(" · ")} />
             </View>
             <OnOff a={a()} save={save} />
@@ -287,11 +288,11 @@ function OneAutomation(props: { desk: Desk; id: string }) {
   const desc = written(id, "desc"), prompt = written(id, "prompt"), plan = written(id, "plan");
   const planNow = () => plan() ?? planOf(a()?.every ?? "");
   const planned = () => !!plan() && everyOf(plan()!) !== everyOf(planOf(a()?.every ?? ""));
-  const edited = () => (prompt() !== undefined && prompt() !== a()?.prompt) || (desc() !== undefined && desc() !== (a()?.desc ?? ""));
+  const edited = () => (prompt() !== undefined && prompt() !== a()?.prompt) || (desc() !== undefined && desc() !== named(a()));
   const savePlan = async () => { const p = plan()!; if (await save(patches.routine(id, { every: everyOf(p) })) && plan() === p) plan.set(undefined); };
   const saveText = async () => {
     const said = prompt(), called = desc();
-    if (!(await save(patches.routine(id, { ...(said === undefined ? {} : { prompt: said.trim() }), ...(called === undefined ? {} : { desc: called.trim() }) })))) return;
+    if (!(await save(patches.routine(id, { ...(said === undefined ? {} : { prompt: said.trim() }), ...(called === undefined || called.trim() === named(a()) ? {} : { desc: called.trim() }) })))) return;
     if (prompt() === said) prompt.set(undefined);
     if (desc() === called) desc.set(undefined);
   };
@@ -322,7 +323,7 @@ function OneAutomation(props: { desk: Desk; id: string }) {
   };
   const remove = async () => {
     const r = await AlertDialog.show({
-      title: L(`Delete “${titleOf(a()!)}”?`, `删除「${titleOf(a()!)}」？`), description: L("It will not run again. What its runs did and their records stay.", "它不会再运行。以前运行的结果和记录都还在。"),
+      title: L(`Delete “${automationTitle(a()!)}”?`, `删除「${automationTitle(a()!)}」？`), description: L("It will not run again. What its runs did and their records stay.", "它不会再运行。以前运行的结果和记录都还在。"),
       actions: [{ id: "cancel", label: L("Cancel", "取消"), role: "cancel" }, { id: "delete", label: L("Delete", "删除"), role: "destructive" }],
     });
     if (r.action !== "delete") return;
@@ -353,7 +354,7 @@ function OneAutomation(props: { desk: Desk; id: string }) {
         {(x) => (
           <>
             <View style={{ gap: 10 }}>
-              <Head title={titleOf(x())} detail={[x().enabled ? "" : L("Off", "已关闭"), whenOf(x()), nextOf(x()), lastOf(x())].filter(Boolean).join(" · ")}
+              <Head title={automationTitle(x())} detail={[x().enabled ? "" : L("Off", "已关闭"), whenOf(x()), nextOf(x()), lastOf(x())].filter(Boolean).join(" · ")}
                 aside={<>
                   <View style={{ height: size.control, justifyContent: "center" }}><OnOff a={x()} save={save} /></View>
                   {/* the primary refuses to run these by hand */}
@@ -393,9 +394,10 @@ function OneAutomation(props: { desk: Desk; id: string }) {
             <Block testID="content" title={L("Instructions", "内容")} aside={<If when={changed()}><Button size="sm" variant="ghost" testID="reset" label={L("Go back to the original", "恢复原来的")} onPress={() => void reset()} /></If>}>
               <If when={left() === asIs()}><FieldHint text={L("Reset. The original shows here once the primary has reported it.", "已恢复。主控机报告后，这里会换成原来的内容。")} /></If>
               <If when={x().prompt !== undefined} else={<Empty text={x().task === undefined ? L("The primary does not say what this one does. Update Noob there to see and change it.", "主控机没有报告它的内容。更新主控机上的 Noob 后就能查看和修改。")
-                : works(x()) ? L("Noob writes what to do itself, from what has happened. It cannot be changed here.", "要做什么由 Noob 按最近发生的事自己写，不能在这里改。") : L("A program does this, no AI runs. There is nothing to write here.", "由程序完成，不用 AI，这里没有要写的内容。")} />}>
+                : works(x()) ? L("Each machine reads what you wrote to Claude Code and Codex there, removes the keys and passwords it recognises, and has the AI on that machine sum up your preferences into the knowledge. A machine where you said no at the install leaves your conversations out. To change that, run “noob edit config.local.toml” there and set history under [learn]. This text cannot be changed here.",
+                  "每台机器读你在那里写给 Claude Code 和 Codex 的话，去掉认得出的密钥和密码，让那台机器上的 AI 把你的偏好总结进知识库。安装时你没同意的机器不读这些对话。想改的话，在那台机器上运行「noob edit config.local.toml」，改 [learn] 下的 history。这段内容不能在这里改。") : L("A program does this, no AI runs. There is nothing to write here.", "由程序完成，不用 AI，这里没有要写的内容。")} />}>
                 <View style={{ gap: 14 }}>
-                  <If when={!x().builtin}><Field testID="automation-desc" label={NAME_LABEL()} value={desc() ?? x().desc ?? ""} onChange={desc.set} maxLength={200} /></If>
+                  <If when={!x().builtin}><Field testID="automation-desc" label={NAME_LABEL()} value={desc() ?? named(x())} onChange={desc.set} maxLength={200} /></If>
                   <TextArea testID="automation-prompt" label={PROMPT_LABEL()} minHeight={140} value={prompt() ?? x().prompt!} onChange={prompt.set} />
                   <If when={edited()}><Draft what="content" ok={!!(prompt() ?? x().prompt!).trim()} save={saveText} discard={() => { prompt.set(undefined); desc.set(undefined); }} /></If>
                 </View>

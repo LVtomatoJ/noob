@@ -188,6 +188,7 @@ import {
   dateTimeOf,
   waiting,
   wsUrl,
+  automationTitle,
   autonomyLabel,
   cliKey,
   cliLabel,
@@ -5766,7 +5767,7 @@ function PermissionSettings(props: { settings: Settings; onOpen: (r: Route) => v
       <If when={own().length}>
         <Wrap title={L("Automations with their own level", "单独设置过的自动化")}>
           <Each of={own()} key={(r) => r.name}>
-            {(r, i) => <SetRow first={i() === 0} label={r().desc || r().name} value={autonomyLabel(r().autonomy ?? "")} chevron onPress={() => props.onOpen({ name: "automation", id: r().name })} testID={`own-level-${r().name}`} />}
+            {(r, i) => <SetRow first={i() === 0} label={automationTitle(r())} value={autonomyLabel(r().autonomy ?? "")} chevron onPress={() => props.onOpen({ name: "automation", id: r().name })} testID={`own-level-${r().name}`} />}
           </Each>
         </Wrap>
       </If>
@@ -7361,7 +7362,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       case "host": return r.host;
       case "notify": return L("Notifications", "通知");
       case "settings": return phoneSectionTitle(r.section);
-      case "automation": return (r.id && settings.view()?.effective.routines.find((x) => x.name === r.id)?.desc) || r.id || L("New automation", "新建自动化");
+      case "automation": { const a = settings.view()?.effective.routines.find((x) => x.name === r.id); return (a && automationTitle(a)) || r.id || L("New automation", "新建自动化"); }
       case "skill": return r.id ? r.id.split("/").pop()! : L("New skill", "新建 Skill");
       case "doc": return r.path.split("/").pop()!.replace(/\.md$/i, "");
       default: return PLACES().find((p) => p[0] === r.name)![1];

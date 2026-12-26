@@ -68,7 +68,8 @@ model = "claude-opus-5-6"
 [autonomy]
 level = "onboarding"                  # onboarding: work Noob starts by itself waits for your approval, and you answer every
                                       # card (the judge only notes what it would have said). Read-only automations and a
-                                      # few of Noob's own (evolve, learn, daily-report, triage-inbound) do not wait.
+                                      # few of Noob's own (evolve, learn, daily-report, workflow-coach,
+                                      # triage-inbound) do not wait.
                                       # assisted, autonomous: it starts, and the judge may answer cards, never a merge.
                                       # Only you change this; the weekly review may propose it, from the judge's accuracy.
                                       # For one automation or project: [autonomy.areas] weekly-report = "autonomous"
@@ -133,7 +134,7 @@ extra = []                            # more Claude Code tool patterns to hard-b
 # signal = a quick shell command: the AI runs only when its output changed since the last time
 # project = the slug of the project its tasks belong to; cli, repo, weight and priority work as on a task
 # skip_while_decision_open = true: while a previous copy of this routine waits on an unanswered decision, do not start
-# new copies (each would only repeat the same report); the parked copy resumes when the owner answers.
+# new copies (each would only repeat the same report); the parked copy resumes when the owner answers. workflow-coach does so by itself.
 # requires = hard capability (task waits for such a machine) ; prefer = soft (any machine takes it after a while)
 # Noob brings security-check, usage-report and discord-digest itself; a routine of the same name here replaces one.
 # More examples (PR review, CI, uptime, nightly builds): presets/routines.toml in the Noob code.
@@ -148,7 +149,8 @@ If memory/owner.md lacks what matters most (job, a normal week, recurring chores
 important gaps, as numbered options plus "other: tell me".
 Otherwise offer the one next step that would save them the most time, from what they really asked for lately: a recurring job
 (what, how often, what they get), a skill for work that keeps coming back, or a default to change or switch off. Return
-needs_decision with 2-3 options, the best first, and "not now". Once they agree, set it up and say in one line what was added.
+needs_decision with 2-3 options, the best first, and "not now"; the card says what would change and names the file it is in
+(config.toml or settings.json), else the change is undone. Once they agree, set it up and say in one line what was added.
 Something they declined is not offered again. When the setup fits, say so and suggest switching this automation off."""
 
 [[routine]]
@@ -170,7 +172,8 @@ prompt = "Is memory/focus.md still true? Compare it with last week's journal and
 [[routine]]
 name = "learn"
 kind = "learn"                        # what the owner prefers and decides: runs on EVERY machine over its local Claude/Codex
-                                      # history (incremental); the history itself stays on that machine
+                                      # history (incremental); the history itself stays on that machine. Each machine
+                                      # asks at its install: `[learn] history` in its config.local.toml
 every = "daily 04:00"
 
 [[routine]]

@@ -34,7 +34,7 @@ It serves one person: you, the owner. There is no shared service and no account 
 curl -fsSL https://raw.githubusercontent.com/LVtomatoJ/noob/main/install.sh | bash -s -- --primary
 ```
 
-This installs Noob in `~/.noob`, deploys a Worker to your Cloudflare account and starts the background service. If you are not signed in to Cloudflare on that machine, it says so and goes on without the Worker: the next step deploys it.
+This installs Noob in `~/.noob`, deploys a Worker to your Cloudflare account and starts the background service. It asks which language Noob should write to you in, and whether it may learn your preferences from your Claude Code and Codex conversations on this machine. Say no, or install without a terminal, and it leaves them alone. If you are not signed in to Cloudflare on that machine, it says so and goes on without the Worker: the next step deploys it.
 
 On macOS, install from a terminal in your logged-in desktop session. Noob starts at login and prevents idle sleep while it runs. Keep that Mac logged in and awake: sleep, logout or a closed lid pauses the work until it is back.
 
@@ -42,7 +42,7 @@ On macOS, install from a terminal in your logged-in desktop session. Noob starts
 
 Run `noob edit` on the primary. It opens `~/.noob/data/config.toml` in your editor, checks what you saved and applies it:
 
-- `[owner]`: your name, your GitHub name and `language = "en"`. Without that line Noob writes to you in Simplified Chinese.
+- `[owner]`: your name and your GitHub name. `language = "en"` is there if you chose English; without that line Noob writes to you in Simplified Chinese.
 - `[email]`: where sign-in codes go. You can leave it for later.
 
 Then deploy the Worker with them:
@@ -73,7 +73,7 @@ curl -fsSL https://raw.githubusercontent.com/LVtomatoJ/noob/main/install.sh | ba
 irm https://raw.githubusercontent.com/LVtomatoJ/noob/main/install.ps1 | iex
 ```
 
-It asks for your Noob address and signs you in once. For a machine you share with other people, use a [guest worker](docs/guest-workers.md) instead: it sees only the tasks you give it.
+It asks for your Noob address, signs you in once, and asks whether Noob may learn from your conversations on that machine. For a machine you share with other people, use a [guest worker](docs/guest-workers.md) instead: it sees only the tasks you give it.
 
 ### Or deploy the Worker from the Cloudflare dashboard
 

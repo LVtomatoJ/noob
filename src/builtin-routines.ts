@@ -11,7 +11,6 @@ const SECURITY_ROUTINE = {
   scheduler: "each",
   readonly: true,
   priority: "normal",
-  desc: "每周一检查这台电脑的安全状况和 Noob 部署的安全配置，结果发给你",
   prompt: `Weekly security check of THIS computer and of the Noob deployment. Read-only: observe and report, change nothing.
 1. Run \`noob security\` and include its output as is (Worker: 2FA, sessions, OAuth clients, owner allow-list, mail, IP allow-list; this machine's Noob files and listening address).
 2. Check this computer with read-only commands that fit its OS (skip what doesn't apply, never use sudo or anything that prompts):
@@ -32,7 +31,6 @@ const USAGE_ROUTINE = {
   kind: "usage-report",
   every: "weekly MON 09:00",
   scheduler: "primary",
-  desc: "每周一汇总上周的使用情况（任务、PR、Agent 时长、决策、额度），和前一周对比，发到主会话",
 };
 
 /** Daily Discord digest (src/discord.ts): the spool since the last digest, for the owner. */
@@ -46,7 +44,6 @@ const DIGEST_ROUTINE = {
   priority: "normal",
   // the spool's size: unchanged since the last run (or Discord off) → no AI run
   signal: "noob discord size",
-  desc: "每天 10:00 汇总 Discord 社区新消息：话题、反馈、未回答的问题、可能的 Bug 与需求，发到主会话",
   prompt: `Daily Discord community digest. Run \`noob discord digest --mark\` once and work only from its output (messages since the last digest).
 Write for the owner, in the language they use, short:
 1. Topics people discussed (1 line each).
@@ -54,6 +51,21 @@ Write for the owner, in the language they use, short:
 3. Likely bugs, same format.
 4. Questions still unanswered (not marked "Noob answered"), with the channel and message id, and anything about roadmap, dates, business or people that only the owner should answer.
 Never repeat items from earlier digests (check the previous discord-digest task result). Do not reply on Discord from this task. If the output says there are no new messages, return done and say only that.`,
+};
+
+/** What the automations a new install has are called, those of templates/config.toml included, until the owner names one
+ *  (`desc`). Here because config.toml is written once and never again: this reaches every install, in either language. */
+export const TITLES: Record<string, { en: string; zh: string }> = {
+  "workflow-coach": { en: "Getting started: automations and skills that fit your work", zh: "新手引导：找到适合你的自动化和 Skill" },
+  "daily-report": { en: "Daily report", zh: "日报" },
+  "weekly-report": { en: "Weekly report", zh: "周报" },
+  "focus-check": { en: "Check that your focus is up to date", zh: "核对当前重点是否过时" },
+  learn: { en: "Learn your preferences from your AI conversations", zh: "从你和 AI 的对话里学习你的偏好" },
+  evolve: { en: "Learn from the last 7 days of work", zh: "从近 7 天的工作里学习改进" },
+  "evolve-deep": { en: "Learn from the last 30 days of work", zh: "从近 30 天的工作里学习改进" },
+  "security-check": { en: "Security check of this computer and of Noob", zh: "检查电脑和 Noob 部署的安全" },
+  "usage-report": { en: "Last week in numbers", zh: "上周的使用数据" },
+  "discord-digest": { en: "What happened on Discord", zh: "Discord 社区动态汇总" },
 };
 
 export const BUILTIN_ROUTINES: Record<string, unknown>[] = [SECURITY_ROUTINE, USAGE_ROUTINE, DIGEST_ROUTINE];

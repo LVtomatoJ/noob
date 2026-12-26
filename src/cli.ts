@@ -27,19 +27,19 @@ import { bridgeRestart, stayAwake } from "./awake";
 import { computeMetrics, evolutionMetrics } from "./metrics";
 import { writeUsageReport } from "./usage-report";
 import { checkUnrunnable, supervise } from "./supervisor";
-import { collect, LEARN_PROMPT } from "./sessions";
+import { collect, HISTORY_OFF, LEARN_PROMPT, mayRead } from "./sessions";
 import { medic } from "./medic";
 import { githubStarved } from "./github";
 import { prMergeCmd, pushCmd } from "./merge";
 import { sharedSecrets } from "./secrets";
 import { doctor, visual } from "./visual";
-import { ackInbound, answerFromChat, appendEvent, cancelTask, feed, forwardEvent, handleOwnerMessage, mediaDays, wordsToAnsweredCard, pendingInbound, pruneMedia, recentChat, setApplyOp, setCancelTask, setUpdateFleet, setRunRoutine, onSettingsSaved, startServer, status as hubStatus, uploadMedia } from "./server";
+import { ackInbound, answerFromChat, appendEvent, cancelTask, feed, forwardEvent, handleOwnerMessage, mediaDays, wordsToAnsweredCard, pendingInbound, pruneMedia, recentChat, routineTitle, setApplyOp, setCancelTask, setUpdateFleet, setRunRoutine, onSettingsSaved, startServer, status as hubStatus, uploadMedia } from "./server";
 import { addFollowUp, isAck, reopenTask, routeWithoutModel, type BrainOut, createChatModel, systemPrompt, dataActs, localStore, githubItem, logBrain, think } from "./brain";
 import { isWrite, runTool } from "../cloud/src/tools";
 import { cloudDeploy, startCloudBridge } from "./cloud";
 import { adoptCloudUrl, clockSkewMs, readHubToml } from "./sync";
 import { judgeAccuracy, level, needsApproval, newerParkedCopy, newestParkedCopies, noteStuckRoutine, proposeBatch, resolveProposals, retireParkedCopy, retireUnrunnableCopy, retireUnrunnableProposed, routineParkedOnDecision, routineQueued, routinesAwaitingApproval, supersedeProposed } from "./autonomy";
-import { AGENT_CLIS, CODE, L, isEnglish, UPDATE_REQUEST, type UpdateState, setUpdateState, updateState, allowedClis, failoverAllowed, cliHintPatch, fleetClis, idTagFor, isAgentCli, isPrimary, isCloudDeployHost, knownHostCaps, unrunnableReason, runningRev, setApprovalGate, setBeforeSync, setIdTag, normalizeRequires, TAG_GLOSSARY } from "./core";
+import { AGENT_CLIS, CODE, L, UPDATE_REQUEST, type UpdateState, setUpdateState, updateState, allowedClis, failoverAllowed, cliHintPatch, fleetClis, idTagFor, isAgentCli, isPrimary, isCloudDeployHost, knownHostCaps, unrunnableReason, runningRev, setApprovalGate, setBeforeSync, setIdTag, normalizeRequires, TAG_GLOSSARY } from "./core";
 import { AGY_DEFAULT_MODEL, agyEligibilityEOF } from "./agy-output";
 import { accountEnv, accountsStatus, classify, failoverAccount, networkBlocked, pendingLoginIds, pickAccount, reportFailure, reportNetworkBlock, retryLogins, submitLoginCode, taskAccount } from "./accounts";
 import { channelPrompt, channels, plannedChannels, resolveChannels, taskChannels, updateChannel } from "./channels";
@@ -80,8 +80,7 @@ export { unrunnableReason } from "./core";
 /** The task of one run of an automation. `source` says who wanted it: the schedule, or the owner ("approved:"). */
 function routineTask(r: any, source = `routine:${r.name}`, pin?: string): string {
   const prompt = r.readonly ? `${r.prompt}\n\nRead-only routine: observe and report only. Do not change code, PRs, issues or settings; propose any change as a follow-up.` : r.prompt;
-  const called = (r.builtin && isEnglish() ? "" : r.desc) || r.name; // the shipped ones are described in Chinese only
-  return newTask(`${called}${pin ? ` · ${pin}` : ""} · ${new Date().toLocaleString("sv-SE").slice(0, 16)}`, prompt, {
+  return newTask(`${routineTitle(r) || r.name}${pin ? ` · ${pin}` : ""} · ${new Date().toLocaleString("sv-SE").slice(0, 16)}`, prompt, {
     cli: r.cli, requires: r.requires, prefer: r.prefer, weight: r.weight, repo: r.repo, priority: r.priority, source,
     ...(pin ? { host: pin } : {}), extra: { ...(r.project ? { channels: String(r.project) } : {}), ...(r.difficulty === "hard" ? { difficulty: "hard" } : {}) },
   });
@@ -153,7 +152,8 @@ function runRoutines(cfg: Cfg, host: string, primary: boolean) {
       continue;
     }
     // opt-in: a copy already parked on an unanswered decision would only be repeated by every later run
-    const parked = r.skip_while_decision_open ? routineParkedOnDecision(r.name, pin) : "";
+    // (the coach always: every run of it ends in an offer, and a config.toml from before it ran by itself does not say so)
+    const parked = r.skip_while_decision_open ?? r.name === "workflow-coach" ? routineParkedOnDecision(r.name, pin) : "";
     if (parked) {
       state[r.name] = new Date().toISOString();
       // once per parked copy, not once per skipped tick: a 10m routine would otherwise fill the journal with the same line
@@ -1701,7 +1701,7 @@ async function main() {
   const [cmd, ...rest] = Bun.argv.slice(2);
   if (cmd === "guest") return guestCmd(rest, loadConfig); // a guest machine has no hub config at all
   // an agent's shell reaches this command too; what stands for the owner's word is not its to say
-  if (process.env.NOOB_TASK && ["add", "learn", "decide", "edit", "migrate", "2fa", "revoke-sessions"].includes(cmd ?? "")) { console.error(`noob ${cmd} is for the owner, not for a run (${process.env.NOOB_TASK}): return a followup or needs_decision instead`); process.exit(1); }
+  if (process.env.NOOB_TASK && ["init", "add", "learn", "decide", "edit", "migrate", "2fa", "revoke-sessions"].includes(cmd ?? "")) { console.error(`noob ${cmd} is for the owner, not for a run (${process.env.NOOB_TASK}): return a followup or needs_decision instead`); process.exit(1); }
   // before the settings are read: a run may have widened the gates for this very command (pr merge, push), or left a file
   // that cannot be read. After the exit above, which would cut off the message to the owner
   guardRules();
@@ -1787,6 +1787,7 @@ async function main() {
     }
     case "status": return void (await status(cfg, rest.includes("--brief")));
     case "learn": {
+      if (!mayRead(cfg)) console.log(HISTORY_OFF());
       const d = collect(cfg, { full: rest.includes("--full") });
       if (!d.file) return void console.log(`no new sessions (${d.sessions})`);
       console.log(`${d.turns} owner turns from ${d.sessions} sessions → ${d.file}`);

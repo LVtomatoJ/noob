@@ -368,6 +368,8 @@ export type Autonomy = "onboarding" | "assisted" | "autonomous" | (string & {});
  *  from a primary older than skills. */
 export type Automation = {
   name: string; desc?: string; every: string; enabled: boolean;
+  /** What Noob calls one it ships, while the owner has not named it: `desc` is in the fleet's language, the app has its own. */
+  titles?: { en: string; zh: string };
   /** Shipped with Noob / made in the app / looks but changes nothing. */
   builtin?: boolean; custom?: boolean; readonly?: boolean;
   prompt?: string; project?: string; requires?: string;
@@ -377,6 +379,8 @@ export type Automation = {
   last?: string; next?: string;
   clis?: string[]; clis_own?: string[] | null; autonomy?: Autonomy; autonomy_own?: Autonomy | null;
 };
+
+export const automationTitle = (a: Automation): string => (a.titles ? L(a.titles.en, a.titles.zh) : a.desc) || a.name;
 
 export type SettingsView = {
   current: Record<string, unknown>;
@@ -466,7 +470,7 @@ export function settingsShown(v: SettingsView): SettingsView {
       const clis_own = own(current.clis?.areas, r.name, r.clis_own), autonomy_own = own(current.autonomy?.areas, r.name, r.autonomy_own);
       const saved = current.routines?.[r.name]; // null: set back to how it was shipped
       // the next run of a schedule the primary has not taken over yet would be the old one's
-      return { ...r, ...saved, next: saved?.every && saved.every !== r.every ? undefined : r.next, clis_own, autonomy_own,
+      return { ...r, ...saved, titles: saved?.desc ? undefined : r.titles, next: saved?.every && saved.every !== r.every ? undefined : r.next, clis_own, autonomy_own,
         clis: clis_own ?? (r.clis_own || cliKey(r.clis ?? []) === cliKey(e.clis ?? []) ? general : r.clis), autonomy: autonomy_own ?? (r.autonomy_own || r.autonomy === e.autonomy ? level : r.autonomy) };
     }),
     max_parallel: current.host?.max_parallel ?? e.max_parallel,

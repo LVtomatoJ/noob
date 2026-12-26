@@ -2,7 +2,9 @@
 // revision moved, never on a timer.
 import { cleanup, effect, signal, untracked } from "nsh";
 import type { Status } from "./hub";
+import { L } from "./i18n";
 import type { Api } from "./parts";
+import { SHIPPED_SKILLS_ZH } from "./shipped-skills";
 
 export type Skill = {
   id: string; /** The project it belongs to; "" for one every project can use. */ scope: string; name: string;
@@ -13,6 +15,8 @@ export type Skill = {
   /** The version that waits for the owner, if any. */
   pending?: number;
 };
+/** What a skill is for, to read. Its own description is what an agent chooses by; the ones Noob ships have it in English. */
+export const skillSummary = (s: Skill): string => L("", SHIPPED_SKILLS_ZH[s.description] ?? "") || s.description;
 export type SkillFile = { path: string; text?: string; size: number; exec?: boolean };
 export type SkillVersion = {
   version: number; state: "active" | "proposed" | "rejected" | "superseded" | (string & {}); origin: Skill["origin"]; description: string; hash: string;

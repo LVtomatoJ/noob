@@ -1,8 +1,9 @@
 // Learn digest: only the owner's own words get in, and secrets never do.
 import { expect, test } from "bun:test";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { P } from "../src/core";
 import { collect, ownerText, readClaude, readCodex, redact } from "../src/sessions";
 
 // Fake values, assembled so the source never holds anything key-shaped.
@@ -97,6 +98,23 @@ test("readers: the previous AI message is redacted before it is shortened", () =
   expect(turns[0].prev).not.toContain(googleNew.slice(-20));
 });
 
+test("collect: a machine whose owner said no keeps its conversations to itself, and a later yes still finds them", () => {
+  const dir = mkdtempSync(join(tmpdir(), "noob-learn-"));
+  const f = join(dir, "claude", "-home-me-proj", "s.jsonl");
+  mkdirSync(join(f, ".."), { recursive: true });
+  writeFileSync(f, JSON.stringify(claudeUser("把按钮对齐")) + "\n");
+  utimesSync(f, new Date(Date.now() - 1_800_000), new Date(Date.now() - 1_800_000));
+  const learn = { claude_dir: join(dir, "claude"), codex_dir: join(dir, "codex") };
+  const local = P("config.local.toml");
+  rmSync(local, { force: true });
+  expect(collect({ learn } as any)).toMatchObject({ turns: 0, sessions: 0 }); // an install that stopped before it could ask
+  mkdirSync(P(), { recursive: true }); writeFileSync(local, "");
+  expect(collect({ learn: { ...learn, history: false } } as any)).toMatchObject({ turns: 0, sessions: 0 });
+  expect(collect({ learn: { ...learn, history: false } } as any, { full: true })).toMatchObject({ turns: 0, sessions: 0 });
+  expect(collect({ learn: { ...learn, history: true } } as any).turns).toBe(1);
+  rmSync(local);
+});
+
 test("collect: a session file that changes only re-sends turns newer than the last read", () => {
   const dir = mkdtempSync(join(tmpdir(), "noob-learn-"));
   const f = join(dir, "claude", "-home-me-proj", "s.jsonl");
@@ -104,6 +122,7 @@ test("collect: a session file that changes only re-sends turns newer than the la
   const cfg = { learn: { claude_dir: join(dir, "claude"), codex_dir: join(dir, "codex") } } as any;
   const ago = (min: number) => new Date(Date.now() - min * 60_000);
   const age = (min: number) => utimesSync(f, ago(min), ago(min));
+  mkdirSync(P(), { recursive: true }); writeFileSync(P("config.local.toml"), "[host]\n"); // a machine set up before there was a question
   writeFileSync(f, JSON.stringify(claudeUser("把按钮对齐")) + "\n");
   age(30);
   expect(collect(cfg).turns).toBe(1);
@@ -115,4 +134,5 @@ test("collect: a session file that changes only re-sends turns newer than the la
   const r = collect(cfg);
   expect(r.turns).toBe(1);
   expect(readFileSync(r.file!, "utf8")).not.toContain("把按钮对齐");
+  rmSync(P("config.local.toml"));
 });

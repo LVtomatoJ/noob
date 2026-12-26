@@ -31,12 +31,12 @@ const lastHost = () => { try { return hostName(parse("config.local.toml", read(j
 
 /** config.local.toml is this machine's own and mostly paths and limits, which a run (or the medic) may repair. The rules
  *  in it win over the shared ones, so those are held like the others: also `[clis]`, where a command of its own runs an
- *  agent without the hard gates, automations, which can start unasked, who Slack and Discord may be used with, and the machine's name, which says whose
- *  runs these are. */
+ *  agent without the hard gates, automations, which can start unasked, who Slack and Discord may be used with, whether the
+ *  owner's own conversations may be read, and the machine's name, which says whose runs these are. */
 function same(rel: string, a: string | null, b: string | null): boolean {
   if (a === b || rel !== "config.local.toml") return a === b;
   try {
-    const rules = (t: string | null) => { const c = parse(rel, t); return JSON.stringify([c.autonomy, c.gates, c.judge, c.clis, c.routine, c.slack, c.discord, c.host?.name]); };
+    const rules = (t: string | null) => { const c = parse(rel, t); return JSON.stringify([c.autonomy, c.gates, c.judge, c.clis, c.routine, c.slack, c.discord, c.learn?.history, c.host?.name]); };
     return rules(a) === rules(b);
   } catch { return false; }
 }

@@ -46,7 +46,7 @@ test("this machine's own file is free to edit, except for the rules in it", () =
   run("T-1");
   writeFileSync(P("config.local.toml"), "[host]\nmax_parallel = 4\n");
   expect(holdUnapproved("h1", undefined)).toEqual([]);
-  for (const rule of ['[autonomy]\nlevel = "autonomous"\n', '[gates]\nagent_merge = ["a/b"]\n', '[slack.contacts]\nbob = "U1"\n', '[clis.claude]\ncommand = ["claude", "-p"]\n', '[[routine]]\nname = "b"\nevery = "1h"\nreadonly = true\nprompt = "x"\n']) {
+  for (const rule of ['[autonomy]\nlevel = "autonomous"\n', '[gates]\nagent_merge = ["a/b"]\n', '[slack.contacts]\nbob = "U1"\n', '[clis.claude]\ncommand = ["claude", "-p"]\n', '[[routine]]\nname = "b"\nevery = "1h"\nreadonly = true\nprompt = "x"\n', "[learn]\nhistory = true\n"]) {
     writeFileSync(P("config.local.toml"), `[host]\nmax_parallel = 4\n${rule}`);
     expect(holdUnapproved("h1", undefined).map((h) => h.file)).toEqual(["config.local.toml"]);
     expect(get("config.local.toml")).toBe("[host]\nmax_parallel = 4\n");
