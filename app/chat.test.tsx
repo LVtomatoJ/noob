@@ -233,6 +233,15 @@ describe("a card in the chat", () => {
     expect(posts.map((p) => p.text)).toEqual(["D-0801 A"]);
   });
 
+  test("one settled elsewhere is not said to have an answer given before it was asked", async () => {
+    const past = [
+      { id: "r1", ts: ts(10), from: "owner", kind: "owner", text: "D-0801 B" },
+      { id: "r2", ts: ts(20), from: "hub", kind: "decision", ref: "D-0801", text: "发布 1.4.1 吗？", options: ["A: 发布 1.4.1", "B: 再等等"] },
+    ];
+    const app = await chat({ ...WINDOW, network: hub([], past) });
+    await app.waitFor("id:replied-D-0801 >> text:settled");
+  });
+
   test("can be ignored, or answered in the owner's own words", async () => {
     const posts: Posts = [];
     const app = await chat({ ...WINDOW, network: waits(posts, [prDecision], "D-H0003") });

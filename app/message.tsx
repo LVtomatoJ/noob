@@ -3,7 +3,7 @@
 import { Clipboard, cleanup, computed, type JSX, Scroll, signal, type Signal, View, type ViewStyle } from "nsh";
 import { Menu, Popover } from "nsh/base";
 import { Blocks } from "./blocks-view";
-import { type Attachment, type HubEvent, choiceLabel, isHub, asksOf, timeOf, isAsk, cardText, answerOf, recommended, choicesOf } from "./hub";
+import { type Attachment, type HubEvent, choiceLabel, isHub, asksOf, timeOf, isAsk, cardText, answerOf, merge, recommended, choicesOf } from "./hub";
 import { L } from "./i18n";
 import type { Hub } from "./look";
 import { MediaRow } from "./media";
@@ -395,7 +395,9 @@ export function Message(props: {
   const done = () => !!e.ref && props.answered().has(e.ref);
   // a newer version of this card came since: its options may say something else, so an answer goes there, never from here
   const replaced = computed(() => ask && (props.among ?? props.hub.events)().some((x) => x.ref === e.ref && x.id !== e.id && x.ts > e.ts && isAsk(x)));
-  const picked = () => (e.ref && !replaced() ? answerOf([...(props.among?.() ?? []), ...props.hub.events()], e.ref) : null);
+  // the latest since it was asked, also one still on its way: `among` has those
+  const since = (events: HubEvent[]) => events.filter((x) => x.kind === "owner" && x.ts > e.ts);
+  const picked = () => (e.ref && !replaced() ? answerOf(merge(since(props.hub.events()), since(props.among?.() ?? [])), e.ref) : null);
   const open = props.bare ? undefined : () => cardLink(e.ref!);
 
   // what the system notes in passing
