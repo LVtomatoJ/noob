@@ -116,8 +116,10 @@ const KEEP_EVENTS = 40;
 const KEEP_EVERY = 10_000;
 /** Without an answer for this long, what is shown is said to be old. */
 const SLOW = 4000;
+/** What was searched and opened last there. */
+export const searchKey = (url: string) => `hub.search:${url}`;
 /** Signed out of a server: nothing of it stays on the device. */
-export const forgetKept = (url: string) => Storage.removeItem(keptKey(url));
+export const forgetKept = async (url: string) => { await Storage.removeItem(keptKey(url)); await Storage.removeItem(searchKey(url)); };
 
 export function createHub(cfg: Config) {
   const events = signal<HubEvent[]>([]);

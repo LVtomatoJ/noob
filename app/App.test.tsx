@@ -126,9 +126,9 @@ describe("the connection", () => {
     const app = await open("./App.tsx", { ...phone, storage: { ...STORAGE, ...kept("http://other.test") }, network: {} });
     await app.waitFor("id:offline-today");
     expect(app.shows("要不要升级依赖？")).toBe(false);
-    const out = await open("./App.tsx", { ...phone, storage: { ...STORAGE, ...kept() }, network: { [`GET ${URL}/api/feed`]: { status: 401 }, [`GET ${URL}/api/status`]: { status: 401 } } });
+    const out = await open("./App.tsx", { ...phone, storage: { ...STORAGE, ...kept(), [`hub.search:${URL}`]: "{}" }, network: { [`GET ${URL}/api/feed`]: { status: 401 }, [`GET ${URL}/api/status`]: { status: 401 } } });
     await out.waitFor("id:sign-in");
-    await out.waitUntil(() => out.storage()[`hub.last:${URL}`] === undefined);
+    await out.waitUntil(() => [`hub.last:${URL}`, `hub.search:${URL}`].every((k) => out.storage()[k] === undefined));
   });
 
   test("an app signed in at the server's former address goes on at the new one, with what was read", async () => {

@@ -68,8 +68,8 @@ test("the Worker: the owner edits and searches rules and knowledge; machines can
   const v1 = (await write({ path: "knowledge/mail-app.md", content: "Deploys go out on Tuesday.\n", version: 0 })).json.version;
   expect(v1).toBeGreaterThan(0);
   expect((await write({ path: "knowledge/mail-app.md", content: "stale", version: 0 })).status).toBe(409);
-  expect((await write({ path: "knowledge/mail-app.md", content: "Deploys go out on Friday.\n", version: v1 })).status).toBe(200);
-  expect((await owner("/api/files/search?q=deploys friday")).json.files).toMatchObject([{ path: "knowledge/mail-app.md", lines: ["Deploys go out on Friday."] }]);
+  expect((await write({ path: "knowledge/mail-app.md", content: "# Mail app\n\nDeploys go out on Friday.\n", version: v1 })).status).toBe(200);
+  expect((await owner("/api/files/search?q=deploys friday")).json.files).toMatchObject([{ path: "knowledge/mail-app.md", title: "Mail app", lines: ["Deploys go out on Friday."] }]);
   expect((await owner("/api/files/search?q=tuesday")).json.files).toEqual([]);
   for (const [path, body] of [["/api/files/write", { path: "policies/autonomy.md", content: "auto", version: 0 }], ["/api/routines/run", { name: "watch" }], ["/api/channels", { name: "X" }], ["/api/messages", { text: "A", reply_to: "D-0001" }], ["/api/push/answer", { ref: "D-0001", answer: "A" }]] as const) expect((await machine(path, { body })).status).toBe(403);
   expect((await machine("/api/settings", { method: "PUT", body: { autonomy: { level: "autonomous" } } })).status).toBe(403);

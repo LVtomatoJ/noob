@@ -505,7 +505,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         const words = q("q").toLowerCase().split(/\s+/).filter(Boolean);
         return ok({ files: words.length ? [...files].filter(([path]) => !/^(?:reports|decisions)\//.test(path)).flatMap(([path, f]) => {
           const lines = f.content.split("\n").filter((l) => words.some((w) => l.toLowerCase().includes(w)));
-          return words.every((w) => `${path}\n${f.content}`.toLowerCase().includes(w)) ? [{ path, updated: f.updated, count: lines.length, lines: lines.slice(0, 4) }] : [];
+          return words.every((w) => `${path}\n${f.content}`.toLowerCase().includes(w)) ? [{ path, title: titleIn(f.content), updated: f.updated, count: lines.length, lines: lines.slice(0, 4) }] : [];
         }) : [] });
       }
       case "POST /api/files/write": {
