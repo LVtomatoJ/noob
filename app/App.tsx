@@ -237,6 +237,7 @@ import {
   type UpdateLine,
   isQueued,
   taskConversation,
+  sentAt,
   type TaskInfo,
 } from "./hub";
 import { notificationFor, type NotifyRules } from "./notify";
@@ -2512,7 +2513,7 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onSkill: (id: 
     if (!v && !sent.length) return;
     // reads as sent at once; only a failure brings the words back to the box, with the reason
     const id = `local:${++said}`;
-    saying.update((l) => [...l, { id, ts: new Date().toISOString(), from: "owner", kind: "owner", ref: props.id, thread: true, text: v, ...(sent.length ? { attachments: sent.map((f) => f.preview) } : {}) }]);
+    saying.update((l) => [...l, { id, ts: sentAt(untracked(conversation)), from: "owner", kind: "owner", ref: props.id, thread: true, text: v, ...(sent.length ? { attachments: sent.map((f) => f.preview) } : {}) }]);
     text.set("");
     note.set("");
     files.note.set(null);
@@ -6385,14 +6386,15 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   // Back at the end, the message itself is in sight.
   effect(() => { if (atEnd()) untracked(() => statusId.set(null)); });
   function send(text: string, ref: string | null, id = `local:${crypto.randomUUID()}`, files: Attachment[] = [], silent = false) {
-    const ts = new Date().toISOString();
+    const ts = sentAt(untracked(shown));
     const channel = untracked(scope) ?? undefined;
     outbox.update((o) => [...o.filter((x) => x.id !== id), { id, ts, text, ref, files, state: "held", channel }]);
     // answering a card is a quiet act: the reader stays where the card is. Reading further up, the
     // reader stays too, and a status above the composer follows the message from sending to sent.
     if (!silent) {
       if (!untracked(chatOpen)) toChat(); // said from the overview: the conversation opens on it
-      else if (untracked(atEnd)) jumpToEnd();
+      // The list follows its end in the same frame; no glide on top, which would hold the message back.
+      else if (untracked(atEnd)) { cancelJump(); unseen.set(0); toEnd(); }
       else { clearTimeout(statusTimer); statusId.set(id); }
     }
     holds.set(id, setTimeout(() => { holds.delete(id); void deliver(id); }, UNDO_MS));
@@ -6993,11 +6995,12 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
             const arriving = timelineWindow.takeArrival(row.event.id) && !reduceMotion();
             if (row.event.kind === "owner") {
               const out = () => outbox().find((o) => o.id === row.event.id);
-              // Just sent from the composer below: the bubble rises out of the input into its place.
+              // Just sent: readable in its place from the first frame, with only a small settle. Fading in, or rising from
+              // behind the composer, leaves an empty gap where the message should be: it looks like lag.
               const sent = arriving && untracked(out) !== undefined;
               const entrance = arriving ? createMotion({
                 enter: sent
-                  ? { keyframes: { opacity: [0, 1], translateY: [Math.min(composerHeight(), 120), 0], scale: [0.92, 1] }, duration: 260, easing: "easeOut" }
+                  ? { keyframes: { translateY: [10, 0], scale: [0.97, 1] }, duration: 160, easing: "easeOut" }
                   : { keyframes: { opacity: [0, 1], translateY: [8, 0] }, duration: 180, easing: "easeOut" },
               }) : undefined;
               return <View testID={sent ? "sent-entrance" : undefined} style={[entrance?.style ?? null, { transformOrigin: "right bottom" }]}><OwnerBubble hub={hub} event={row.event} out={out()} onRetry={() => void deliver(row.event.id)} onRecall={() => undo(row.event.id)} onRef={pick} /></View>;
