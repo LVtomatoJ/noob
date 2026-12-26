@@ -441,7 +441,7 @@ export function Message(props: {
           </V>
         }>
           <V gap={10}>
-            <WaitingCard event={e} context={about()} whole={props.bare} selection={selection} onAnswer={(c) => props.onAnswer(e.ref!, c)} onReply={() => props.onReply(e.ref!)} onOpen={open} />
+            <WaitingCard event={e} context={about()} whole={props.bare} selection={selection} onAnswer={(c) => props.onAnswer(e.ref!, c)} onReply={() => props.onReply(e.ref!, firstLine(cardText(e.text)))} onOpen={open} />
             {props.bare ? extras() : <If when={e.attachments?.length}><MediaRow hub={props.hub} paths={e.attachments ?? []} gap={10} /></If>}
           </V>
           {foot()}

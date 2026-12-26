@@ -166,7 +166,7 @@ function linkRepoRefs(text: string, context = ""): string {
 /** Texts inside a pressable chip: a pointer, not the I-beam selectable texts force (per view on Linux). */
 export const chipText = { cursor: "pointer", userSelect: "none" } as const;
 /** A message's first line, without markdown marks, for a one-line quote. */
-export const firstLine = (t: string) => (t.split("\n").find((l) => l.trim()) ?? "").replace(/^\s*(#+|>)\s*/, "").replace(/[*_`]/g, "").trim().slice(0, 80);
+export const firstLine = (t: string) => (t.split("\n").find((l) => l.trim()) ?? "").replace(/^\s*(#+|>)\s*/, "").replace(/[*_`]/g, "").replace(/\s+/g, " ").trim().slice(0, 80);
 const chipFrame = (you?: boolean): ViewStyle => ({
   cursor: "pointer", verticalAlign: "middle", justifyContent: "center", marginHorizontal: 2, height: 20, paddingHorizontal: 6,
   borderRadius: corner.badge, borderCurve: "continuous", backgroundColor: you ? colors.youFill : colors.wash,
