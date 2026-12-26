@@ -93,3 +93,19 @@ describe("a phone's browser", () => {
     expect(app.shows("id:noob")).toBe(true);
   });
 });
+
+test("with larger text the figures of a card, the tabs and the settings' tiles stay inside what holds them", async () => {
+  const app = await open("./App.tsx", { storage: { "hub.url": "http://demo", "hub.token": "demo", "hub.notifyAsked": "1", "hub.lang": "en" }, width: 402, height: 874, platform: "ios", fontScale: 1.65 });
+  const inside = (box: string, text: string) => {
+    const b = app.layout(box)!, t = app.layout(`${box} >> text:${text}`)!;
+    expect([text, t.x >= b.x && t.x + t.width <= b.x + b.width && t.y >= b.y && t.y + t.height <= b.y + b.height]).toEqual([text, true]);
+  };
+  await app.waitFor("id:first-D-0041");
+  for (const text of ["/ 50 Before", "/ 50 After"]) inside("id:first-D-0041", text);
+  expect(app.layout("id:first-D-0041 >> text:50")!.y).toBeGreaterThan(app.layout("id:first-D-0041 >> text:/ 50 Before")!.y); // one under the other
+  for (const [tab, text] of [["projects", "Projects"], ["automations", "Automations"]]) inside(`id:tab-${tab}`, text);
+  await app.press("id:tab-noob");
+  await app.press("id:nav-settings");
+  await app.waitFor("id:settings-section-permissions >> text:Assisted");
+  for (const text of ["Permissions", "Assisted", "Decides small things"]) inside("id:settings-section-permissions", text);
+});

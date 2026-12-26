@@ -91,9 +91,9 @@ function states(d: Desk) {
 function Tile(props: { id: Id; desk: Desk; say: string; foot?: string; warn?: boolean; children?: JSX.Element }) {
   return (
     <View role="button" testID={`settings-section-${props.id}`} accessibilityLabel={props.say} onPress={() => props.desk.open(to(props.id))} activeStyle={{ opacity: 0.8 }} focusStyle={focusRing()}
-      style={{ flex: 1, minWidth: 0, height: 106, justifyContent: "space-between", paddingVertical: 14, paddingHorizontal: 16, borderRadius: corner.card, borderCurve: "continuous", ...raise() }}>
-      <H style={{ justifyContent: "space-between" }}><T t="subh" c={colors.muted} lines={1}>{titleOf(props.id)}</T><View style={{ marginRight: -4, opacity: 0.7 }}><Icon name="chevron" size={16} weight={2.4} tint={colors.muted} /></View></H>
-      <H gap={5} style={{ height: 40, alignItems: "baseline" }}>{props.children}</H>
+      style={{ flex: 1, minWidth: 0, minHeight: 106, justifyContent: "space-between", paddingVertical: 12, paddingHorizontal: 16, borderRadius: corner.card, borderCurve: "continuous", ...raise() }}>
+      <H style={{ justifyContent: "space-between" }}><T t="subh" c={colors.muted} lines={1} fit style={{ flexShrink: 1 }}>{titleOf(props.id)}</T><View style={{ marginRight: -4, opacity: 0.7 }}><Icon name="chevron" size={16} weight={2.4} tint={colors.muted} /></View></H>
+      <H gap={5} style={{ minHeight: 40, alignItems: "baseline" }}>{props.children}</H>
       <T t="foot" w={props.warn ? 500 : 400} c={props.warn ? colors.warn : colors.muted} lines={1}>{props.foot ?? " "}</T>
     </View>
   );
@@ -113,12 +113,12 @@ export function SettingsPage(props: { desk: Desk }) {
           title={<T t="title2" lines={1}>{email(d) || hostText(d.hub.cfg.url)}</T>}
           sub={<H gap={7}><Indicator status={connStatus(d.hub.conn())} /><T testID="settings-conn" t="subh" c={colors.muted} lines={1}>{connLabel(d.hub.conn())}</T></H>} />
       </Group>
-      <H gap={12}>
+      <H gap={12} style={{ alignItems: "stretch" }}>
         <Tile desk={d} id="permissions" say={[titleOf("permissions"), autonomyLabel(level()), LEVEL_SHORT()[level()]].filter(Boolean).join(L(", ", "，"))} foot={LEVEL_SHORT()[level()]}>
-          <T t="title" lines={1} style={{ lineHeight: 40 }}>{autonomyLabel(level())}</T>
+          <T t="title" lines={1} fit style={{ lineHeight: 40, flexShrink: 1 }}>{autonomyLabel(level())}</T>
         </Tile>
         <Tile desk={d} id="claude" say={[titleOf("claude"), s.of("claude"), s.accounts()?.note].filter(Boolean).join(L(", ", "，"))} foot={s.accounts()?.note} warn>
-          <If when={s.accounts()}>{(a) => <><T w={700} num style={{ fontSize: 38, lineHeight: 40, letterSpacing: -1 }}>{String(a().ok)}</T><T t="subh" c={colors.muted} lines={1}>{L("usable", "个可用")}</T></>}</If>
+          <If when={s.accounts()}>{(a) => <><T w={700} num style={{ fontSize: 38, lineHeight: 40, letterSpacing: -1 }}>{String(a().ok)}</T><T t="subh" c={colors.muted} lines={1} style={{ flexShrink: 1 }}>{L("usable", "个可用")}</T></>}</If>
         </Tile>
       </H>
       <Group title={L("Tools", "工具")}>{row("commands")}{row("mcp")}{row("slack")}{row("discord")}</Group>

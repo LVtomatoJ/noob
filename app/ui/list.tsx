@@ -7,10 +7,10 @@ import { MenuPanel, menuBox, menuEnter } from "./menu";
 import { alpha, colors, focusRing, isDark, mono, raise, slab } from "./theme";
 import { corner, dense, duration, ty, type TypeName } from "./tokens";
 
-/** Text in one of the text styles. `num`: figures of one width. `select`: it can be selected and copied. */
-export function T(props: { t?: TypeName; w?: number; c?: string; lines?: number; num?: boolean; mono?: boolean; select?: boolean; align?: "center" | "right"; header?: boolean; style?: TextStyle; testID?: string; label?: string; children?: JSX.Element }) {
+/** Text in one of the text styles. `num`: figures of one width. `select`: it can be selected and copied. `fit`: it gets smaller until its lines fit. `grow`: at most this many times its size, however large the system's text is. */
+export function T(props: { t?: TypeName; w?: number; c?: string; lines?: number; num?: boolean; mono?: boolean; select?: boolean; fit?: boolean; grow?: number; align?: "center" | "right"; header?: boolean; style?: TextStyle; testID?: string; label?: string; children?: JSX.Element }) {
   return (
-    <Text testID={props.testID} accessibilityLabel={props.label} role={props.header ? "header" : undefined}
+    <Text testID={props.testID} accessibilityLabel={props.label} role={props.header ? "header" : undefined} adjustsFontSizeToFit={props.fit} maxFontSizeMultiplier={props.grow}
       style={{ ...ty(props.t ?? "body", props.w), color: props.c ?? colors.text, ...(props.lines ? { numberOfLines: props.lines, minWidth: 0 } : {}), ...(props.num ? { fontVariant: ["tabular-nums"] } : {}),
         ...(props.mono ? { fontFamily: mono } : {}), ...(props.select ? { userSelect: "text" as const } : {}), ...(props.align ? { textAlign: props.align } : {}), ...props.style }}>
       {props.children}

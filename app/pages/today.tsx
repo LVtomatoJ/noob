@@ -87,10 +87,10 @@ function Figures(props: { of: Compare }) {
   const one = (v: string | number, label: string, dim?: boolean) => (
     <H gap={7} style={{ alignItems: "baseline", flexShrink: 1 }}>
       <T w={700} num lines={1} c={colors.onYou} style={{ fontSize: 40, lineHeight: 44, letterSpacing: -1, opacity: dim ? 0.86 : 1 }}>{cut(v).n}</T>
-      <T t="subh" c={colors.onYou} lines={1}>{[cut(v).rest, label].filter(Boolean).join(" ")}</T>
+      <T t="subh" c={colors.onYou} lines={1} style={{ flexShrink: 1 }}>{[cut(v).rest, label].filter(Boolean).join(" ")}</T>
     </H>
   );
-  return <H gap={24} style={{ alignItems: "baseline" }}>{one(r.from, props.of.from, true)}{one(r.to, props.of.to)}</H>;
+  return <H style={{ alignItems: "baseline", flexWrap: "wrap", columnGap: 24, rowGap: 4 }}>{one(r.from, props.of.from, true)}{one(r.to, props.of.to)}</H>;
 }
 
 export function WaitingGroup(props: { desk: Desk; more?: boolean }) {
