@@ -12,9 +12,9 @@ const sent: string[] = [];
 let drawn: unknown;
 let lastOpts: Record<string, any> | undefined;
 let onSent: (() => void) | undefined;
-const realRunner = await import("../src/runner");
+const realRunner = { ...(await import("../src/runner")) };
 mock.module("../src/runner", () => ({ ...realRunner, ask: async () => judgeReply }));
-const realNotify = await import("../src/notify");
+const realNotify = { ...(await import("../src/notify")) };
 mock.module("../src/notify", () => ({ ...realNotify, openDecisionIds: () => new Set<string>(), pollReplies: async () => [], notify: async (t: string, _: unknown, o?: Record<string, any>) => { sent.push(t); drawn = o?.blocks; lastOpts = o; onSent?.(); return ["test"]; } }));
 
 let core: typeof import("../src/core"), dec: typeof import("../src/decisions"), auto: typeof import("../src/autonomy");
@@ -31,6 +31,8 @@ beforeAll(async () => {
     mkdirSync(join(core.DATA, d), { recursive: true });
 });
 afterAll(() => { // the data dir is shared with every other test file: leave the clean slate beforeAll took
+  mock.module("../src/runner", () => realRunner);
+  mock.module("../src/notify", () => realNotify);
   for (const d of ["decisions/open", "decisions/closed"]) rmSync(core.P(d), { recursive: true, force: true });
   rmSync(W, { recursive: true, force: true });
 });
@@ -430,4 +432,32 @@ test("similar settled owner decisions attach to a held card (best first, max 3),
     question: "Merge PR #42 (flaky login test fix)?", options: ["1. a"] }, "h");
   await dec.routeDecision(menuId, cfg, "h");
   expect(lastOpts?.similar).toBeUndefined();
+});
+
+test("a decision of an urgent task goes out with priority urgent; normal tasks and menus do not", async () => {
+  judgeReply = { verdict: "hold", reason: "owner call" };
+  const normal = dec.openDecision({ id: "T-0801", agent: "noob", priority: "high" }, { status: "needs_decision", summary: "ctx",
+    question: "Deploy docs?", options: ["A: Yes", "B: No"] }, "h");
+  await dec.routeDecision(normal, cfg, "h");
+  expect(lastOpts?.priority).toBeUndefined();
+
+  // urgent recorded on the task when opened
+  const urgent = dec.openDecision({ id: "T-0802", agent: "noob", priority: "urgent" }, { status: "needs_decision", summary: "ctx",
+    question: "Roll back production?", options: ["A: Roll back", "B: Keep"] }, "h");
+  await dec.routeDecision(urgent, cfg, "h");
+  expect(lastOpts?.priority).toBe("urgent");
+
+  // or raised to urgent on the blocked task file before routing
+  core.writeDoc(core.P("tasks", "blocked", "T-0803.md"), { id: "T-0803", agent: "noob", priority: "urgent" }, "outage");
+  const raised = dec.openDecision({ id: "T-0803", agent: "noob" }, { status: "needs_decision", summary: "ctx",
+    question: "Fail over database?", options: ["A: Yes", "B: No"] }, "h");
+  await dec.routeDecision(raised, cfg, "h");
+  expect(lastOpts?.priority).toBe("urgent");
+
+  // menus never carry urgent priority
+  const menu = dec.openDecision({ id: "T-0804", agent: "noob", kind: "menu", priority: "urgent" }, { status: "needs_decision", summary: "idle",
+    question: "What next?", options: ["1. a"] }, "h");
+  await dec.routeDecision(menu, cfg, "h");
+  expect(lastOpts?.priority).toBeUndefined();
+  rmSync(core.P("tasks", "blocked", "T-0803.md"), { force: true });
 });

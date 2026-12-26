@@ -40,7 +40,7 @@ import { type McpServer, mcpProblem, mcpServers } from "../app/mcp-servers";
 
 export type Event = {
   id: string; ts: string; from: string; kind: "notice" | "decision" | "menu" | "proposals" | "login" | "owner" | "system";
-  text: string; ref?: string; client_id?: string; options?: string[]; attachments?: string[];
+  text: string; ref?: string; priority?: string; client_id?: string; options?: string[]; attachments?: string[];
   /** Said inside a task's own conversation: shown on the task page, not in the main channel. */
   thread?: boolean;
   /** Said in a channel (its slug): shown in that channel only, never in the main chat. */
