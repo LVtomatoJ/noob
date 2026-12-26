@@ -63,7 +63,7 @@ function Media(props: { hub: Hub; path: string; /** Every attachment of its mess
   const src = mediaUrl(props.hub.cfg.url, props.hub.cfg.token, props.path);
   const ratio = signal(16 / 10);
   const zoomed = signal(false);
-  const frame: ViewStyle = { borderRadius: 14, borderCurve: "continuous", backgroundColor: colors.inset };
+  const frame: ViewStyle = { borderRadius: 14, borderCurve: "continuous", backgroundColor: colors.inset, boxShadow: `0 0 0 0.75px ${colors.line}` }; // a white picture ends on a white page
   const compact = (props.siblings ?? []).filter((path) => isImage(path) || isVideo(path)).length > 1;
   const tile = { width: 144, height: 108 };
   if (isDoc(props.path)) return <DocAttachment src={src} name={attachmentName(props.path)} />;
