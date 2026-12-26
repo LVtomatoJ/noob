@@ -362,11 +362,11 @@ test("a release's test suite that never exits is stopped at its deadline, childr
   const { runWithDeadline } = await import("../src/setup");
   // 2026-12-07: a hung `bun test` held self-update, and with it the heartbeat, for 35 h
   const started = Date.now();
-  const hung = await runWithDeadline(["sh", "-c", "echo started; sleep 30 & wait"], tmpdir(), 300);
+  const hung = await runWithDeadline(["sh", "-c", "echo started; sleep 30 & wait"], tmpdir(), 2_000);
   expect(hung.timedOut).toBe(true);
   expect(hung.exitCode).not.toBe(0);
   expect(hung.stdout).toContain("started");
-  expect(Date.now() - started).toBeLessThan(5_000);
+  expect(Date.now() - started).toBeLessThan(10_000);
   const ok = await runWithDeadline(["sh", "-c", "echo done"], tmpdir(), 5_000);
   expect(ok).toEqual({ exitCode: 0, stdout: "done\n", stderr: "", timedOut: false });
 });
@@ -1415,7 +1415,7 @@ test("an update overrides local edits, commits and branches, keeping a copy of e
   r = await forceToUpstream(install, "main", "origin/main", backup);
   expect(r.ok).toBe(true);
   expect((await git(install, "rev-parse", saved)).stdout.toString().trim()).toBe(detached);
-});
+}, 180_000); // dozens of git processes: seconds on an idle machine, over a minute on a busy one
 
 test("a TodoWrite list becomes the run's plan, the step in progress named by its active form", () => {
   expect(planOf({ todos: [

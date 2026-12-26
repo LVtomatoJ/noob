@@ -220,7 +220,7 @@ test("reapScratch keeps fresh plain dirs and loose files, drops stale ones, and 
     expect(existsSync(join(root, "t10503-wrap", "repo"))).toBe(true);
     expect(existsSync(join(root, "t10504-deep", "apps", "repo"))).toBe(true);
   } finally { rmSync(root, { recursive: true, force: true }); }
-});
+}, 180_000); // dozens of git processes: seconds on an idle machine, over a minute on a busy one
 
 test("reapScratch spreads a pass over ticks by its time budget and reports the totals once", async () => {
   const { reapScratch } = require("../src/resources");
@@ -346,7 +346,7 @@ test("gitWork reaps checkouts that only ever moved HEAD, such as reviews of a pu
     await g(main, "checkout", "-q", "FETCH_HEAD");
     expect(await gitWork(main, none)).toBe("commits"); // another worktree may have made commits in these objects
   } finally { rmSync(root, { recursive: true, force: true }); }
-});
+}, 180_000); // dozens of git processes: seconds on an idle machine, over a minute on a busy one
 
 test("gitWork only trusts heads FETCH_HEAD lists as fetched from a configured remote", async () => {
   const { gitWork, fetchUrl } = require("../src/resources");
@@ -415,4 +415,4 @@ test("gitWork treats broken worktrees as files and merged or closed PR branches 
     expect(brokenWorktree(clone)).toBe(false);
     expect(await gitWork(orphan, async () => [])).toBe("files");
   } finally { rmSync(root, { recursive: true, force: true }); }
-});
+}, 180_000); // dozens of git processes: seconds on an idle machine, over a minute on a busy one
