@@ -494,9 +494,8 @@ test("long options get a short name for the owner to press, and the card keeps t
   // the agent's own names count too: none may be given twice
   namesReply = { B: "merge now" };
   expect((await route(ask([`A: Merge now — ${a}`, `B: ${b}`]))).options).toEqual([`A: Merge now — ${a}`, `B: ${b}`]);
-  // named by the agent, short, or for the owner's approval alone: nobody is asked
+  // named by the agent, or short: nobody is asked
   namesAsked = 0;
-  expect((await route(dec.openDecision({ id: `T-${7000 + ++n}`, agent: "lead" }, { status: "blocked", summary: "ctx", question: `Publish part ${n}?`, recommendation: "A", owner_approval_required: true, options: [`A: ${a}`, `B: ${b}`] } as any, "h"))).options).toEqual([`A: ${a}`, `B: ${b}`]);
   expect((await route(ask([`A: Merge tonight — ${a}`, "B: Wait"]))).options).toEqual([`A: Merge tonight — ${a}`, "B: Wait"]);
   expect(namesAsked).toBe(0);
 });

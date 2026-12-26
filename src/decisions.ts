@@ -330,8 +330,7 @@ export async function nameOptions(id: string, cfg: Cfg): Promise<Record<string, 
   const { meta } = readDoc(P("decisions", "open", `${id}.md`));
   const opts = (meta.options ?? "").split(" | ").flatMap((o) => { const m = lettered(o); return m ? [{ key: m[1], text: m[2] }] : []; });
   const long = opts.filter((o) => room(o.text.split(/\s*—+\s*/)[0]) > NAME_ROOM);
-  // what only the owner may approve is read in the agent's own words
-  if (meta.kind || meta.owner_approval_required === "yes" || !long.length) return {};
+  if (meta.kind || !long.length) return {};
   let late: ReturnType<typeof setTimeout>;
   const said = await Promise.race([new Promise<null>((r) => { late = setTimeout(r, NAME_WAIT_MS, null); }), quickAsk(`Name the options of a question so that each name fits a button on a phone: at most 8 Chinese characters or 16 letters, in the language the option is written in.
 A name says what will be done and how it differs from the other options. Never say more than the option does, and never make it sound safer than it is. "You" in an option is the owner who presses the button: say who acts where it is them. No letter in front, no dash.
