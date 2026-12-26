@@ -7,7 +7,7 @@ import type { Desk } from "../desk";
 import { type HostInfo, type FleetRequest, type UpdateLine, osOf, requestLine, updateSummary, updateLine } from "../hub";
 import { L } from "../i18n";
 import { type Hub } from "../look";
-import { showAlert } from "../parts";
+import { openPrivacy, showAlert } from "../parts";
 import { DEVICES } from "../push";
 import { ShellUpdate } from "../shell-update";
 import { Button, Cap, colors, dense, Group, H, Row, Spinner, T, V } from "../ui";
@@ -104,7 +104,7 @@ function ThisApp(props: { desk: Desk }) {
   const info = (nshUpdater as { shellInfo?: () => ShellInfo }).shellInfo?.();
   const shell = shellLine(info, platform.os);
   const shellText = shell?.text === "no-packages" ? L(`${info!.version ?? "?"} (${info!.build ?? "?"}) takes no over-the-air updates: install the app again`, `${info!.version ?? "?"}（${info!.build ?? "?"}）收不到自动更新：请重新安装 App`) : shell?.text;
-  // Built without "updater" (release.yml's TestFlight app): no check here can find anything.
+  // Built without "updater" (the iPhone app, from the App Store or TestFlight): no check here can find anything.
   const testflight = platform.os === "ios" && info?.version === null, web = platform.os === "web";
   const phone = platform.os === "ios" || platform.os === "android";
   // The manual check: the same OTA flow as the hourly one, with an answer either way.
@@ -120,7 +120,7 @@ function ThisApp(props: { desk: Desk }) {
   const ready = () => { const u = appUpdate(); return u.kind === "ready" || u.kind === "staged" ? u.version : ""; };
   const says = () => {
     const u = appUpdate();
-    if (testflight) return L("Updated by TestFlight", "由 TestFlight 更新");
+    if (testflight) return L("Updated by the App Store or TestFlight", "由 App Store 或 TestFlight 更新");
     if (web) return L("A new version comes with the server: reload the page to use it", "新版本随服务器更新，刷新页面就能用上");
     if (u.kind === "link") return L(`${u.version} is available.`, `新版本 ${u.version} 可以下载了。`);
     if (u.kind === "installing") return L("Updating…", "正在更新…");
@@ -153,6 +153,7 @@ function ThisApp(props: { desk: Desk }) {
         <Row testID="version-shell" icon="layers" title={L("App shell", "外壳")} trail={shell?.tone === "ok" ? shellText : undefined} sub={shell?.tone === "bad" ? <T t="subh" c={colors.warn}>{shellText}</T> : undefined}
           below={<ShellUpdate state={shellUpdate()} onUpdate={() => void (promptForUpdate ? askForUpdate(false) : updates.installShell())} />} />
       </If>
+      <Row testID="privacy" icon="lock" title={L("Privacy policy", "隐私政策")} go onPress={openPrivacy} />
     </Group>
   );
 }

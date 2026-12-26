@@ -513,7 +513,7 @@ describe("version", () => {
     expect(calls).not.toContain("install");
   });
 
-  test("the TestFlight app says who updates it, with no check and no warning", async () => {
+  test("the iPhone app says who updates it, with no check and no warning", async () => {
     const app = await open("./App.tsx", {
       ...phone, network: noSettings(),
       modules: { "nsh/updater": {
@@ -522,7 +522,9 @@ describe("version", () => {
       } },
     });
     await section(app, "version");
-    await app.waitFor("Updated by TestFlight");
+    await app.waitFor("Updated by the App Store or TestFlight");
+    await app.press("id:privacy");
+    expect(app.openedUrls()).toEqual(["https://lvtomatoj.github.io/noob/privacy/"]);
     expect(app.shows("id:check-update")).toBe(false);
     expect(app.shows("id:version-shell")).toBe(false);
   });

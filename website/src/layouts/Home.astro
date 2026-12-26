@@ -142,7 +142,7 @@ const groups = [t.places.slice(0, 3), t.places.slice(3)];
         <p class="fine"><a href={`${repo}/blob/main/docs/guest-workers.md`}>{t.guestGuide} ↗</a></p>
       </section>
     </main>
-    <footer><div class="shell"><span>Noob · {t.footer} · {t.origin} <a href="https://github.com/huacnlee/noop">huacnlee/noop</a></span><span>{t.built} <a href="https://nsh.dev">Native Shell</a> · <a href={repo}>{t.source}</a></span></div></footer>
+    <footer><div class="shell"><span>Noob · {t.footer} · {t.origin} <a href="https://github.com/huacnlee/noop">huacnlee/noop</a></span><span>{t.built} <a href="https://nsh.dev">Native Shell</a> · <a href={asset(language === 'en' ? 'privacy/' : 'zh-CN/privacy/')}>{t.privacy}</a> · <a href={repo}>{t.source}</a></span></div></footer>
     <script define:vars={{ desktop }}>
       const desktopLink = document.querySelector('#desktop-download');
       const ua = `${navigator.userAgentData?.platform ?? ''} ${navigator.platform} ${navigator.userAgent}`;

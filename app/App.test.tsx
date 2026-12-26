@@ -10,6 +10,9 @@ describe("login", () => {
     await app.clear("id:url");
     await app.type("id:url", "hub.test:8787/");
     await app.type("id:email", "ceo@example.com");
+    expect(app.shows("Agree and send code")).toBe(true); // the notice beside it names the AI services the words reach
+    await app.press("id:privacy");
+    expect(app.openedUrls()).toEqual(["https://lvtomatoj.github.io/noob/privacy/"]);
     await app.press("id:send-code");
     await app.waitFor("id:code");
     expect(log.starts).toEqual([{ email: "ceo@example.com" }]);
@@ -31,7 +34,7 @@ describe("login", () => {
       network: { ...hub([]), ...auth(log) },
     });
     await app.waitFor("Sign in to Noob");
-    expect(app.shows("id:url")).toBe(false);
+    expect([app.shows("id:url"), app.shows("id:privacy")]).toEqual([false, false]);
     expect(app.value("id:email")).toBe("ceo@example.com");
     await app.submit("id:email");
     await app.waitFor("id:code");

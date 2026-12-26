@@ -57,7 +57,7 @@ export const copy = {
     ],
     guestCommands: '# trusted machine\nnoob guest invite "shared-win-1"\n\n# shared machine, in the account that runs it: paste the install line the invite prints\n# (Windows: $env:NOOB_GUEST = \"<url> <code>\"; irm https://raw.githubusercontent.com/LVtomatoJ/noob/main/install.ps1 | iex)\n# it joins and runs in the background from then on; noob guest uninstall stops it\n\n# hand it a self-contained task, then review what comes back\nnoob guest assign G-xxxx T-1234 "Run the Windows install test" -b "steps…" --repo https://github.com/o/r\nnoob guest results\nnoob guest revoke G-xxxx',
     guestGuide: 'Guest worker guide',
-    footer: 'MIT licensed', origin: 'Began as a fork of', built: 'Client built with',
+    footer: 'MIT licensed', origin: 'Began as a fork of', built: 'Client built with', privacy: 'Privacy',
   },
   'zh-CN': {
     description: 'Noob 是在你自己电脑上干活的 AI 智能体，该你定的事才来问你。它照着 Skill 做事，这些 Skill 你看得见、改得动，也会越用越好。',
@@ -117,6 +117,6 @@ export const copy = {
     ],
     guestCommands: '# 可信机器\nnoob guest invite "shared-win-1"\n\n# 共享机器，在运行它的账号下：粘贴 invite 打印的安装命令\n# (Windows: $env:NOOB_GUEST = \"<url> <code>\"; irm https://raw.githubusercontent.com/LVtomatoJ/noob/main/install.ps1 | iex)\n# 加入后在后台运行；noob guest uninstall 可停止\n\n# 派一个自包含的任务，再审查交回的结果\nnoob guest assign G-xxxx T-1234 "Run the Windows install test" -b "steps…" --repo https://github.com/o/r\nnoob guest results\nnoob guest revoke G-xxxx',
     guestGuide: 'Guest worker 指南',
-    footer: 'MIT 许可', origin: '最初 fork 自', built: '客户端基于',
+    footer: 'MIT 许可', origin: '最初 fork 自', built: '客户端基于', privacy: '隐私政策',
   },
 } as const;

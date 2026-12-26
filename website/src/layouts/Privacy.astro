@@ -1,0 +1,109 @@
+---
+import '../styles/global.css';
+const { language } = Astro.props as { language: 'en' | 'zh-CN' };
+const zh = language === 'zh-CN';
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const paths = { en: `${base}/privacy/`, 'zh-CN': `${base}/zh-CN/privacy/` };
+const home = zh ? `${base}/zh-CN/` : `${base}/`;
+---
+<!doctype html>
+<html lang={language} data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={zh ? 'Noob 如何处理你的数据。' : 'How Noob handles your data.'} />
+    <meta name="theme-color" content="#0a0a0b" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f3f3f6" media="(prefers-color-scheme: light)" />
+    <title>{zh ? 'Noob — 隐私政策' : 'Noob — Privacy Policy'}</title>
+    <link rel="canonical" href={new URL(paths[language], Astro.site)} />
+    <link rel="alternate" hreflang="en" href={new URL(paths.en, Astro.site)} />
+    <link rel="alternate" hreflang="zh-CN" href={new URL(paths['zh-CN'], Astro.site)} />
+    <link rel="icon" type="image/png" href={`${base}/icon.png`} />
+    <script is:inline>
+      let mode;
+      try { mode = localStorage.getItem('noop-mode'); } catch {}
+      document.documentElement.dataset.theme = (mode === 'light' || (mode !== 'dark' && matchMedia('(prefers-color-scheme: light)').matches)) ? 'light' : 'dark';
+    </script>
+    <style>
+      body { background: none; }
+      main { max-width: 720px; padding-block: 48px 96px; }
+      h1 { font-size: 42px; margin: 32px 0 8px; }
+      h2 { font-size: 20px; margin: 40px 0 8px; }
+      ul { display: grid; gap: 12px; }
+      li { color: var(--muted); }
+      strong { color: var(--text); }
+      .top { display: flex; justify-content: space-between; }
+      .other { font-family: system-ui, sans-serif; } /* two characters are not worth the Chinese font */
+      .updated { font-size: 14px; margin-bottom: 24px; }
+    </style>
+  </head>
+  <body>
+    <main class="shell">
+      <div class="top"><a href={home}>← Noob</a>{zh ? <a href={paths.en} hreflang="en" lang="en">English</a> : <a href={paths['zh-CN']} hreflang="zh-CN" lang="zh-CN" class="other">中文</a>}</div>
+      <h1>{zh ? '隐私政策' : 'Privacy Policy'}</h1>
+      <p class="updated">{zh ? '最近更新：2026 年 12 月 26 日' : 'Last updated: December 26, 2026'}</p>
+
+      {zh ? <>
+      <p>Noob 运行在你自己的电脑和你自己的 Cloudflare 账号里。本政策适用于电脑上的服务、你自己的服务器提供的网页版、macOS、Windows 和 Linux 桌面应用（安装后仍显示旧名 Noop）、通过 App Store 或 TestFlight 安装的 iPhone 和 iPad 应用，以及本网站。</p>
+
+      <h2>我们不收集你的个人数据</h2>
+      <p>你的数据不经过 Noob 的开发者。开发者不收集、不存储、不出售，也不分享这些数据。服务、应用和本网站都没有使用统计、广告或跟踪代码。</p>
+
+      <h2>你的数据去了哪里</h2>
+      <ul>
+        <li><strong>你的 Noob 服务器。</strong>你的邮箱地址、发送的消息、任务，以及附加的文件和图片，只会从应用发到你填写的服务器地址。服务器由你拥有和管理，数据保存在你自己的 Cloudflare 账号和你自己的机器上。</li>
+        <li><strong>AI 服务商。</strong>为了完成工作，你的机器会把内容发给你在上面登录的 AI 服务，例如 Anthropic、OpenAI 或 Google，使用的是你自己的账号，并遵循它们的隐私政策。应用会在登录页说明这一点，在你发送任何内容之前。</li>
+        <li><strong>你连接的服务。</strong>如果你连接了 GitHub、Slack、Discord 或 MCP 服务器，Noob 会用你的账号与它们交换工作所需的内容。</li>
+        <li><strong>更新。</strong>你的机器从本项目的 GitHub 仓库获取新版本。桌面应用向开发者维护的一个地址查询最新版本，这个地址只负责转到 GitHub。这些请求不带个人数据；和任何网络请求一样，对方服务器能看到你的 IP 地址。</li>
+        <li><strong>修复。</strong>如果更新因为 Noob 自身的问题而失败，负责修复的 Agent 可能会用你的 GitHub 账号，在本项目的公开仓库提交带有修复的 PR。在 config.toml 的 <code>[medic]</code> 下写 <code>push = false</code> 即可关闭。</li>
+        <li><strong>在你的设备上。</strong>服务器地址、登录状态和应用偏好保存在设备上，退出登录或删除应用时一并清除。</li>
+        <li><strong>语音输入。</strong>使用麦克风按钮时，语音由设备自带的语音识别转成文字，可能由 Apple 或 Google 按它们的隐私政策处理。Noob 不录音，也不保存音频。</li>
+        <li><strong>照片和文件。</strong>应用只读取你自己选择的图片或文件，而且只用于发到你的服务器。</li>
+        <li><strong>通知。</strong>如果你打开通知，你的服务器会通过设备平台的推送服务发送。你可以随时关闭。</li>
+      </ul>
+
+      <h2>演示模式</h2>
+      <p>「试用演示」完全在你的设备上运行，用的是虚构数据。你在演示里输入的内容不会离开设备。</p>
+
+      <h2>儿童</h2>
+      <p>Noob 不面向 13 岁以下的儿童，也不会在知情的情况下收集他们的信息。</p>
+
+      <h2>变更</h2>
+      <p>如果本政策有变更，新版本会发布在本页，并更新日期。</p>
+
+      <h2>联系方式</h2>
+      <p>Noob 的开发地址是 <a href="https://github.com/LVtomatoJ/noob">github.com/LVtomatoJ/noob</a>，可以在那里联系开发者。</p>
+      </> : <>
+      <p>Noob runs on your own computers and your own Cloudflare account. This policy covers the service on your computers, the web app your own server serves, the desktop apps for macOS, Windows and Linux (they still install under the earlier name, Noop), the iPhone and iPad app from the App Store or TestFlight, and this website.</p>
+
+      <h2>We do not collect your personal data</h2>
+      <p>Your data does not pass through the developer of Noob. The developer does not collect, store, sell or share any of it. There are no usage statistics, no advertising and no tracking code in the service, the apps or this website.</p>
+
+      <h2>Where your data goes</h2>
+      <ul>
+        <li><strong>Your Noob server.</strong> Your email address, the messages you send, tasks, files and images you attach go from the app only to the server address you enter, which you own and operate. Its data lives in your own Cloudflare account and on your own machines.</li>
+        <li><strong>AI providers.</strong> To do your work, your machines send it to the AI services you signed in to there, such as Anthropic, OpenAI or Google, under your own accounts and their privacy policies. The app tells you so on the sign-in screen, before you send anything.</li>
+        <li><strong>Services you connect.</strong> If you connect GitHub, Slack, Discord or an MCP server, Noob exchanges with them what the work needs, using your accounts.</li>
+        <li><strong>Updates.</strong> Your machines get new versions from this project's repository on GitHub. The desktop apps ask an address run by the developer for the latest version; it only redirects to GitHub. No personal data is sent with these requests; as with any request, the servers see your IP address.</li>
+        <li><strong>Repairs.</strong> When an update breaks because of a fault in Noob itself, its repair agent may open a pull request with the fix in the project's public repository, using your GitHub account. You can turn this off with <code>push = false</code> under <code>[medic]</code> in config.toml.</li>
+        <li><strong>On your device.</strong> The server address, your sign-in session and app preferences are stored on the device and removed when you sign out or delete the app.</li>
+        <li><strong>Dictation.</strong> If you use the microphone button, speech is turned into text by your device's built-in speech recognition, which may be processed by Apple or Google under their own privacy policies. Noob does not record or keep audio.</li>
+        <li><strong>Photos and files.</strong> The app only reads images or files you pick yourself, and only to send them to your server.</li>
+        <li><strong>Notifications.</strong> If you turn on notifications, your server sends them through your platform's push service. You can turn them off at any time.</li>
+      </ul>
+
+      <h2>Demo mode</h2>
+      <p>"Try the demo" runs entirely on your device with made-up data. Nothing you type in the demo leaves your device.</p>
+
+      <h2>Children</h2>
+      <p>Noob is not directed at children under 13 and does not knowingly collect information from them.</p>
+
+      <h2>Changes</h2>
+      <p>If this policy changes, the new version will be published on this page with a new date.</p>
+
+      <h2>Contact</h2>
+      <p>Noob is developed at <a href="https://github.com/LVtomatoJ/noob">github.com/LVtomatoJ/noob</a>. Reach the developer there.</p>
+      </>}
+    </main>
+  </body>
+</html>
