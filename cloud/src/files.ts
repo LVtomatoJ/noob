@@ -59,7 +59,7 @@ export function initFilesSchema(sql: FilesSql) {
       content BLOB, ts TEXT, by TEXT, msg TEXT, task TEXT);
     CREATE INDEX IF NOT EXISTS history_path ON history (path, version);
     CREATE TABLE IF NOT EXISTS files_meta (k TEXT PRIMARY KEY, v INTEGER);
-    CREATE TABLE IF NOT EXISTS file_uses (path TEXT PRIMARY KEY, tasks TEXT NOT NULL) WITHOUT ROWID;`);
+    CREATE TABLE IF NOT EXISTS file_uses (file TEXT PRIMARY KEY, tasks TEXT NOT NULL) WITHOUT ROWID;`);
   try { sql.exec("ALTER TABLE history ADD COLUMN task TEXT"); } catch { /* exists */ }
 }
 
@@ -132,11 +132,11 @@ function recordFileUses(sql: FilesSql, items: Prepared[]) {
     if (!paths.length) continue;
     const task = m[2];
     for (const p of paths) {
-      const row = sql.exec("SELECT tasks FROM file_uses WHERE path = ?", p).toArray()[0];
+      const row = sql.exec("SELECT tasks FROM file_uses WHERE file = ?", p).toArray()[0];
       const cur: string[] = row ? JSON.parse(String(row.tasks)) : [];
       if (cur[0] === task) continue;
       const next = [task, ...cur.filter((x) => x !== task)].slice(0, MAX_USED_TASKS);
-      sql.exec("INSERT INTO file_uses (path, tasks) VALUES (?, ?) ON CONFLICT(path) DO UPDATE SET tasks = excluded.tasks", p, JSON.stringify(next));
+      sql.exec("INSERT INTO file_uses (file, tasks) VALUES (?, ?) ON CONFLICT(file) DO UPDATE SET tasks = excluded.tasks", p, JSON.stringify(next));
     }
   }
 }
@@ -225,9 +225,9 @@ export function handleReadFiles(sql: FilesSql, url: URL): Response | null {
     let prefix = url.searchParams.get("prefix") ?? "";
     if (prefix && !prefix.endsWith("/")) prefix += "/";
     if (!readable(prefix)) return json({ error: "prefix not readable" }, 403);
-    const rows = sql.exec(`SELECT f.path, LENGTH(f.content) AS size, substr(f.content, 1, 2048) AS head, f.updated, f.version, f.by, u.tasks AS used
-      FROM files f LEFT JOIN file_uses u ON u.path = f.path
-      WHERE f.path >= ? AND f.path < ? AND f.deleted = 0 ORDER BY f.path LIMIT ?`, prefix, prefixEnd(prefix), LIST_ROWS).toArray();
+    const rows = sql.exec(`SELECT path, LENGTH(content) AS size, substr(content, 1, 2048) AS head, updated, version, by, tasks AS used
+      FROM files LEFT JOIN file_uses ON file = path
+      WHERE path >= ? AND path < ? AND deleted = 0 ORDER BY path LIMIT ?`, prefix, prefixEnd(prefix), LIST_ROWS).toArray();
     const dec = new TextDecoder();
     return json({ files: rows.map((r) => {
       const title = r.head == null ? undefined : pageTitle(typeof r.head === "string" ? r.head : dec.decode(bytes(r.head)));

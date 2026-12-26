@@ -36,16 +36,18 @@ export const textHasAll = (text: string, words: string[]) => {
   return words.every((w) => low.includes(w));
 };
 
-/** Best matching line for a snippet: prefers the line hitting the most query words, trimmed to 200 chars. */
-export function matchLine(text: string, words: string[]): string {
+/** Best matching line for a snippet: prefers the line hitting the most query words (and body lines over `# ` headings on reports). */
+export function matchLine(text: string, words: string[], skipHeading = false): string {
   const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
-  let best = "", score = 0;
+  let best = "", score = -1;
   for (const l of lines) {
     const low = normText(l);
-    const n = words.filter((w) => low.includes(w)).length;
-    if (n > score) { score = n; best = l; if (n === words.length) break; }
+    const hits = words.filter((w) => low.includes(w)).length;
+    if (!hits) continue;
+    const s = hits * 2 + (skipHeading && /^#\s/.test(l) ? 0 : 1);
+    if (s > score) { score = s; best = l; if (s === words.length * 2 + 1) break; }
   }
-  return (best || lines[0] || "").slice(0, 200);
+  return (best || lines.find((l) => !skipHeading || !/^#\s/.test(l)) || lines[0] || "").slice(0, 200);
 }
 
 /** Space-separated deduplicated tokens for FTS5: words as-is, plus CJK unigrams and overlapping bigrams. */
@@ -184,7 +186,7 @@ export function searchHub(sql: SearchSql, query: string): SearchResult {
       if (reports.length >= RESULT_LIMIT) break;
       const title = String(r.title), text = String(r.text);
       if (!textHasAll(`${title}\n${text}`, words)) continue;
-      reports.push({ path: `/media/${r.id}`, title, line: matchLine(text, words), ts: String(r.ts) });
+      reports.push({ path: `/media/${r.id}`, title, line: matchLine(text, words, true), ts: String(r.ts) });
     }
   }
   return { messages, reports };

@@ -154,11 +154,11 @@ test("history pruning caps versions per path and drops journals and heartbeats",
   const rows = sql.exec("SELECT path, COUNT(*) AS n, MIN(version) AS lo, MAX(version) AS hi FROM history GROUP BY path ORDER BY path").toArray();
   expect(rows).toEqual([{ path: "tasks/done/T-1.md", n: 30, lo: 11, hi: 40 }]);
 
-  // rules, memory and settings keep their last ten versions however large the database and however old they are
+  // rules, memory (including lessons) and settings keep their last ten versions however large the database and however old they are
   const { TARGET } = await import("../cloud/src/budget"), day = 86_400_000;
   for (let v = 1; v <= 40; v++) for (const p of ["policies/autonomy.md", "settings.json", "memory/lessons.md"]) sql.exec("INSERT INTO history (path, version, ts) VALUES (?, ?, ?)", p, v, ts);
   const left = () => sql.exec("SELECT path, COUNT(*) AS n, MAX(version) AS hi FROM history GROUP BY path ORDER BY path").toArray();
-  const cut = [{ path: "policies/autonomy.md", n: 10, hi: 40 }, { path: "settings.json", n: 10, hi: 40 }, { path: "tasks/done/T-1.md", n: 1, hi: 40 }];
+  const cut = [{ path: "memory/lessons.md", n: 10, hi: 40 }, { path: "policies/autonomy.md", n: 10, hi: 40 }, { path: "settings.json", n: 10, hi: 40 }, { path: "tasks/done/T-1.md", n: 1, hi: 40 }];
   pruneHistory(sql, Date.now() + 2 * day, TARGET.storageBytes + 1);
   expect(left()).toEqual(cut);
   pruneHistory(sql, Date.now() + 200 * day);

@@ -756,7 +756,7 @@ export function searchLocal(query: string, opts: { feedDir?: string; mediaDir?: 
       if (!sample) continue;
       const title = docTitle(sample) || attachmentName(e.name);
       if (!textHasAll(`${title}\n${sample}`, words)) continue;
-      reports.push({ path: `/media/${e.name}`, title, line: matchLine(sample, words), ts: e.ts });
+      reports.push({ path: `/media/${e.name}`, title, line: matchLine(sample, words, true), ts: e.ts });
     }
   }
   return { messages, reports };
