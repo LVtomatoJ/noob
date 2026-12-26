@@ -1,7 +1,7 @@
 // The connection to a hub: the saved address and session, the live feed and status, and the demo switch.
 import { computed, host, localeSettings, setColorScheme, Storage, signal, untracked, effect, lifecycle } from "nsh";
 import { isDemo, DEMO_URL, DEMO_TOKEN, type Socket, hubFetch, openSocket } from "./demo";
-import { asksOf, normalizeUrl, tidyTitles, type HubEvent, type Status, merge, wsUrl, type Attachment, type SettingsView } from "./hub";
+import { asksOf, type ChatChoice, normalizeUrl, tidyTitles, type HubEvent, type Status, merge, wsUrl, type Attachment, type SettingsView } from "./hub";
 import { LANG_KEY, lang, L } from "./i18n";
 import { themePref } from "./look";
 import { failure } from "./parts";
@@ -12,7 +12,16 @@ export const CODE_LEN = 8;
 
 export type Config = { url: string; token: string };
 /** `token` holds the login session (sent as `Bearer`, and `?token=` on the WebSocket and media URLs). */
-export const KEYS = { url: "hub.url", token: "hub.token", email: "hub.email", theme: "hub.theme", seen: "hub.lastSeen", notifyOff: "hub.notifyOff", draft: "hub.draft", drafts: "hub.drafts", home: "hub.home" };
+export const KEYS = { url: "hub.url", token: "hub.token", email: "hub.email", theme: "hub.theme", seen: "hub.lastSeen", notifyOff: "hub.notifyOff", draft: "hub.draft", drafts: "hub.drafts", home: "hub.home", model: "hub.model" };
+
+/** The model the owner picked for the chat on this device, "" for the usual one. */
+export const chatModel = signal("");
+export function pickModel(c: ChatChoice) {
+  chatModel.set(c.deep ? c.id : "");
+  Storage.setItem(KEYS.model, untracked(chatModel));
+}
+/** The one a message goes to now: the usual one again where the fleet has the picked one no longer. */
+export const modelNow = (s: Status | null): ChatChoice | undefined => s?.chat?.find((c) => c.deep && c.id === chatModel()) ?? s?.chat?.[0];
 
 // ---------------------------------------------------------------- settings & connection
 
@@ -43,6 +52,7 @@ export async function loadConfig(): Promise<Boot> {
   const saved = await Storage.getItem(LANG_KEY);
   lang.set(saved === "en" || saved === "zh" ? saved : /^zh\b/i.test(localeSettings().languages[0] ?? "") ? "zh" : "en");
   revealed.set((await Storage.getItem(PRIVATE_KEY)) === "1");
+  chatModel.set((await Storage.getItem(KEYS.model)) ?? "");
   let url = (await Storage.getItem(KEYS.url)) ?? "";
   const token = (await Storage.getItem(KEYS.token)) ?? "";
   if (!url && page.origin) url = page.origin;
@@ -279,13 +289,13 @@ export function createHub(cfg: Config) {
     return ((await r.json()) as { url: string }).url;
   }
 
-  async function send(text: string, replyTo: string | null, files: Attachment[] = [], thread = false, clientId?: string, channel?: string) {
+  async function send(text: string, replyTo: string | null, files: Attachment[] = [], thread = false, clientId?: string, channel?: string, how: Pick<HubEvent, "mode" | "model"> = {}) {
     const attachments: string[] = [];
     for (const f of files) attachments.push(await upload(f));
     const r = await hubFetch(`${cfg.url}/api/messages`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ text, ...(clientId ? { client_id: clientId } : {}), ...(replyTo ? { reply_to: replyTo } : {}), ...(attachments.length ? { attachments } : {}), ...(thread ? { thread } : {}), ...(channel ? { channel } : {}) }),
+      body: JSON.stringify({ text, ...(clientId ? { client_id: clientId } : {}), ...(replyTo ? { reply_to: replyTo } : {}), ...(attachments.length ? { attachments } : {}), ...(thread ? { thread } : {}), ...(channel ? { channel } : {}), ...how }),
     });
     if (r.status === 401) conn.set("unauthorized");
     if (!r.ok) throw new Error(L(`Send failed (${r.status})`, `发送失败（${r.status}）`));

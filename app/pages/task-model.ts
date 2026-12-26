@@ -1,10 +1,11 @@
 // The status knows what is happening now. Only the task itself has the earlier conversation, runs and log.
 import { cleanup, computed, effect, lifecycle, signal, untracked } from "nsh";
+import { isQuestion } from "../answers";
 import { readBlocks } from "../blocks";
 import type { Desk } from "../desk";
 import { attachmentName, isImage } from "../files";
 import {
-  answeredIds, answerOf, asksOf, choicesOf, type HubEvent, isHub, isVideo, merge, taskConversation, type TaskInfo,
+  answeredIds, answerOf, asksOf, type Attachment, canAsk, choicesOf, type HubEvent, isHub, isVideo, merge, taskConversation, type TaskInfo,
 } from "../hub";
 import { L } from "../i18n";
 import { answerText, askLine, IGNORE, optionName, optionWords, shortGitHubRefs } from "../message";
@@ -110,7 +111,7 @@ export function taskModel(d: Desk, id: string) {
   const all = computed(() => merge(merge(detail()?.events ?? [], hub.events()), d.sender.events()));
   const talk = computed(() => {
     const refs = cards(), message = task()?.message;
-    return all().filter((e) => (e.id === message || e.ref === id || !!e.ref && refs.has(e.ref)) && (e.thread || !(isHub(e.from) && e.kind === "system")));
+    return all().filter((e) => (e.id === message || e.ref === id || !!e.ref && refs.has(e.ref)) && (e.thread || !!e.re || !(isHub(e.from) && e.kind === "system")));
   });
   const conversation = computed(() => {
     const t = task();
@@ -136,8 +137,14 @@ export function taskModel(d: Desk, id: string) {
     return { ref, ts: e.ts, question: shortGitHubRefs(askLine(e.text)) || ref, answer: c ? optionName(e, c) : said, whole: c ? optionWords(e, c) : said };
   }));
   // Words sent to a blocked task can answer its card, even before the question appears in the feed.
-  const suggestions = () => state() !== "blocked" && detail()?.state !== "blocked" && state() !== "cancelled" && !d.boxes.of(box).ref()
-    && !hub.status()?.decisions?.some((x) => cards().has(x.id)) && !decisions().some((x) => !settled().has(x.ref));
+  const asking = () => state() === "blocked" || detail()?.state === "blocked" || !!hub.status()?.decisions?.some((x) => cards().has(x.id)) || decisions().some((x) => !settled().has(x.ref));
+  const suggestions = () => !asking() && !active() && state() !== "cancelled" && !d.boxes.of(box).ref();
+  /** Sends what was written here. It only asks: nothing about the task changes until the owner presses what the answer offers. Words that may answer its open card go as
+   *  they always did, and to a failed task they say what to try. `line`: one of Noob's that was pressed. */
+  const say = (text: string, files: Attachment[] = [], line = false) => {
+    const ref = line ? id : d.boxes.of(box).ref() ?? id, mode = line ? "do" : !canAsk(hub.status()) || ref !== id || asking() ? undefined : state() === "failed" && !isQuestion(text) ? "do" : "ask";
+    return d.sender.send({ text, files, ref, box, mode, pressed: line });
+  };
   // A report sent again has a new storage timestamp. Only its latest copy counts.
   const outputs = computed(() => {
     const seen = new Set<string>(), out: string[] = [];
@@ -151,6 +158,6 @@ export function taskModel(d: Desk, id: string) {
     }
     return out;
   });
-  return { d, id, box, task, state, active, plan, log, steps, error, read, act, busy, away, note, noRetry, noRestore, talk, conversation, settled, waiting, decisions, suggestions, outputs, pulls };
+  return { d, id, box, task, state, active, plan, log, steps, error, read, act, busy, away, note, noRetry, noRestore, talk, conversation, settled, waiting, decisions, asking, suggestions, say, outputs, pulls };
 }
 export type TaskModel = ReturnType<typeof taskModel>;

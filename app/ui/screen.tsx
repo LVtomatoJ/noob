@@ -40,10 +40,10 @@ export function BarButton(props: { icon?: IconName; text?: string; label: string
   );
 }
 
-/** The top bar of a column of a desktop window: the same height in every column. A press on its empty part moves the window. */
+/** The top bar of a column of a desktop window: the same height in every column. A press on its empty part moves the window. On an iPad it stands under the system's own line. */
 export function ColumnBar(props: { title: string; sub?: string; back?: () => void; children?: JSX.Element; first?: boolean; testID?: string }) {
   return (
-    <View testID={props.testID} desktop={{ windowDrag: true }} style={{ height: size.bar, flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: props.back ? 10 : 18, paddingRight: 10 + (hasWindow && !props.first ? titleBar().right : 0), borderBottomWidth: 1, borderBottomColor: colors.line }}>
+    <View testID={props.testID} desktop={{ windowDrag: true }} style={{ height: size.bar + safeArea().top, paddingTop: safeArea().top, flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: props.back ? 10 : 18, paddingRight: 10 + (hasWindow && !props.first ? titleBar().right : 0), borderBottomWidth: 1, borderBottomColor: colors.line }}>
       <If when={props.back}><IconButton testID="back" icon="back" label={words.back()} onPress={props.back!} /></If>
       <View style={{ flex: 1, minWidth: 0 }}>
         <T t="head" lines={1} header testID="page-title">{props.title}</T>
@@ -137,7 +137,7 @@ function Column(props: ScreenProps) {
         </Scroll>
       )}
       <If when={props.foot}>
-        <View onLayout={({ bounds }) => foot.set(bounds.size.height)} style={{ flexShrink: 0, borderTopWidth: 1, borderTopColor: colors.line, paddingVertical: 12, paddingHorizontal: 32, marginBottom: keyboardFrame().height }}>
+        <View onLayout={({ bounds }) => foot.set(bounds.size.height)} style={{ flexShrink: 0, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 12, paddingBottom: Math.max(12, keyboardFrame().height ? 0 : safeArea().bottom), paddingHorizontal: 32, marginBottom: keyboardFrame().height }}>
           <View style={{ width: "100%", maxWidth: w(), alignSelf: "center" }}>{props.foot}</View>
         </View>
       </If>

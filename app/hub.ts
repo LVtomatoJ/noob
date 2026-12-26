@@ -1,5 +1,5 @@
 // noob: the server's shapes and the pure logic of the timeline (no UI, no I/O), shared by App.tsx and the tests.
-import { settles } from "./answers";
+import { isAck, saidTo, settles } from "./answers";
 import { L } from "./i18n";
 
 export type Kind = "notice" | "decision" | "menu" | "proposals" | "login" | "owner" | "system";
@@ -17,6 +17,14 @@ export type HubEvent = {
   thread?: boolean;
   /** Said in a channel (its slug): shown there only, never in the main chat. */
   channel?: string;
+  /** What the chat said to the owner's message with this id. */
+  re?: string;
+  /** Of such an answer: the work a press on its button hands over. */
+  do?: string;
+  /** Of such an answer, the name of the model that gave it, when it is not the usual one. Of the owner's message, the id of the one they picked. */
+  model?: string;
+  /** Of the owner's message: "ask" only wants an answer and changes nothing, "do" hands over a line Noob wrote. */
+  mode?: "ask" | "do";
   options?: string[];
   attachments?: string[];
   /** What the agent asked to have drawn under the text: anything at all until readBlocks (blocks.ts) has read it. */
@@ -204,9 +212,23 @@ export type Status = {
   update?: { at: string };
   /** The skill store: `rev` moves with every change, `pending` changes wait for the owner. Absent on an older Worker. */
   skills?: { rev: number; mode: "review" | "auto"; pending: number };
-  /** The server's view of the primary; it is what pushes everything above. */
-  hub?: { online: boolean; seen?: string };
+  /** The models the owner may pick for the chat, the usual one first. Absent on an older primary. */
+  chat?: ChatChoice[];
+  /** The server's view of the primary; it is what pushes everything above. `asks`: it passes on what a message says about how to answer it. */
+  hub?: { online: boolean; seen?: string; asks?: boolean };
 };
+export type ChatChoice = { id: string; name: string; /** It thinks longer, and can search the web. */ deep?: boolean };
+/** The fleet knows a message that only asks, a press that hands work over, and the owner's pick of a model. An older one takes every message as it always did. */
+export const canAsk = (s: Status | null): boolean => !!s?.chat?.length && (!s.hub || !!s.hub.asks);
+
+/** So long the chat may take for an answer: the usual model, and one that was picked (`DEEP_LOOK_MS` in src/brain.ts, and its turns). */
+const THINKS_MS = 2 * 60_000, THINKS_DEEP_MS = 8 * 60_000;
+/** The last of the owner's messages in `said` that still waits for the chat's answer among `events`. */
+export function unanswered(said: HubEvent[], events: HubEvent[], s: Status | null, now = Date.now()): HubEvent | undefined {
+  if (!canAsk(s) || s?.hub?.online === false) return;
+  return said.findLast((e) => e.kind === "owner" && e.mode !== "do" && now - Date.parse(e.ts) < (e.model ? THINKS_DEEP_MS : THINKS_MS) && !(isAck(e.text) && !e.attachments?.length)
+    && !ITEM_ID.test(saidTo(e)?.ref ?? "") && !events.some((x) => x.re === e.id));
+}
 
 /** The skill versions a task's runs opened. */
 export const skillsOf = (t: { skills?: string }): { id: string; version: number }[] =>
@@ -287,7 +309,7 @@ export const choiceLabel = (c: string) => (c === "all" ? L("All", "全部") : c 
 export function answeredIds(events: HubEvent[]): Set<string> {
   const done = new Set<string>(), lists = new Set(events.filter((e) => e.items?.length).map((e) => e.ref));
   for (const e of events) {
-    if (e.kind !== "owner") continue;
+    if (e.kind !== "owner" || e.mode === "do") continue;
     if (e.ref && settles(e.ref, lists.has(e.ref), e.text)) done.add(e.ref);
     const m = e.text.match(LEADING_ID);
     if (m && settles(m[1], lists.has(m[1]), m[2])) done.add(m[1]);

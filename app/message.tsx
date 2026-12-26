@@ -2,7 +2,7 @@
 // waits as a red block, one already answered as a line.
 import { Clipboard, cleanup, computed, type JSX, Scroll, signal, type Signal, View, type ViewStyle } from "nsh";
 import { Menu, Popover } from "nsh/base";
-import { Blocks } from "./blocks-view";
+import { Blocks, HandedOver } from "./blocks-view";
 import { type Attachment, type HubEvent, choiceLabel, isHub, asksOf, timeOf, isAsk, cardText, answerOf, merge, offered, recommended, choicesOf } from "./hub";
 import { L } from "./i18n";
 import type { Hub } from "./look";
@@ -28,7 +28,7 @@ export function markSent(id: string | undefined) {
 }
 
 /** A message the owner sent that the hub has not confirmed yet: it reads as sent unless delivery fails. */
-export type Outgoing = { id: string; ts: string; text: string; ref: string | null; files: Attachment[]; state: "held" | "sending" | "failed"; channel?: string; box?: string };
+export type Outgoing = { id: string; ts: string; text: string; ref: string | null; files: Attachment[]; state: "held" | "sending" | "failed"; channel?: string; box?: string } & Pick<HubEvent, "mode" | "model"> & { /** A line of Noob's that was pressed. */ pressed?: boolean };
 
 /** The label of an option button: the option's own text when the hub gives one ("B: 升级"). */
 export function optionText(e: HubEvent, c: string): string {
@@ -415,8 +415,12 @@ export function Message(props: {
   answered: () => Set<string>;
   onAnswer: (ref: string, choice: string) => void;
   onReply: (ref: string, note?: string) => void;
-  /** Puts a line the agent suggested into the message box, about this task. Nothing is sent. */
+  /** Puts a line the agent suggested into the message box, about this task. Nothing is sent. Only for a fleet that knows no `onDo`. */
   onSay?: (ref: string, text: string, note: string) => void;
+  /** Hands over work Noob named: a line it suggested about a task, or what follows from its answer. */
+  onDo?: (text: string, ref?: string) => void;
+  /** On a task's page: what is handed over there goes on with that task, and its suggestions stand at the head of the page. */
+  goesOn?: boolean;
   selection?: Map<string, Signal<Set<string>>>;
   /** Unread on this device; the word under the message and the action beside it. */
   unread?: () => boolean;
@@ -430,10 +434,15 @@ export function Message(props: {
 }) {
   const e = props.event, ask = isAsk(e), over = signal(false);
   const selection = props.selection ?? new Map<string, Signal<Set<string>>>();
-  // an agent's message about a task can be replied to: the reply goes to that task
-  const replyable = !ask && !isHub(e.from) && !!e.ref && /^T-[A-Z]?\d{4,}$/.test(e.ref);
-  // Suggested lines go with the task as it stood: once it said more, or has a question open, one of them could be taken as the answer.
-  const latest = computed(() => taskState(e.ref ?? "") !== "blocked" && !props.hub.status()?.decisions.some((d) => d.task === e.ref) && ![...(props.among?.() ?? []), ...props.hub.events()].some((x) => x.ref === e.ref && x.ts > e.ts));
+  // an agent's message about a task can be replied to, and so can an answer: the reply goes to that task
+  const replyable = !ask && (!isHub(e.from) || !!e.re) && !!e.ref && /^T-[A-Z]?\d{4,}$/.test(e.ref);
+  /** The task has a question open: its answer goes there, and a line from here could be taken for one. */
+  const asking = () => !!e.ref && (taskState(e.ref) === "blocked" || !!props.hub.status()?.decisions.some((d) => d.task === e.ref));
+  const around = () => [...(props.among?.() ?? []), ...props.hub.events()];
+  // Suggested lines go with the task as it stood: not once it said more. What was only asked about it, and what was handed over from here, changes nothing.
+  const latest = computed(() => !asking() && !around().some((x) => x.ref === e.ref && x.ts > e.ts && !x.re && !x.mode));
+  /** It was pressed: this very line was handed over since. */
+  const handed = (line: string) => around().some((x) => x.kind === "owner" && x.mode === "do" && x.text === line && x.ts > e.ts);
   // what the message is about, for its bare "#746": the card's options, the task's title, the thread it belongs to
   const about = () => {
     if (!e.ref) return (e.options ?? []).join("\n");
@@ -450,7 +459,7 @@ export function Message(props: {
   const open = props.bare ? undefined : () => cardLink(e.ref!);
 
   // what the system notes in passing
-  if (isHub(e.from) && !ask && e.kind === "system" && !e.attachments?.length) return (
+  if (isHub(e.from) && !ask && e.kind === "system" && !e.re && !e.attachments?.length) return (
     <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 10, paddingVertical: 5 }}>
       <T t="foot" c={colors.muted} num>{timeOf(e.ts)}</T>
       <View style={{ flex: 1, minWidth: 0 }}><Rich text={e.text} quiet /></View>
@@ -458,14 +467,21 @@ export function Message(props: {
   );
   const extras = () => (
     <>
-      <If when={e.blocks}><Blocks event={e} ask={ask} onTask={(id) => taskLink(id)} onSay={replyable && props.onSay && latest() ? (text) => props.onSay!(e.ref!, text, firstLine(e.text)) : undefined} /></If>
+      <If when={e.blocks}><Blocks event={e} ask={ask} onTask={(id) => taskLink(id)} handed={handed}
+        onDo={replyable && props.onDo && !props.goesOn && latest() ? (text) => props.onDo!(text, e.ref) : undefined} onSay={replyable && !props.onDo && props.onSay && latest() ? (text) => props.onSay!(e.ref!, text, firstLine(e.text)) : undefined} /></If>
+      <If when={e.re && e.do && props.onDo && Date.now() - Date.parse(e.ts) < DO_MS && !asking() ? e.do : null}>{(line) => (
+        <Card testID={`do-${e.id}`} style={{ maxWidth: 560 }}><V gap={10} style={{ paddingHorizontal: dense() ? 14 : 16, paddingTop: dense() ? 11 : 13, paddingBottom: 12, alignItems: "flex-start" }}>
+          <T t="subh" select>{line()}</T>
+          <If when={handed(line())} else={<Button testID={`do-it-${e.id}`} size={dense() ? "sm" : "md"} disabled={props.hub.offline()} label={props.goesOn ? L("Have it do this", "让它照做") : L("Hand it to Noob", "交给 Noob 去做")} onPress={() => props.onDo!(line(), e.ref)} />}><HandedOver /></If>
+        </V></Card>
+      )}</If>
       <If when={e.attachments?.length}><MediaRow hub={props.hub} paths={e.attachments ?? []} gap={10} /></If>
     </>
   );
   const foot = () => (
     <If when={!props.bare}>
       <Foot>
-        <T t="foot" c={colors.muted} num>{[timeOf(e.ts), /^medic\b/i.test(e.from) ? displayName(e.from) : "", ask ? e.ref! : ""].filter(Boolean).join(" · ")}</T>
+        <T t="foot" c={colors.muted} num>{[timeOf(e.ts), /^medic\b/i.test(e.from) ? displayName(e.from) : "", ask ? e.ref! : "", e.re ? e.model ?? "" : ""].filter(Boolean).join(" · ")}</T>
         <If when={props.unread?.()}><T testID={`unread-dot-${e.id}`} t="foot" w={600}>{L("Unread", "未读")}</T></If>
         {/* an open question is answered through its card, so it has no reply of its own */}
         <If when={e.text.trim()}><MsgActions id={e.id} text={e.text} over={over} unread={props.unread} onToggleRead={props.onToggleRead} onReply={e.ref && !ask ? () => props.onReply(e.ref!, replyable ? firstLine(e.text) : undefined) : undefined} /></If>
@@ -501,6 +517,9 @@ export function Message(props: {
     </View>
   );
 }
+
+/** Work that an answer names can be handed over so long; what the talk was about is forgotten after that. */
+const DO_MS = 86_400_000;
 
 /** Which task a message in the chat is about, inline and light: its title and how it stands. */
 function TaskRefLine(props: { id: string; title: string; state?: string }) {

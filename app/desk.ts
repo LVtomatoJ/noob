@@ -6,7 +6,7 @@ import type { HubEvent } from "./hub";
 import { L } from "./i18n";
 import type { Hub } from "./look";
 import type { Push } from "./push";
-import type { MessageReads } from "./reads";
+import type { FollowUps, MessageReads } from "./reads";
 import type { Place, Route, Section } from "./route";
 import type { Sender } from "./sender";
 import type { Settings } from "./settings/store";
@@ -48,6 +48,8 @@ export type Desk = {
   reads: MessageReads;
   /** What the owner sends: messages and answers on their way. */
   sender: Sender;
+  /** What finished work could go on with. */
+  next: FollowUps;
   /** What is being written, one box per conversation: "" the main chat, "ask", "task:<id>", "card:<ref>", "project:<slug>". */
   boxes: Boxes;
 

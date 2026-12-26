@@ -15,6 +15,8 @@ import { messageMark } from "./steer";
 import { sharedSecrets } from "./secrets";
 import { channelPrompt } from "./channels";
 import type { ChatMode } from "../cloud/src/request";
+import { isAck, isQuestion } from "../app/answers";
+export { isAck, isQuestion };
 import { modelLabel } from "./slack";
 import { skillStore } from "./skills";
 import { readFile, stat, writeFile } from "node:fs/promises";
@@ -868,14 +870,6 @@ export function duplicate(st: ToolStore, op: WriteOp): string | undefined {
     `follow-up of one of them (e.g. "release X now" while a release task for X is open), call amend_task on it instead. ` +
     `Only if it is clearly separate work, call create_task again with new_work: true.`;
 }
-
-/** A bare acknowledgement the brain may leave without a reply or a task. Anything else that ends with neither is a
- *  lost request (T-12417), so the daemon saves it as a task. */
-export const isAck = (text: string) =>
-  /^(ok|okay|k|thx|thanks|thank you|got it|cool|nice|好|好的|好滴|嗯|嗯嗯|哦|行|可以|收到|知道了|谢谢|多谢|辛苦了?|👍|🙏)?[\s!！。.~～,，]*$/i.test(text.trim());
-
-/** Asks, and tells nobody to do anything: it never becomes work by itself. When in doubt it is none, so that no request is lost. */
-export const isQuestion = (text: string) => /[?？][\s.。…]*$|[吗呢么][\s.。…]*$|^\s*(为什么|为啥|怎么|什么|谁|哪|why|what|how|who|which|where|when)(?![a-z])/i.test(text);
 
 /** The chat model cannot answer (CLI missing or logged out, quota, timeout), so nothing can tell what a message is about.
  *  It is not guessed from recency ("the task the team spoke about last"): that silently reopened finished cards the message

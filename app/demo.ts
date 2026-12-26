@@ -3,10 +3,10 @@
 // the device, so it serves App Store review, screenshots and UI work without anyone's real server.
 // `scripts/demo-server.ts` serves the same hub over HTTP and WebSocket for local development of the real network path.
 import { EDITABLE, readable, validPath } from "./file-paths";
-import { settles } from "./answers";
+import { isAck, isQuestion, settles } from "./answers";
 import type { Block } from "./blocks";
 import { L } from "./i18n";
-import { type Automation, type HubEvent, type Status, type TaskInfo, settingsShown, type SettingsView } from "./hub";
+import { type Automation, type ChatChoice, type HubEvent, type Status, type TaskInfo, settingsShown, type SettingsView } from "./hub";
 import { type Channel, channelDigest, slugify } from "./channels";
 import { createDemoSkills } from "./demo-skills";
 
@@ -22,6 +22,8 @@ export const isDemo = (url: string) => /^https?:\/\/demo(\/|$)/i.test(url.trim()
 
 type Reply = { status: number; data: unknown; text?: string };
 type Listener = (frame: string) => void;
+/** The models to pick from in the chat, as a machine with every runner offers them. */
+const CHAT: ChatChoice[] = [{ id: "claude:claude-haiku-5-5", name: "Haiku 5.5" }, { id: "claude:claude-sonnet-5-6", name: "Sonnet 5.6", deep: true }, { id: "claude:claude-opus-5-6", name: "Opus 5.6", deep: true }];
 type Task = TaskInfo;
 type Card = { id: string; kind: string; question: string; held: boolean; task?: string; options: string[]; open: boolean };
 
@@ -111,7 +113,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         runs: [{ ts: iso(40), host: "linux-box", cli: "claude", status: "done", summary: L("Fixed: the test raced the session cookie. PR #42 waits for it; 50 CI runs passed.", "修好了：测试和 session cookie 有竞争。PR #42 改为等待 cookie，CI 连跑 50 次全过。") }],
       }),
       t("T-0115", L("Compress the website images", "压缩网站图片"), "studio", "done", 180, { source: "owner", channels: ["website"], skills: "website/image-budget@1", changes: { files: 38 }, pulls: [{ url: "https://github.com/acme/website/pull/39", title: L("Compress 38 images", "压缩 38 张图片"), state: "merged" }], runs: [{ ts: iso(180), host: "studio", cli: "claude", status: "done", summary: L("Compressed 38 images (14.2 MB → 3.1 MB). The homepage now loads in 1.1 s on 4G.", "压缩了 38 张图片（14.2 MB → 3.1 MB），首页在 4G 下 1.1 秒打开。") }] }),
-      t("T-0114", L("Summarise this week's issues", "汇总本周 issue"), "studio", "done", 60 * 26, { source: "owner", skills: "reporting@1", runs: [{ ts: iso(60 * 25), host: "studio", cli: "claude", status: "done", summary: L("23 new issues, 4 are bugs (2 urgent), the rest are feature ideas.", "本周新增 23 个 issue，4 个是 bug（2 个紧急），其余是功能建议。") }] }),
+      t("T-0114", L("Summarise this week's issues", "汇总本周 issue"), "studio", "done", 60 * 22, { source: "owner", skills: "reporting@1", runs: [{ ts: iso(60 * 22), host: "studio", cli: "claude", status: "done", summary: L("23 new issues, 4 are bugs (2 urgent), the rest are feature ideas.", "本周新增 23 个 issue，4 个是 bug（2 个紧急），其余是功能建议。") }] }),
       t("T-0113", L("Translate the docs into Chinese", "把文档翻译成中文"), "studio", "inbox", 3, { source: "owner", channels: ["website"] }),
       t("T-0112", L("Dependency audit: update the image library", "依赖检查：升级图片处理库"), "linux-box", "failed", 60 * 20, { source: "followup:T-0101", parent: "T-0101", skills: "deliver-change@2", changes: { files: 0 }, request: L("Update the image library to its new major version.", "把图片处理库升到新的大版本。"),
         plan: [{ text: L("Read the release notes", "读更新说明"), state: "done", at: iso(60 * 20 + 9) }, { text: L("Try the upgrade in a branch", "在分支里试升级"), state: "active" }, { text: L("Open a pull request", "开 PR"), state: "todo" }],
@@ -212,7 +214,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
     const at = (ago: number) => ({ ts: iso(ago) });
     emit({ ...at(60 * 26), from: "owner", kind: "owner", text: L("Summarise this week's issues for me", "帮我汇总一下本周的 issue") });
     emit({ ...at(60 * 26 - 1), from: "hub", kind: "notice", ref: "T-0114", text: L("On it: T-0114 Summarise this week's issues.", "收到，已建任务 T-0114：汇总本周 issue。") });
-    emit({ ...at(60 * 25), from: "noob@studio", kind: "notice", ref: "T-0114", text: L("Done: 23 new issues, 4 are bugs (2 urgent), the rest are feature ideas. Full list in reports/2026-weekly.md.", "完成：本周新增 23 个 issue，4 个是 bug（2 个紧急），其余是功能建议。详见 reports/2026-weekly.md。") });
+    emit({ ...at(60 * 22), from: "noob@studio", kind: "notice", ref: "T-0114", blocks: [{ type: "next", items: [L("Fix the 2 urgent bugs, one pull request each", "把 2 个紧急的 bug 修掉，各开一个 PR"), L("Sort the feature ideas by how many people asked", "把功能建议按提的人数排个序")] }] satisfies Block[], text: L("Done: 23 new issues, 4 are bugs (2 urgent), the rest are feature ideas. Full list in reports/2026-weekly.md.", "完成：本周新增 23 个 issue，4 个是 bug（2 个紧急），其余是功能建议。详见 reports/2026-weekly.md。") });
     emit({ ...at(190), from: "owner", kind: "owner", channel: "website", text: L("The homepage feels slow on phones", "首页在手机上有点慢") });
     emit({ ...at(180), from: "noob@studio", kind: "notice", ref: "T-0115", text: L("Compressed 38 images (14.2 MB → 3.1 MB). The homepage now loads in 1.1 s on 4G. It took 3.4 s before. The three largest pictures left are on the About page.", "压缩了 38 张图片（14.2 MB → 3.1 MB），首页在 4G 下 1.1 秒打开。之前要 3.4 秒。剩下最大的三张都在「关于」页。"), blocks: [
       { type: "compare", from: L("Before", "之前"), to: L("After", "之后"), rows: [
@@ -274,8 +276,8 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       recent: tasks.filter((t) => t.state !== "active" && t.state !== "cancelled" && !t.quiet).sort((a, b) => String(b.updated).localeCompare(String(a.updated))),
       decisions: cards.filter((c) => c.open).map(({ id, kind, question, held, task }) => ({ id, kind, question, held, ...(task ? { task } : {}) })),
       hosts: [host("studio", "macos", "arm64", ["claude", "codex", "agy"], true), host("linux-box", "linux", "x64", ["claude", "codex"], false)],
-      update, skills: skills.status(),
-      hub: { online: true, seen: iso(0) },
+      update, skills: skills.status(), chat: CHAT,
+      hub: { online: true, seen: iso(0), asks: true },
     };
   }
 
@@ -332,37 +334,62 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
     return L(`Done: ${title}. The details are in the task.`, `完成：${title}。细节写在任务里。`);
   }
 
+  /** Runs a task to its end: at work for some seconds, then its result. */
+  function run(t: Task, text: string, title: string) {
+    later(3500, () => { t.activity = { at: iso(), step: "Bash · rg TODO", steps: 7 }; pushStatus(); });
+    later(8000, () => {
+      t.state = "done";
+      t.finished = t.updated = iso();
+      delete t.activity;
+      const summary = resultOf(text, title);
+      t.runs = [...(t.runs ?? []), { ts: iso(), host: "studio", cli: "claude", status: "done", summary }];
+      say({ from: "noob@studio", kind: "notice", ref: t.id, text: summary }); // results show in the main chat too
+      pushStatus();
+    });
+  }
+
   function work(owner: HubEvent) {
     const text = owner.text.trim();
+    /** What the chat says to it, where it was said. */
+    const reply = (ms: number, words: string, extra: Partial<HubEvent> = {}) => later(ms, () => say({ from: owner.ref ? "hub" : "Noob", kind: "system", re: owner.id, text: words, ...(owner.ref ? { ref: owner.ref } : {}),
+      ...(owner.thread ? { thread: true } : {}), ...(owner.channel ? { channel: owner.channel } : {}), ...(owner.model ? { model: CHAT.find((c) => c.id === owner.model)?.name } : {}), ...extra }));
+    const about = tasks.find((x) => x.id === owner.ref);
+    if (about && owner.mode === "do") {
+      if (about.state === "active") { if (about.activity) about.activity = { ...about.activity, at: iso(), heard: owner.id }; reply(700, L("Passed on to the agent at work on it.", "已转给正在干活的 Agent。")); return pushStatus(); }
+      Object.assign(about, { state: "active", host: "studio", started: iso(), updated: iso(), activity: { at: iso(), step: "Read · README.md", steps: 1 } });
+      delete about.finished;
+      reply(700, L("On it.", "好，接着做。"));
+      pushStatus();
+      return run(about, text, text.replace(/[。.!！]+$/, ""));
+    }
+    if (about && owner.mode === "ask") {
+      if (isAck(text)) return;
+      const so = about.activity?.step ? L(`It is at work: ${about.activity.step}.`, `还在做：${about.activity.step}。`) : about.runs?.at(-1)?.summary ?? L("It has not started yet.", "还没开始。");
+      return isQuestion(text) ? reply(1600, so) : reply(1600, L(`${so}\n\nNothing has changed yet. If you want it, I add this to the task.`, `${so}\n\n现在还没有动它。要做的话，我把这句加到任务里。`), { do: text });
+    }
     const m = text.match(/^\s*([DLP]-[A-Z]?\d{4,})\s+(.+)$/s);
     const id = m?.[1] ?? (/^[DLP]-/.test(owner.ref ?? "") ? owner.ref! : ""), said = m ? m[2].trim() : text;
     if (id && !settles(id, !!events.find((e) => e.ref === id)?.items?.length, said)) // as the servers: a question about a list leaves it open
-      return later(900, () => say({ from: "hub", kind: "notice", text: L("Each one takes a few minutes on a machine that is free. The list stays open until you pick.", "每一件只占空闲机器几分钟。清单还开着，等你选。") }));
+      return later(900, () => say({ from: "hub", kind: "notice", re: owner.id, text: L("Each one takes a few minutes on a machine that is free. The list stays open until you pick.", "每一件只占空闲机器几分钟。清单还开着，等你选。") }));
     if (id) return answer(id, said, owner.ref);
     if (owner.thread && owner.ref) {
       const at = tasks.find((x) => x.id === owner.ref && x.state === "active");
       if (at?.activity) later(700, () => { if (at.activity) { at.activity = { ...at.activity, at: iso(), heard: owner.id }; pushStatus(); } });
-      return later(1200, () => say({ from: "noob@studio", kind: "notice", ref: owner.ref, thread: true, text: L("Noted, I'll take that into account for this task.", "好的，这个任务里我会照这个来。") }));
+      return later(1200, () => say({ from: "noob@studio", kind: "notice", re: owner.id, ref: owner.ref, thread: true, text: L("Noted, I'll take that into account for this task.", "好的，这个任务里我会照这个来。") }));
     }
+    if (isAck(text) && !owner.attachments?.length) return;
     if (/^(hi|hello|hey|你好|嗨|在吗)/i.test(text)) {
-      return later(900, () => say({ from: "hub", kind: "notice", ...(owner.channel ? { channel: owner.channel } : {}), text: L("Hi! This is the Noob demo. Ask for anything, for example \"check the website for broken links\", and watch it work.", "你好！这是 Noob 演示。随便交代一件事，比如「检查一下网站有没有死链」，看看它怎么干活。") }));
+      return later(900, () => say({ from: "hub", kind: "notice", re: owner.id, ...(owner.channel ? { channel: owner.channel } : {}), text: L("Hi! This is the Noob demo. Ask for anything, for example \"check the website for broken links\", and watch it work.", "你好！这是 Noob 演示。随便交代一件事，比如「检查一下网站有没有死链」，看看它怎么干活。") }));
     }
+    if (owner.mode !== "do" && isQuestion(text)) return reply(owner.model ? 4000 : 1400, L("I can only make something up here, because this is the demo. On your own server I answer from your projects, your notes and the web, and say what I would do.\n\nIf you want it done, I can look into it and report back.",
+      "这里是演示，我只能编。连上你自己的服务器后，我会看你的项目、笔记和网上的资料来回答，并说说我会怎么做。\n\n要查的话，我可以专门去查一遍再告诉你。"), { do: L(`Look into this and report back: ${text}`, `查清楚再告诉我：${text}`) });
     const title = text.split("\n")[0].replace(/[。.!！?？]+$/, "").slice(0, 60);
     later(1000, () => {
       const t = newTask(title, text, owner.channel);
       t.message = owner.id;
-      say({ from: "hub", kind: "notice", ref: t.id, ...(owner.channel ? { channel: owner.channel } : {}), text: L(`On it: ${t.id} ${title}.`, `收到，已建任务 ${t.id}：${title}。`) });
+      say({ from: "hub", kind: "notice", re: owner.id, ref: t.id, ...(owner.channel ? { channel: owner.channel } : {}), text: L(`On it: ${t.id} ${title}.`, `收到，已建任务 ${t.id}：${title}。`) });
       pushStatus();
-      later(3500, () => { t.activity = { at: iso(), step: "Bash · rg TODO", steps: 7 }; pushStatus(); });
-      later(8000, () => {
-        t.state = "done";
-        t.finished = t.updated = iso();
-        delete t.activity;
-        const summary = resultOf(text, title);
-        t.runs = [{ ts: iso(), host: "studio", cli: "claude", status: "done", summary }];
-        say({ from: "noob@studio", kind: "notice", ref: t.id, text: summary }); // results show in the main chat too
-        pushStatus();
-      });
+      run(t, text, title);
     });
   }
 
@@ -405,7 +432,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         const prior = b.client_id ? events.find((e) => e.client_id === b.client_id) : undefined;
         if (prior) return ok(prior);
         const ev = say({ from: "owner", kind: "owner", text, ...(b.reply_to ? { ref: String(b.reply_to) } : {}), ...(b.client_id ? { client_id: String(b.client_id) } : {}),
-          ...(Array.isArray(b.attachments) && b.attachments.length ? { attachments: b.attachments as string[] } : {}), ...(b.thread ? { thread: true } : {}), ...(b.channel ? { channel: String(b.channel) } : {}) });
+          ...(Array.isArray(b.attachments) && b.attachments.length ? { attachments: b.attachments as string[] } : {}), ...(b.thread ? { thread: true } : {}), ...(b.channel ? { channel: String(b.channel) } : {}), ...(b.mode === "ask" || b.mode === "do" ? { mode: b.mode } : {}), ...(CHAT.some((c) => c.id === b.model) ? { model: String(b.model) } : {}) });
         work(ev);
         return ok(ev);
       }

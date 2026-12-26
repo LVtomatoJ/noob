@@ -28,7 +28,7 @@ import { closeSearch, openSearch, SearchPanel } from "./pages/search";
 import { asks, change } from "./pages/today";
 import { clearNotification, closeNotification, createPush, setBadge, showing, systemNotifications } from "./push";
 import { clearDocCache, DocPane, reading, readerAt, releaseKeyboard } from "./reader";
-import { createChannels, createMessageReads } from "./reads";
+import { createChannels, createFollowUps, createMessageReads } from "./reads";
 import { reposIn, Rich, setCardLink, setKnownRepos, setTaskLink, setTaskState } from "./rich";
 import { createSender, isAnswer } from "./sender";
 import { createSettings } from "./settings/store";
@@ -193,7 +193,7 @@ export function Shell(props: { hub: Hub; boxes: Boxes; openRef?: string | null; 
     return r.action === "leave";
   };
   const desk: Desk = {
-    hub, wide, settings, push, skills, reads, sender, boxes,
+    hub, wide, settings, push, skills, reads, sender, boxes, next: createFollowUps(hub, sender),
     projects: { list: channels.list, error: channels.error, load: channels.load, unread: channels.unread, save: channels.save },
     open, pick, top, show,
     selected: (r) => wide() && sameRoute(pages()[0], r),
@@ -421,7 +421,7 @@ export function Shell(props: { hub: Hub; boxes: Boxes; openRef?: string | null; 
   };
   const says = (o: Outgoing) => {
     if (o.state === "failed") return L(`Not sent: ${o.text}`, `没有发出去：${o.text}`);
-    if (!isAnswer(o)) return o.ref ? L("Sent", "已发出") : L("Handed over", "已交代");
+    if (!isAnswer(o)) return o.ref && o.mode !== "do" ? L("Sent", "已发出") : L("Handed over", "已交代");
     const [, id, a] = o.text.match(/^(\S+) (\S+)$/)!, e = card(id);
     return L("Answered: ", "已答复：") + (e && e.kind === "decision" ? optionName(e, a) : /^(all|none)$/.test(a) ? choiceLabel(a) : answerText(o.text));
   };
