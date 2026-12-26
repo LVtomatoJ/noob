@@ -18,6 +18,7 @@ import { type Brief, briefFor } from "./briefing";
 import { startScopes, stopScopes } from "./scope";
 import { reapTaskTmp, taskTmpEnv } from "./tasktmp";
 import { KILLED, RUN_LIMIT, STALLED, type Result, RunProgress, agentProcs, liveRuns, ask, atFollowupLimit, buildPrompt, parseResult, quickAsk, runAgent, runLimits } from "./runner";
+import { messageMark, splitReplies } from "./steer";
 import { maybeCompactMemory, writeRules } from "./rules";
 import { backoffMinutes, CHECKED_FALLBACK_MIN, isLocalCheck, isNoChangeRoutine, LOCAL_CHECK_MS, MAX_WAKES, sameWaitAgain, tooManyWakes, VERIFY_CAP, waitMeta } from "./waits";
 import { benchCmd, leaseHeld, recoverLease, resetAgents } from "./bench";
@@ -261,6 +262,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   const metricsNote = metrics ? `\n\nFleet metrics for this run, computed at task start. Use this snapshot for the current analysis:\n\`\`\`json\n${JSON.stringify(metrics, null, 2)}\n\`\`\`\n\n${await learningDigest(metrics.window_days).catch((e) => `(the records could not be read: ${e})`)}` : "";
   const skills = await skillSet(meta);
   liveRuns.set(meta.id, new RunProgress());
+  const answered = new Set<string>();
   for (let hop = 0; ; hop++) { // quota / login trouble: switch account or CLI on this host instead of waiting it out
     cli = acct.cli;
     const model = cfg.clis?.[cli]?.model ?? (cli === "claude" ? "claude-opus-5-6" : cli === "agy" ? AGY_DEFAULT_MODEL : "default");
@@ -286,7 +288,9 @@ async function processTask(path: string, cfg: Cfg, host: string) {
       ? { ...cfg, clis: { ...cfg.clis, timeout_minutes: limits.workMinutes } }
       : cfg;
     const env = { ...b.env, ...accountEnv(acct), ...taskTmpEnv(meta.id), NOOB_TASK: meta.id };
-    out = await runAgent(cli, buildPrompt(promptMeta, promptBody, cfg, b.note, limits, undefined, skills, cli), cwd, workCfg, log, !!meta.gate_override, env, true, skills);
+    answered.clear();
+    out = await runAgent(cli, buildPrompt(promptMeta, promptBody, cfg, b.note, limits, undefined, skills, cli), cwd, workCfg, log, !!meta.gate_override, env, true, skills,
+      { path, host, started: meta.started, body, answered });
     meta.skills_used = skillsUsed(meta.skills_used, skills)!;
     await locked(guardRules); // while this task still counts as running
     if (cancelled.has(meta.id)) { cancelled.delete(meta.id); return; } // the owner cancelled it while it ran
@@ -387,9 +391,11 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   const depth = Number(meta.depth ?? 0) + 1;
   const capped = atFollowupLimit(meta, cfg);
   const ownerWork = meta.origin === "owner" || /^owner/.test(meta.source ?? "") || ownerPickedMenu(meta);
+  const tail = ownerAdded();
+  const { handled, pending: added } = splitReplies(tail, answered);
+  const original = body + tail; // a later pull still appends to this order, even if a hook skipped a message
+  body += handled;
   const wrote = ownerWrote(body);
-  // the owner added to the request while it ran: run again with the additions instead of reporting a stale result
-  const added = ownerAdded();
   const delegated = res.status === "delegated" && (res.followups?.length ?? 0) > 0;
   const children: string[] = [];
   const chans = taskChannels(meta, res.channels) || undefined;
@@ -433,14 +439,14 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   const runNote = `\n\n## Run ${now()} · ${host} · ${cli}\n**${res.status}** — ${res.summary}\n${skills.used.size ? `Skills: ${[...skills.used].join(", ")}\n` : ""}${reported ? "" : dropped}`;
   if (existsSync(path)) unlinkSync(path);
   const parked = delegated && children.length; // waits for its children, then wakes up to consolidate: with what the owner added, if anything
-  if ((added.includes(FOLLOW_UP) || CORRECTION.test(added)) && !parked) {
+  const rerun = async () => {
     journal(host, `↻ ${meta.id} rerun with the owner's follow-up`);
     const ran = body;
-    body += added;
-    await requeue(`[${host}] ${meta.id} follow-up`, {}, () => ran + runNote + body.slice(ran.length) +
+    body = original;
+    await requeue(`[${host}] ${meta.id} follow-up`, {}, () => ran + runNote + added + body.slice(original.length) +
       "\nThe owner added the follow-up above while you were working: handle the whole request including it.\n");
-    return;
-  }
+  };
+  if ((added.includes(FOLLOW_UP) || CORRECTION.test(added)) && !parked) return rerun();
 
   if (parked) {
     writeDoc(P("tasks", "waiting", `${meta.id}.md`), { ...done, children: children.join(",") }, body + runNote + added);
@@ -484,7 +490,28 @@ async function processTask(path: string, cfg: Cfg, host: string) {
       void notify(`${meta.title}\n${res.summary}`, cfg, { kind: "system", ref: meta.id, attachments: res.attachments, blocks: res.blocks, from, quiet: true });
     if (res.status !== "done") void track(handleFailure(meta, body, res, out, cfg, host, brief));
   }
-  await _commitPush(`[${host}] ${res.status} ${meta.id}: ${meta.title}`);
+  const pushed = await _commitPush(`[${host}] ${res.status} ${meta.id}: ${meta.title}`);
+  // A reply on another machine can win the race with this result. Sync restores the edited
+  // claim beside our unsent result. Carry the run note forward so the next run knows what was done.
+  if (!pushed && existsSync(path)) {
+    const claim = readDoc(path);
+    if (claim.meta.started !== meta.started || claim.meta.claimed_by !== host || !claim.body.startsWith(original)) return;
+    const late = claim.body.slice(original.length);
+    if (!late.includes(FOLLOW_UP) && !CORRECTION.test(late)) return;
+    const folder = parked || res.status === "waiting" ? "waiting" : res.status === "needs_decision" ? "blocked" : res.status === "done" ? "done" : "failed";
+    const saved = P("tasks", folder, `${meta.id}.md`);
+    if (!existsSync(saved)) return;
+    const copy = readDoc(saved);
+    if (copy.meta.started !== meta.started) return;
+    if (parked || folder === "blocked") { // keep the open card or children, with the request for when the task resumes
+      writeDoc(saved, copy.meta, copy.body + late);
+      unlinkSync(path);
+      await _commitPush(`[${host}] ${meta.id} follow-up`);
+    } else {
+      unlinkSync(saved);
+      await rerun();
+    }
+  }
   });
 }
 
@@ -1454,6 +1481,40 @@ export const closeTask = (host: string, tid: string, done = false) => locked(asy
   return done ? "done" : "cancelled";
 });
 
+/** A reply to a running task skips the chat model and all its tools. A card that opens while
+ * the message is in transit keeps waiting for its own answer, with the request on the task. */
+export const appendFollowUp = (cfg: Cfg, tid: string, text: string,
+  opts: { message?: string; channel?: string; direct?: boolean; running?: boolean; sentAt?: string } = {}) => locked(async () => {
+  const host = hostName(cfg), file = (dir: string) => P("tasks", dir, `${tid}.md`);
+  let running = opts.running || existsSync(file("active"));
+  if (!opts.direct || running || existsSync(file("inbox"))) await _pull();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const dir = ["active", "inbox", "waiting", "blocked", "done", "failed"].find((d) => existsSync(file(d)));
+    if (!dir) return "";
+    const f = file(dir), { meta, body } = readDoc(f), title = String(meta.title ?? tid);
+    // Task timestamps have whole seconds. Within the same second, err on the side of leaving the card open.
+    if (dir === "active" || (dir === "blocked" && opts.sentAt && Date.parse(opts.sentAt) < Date.parse(meta.finished) + 1000)) running = true;
+    if (opts.direct && !running) return ""; // let the chat model handle other conversations as before
+    if (opts.message && body.includes(`\n${messageMark(opts.message)}\n`)) return title;
+    if (!running && dir === "blocked" && meta.decision && existsSync(P("decisions", "open", `${meta.decision}.md`))) {
+      answerFromChat(String(meta.decision), text, false, opts.channel);
+      return title;
+    }
+    if ((dir === "blocked" && !running) || dir === "done" || dir === "failed") {
+      reopenTask(f, text);
+      journal(host, `💬 ${tid} reopened by owner: ${text.slice(0, 80)}`);
+      await _commitPush(`[${host}] reopen ${tid}`);
+      queueMicrotask(() => void planInbox(cfg, host).then(wakeDaemon).catch(() => {}));
+      return title;
+    }
+    addFollowUp(f, text, dir === "waiting", running ? opts.message : undefined);
+    journal(host, `💬 ${tid} owner added${dir === "waiting" ? " (woken from waiting)" : ""}: ${text.slice(0, 80)}`);
+    // A racing result can replace the edited claim on a 409. Follow the task to its new folder.
+    if (await _commitPush(`[${host}] chat follow-up ${tid}`) || dir !== "active" || !opts.message) return title;
+  }
+  return "";
+});
+
 async function daemon(cfg: Cfg) {
   const host = hostName(cfg);
   const every = (cfg.host?.tick_seconds ?? 60) * 1000;
@@ -1469,31 +1530,6 @@ async function daemon(cfg: Cfg) {
   if (isPrimary(cfg, host)) superviseSlack(host, (fn) => locked(async () => { await _pull(); if (fn() !== null) await _commitPush(`[${host}] slack batch`); }));
   // optional Discord community watch (Settings → Discord): one Gateway connection, no AI until a watched channel speaks (src/discord.ts)
   if (isPrimary(cfg, host)) discord.superviseDiscord(host, (fn) => locked(async () => { await _pull(); if (fn() !== null) await _commitPush(`[${host}] discord batch`); }));
-  const appendFollowUp = (tid: string, text: string) => locked(async () => {
-    await _pull();
-    for (const dir of ["inbox", "active", "waiting", "blocked", "done", "failed"]) {
-      const f = P("tasks", dir, `${tid}.md`);
-      if (!existsSync(f)) continue;
-      const { meta } = readDoc(f);
-      // waiting on the owner's card: what they write on the task is their answer to it
-      if (dir === "blocked" && meta.decision && existsSync(P("decisions", "open", `${meta.decision}.md`))) {
-        answerFromChat(String(meta.decision), text, false, chatNow.getStore()?.channel);
-        return String(meta.title ?? tid);
-      }
-      if (dir === "blocked" || dir === "done" || dir === "failed") { // a task is a conversation: talking to a finished one continues it, under the same id
-        reopenTask(f, text);
-        journal(host, `💬 ${tid} reopened by owner: ${text.slice(0, 80)}`);
-        await _commitPush(`[${host}] reopen ${tid}`);
-        queueMicrotask(() => void planInbox(cfg, host).then(wakeDaemon).catch(() => {}));
-        return String(meta.title ?? tid);
-      }
-      addFollowUp(f, text, dir === "waiting"); // a waiting one is acted on now, not when its wait ends
-      journal(host, `💬 ${tid} owner added${dir === "waiting" ? " (woken from waiting)" : ""}: ${text.slice(0, 80)}`);
-      await _commitPush(`[${host}] chat follow-up ${tid}`);
-      return String(meta.title ?? tid);
-    }
-    return "";
-  });
   setRunRoutine((name) => locked(() => routineNow(name, host)));
   setUpdateFleet(() => locked(async () => {
     await _pull();
@@ -1507,7 +1543,7 @@ async function daemon(cfg: Cfg) {
   // A new task from the owner's chat (created by the chat brain, or by create_task over MCP). It carries the channel's
   // recent conversation and the task it continues, so terse follow-ups ("不行，…", "这个细节记下来") keep their meaning.
   // the owner message the brain is handling, per message: the app's own connection can bring a second one while the first is thought about
-  const chatNow = new AsyncLocalStorage<{ text: string; chat: string[]; reply?: string; thread?: boolean; channel?: string }>();
+  const chatNow = new AsyncLocalStorage<{ message?: string; text: string; chat: string[]; reply?: string; thread?: boolean; channel?: string }>();
   const createOwnerTask = (op: { title: string; details?: string; repo?: string; agent?: string; follows?: string; channels?: unknown[] }) => locked(async () => {
     await _pull();
     const m = chatNow.getStore();
@@ -1536,10 +1572,10 @@ async function daemon(cfg: Cfg) {
       // said on a task's page: it stays in that conversation, however the model read it
       create_task: async (op) => {
         const m = chatNow.getStore();
-        const title = m?.thread && m.reply ? await appendFollowUp(m.reply, m.text) : "";
+        const title = m?.thread && m.reply ? await appendFollowUp(cfg, m.reply, m.text, m) : "";
         return title ? { ok: true, id: m!.reply, title } : createOwnerTask(op);
       },
-      amend_task: async (op) => { const title = await appendFollowUp(op.id, op.text); return title ? { ok: true, id: op.id, title } : { ok: false, error: `${op.id} cannot be continued` }; },
+      amend_task: async (op) => { const title = await appendFollowUp(cfg, op.id, op.text, chatNow.getStore()); return title ? { ok: true, id: op.id, title } : { ok: false, error: `${op.id} cannot be continued` }; },
       cancel_task: async (op) => { const r = await cancelTask(op.id); return { ok: r === "cancelled", id: op.id, result: r }; },
       answer_decision: async (op) => {
         const open = existsSync(P("decisions", "open", `${op.id}.md`));
@@ -1555,12 +1591,13 @@ async function daemon(cfg: Cfg) {
   const chatBrain = createChatModel(cfg);
   const model = chatBrain.model;
   if (isPrimary(cfg, host)) chatBrain.warm(systemPrompt());
-  if (isPrimary(cfg, host)) startServer(cfg, async (text, { reply, answered, sentAt, thread, channel }) => {
+  if (isPrimary(cfg, host)) startServer(cfg, async (text, { reply, answered, sentAt, thread, channel, message, running }) => {
+    if (reply && TASK_ID.test(reply) && (await appendFollowUp(cfg, reply, text, { direct: true, message, running, sentAt }) || running)) return;
     const got = Date.now();
     const room = channel ? channels().find((c) => c.slug === channel) : undefined;
     const m = { text, replyTo: reply, answered, chat: recentChat(text, { channel }), sentAt, ...(room ? { channel: { slug: room.slug, name: room.name, goal: room.goal } } : {}) };
     const post = (r: string, ref?: string) => appendEvent({ from: "hub", kind: "system", text: r.slice(0, 2000), ...(ref ? { ref } : {}), ...(thread ? { thread } : {}), ...(room ? { channel: room.slug } : {}) });
-    const here = { text, chat: m.chat, reply, thread, channel: room?.slug };
+    const here = { message, text, chat: m.chat, reply, thread, channel: room?.slug };
     let out: BrainOut;
     try {
       out = await chatNow.run(here, () => think(m, store, model, post));

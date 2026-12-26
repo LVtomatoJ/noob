@@ -15,7 +15,7 @@ const setup = `
   const { P, readDoc, writeDoc } = core;
   for (const d of ["agents", "journal", "tasks/inbox", "tasks/active", "decisions/closed"]) mkdirSync(P(d), { recursive: true });
   let onPush = () => {}; // what the sync after a push brings back
-  mock.module("./src/core", () => ({ ...core, hostName: () => "worker", _commitPush: async (message, o) => { const ok = await core._commitPush(message, o); onPush(message); return ok; } }));
+  mock.module("./src/core", () => ({ ...core, hostName: () => "worker", _commitPush: async (message, o) => { const ok = await core._commitPush(message, o); return onPush(message) ?? ok; } }));
   const account = (name) => ({ cli: "bun", name, dir: P("account") });
   let spare = null, onNetworkBlock = () => {}; // the account a failover finds
   mock.module("./src/accounts", () => ({ ...accounts, pickAccount: () => account("one"), taskAccount: () => account("one"), failoverAccount: () => spare,
@@ -24,12 +24,12 @@ const setup = `
   mock.module("./src/github", () => ({ ...github, githubStarved: async () => ({ starved: false }) }));
   let runs = []; // one step per expected run: what happens while it runs, then its output
   const prompts = [], gates = [];
-  mock.module("./src/runner", () => ({ ...runner, runAgent: async (_cli, prompt, _cwd, _cfg, _log, gate) => {
+  mock.module("./src/runner", () => ({ ...runner, runAgent: async (_cli, prompt, _cwd, _cfg, _log, gate, _env, _retry, _skills, steering) => {
     prompts.push(prompt); gates.push(gate);
     assert.ok(runs.length, "one run too many");
-    return runs.shift()();
+    return runs.shift()(steering);
   } }));
-  const { tick } = await import("./src/cli");
+  const { tick, appendFollowUp } = await import("./src/cli");
   const { addFollowUp, reopenTask } = await import("./src/brain");
   const { amendDecision } = await import("./src/decisions");
 
@@ -56,6 +56,64 @@ const setup = `
 `;
 
 const cases: Record<string, string> = {
+  "a reply to a running task is a request even when it looks like a card answer, and a receipt prevents a rerun": `
+    const { handleOwnerMessage, setOwnerTask, pendingInbound } = await import("./src/server");
+    const card = P("decisions", "open", "D-0001.md");
+    writeDoc(card, { id: "D-0001", task: "T-9612" }, "approve?");
+    setOwnerTask(async (text, o) => {
+      assert.equal(o.running, true);
+      assert.ok(await appendFollowUp(cfg, o.reply, text, { ...o, direct: true }));
+    });
+    await run("T-9612", [async (steering) => {
+      for (let i = 0; i < 2; i++) await handleOwnerMessage("D-0001 A", "T-9612", false, { key: "message-1" });
+      const { body, meta } = readDoc(steering.path);
+      assert.equal(count(body, "> D-0001 A"), 1);
+      assert.match(body, /message-1/);
+      assert.equal(meta.gate_override, undefined);
+      steering.answered.add(body.slice(steering.body.length));
+      return result("done", "responded");
+    }]);
+    assert.match(readDoc(file("done", "T-9612")).body, /> D-0001 A/);
+    assert.ok(!existsSync(file("inbox", "T-9612")));
+    assert.ok(existsSync(card));
+    assert.deepEqual(pendingInbound(), []);`,
+  "a late reply stays after the run note, only the reply Claude answered goes before it": `
+    await run("T-9613", [(steering) => {
+      addFollowUp(steering.path, "first", false, "message-1");
+      steering.answered.add(readDoc(steering.path).body.slice(steering.body.length));
+      addFollowUp(steering.path, "second", false, "message-2");
+      return result("done", "responded");
+    }]);
+    const { body } = readDoc(file("inbox", "T-9613"));
+    assert.deepEqual([count(body, "> first"), count(body, "> second")], [1, 1]);
+    assert.ok(body.indexOf("> first") < body.indexOf("responded") && body.indexOf("responded") < body.indexOf("> second"));`,
+  "a card that opens in transit is left open even when the owner wrote a bare option letter": `
+    const { pendingInbound } = await import("./src/server");
+    const card = P("decisions", "open", "D-0001.md"), task = file("blocked", "T-9614");
+    writeDoc(card, { id: "D-0001", task: "T-9614" }, "approve?");
+    writeDoc(task, { id: "T-9614", decision: "D-0001", finished: "2026-01-01T00:00:05Z" }, "work");
+    assert.ok(await appendFollowUp(cfg, "T-9614", "A", { direct: true, message: "late", sentAt: "2026-01-01T00:00:04.999Z" }));
+    assert.match(readDoc(task).body, /> A/);
+    assert.ok(existsSync(card));
+    assert.deepEqual(pendingInbound(), []);`,
+  "a message that wins the race with a completed run keeps the report and requests only the late work": `
+    let claim;
+    onPush = (message) => {
+      if (!message.includes("done T-9615")) return;
+      writeDoc(file("active", "T-9615"), claim.meta, claim.body);
+      say("T-9615", "also the docs");
+      return false;
+    };
+    await run("T-9615", [(steering) => {
+      addFollowUp(steering.path, "first", false, "message-1");
+      claim = readDoc(steering.path);
+      steering.answered.add(claim.body.slice(steering.body.length));
+      return result("done", "responded");
+    }]);
+    requeuedWithMessage("T-9615");
+    assert.ok(!existsSync(file("done", "T-9615")));
+    const { body } = readDoc(file("inbox", "T-9615"));
+    assert.ok(body.indexOf("> first") < body.indexOf("responded") && body.indexOf("responded") < body.indexOf("> also the docs"));`,
   "an account failover starts the next account with the message, and nothing is left to run again for": `
     spare = account("two");
     await run("T-9601", [() => { say("T-9601", "also the docs"); return QUOTA; }, () => result("done", "did both")]);
