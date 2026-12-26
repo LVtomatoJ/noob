@@ -152,6 +152,27 @@ describe("keyboard", () => {
     expect(app.shows("Keyboard shortcuts")).toBe(false);
   });
 
+  for (const platform of ["macos", "windows", "web", "ios"] as const) test(`Escape in a task's box leaves the box and keeps its text; on the page it goes back, and a reply begun in the chat stays (${platform})`, async () => {
+    const app = await open("./App.tsx", { ...desk, platform, network: hub([]) });
+    await app.waitFor("id:opt-D-0001-B");
+    await app.press("text:截图检查 gallery");
+    await app.waitFor("id:task-composer");
+    await app.type("id:task-composer", "half a thought");
+    await app.keyboard.press("escape");
+    await app.wait(300);
+    expect(app.shows("id:task-composer")).toBe(true);
+    expect(app.value("id:task-composer")).toBe("half a thought");
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.shows("id:task-composer"));
+    await app.keyboard.press("r");
+    await app.waitFor("id:reply-chip");
+    await app.press("text:截图检查 gallery");
+    await app.waitFor("id:task-composer");
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.shows("id:task-composer"));
+    expect(app.shows("id:reply-chip")).toBe(true);
+  });
+
   test("mod+, opens settings", async () => {
     const app = await open("./App.tsx", { ...desk, network: { ...hub([]), [`GET ${URL}/api/settings`]: { status: 500 } } });
     await app.waitFor("id:composer");

@@ -531,7 +531,7 @@ describe("a project's conversation", () => {
 });
 
 describe("a project's dialog asks before what was typed is thrown away", () => {
-  for (const [platform, width] of [["ios", 390], ["android", 390], ["macos", 1280], ["web", 1280]] as const) test(`${platform}: a press beside it, Esc and Cancel`, async () => {
+  for (const [platform, width] of [["ios", 390], ["android", 390], ["macos", 1280], ["windows", 1280], ["linux", 1280], ["web", 1280]] as const) test(`${platform}: a press beside it, Esc and Cancel`, async () => {
     const app = await demo({ platform, width, height: 820 });
     await app.waitFor("id:workbench");
     if (width < 700) await app.press("菜单");

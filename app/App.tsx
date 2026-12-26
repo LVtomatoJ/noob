@@ -52,7 +52,7 @@ import { Speech } from "nsh-extra";
 import fs from "fs/promises";
 import type { InputRef, InputStyle, JSX, ScrollRef, ViewStyle } from "nsh";
 import type { SpeechSession } from "nsh-extra";
-import { AlertDialog, Popover, Carousel, CarouselContent, CarouselItem, CarouselNext, CarouselPrevious, Toast, ToastStack, Button as BaseButton, ContextMenu, Dialog, Menu, MenuItem, Submenu, Input, NavPage, NavStack, NumberInput, Radio, RadioGroup, Scrollbar, Sheet, TextView, createNavStack, type MarkdownExtension, type TextViewBlock, type TextViewCustomNode, type TextViewInline } from "nsh/base";
+import { Popover, Carousel, CarouselContent, CarouselItem, CarouselNext, CarouselPrevious, Toast, ToastStack, Button as BaseButton, ContextMenu, Dialog, Menu, MenuItem, Submenu, Input, NavPage, NavStack, NumberInput, Radio, RadioGroup, Scrollbar, Sheet, TextView, createNavStack, type MarkdownExtension, type TextViewBlock, type TextViewCustomNode, type TextViewInline } from "nsh/base";
 // MenuButton and SegmentedControl through the namespaces: runtimes before NSH's native iOS controls (longbridge/nsh#1736)
 // lack these exports, and a missing named import would fail to link. Without them iOS keeps the drawn menu and choices.
 import * as nshBase from "nsh/base";
@@ -243,8 +243,8 @@ import {
 import { notificationFor, type NotifyRules } from "./notify";
 import { type McpServer, mcpServers, mcpProblem, mcpVars, formatPairs, parsePairs, splitCommand, joinCommand } from "./mcp-servers";
 import { PrimaryBadge, 
-  ago, AUTONOMY_DETAIL, type DropdownOption, cliDetail, clock, dialogStack, Dropdown, EDGE_FADE, fadeBottom, fadeTop, failure, Field, FieldHint, FieldLabel, fieldHover, fieldLook,
-  FormDialog, linkColor, Meter, MONO, Problem, Section, SetRow, since, STATE_OF, TaskLine, TONE,
+  ago, AUTONOMY_DETAIL, type DropdownOption, cliDetail, clock, dialogLayer, Dropdown, EDGE_FADE, fadeBottom, fadeTop, failure, Field, FieldHint, FieldLabel, fieldHover, fieldLook,
+  FormDialog, layers, linkColor, Meter, MONO, Problem, Section, SetRow, showAlert, since, STATE_OF, TaskLine, TONE,
 } from "./parts";
 import { DEMO_CODE, DEMO_EMAIL, DEMO_TOKEN, DEMO_TOTP, DEMO_URL, hubFetch, isDemo, openSocket, type Socket } from "./demo";
 // Email sign-in code length (cloud/src/index.ts CODE_LEN): letters and digits, case-insensitive.
@@ -824,7 +824,7 @@ function Rich(props: { text: string; muted?: boolean; quiet?: boolean; context?:
 }
 
 /** Says that copying or saving an image failed: the menu it was asked from has closed, so nothing else would show it. */
-const imageFailed = (title: string) => void AlertDialog.show({ title, actions: [{ id: "ok", label: L("OK", "好"), role: "cancel" }] });
+const imageFailed = (title: string) => void showAlert({ title, actions: [{ id: "ok", label: L("OK", "好"), role: "cancel" }] });
 
 /** Puts an image (by URL) on the system clipboard as an image, not as its link. */
 async function copyImage(src: string): Promise<void> {
@@ -1119,6 +1119,7 @@ const zoomButton = (off: boolean): ViewStyle => ({
  * thumbnails both open it, so it takes ready URLs rather than hub paths.
  */
 function ImagePager(props: { urls: string[]; start: () => number; /** The viewer is open: a video's player exists only then. */ shown?: () => boolean; onClose: () => void }) {
+  dialogLayer(() => true, () => props.onClose()); // mounted only while its Dialog is open
   const index = signal(props.start());
   // the viewer stays mounted between openings: follow the image the caller last pressed
   effect(() => index.set(props.start()));
@@ -2908,7 +2909,7 @@ function SideEmpty(props: { text: string }) {
 /** Ask before ending a task: cancel it, or mark it done when the owner finished it himself. */
 async function confirmEndTask(id: string, done: boolean, running: boolean): Promise<boolean> {
   const r = done
-    ? await AlertDialog.show({
+    ? await showAlert({
       title: L(`Mark ${id} as done?`, `把 ${id} 标记为完成？`),
       description: running ? L("The running agent will be stopped and the task marked done.", "正在运行的 agent 会被停下，任务记为完成。") : L("The task will be marked done and won’t run again.", "任务记为完成，不再执行。"),
       actions: [
@@ -2916,7 +2917,7 @@ async function confirmEndTask(id: string, done: boolean, running: boolean): Prom
         { id: "end", label: L("Mark as done", "标记完成") },
       ],
     })
-    : await AlertDialog.show({
+    : await showAlert({
       title: L(`Cancel ${id}?`, `取消 ${id}？`),
       description: running ? L("The running agent will be stopped. Changes it already made stay in the repository.", "正在运行的 agent 会被停下，已经做了的改动保留在仓库里。") : L("This task won’t run again.", "这个任务不会再执行。"),
       actions: [
@@ -3142,6 +3143,7 @@ function UserMenu(props: { hub: Hub; onSettings: () => void; reads: MessageReads
     const height = signal(360);
     /** Closes the sheet, then does what the row is for. */
     const then = (work: () => void) => () => { open.set(false); work(); };
+    dialogLayer(open, () => open.set(false));
     const icon = (name: IconName) => <Icon name={name} size={20} tint={colors.muted} />;
     return (
       <>
@@ -3983,7 +3985,7 @@ const fleetLine = (hub: Hub, now = Date.now()): { text: string; busy: boolean; t
 /** Ask every machine to update to the latest code; the primary also redeploys the web app and the Worker. */
 async function updateAllMachines(hub: Hub) {
   if (fleetLine(hub)?.busy) return;
-  const r = await AlertDialog.show({
+  const r = await showAlert({
     title: L("Update all machines?", "更新所有机器？"),
     description: L("Each machine pulls the latest code and restarts. Idle machines update now; busy ones restart when their tasks finish. The primary also redeploys the server.", "每台机器拉取最新代码后重启：空闲的马上更新，有任务在跑的等跑完再重启。主控机同时重新发布线上。"),
     actions: [
@@ -4303,7 +4305,7 @@ function AccountRows(props: { settings: Settings }) {
   const removeHost = async () => {
     const r = cur();
     if (!r) return;
-    const res = await AlertDialog.show({
+    const res = await showAlert({
       title: L("Delete Host?", "删除 Host？"),
       description: L("Machines call the official Anthropic API with this key within a minute.", "各机器一分钟内改用这个 Key 直连 Anthropic 官方 API。"),
       actions: [{ id: "cancel", label: L("Cancel", "取消"), role: "cancel" }, { id: "delete", label: L("Delete", "删除"), role: "destructive" }],
@@ -4314,7 +4316,7 @@ function AccountRows(props: { settings: Settings }) {
     for (const h of hosts) if (!(await st.putSecret(h.name, null))) return;
   };
   const remove = async (r: AccountRow) => {
-    const res = await AlertDialog.show({
+    const res = await showAlert({
       title: L(`Delete account ${shown(r)}?`, `删除账号 ${shown(r)}？`),
       description: L("Machines stop using it at their next key refresh (within a minute).", "各机器在下次刷新密钥时（一分钟内）停止使用它。"),
       actions: [{ id: "cancel", label: L("Cancel", "取消"), role: "cancel" }, { id: "delete", label: L("Delete", "删除"), role: "destructive" }],
@@ -4540,7 +4542,7 @@ function AllowIpRows(props: { hub: Hub }) {
     if (r?.ok) { view.set(r.data as unknown as AllowView); draft.set(null); void watch(); return; }
     const msg = String(r?.data.error ?? L(`Couldn’t save (${r?.status ?? "offline"})`, `保存失败（${r?.status ?? "离线"}）`));
     if (r?.data.code === "machines") {
-      const a = await AlertDialog.show({
+      const a = await showAlert({
         title: L("Shut out a machine?", "要挡住机器吗？"), description: msg,
         actions: [{ id: "cancel", label: L("Cancel", "取消"), role: "cancel" }, { id: "save", label: L("Save anyway", "仍然保存"), role: "destructive" }],
       });
@@ -5593,7 +5595,7 @@ function PhoneSettingsSection(props: { section: PhoneSection; hub: Hub; push: Pu
   props.settings.load();
   const is = (s: PhoneSection) => props.section === s;
   async function logout() {
-    const r = await AlertDialog.show({
+    const r = await showAlert({
       title: L("Sign out?", "退出登录？"),
       description: L("Notifications will be turned off on this device, and you’ll need to sign in again next time.", "这台设备会关闭通知，下次打开需要重新登录。"),
       actions: [
@@ -5864,6 +5866,7 @@ const SHORTCUTS = (): [string, string][] => [
 
 /** The keyboard shortcuts, in a `Dialog`: Escape, the backdrop and the close button close it. */
 function HelpSheet(props: { open: boolean; onClose: () => void }) {
+  dialogLayer(() => props.open, () => props.onClose());
   return (
     <Dialog
       testID="help"
@@ -6136,6 +6139,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     });
   }
   const shownDoc = () => { const d = reading(); return d && d.at === readerAt() ? d : null; };
+  dialogLayer(() => !!shownDoc(), () => reading.set(null));
   /** Every report the team attached to a message (main chat, channels and tasks), newest first, for the Reports page. */
   const allReports = computed(() => recentDocs(hub.events(), Date.now(), Infinity).map((d) => ({ src: mediaUrl(hub.cfg.url, hub.cfg.token, d.path), name: d.name, ts: d.ts })));
   const toggleReaderWide = () => { if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(180, "easeInEaseOut")); readerWide.set(!untracked(readerWide)); };
@@ -6464,6 +6468,8 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   }
   // Commands: a draft of "/<query>" lists the built-in and saved commands; Return runs the first one.
   const slash = () => slashQuery(draft());
+  /** The list shows: not under a dialog, the sidebar or another page, whose keys it would take. */
+  const commandsOpen = () => slash() != null && onChannel() && !drawer() && !layers().length;
   const commands = () => { const q = slash(); return q == null ? [] : commandItems(settings.view(), q).slice(0, 8); };
   /** The command Return runs: Up and Down move it, a new query starts it over at the first. */
   const cmdSel = signal(0);
@@ -6852,15 +6858,20 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     },
     { when: "always" },
   );
-  keymap.bind("escape", () => {
-    if (help()) help.set(false);
-    else if (shownDoc()) reading.set(null);
-    else if (drawer()) drawer.set(false);
-    else if (replyTo()) replyTo.set(null);
-    else if (focused()) composer?.blur();
-    else if (dialogStack.length) dialogStack[dialogStack.length - 1](); // close the top dialog, never the page under it
-    else if (nav.routes().length > 1) nav.pop();
-  }, { when: "always" });
+  // Escape is NSH's: it closes the newest menu, alert or dialog, else leaves the focused field, else goes back a page. A
+  // binding takes the key from all of them, so there is one only for what NSH does not do by itself.
+  effect(() => {
+    const bind = (run: () => void, when: "always" | "notEditing" = "always") => cleanup(keymap.bind("escape", run, { when }));
+    const top = layers().at(-1);
+    if (top) { if (top.appCloses && top.close) bind(top.close); }
+    else if (commandsOpen()) return; // the command list has its own
+    else if (drawer()) bind(() => drawer.set(false));
+    else if (onChannel() && replyTo()) bind(() => replyTo.set(null));
+    else if (touch) { // with a hardware keyboard, which leaves neither a field nor a page by itself
+      bind(() => Keyboard.dismiss());
+      if (nav.routes().length > 1) bind(() => nav.pop(), "notEditing");
+    }
+  });
 
   const sidebar = (inDrawer: boolean) => (
     <Sidebar
@@ -7147,7 +7158,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
                   </If>
                 </View>
               </If>
-              <If when={slash() != null}>
+              <If when={commandsOpen()}>
                 <CommandList
                   items={commands()}
                   selected={commands().indexOf(pickedCommand()!)}

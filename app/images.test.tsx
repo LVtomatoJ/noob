@@ -160,6 +160,48 @@ describe("images", () => {
     expect(Math.abs(v.x - root.x - (root.x + root.width - v.x - v.width))).toBeLessThan(1);
   });
 
+  test("Escape closes the full-size viewer, not the task page under it", async () => {
+    const shot = { id: "r9", ts: ts(9), from: "dev@linux-box", kind: "notice", ref: "T-0005", thread: true, text: "截图", attachments: ["/media/1-a.png"] };
+    const app = await open("./App.tsx", {
+      ...desk,
+      network: {
+        ...hub([], [{ id: "e1", ts: ts(1), from: "dev@linux-box", kind: "notice", text: "见 T-0005" }, shot]),
+        [`GET ${URL}/api/tasks/get?*`]: { body: { id: "T-0005", title: "调研", agent: "dev", state: "done", created: ts(1), request: "调研", runs: [] } },
+      },
+    });
+    await app.press("id:task-chip-T-0005 >> nth=0");
+    await app.waitFor("label:View full size");
+    await app.press("label:View full size");
+    await app.waitFor("id:image-viewer");
+    await app.keyboard.press("Escape");
+    await app.waitFor("id:image-viewer", { state: "gone" });
+    expect(app.shows("id:task-composer")).toBe(true);
+    // the next one leaves the page as before
+    await app.keyboard.press("Escape");
+    await app.waitUntil(() => !app.shows("id:task-composer"));
+  });
+
+  test("Escape closes the full-size viewer before what waits under it: a pending reply, a half-typed command", async () => {
+    const shot = { id: "i1", ts: ts(8), from: "lead@mac", kind: "notice", text: "截图", attachments: ["/media/1-a.png"] };
+    const app = await open("./App.tsx", { ...desk, network: { ...hub([], [shot]) } });
+    await app.waitFor("id:opt-D-0001-B");
+    await app.keyboard.press("r");
+    await app.waitFor("id:reply-chip");
+    for (const typed of ["", "/"]) {
+      if (typed) await app.type("id:composer", typed);
+      await app.press("label:View full size");
+      await app.waitFor("id:image-viewer");
+      await app.keyboard.press("Escape");
+      await app.waitFor("id:image-viewer", { state: "gone" });
+      expect(app.shows("id:reply-chip")).toBe(true);
+      expect(app.value("id:composer")).toBe(typed);
+    }
+    await app.keyboard.press("Escape");
+    await app.waitFor("id:commands", { state: "gone" });
+    await app.keyboard.press("Escape");
+    await app.waitFor("id:reply-chip", { state: "gone" });
+  });
+
   test("a video is a still with a play badge that plays full size in the viewer, paged with its message's images", async () => {
     const clip = { id: "v1", ts: ts(8), from: "lead@mac", kind: "notice", text: "录屏", attachments: ["/media/1-shot.png", "/media/2-clip.mp4"] };
     const app = await open("./App.tsx", { ...desk, network: { ...hub([], [clip]) } });
