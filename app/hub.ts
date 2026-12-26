@@ -767,7 +767,9 @@ export function needsLabel(needs = ""): string {
   const parts = needs.split(",").map((x) => x.trim()).filter(Boolean);
   const o = parts.find((x) => x.startsWith("os:"));
   if (o && parts.length === 1) return L(`${os[o.slice(3)] ?? o.slice(3)} machine`, `${os[o.slice(3)] ?? o.slice(3)} 机器`);
-  return L(`A machine with ${parts.join(" + ")}`, `有 ${parts.join(" + ")} 的机器`);
+  if (parts.length === 1 && parts[0].startsWith("host:")) return parts[0].slice(5);
+  const has = parts.map((x) => x.replace(/^cli:/, "")).join(" + ");
+  return L(`A machine with ${has}`, `有 ${has} 的机器`);
 }
 
 /** The same inside a sentence: "Waiting for a machine with docker". */

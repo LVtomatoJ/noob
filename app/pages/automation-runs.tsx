@@ -1,10 +1,10 @@
 // A manual run can be requested from the timeline, the list or the detail. They share one pending request.
 import { computed, effect, signal, untracked, View } from "nsh";
 import { type Desk, keepsWriting } from "../desk";
-import { type Automation, automationOf, automationTitle, cliName, doing, isQueued, type TaskInfo } from "../hub";
+import { activityLine, type Automation, automationOf, automationTitle, cliName, doing, isQueued, type TaskInfo } from "../hub";
 import { L } from "../i18n";
-import { ago, failure, since, stateText } from "../parts";
-import { Button, colors, dense, Group, H, IconButton, Live, Para, Ring, Row, T, TaskMark } from "../ui";
+import { failure, since, stateText } from "../parts";
+import { Button, colors, dense, Group, H, Icon, IconButton, Live, Para, Ring, Row, T, TaskMark } from "../ui";
 import type { FleetClock } from "./automation-time";
 import { confirmEndTask } from "./task";
 
@@ -16,7 +16,14 @@ const live = (d: Desk, id: string) => [
   ...running(d, id).map((t) => ({ ...t, state: "active" })),
   ...(d.hub.status()?.recent ?? []).filter((t) => automationOf(t) === id),
 ];
-export const step = (t: TaskInfo) => doing(t.activity);
+/** When it was last seen to start: of one that another machine starts the primary knows no more. */
+export const lastSeen = (d: Desk, id: string) => live(d, id).map((t) => t.created || t.started || "").sort().at(-1) || undefined;
+/** What a run is doing, or for how long it has done nothing: short, because it stands in narrow places and the task's page has the rest. */
+export const step = (t: TaskInfo) => activityLine(t.activity)?.quiet ? L(`Quiet for ${since(t.activity!.at)}`, `${since(t.activity!.at)}没有动静`) : doing(t.activity);
+/** A result in a row: its links and marks take the room of the words. */
+const plain = (text = "") => text.replace(/https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:issues|pull)\/(\d+)[^\s（）()，。；、]*/g, "#$1").replace(/https?:\/\/(?:www\.)?([\w.-]+)[^\s（）()，。；、]*/g, "$1").replace(/\*\*|`/g, "").trim();
+const idle = (t?: TaskInfo) => !!t?.quiet && t.state === "done";
+const startedAt = (t: TaskInfo) => Date.parse(t.started || t.created || t.updated || "");
 const refusal = (text: string, name: string) => {
   const start = [`Automation ${name} was not started: `, `自动化 ${name} 没有启动：`].find((s) => text.startsWith(s));
   return start && text.slice(start.length, start.length + 300);
@@ -94,24 +101,20 @@ export function RunMessage(props: { desk: Desk; id: string }) {
 function RunRow(props: { desk: Desk; task: TaskInfo; clock: FleetClock; now: number }) {
   const d = props.desk, t = () => props.task;
   const active = () => t().state === "active", cancel = () => waiting(t()) || t().state === "parked";
-  const status = () => stateText(t().state);
-  const where = () => [t().host, t().cli && cliName(t().cli!)].filter(Boolean).join(" · ");
   const at = () => {
-    const stamp = Date.parse(t().started || t().created || t().updated || "");
+    const stamp = startedAt(t());
     return Number.isFinite(stamp) ? props.clock.at(stamp, props.now).label : "";
   };
   const title = () => {
     const x = t();
     if (x.parent) return x.title;
-    if (active()) return dense() ? L("Running", "正在运行") : at() || status();
-    if (isQueued(x.state) || x.state === "proposed") return status();
-    return x.summary?.slice(0, 300) || (x.quiet ? L("Nothing to do", "没有要做的事") : x.title);
+    if (active()) return L("Running", "正在运行");
+    return (!isQueued(x.state) && x.state !== "proposed" && plain(x.summary).slice(0, 300)) || (idle(x) ? L("Nothing to do", "没有要做的事") : stateText(x.state));
   };
   const detail = () => {
-    const x = t();
-    if (x.parent) return [L(`Follow-up to ${x.parent}`, `${x.parent} 的后续任务`), x.summary?.slice(0, 240) || status()].filter(Boolean).join(" · ");
-    if (active()) return where();
-    return [x.state !== "done" && !isQueued(x.state) && x.state !== "proposed" ? status() : "", where(), at()].filter(Boolean).join(" · ");
+    const x = t(), state = stateText(x.state);
+    return [x.parent && L("Follow-up", "后续任务"), x.state !== "done" && !active() && title() !== state && state,
+      (active() && step(x)) || at(), ...(dense() ? [x.host, x.cli && cliName(x.cli)] : [])].filter(Boolean).join(" · ");
   };
   const busy = signal(false), error = signal(""), unavailable = signal(false);
   const stop = async () => {
@@ -127,10 +130,9 @@ function RunRow(props: { desk: Desk; task: TaskInfo; clock: FleetClock; now: num
   };
   return (
     <>
-      <Row testID={t().quiet ? `quiet-${t().id}` : "task-row"} title={title()} lines={2} c={t().quiet ? colors.muted : colors.text}
+      <Row testID={idle(t()) ? `quiet-${t().id}` : "task-row"} title={title()} lines={2} c={idle(t()) ? colors.muted : colors.text}
         lead={active() ? <Ring size={dense() ? 17 : 20} /> : <TaskMark state={t().state} label={stateText(t().state)} />}
-        sub={active() && step(t()) && dense() ? <Live>{step(t())}</Live> : detail()} subLines={dense() ? 1 : 2}
-        trail={cancel() ? undefined : active() ? (dense() ? [where(), since(t().started)].filter(Boolean).join(" · ") : L("Running", "还没做完")) : ago(t().updated)}
+        sub={active() ? <Live>{detail()}</Live> : detail()} trail={active() ? since(t().started) : undefined}
         beside={<If when={cancel() && !unavailable()}><Button variant="ghost" testID={`cancel-${t().id}`} label={L("Cancel", "取消")} disabled={busy()} onPress={() => void stop()} /></If>}
         onPress={() => d.open({ name: "task", id: t().id })} go />
       <If when={error()}><Para><T c={colors.warn}>{error()}</T></Para></If>
@@ -138,9 +140,25 @@ function RunRow(props: { desk: Desk; task: TaskInfo; clock: FleetClock; now: num
   );
 }
 
+/** Runs in a row that found nothing to do stand as one, until it is opened. */
+const fold = (tasks: TaskInfo[], opened: Set<string>) => tasks.reduce<TaskInfo[][]>((out, t) => {
+  const folds = (x?: TaskInfo) => idle(x) && !opened.has(x!.id);
+  if (folds(t) && folds(out.at(-1)?.[0])) out.at(-1)!.push(t); else out.push([t]);
+  return out;
+}, []);
+function QuietRuns(props: { runs: TaskInfo[]; clock: FleetClock; now: number; open: () => void }) {
+  const at = (t: TaskInfo) => props.clock.at(startedAt(t), props.now);
+  const span = () => {
+    const from = at(props.runs.at(-1)!), to = at(props.runs[0]);
+    return `${from.label} – ${from.day === to.day ? to.time : to.label}`;
+  };
+  return <Row testID="quiet-runs" title={L(`Nothing to do, ${props.runs.length} times`, `${props.runs.length} 次没有要做的事`)} c={colors.muted} sub={span()}
+    lead={<TaskMark state="done" label={stateText("done")} />} end={<Icon name="updown" size={16} tint={colors.muted} />} onPress={props.open} />;
+}
+
 export function Runs(props: { desk: Desk; id: string; clock: FleetClock; now: number }) {
   const d = props.desk, id = props.id;
-  const tasks = signal<TaskInfo[] | null>(null), total = signal(0), error = signal(""), hide = signal(false), missing = signal(false);
+  const tasks = signal<TaskInfo[] | null>(null), total = signal(0), error = signal(""), opened = signal(new Set<string>()), missing = signal(false);
   let turn = 0, limit = FIRST;
   const load = async () => {
     const mine = ++turn;
@@ -162,16 +180,18 @@ export function Runs(props: { desk: Desk; id: string; clock: FleetClock; now: nu
     const byId = new Map(current.map((t) => [t.id, t]));
     return [...open, ...(tasks() ?? []).map((t) => ({ ...t, ...byId.get(t.id) }))];
   });
-  const quiet = () => rows().filter((t) => t.quiet).length;
+  // On a phone the run under way stands right above, with what it is doing.
+  const above = () => !d.wide() && rows().length > 1 ? running(d, id)[0]?.id : undefined;
+  const groups = computed(() => fold(rows().filter((t) => t.id !== above()), opened()));
   return (
     <If when={!missing() || rows().length}>
-      <Group testID="runs" title={L("Runs", "运行记录")} trailing={<If when={quiet()}>
-        <Button variant="ghost" size={dense() ? "sm" : "md"} testID="toggle-quiet" label={hide() ? L(`Show ${quiet()} quiet`, `显示 ${quiet()} 次没事可做的`) : L("Hide quiet runs", "隐藏没事可做的")} onPress={() => hide.set(!hide())} />
-      </If>}>
+      <Group testID="runs" title={L("Runs", "运行记录")}>
         <If when={error()}><Para><H gap={8}><T testID="problem" c={colors.warn} style={{ flex: 1 }}>{error()}</T><Button label={L("Try again", "重试")} onPress={() => void load()} /></H></Para></If>
-        <Each of={rows().filter((t) => !hide() || !t.quiet)} key={(t) => t.id}>{(t) => <RunRow desk={d} task={t()} clock={props.clock} now={props.now} />}</Each>
+        <Each of={groups()} key={(g) => `${g[0].id}${g.length > 1 ? "+" : ""}`}>{(g) =>
+          <If when={g().length > 1} else={<RunRow desk={d} task={g()[0]} clock={props.clock} now={props.now} />}>
+            <QuietRuns runs={g()} clock={props.clock} now={props.now} open={() => opened.set(new Set([...opened(), ...g().map((t) => t.id)]))} />
+          </If>}</Each>
         <If when={!error() && !rows().length}><Para><T c={colors.muted}>{tasks() ? L("It has not run yet. Each run and its result will show here.", "还没有运行过。以后每次运行和结果都会出现在这里。") : L("Loading…", "读取中…")}</T></Para></If>
-        <If when={hide() && quiet() && quiet() === rows().length}><Para><T c={colors.muted}>{L("All these runs had nothing to do.", "这些运行都没有要做的事。")}</T></Para></If>
         <If when={tasks() && limit < Math.min(200, total())}><Para><View style={{ alignItems: "flex-start" }}><Button testID="more-runs" label={L("Earlier runs", "更早的运行")} onPress={() => { limit = Math.min(200, limit + 20); void load(); }} /></View></Para></If>
       </Group>
     </If>
