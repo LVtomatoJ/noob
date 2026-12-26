@@ -1,12 +1,12 @@
 // One skill's page: P-Skill on a phone (with Method / Recent use / Versions tabs) and the last column of M-Skills in a window.
-import { computed, effect, signal, untracked, View } from "nsh";
+import { cleanup, computed, effect, signal, untracked, View } from "nsh";
 import { Menu } from "nsh/base";
 import type { Desk } from "../desk";
 import { cliName } from "../hub";
 import { L } from "../i18n";
 import { ago, failure, FieldHint, Problem } from "../parts";
 import { type SkillDetail, skillSummary } from "../skills";
-import { Badge, BarButton, Button, Code, colors, dense, Frame, Group, H, Icon, menuBox, menuEnter, MenuPanel, MenuRow, MenuSep, Para, Row, Screen, Segmented, T, V } from "../ui";
+import { Badge, BarButton, Button, Code, colors, dense, float, focusRing, Frame, Group, H, Icon, menuBox, menuEnter, MenuPanel, MenuRow, MenuSep, Note, Para, Row, Screen, Segmented, T, V } from "../ui";
 import {
   ask, extraFront, forPage, kb, makeReader, noteWords, ORIGIN, outcome, outcomeCounts,
   projectName, simpleSteps, skillParts, used, VersionScores, versionsToCompare,
@@ -138,6 +138,14 @@ function OneSkill(props: { desk: Desk; id: string }) {
   d.skills.open();
   const detail = signal<SkillDetail | null>(null);
   const problem = signal(""), error = signal(""), busy = signal(""), editing = signal(hasEdit(id));
+  const notice = signal<{ text: string; undo?: () => void } | null>(null);
+  let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  const say = (text: string, undo?: () => void) => {
+    clearTimeout(noticeTimer);
+    notice.set({ text, undo });
+    noticeTimer = setTimeout(() => notice.set(null), 4000);
+  };
+  cleanup(() => clearTimeout(noticeTimer));
   const tab = signal<"content" | "uses" | "versions">("content");
   const read = makeReader(d, id);
   let turn = 0;
@@ -157,23 +165,23 @@ function OneSkill(props: { desk: Desk; id: string }) {
   // When returning from Versions via "Edit it", open the editor once detail is ready.
   effect(() => { if (frame.top() && detail() && consumeEditRequest(id)) editing.set(true); });
 
-  const act = async (name: string, body: Record<string, unknown> = {}, toast?: string) => {
+  const act = async (name: string, body: Record<string, unknown> = {}, toast?: string, undo?: () => void) => {
     if (busy()) return;
     busy.set(name); error.set("");
     const r = await d.skills.act(name, { id, ...body });
     busy.set("");
     if (!r.ok) return void error.set(failure(r));
-    if (toast) d.settings.toast.show(toast);
+    if (toast) say(toast, undo);
   };
   const lost = () => (detail()?.pending ? L(" The change that waits for you is closed with it.", "等你确认的那条改动也会作废。") : "");
   const toggleLock = () => {
-    const next = !detail()!.locked;
-    return act("lock", { locked: next }, next ? L("Locked", "已锁定") : L("Unlocked", "已解锁"));
+    const was = detail()!.locked, next = !was;
+    return act("lock", { locked: next }, next ? L("Locked", "已锁定") : L("Unlocked", "已解锁"), () => void act("lock", { locked: was }));
   };
   const archive = async () => {
     const s = detail()!;
     if (await ask(L(`Archive ${s.name}?`, `归档 ${s.name}？`), L("Noob stops using it. Its content and history stay, and you can restore it.", "Noob 不再使用它，内容和历史都保留，以后可以恢复。") + lost(), L("Archive", "归档")))
-      await act("archive", {}, L(`Archived ${s.name}`, `已归档 ${s.name}`));
+      await act("archive", {}, L(`Archived ${s.name}`, `已归档 ${s.name}`), () => void act("restore"));
   };
   const restore = async () => {
     const s = detail()!;
@@ -181,9 +189,9 @@ function OneSkill(props: { desk: Desk; id: string }) {
       await act("restore", {}, L(`Restored ${s.name}`, `已恢复 ${s.name}`));
   };
   const back = async (v: number) => {
-    const s = detail()!;
+    const s = detail()!, was = s.version;
     if (await ask(L(`Go back to v${v}?`, `回到 v${v}？`), L(`From now on Noob works by v${v} again. v${s.version} stays in the history.`, `Noob 以后按 v${v} 来做，v${s.version} 会留在历史里。`), L("Go back", "回到这一版")))
-      await act("rollback", { version: v }, L(`Now using v${v}`, `已回到 v${v}`));
+      await act("rollback", { version: v }, L(`Now using v${v}`, `已回到 v${v}`), () => void act("rollback", { version: was }));
   };
 
   const s = () => detail();
@@ -211,7 +219,12 @@ function OneSkill(props: { desk: Desk; id: string }) {
   const phoneActions = () => (
     <If when={s() && s()!.version && s()!.status !== "archived" && !editing()}>
       <Menu align="end" offset={6} margin={8} popupStyle={menuBox()} popupStartingStyle={menuEnter()}
-        trigger={<View><BarButton testID="skill-menu" icon="more" label={L("More", "更多")} onPress={() => {}} /></View>}>
+        trigger={
+          <View role="button" testID="skill-menu" accessibilityLabel={L("More", "更多")} activeStyle={{ opacity: 0.78 }} focusStyle={focusRing()}
+            style={{ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", ...float() }}>
+            <Icon name="more" size={21} weight={2} tint={colors.text} />
+          </View>
+        }>
         <MenuPanel style={{ minWidth: 240 }}>
           <MenuRow testID="skill-edit-open" label={L("Edit", "编辑")} onSelect={() => editing.set(true)} />
           <MenuRow testID="skill-lock" label={s()!.locked ? L("Unlock", "解锁") : L("Lock", "锁定")}
@@ -321,13 +334,13 @@ function OneSkill(props: { desk: Desk; id: string }) {
               <If when={tab() === "content"}><SkillMethod desk={d} skill={x()} /></If>
               <If when={tab() === "uses"}><SkillUses desk={d} skill={x()} /></If>
               <If when={tab() === "versions"}><PhoneVersions desk={d} skill={x()} read={read} back={(v) => void back(v)} busy={!!busy()} /></If>
-              <If when={editing()}><EditSkill desk={d} skill={x()} done={() => editing.set(false)} /></If>
+              <If when={editing()}><EditSkill desk={d} skill={x()} done={(saved) => { editing.set(false); if (saved) say(L("Saved, next run uses the new version", "已保存，下一次就按新的做")); }} /></If>
             </If>
 
             {/* Desktop: inline editor or Method + Recent use + Versions/Archive footer buttons */}
             <If when={d.wide()}>
               <If when={editing()} else={<SkillMethod desk={d} skill={x()} />}>
-                <EditSkill desk={d} skill={x()} done={() => editing.set(false)} />
+                <EditSkill desk={d} skill={x()} done={(saved) => { editing.set(false); if (saved) say(L("Saved, next run uses the new version", "已保存，下一次就按新的做")); }} />
               </If>
               <SkillUses desk={d} skill={x()} />
               <If when={!editing()}>
@@ -341,6 +354,9 @@ function OneSkill(props: { desk: Desk; id: string }) {
                   </If>
                 </H>
               </If>
+            </If>
+            <If when={frame.top() ? notice() : null}>
+              {(n) => <Note testID="skill-note-toast" text={n().text} action={n().undo ? { label: L("Undo", "撤回"), onPress: () => { const u = n().undo!; notice.set(null); u(); } } : undefined} />}
             </If>
           </>
         )}

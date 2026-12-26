@@ -440,10 +440,12 @@ export function ScopePicker(props: { desk: Desk; scope: string; onPick: (slug: s
   const value = () => projectName(d, props.scope);
   const trigger = () => (
     <If when={dense()} else={
-      <Group>
-        <Row testID={props.testID ?? "skill-scope"} title={L("For", "用在")} label={`${L("For", "用在")}${L(": ", "：")}${value()}`} trail={value()}
-          end={<Icon name="updown" size={15} weight={2.2} tint={colors.muted} />} onPress={() => {}} />
-      </Group>
+      <View role="button" testID={props.testID ?? "skill-scope"} accessibilityLabel={`${L("For", "用在")}${L(": ", "：")}${value()}`}>
+        <Group>
+          <Row title={L("For", "用在")} trail={value()}
+            end={<Icon name="updown" size={15} weight={2.2} tint={colors.muted} />} />
+        </Group>
+      </View>
     }>
       <View role="button" testID={props.testID ?? "skill-scope"} accessibilityLabel={`${L("For", "用在")}${L(": ", "：")}${value()}`}
         hoverStyle={{ opacity: 0.88 }} focusStyle={focusRing()}
@@ -455,7 +457,7 @@ export function ScopePicker(props: { desk: Desk; scope: string; onPick: (slug: s
     </If>
   );
   return (
-    <Menu align="start" offset={6} margin={8} popupStyle={menuBox()} popupStartingStyle={menuEnter()} trigger={<View>{trigger()}</View>}>
+    <Menu align="start" offset={6} margin={8} popupStyle={menuBox()} popupStartingStyle={menuEnter()} trigger={trigger()}>
       <MenuPanel style={{ minWidth: 240, maxWidth: 340 }}>
         <MenuRow testID="scope-all" label={projectName(d, "")} detail={L("Shared: Noob can use it anywhere", "通用：在哪里都能用")} checked={!props.scope} onSelect={() => props.onPick("")} />
         <Each of={projects()} key={(c) => c.slug}>

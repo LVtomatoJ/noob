@@ -5,7 +5,7 @@ import type { Desk } from "../desk";
 import { L } from "../i18n";
 import { failure, Problem } from "../parts";
 import type { SkillDetail, SkillVersion } from "../skills";
-import { Badge, Button, colors, focusRing, Group, H, hovered, Icon, ListColumn, Para, Row, Screen, T, V } from "../ui";
+import { Badge, Button, colors, focusRing, Group, H, hovered, Icon, ListColumn, Note, Para, Row, Screen, T, V } from "../ui";
 import {
   ask, beforeVersion, canRollback, Compare, Evidence, forPage, isRemoval, makeReader, noteWords,
   ORIGIN, outcomeCounts, results, SHIPPED, simpleSteps, SkillLogList, skillParts, STATE, versionByLine, versionTitle, type VersionReader,
@@ -200,6 +200,14 @@ export function SkillVersionsPage(props: { desk: Desk; id: string; version?: num
   const detail = signal<SkillDetail | null>(null);
   const picked = signal(props.version ?? 0);
   const problem = signal(""), error = signal(""), busy = signal(false), logOpen = signal(false);
+  const notice = signal<{ text: string; undo?: () => void } | null>(null);
+  let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  const say = (text: string, undo?: () => void) => {
+    clearTimeout(noticeTimer);
+    notice.set({ text, undo });
+    noticeTimer = setTimeout(() => notice.set(null), 4000);
+  };
+  cleanup(() => clearTimeout(noticeTimer));
   const read = makeReader(d, id);
   let turn = 0;
 
@@ -237,12 +245,13 @@ export function SkillVersionsPage(props: { desk: Desk; id: string; version?: num
   const goBackTo = async (ver: number) => {
     const x = s();
     if (!x || busy()) return;
+    const was = x.version;
     if (!(await ask(L(`Go back to v${ver}?`, `回到 v${ver}？`), L(`From now on Noob works by v${ver} again. v${x.version} stays in the history.`, `Noob 以后按 v${ver} 来做，v${x.version} 会留在历史里。`), L("Go back", "回到这一版")))) return;
     busy.set(true); error.set("");
     const r = await d.skills.act("rollback", { id, version: ver });
     busy.set(false);
     if (!r.ok) return void error.set(failure(r));
-    d.settings.toast.show(L(`Now using v${ver}`, `已回到 v${ver}`));
+    say(L(`Now using v${ver}`, `已回到 v${ver}`), () => void d.skills.act("rollback", { id, version: was }));
   };
 
   const foot = () => {
@@ -361,6 +370,9 @@ export function SkillVersionsPage(props: { desk: Desk; id: string; version?: num
             </>
           );
         }}
+      </If>
+      <If when={notice()}>
+        {(n) => <Note testID="version-note-toast" text={n().text} action={n().undo ? { label: L("Undo", "撤回"), onPress: () => { const u = n().undo!; notice.set(null); u(); } } : undefined} />}
       </If>
     </Screen>
   );

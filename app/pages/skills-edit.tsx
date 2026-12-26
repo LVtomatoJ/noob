@@ -135,7 +135,7 @@ export const hasEdit = (id: string) => edits.has(id);
 export const requestEdit = (id: string) => pendingEdit.set(id);
 export const consumeEditRequest = (id: string) => { if (untracked(pendingEdit) !== id) return false; pendingEdit.set(null); return true; };
 
-export function EditSkill(props: { desk: Desk; skill: SkillDetail; done: () => void }) {
+export function EditSkill(props: { desk: Desk; skill: SkillDetail; done: (saved?: boolean) => void }) {
   const d = props.desk, id = untracked(() => props.skill.id);
   if (!edits.has(id)) edits.set(id, newEdit(untracked(() => props.skill)));
   const { from, was, description, body, note, text, base, newer } = edits.get(id)!;
@@ -143,7 +143,7 @@ export function EditSkill(props: { desk: Desk; skill: SkillDetail; done: () => v
   const others = from.files.filter((f) => f.path !== "SKILL.md");
   const shown = signal<string[]>([]), busy = signal(false), error = signal("");
   const dirty = () => description() !== was.description || body() !== was.body || others.some((f) => f.path in text() && text()[f.path] !== f.text);
-  const leave = () => { edits.delete(id); props.done(); };
+  const leave = (saved = false) => { edits.delete(id); props.done(saved); };
   const cancel = async () => { if (!dirty() || (await giveUp())) leave(); };
   cleanup(() => { if (!untracked(dirty)) edits.delete(id); });
   const save = async () => {
@@ -166,10 +166,7 @@ export function EditSkill(props: { desk: Desk; skill: SkillDetail; done: () => v
     }));
     const r = await d.skills.act("save", { scope: from.scope, name: from.name, base: base(), note: note().trim(), files });
     busy.set(false);
-    if (r.ok) {
-      d.settings.toast.show(L("Saved, next run uses the new version", "已保存，下一次就按新的做"));
-      return leave();
-    }
+    if (r.ok) return leave(true);
     if (r.status === 409 && r.data?.version !== undefined) { newer.set(Number(r.data.version)); return; }
     error.set(failure(r));
   };
