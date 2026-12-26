@@ -789,9 +789,10 @@ export function failureKind(summary: string, out: string): "network" | "gateway"
   if (!/agent returned no result block/.test(summary)) return "task";
   // The model API or its gateway answered 5xx ("a server-side issue, usually temporary", "No available accounts"):
   // nothing on this machine is broken, and a medic sent to look at it hits the same outage. Just retry.
+  // The same goes for a connection to the API that dropped mid-run ("Connection dropped (ECONNRESET)").
   const tail = out.slice(-4000);
   if (agyEligibilityEOF(out.split("\n", 1)[0]!.replace(/^ERROR: /, "")) && classify(tail) === null) return "gateway";
-  if (/API Error: 5\d\d\b/.test(tail) && classify(tail) === null) return "gateway";
+  if (/API Error: (?:5\d\d\b|Connection dropped\b)/.test(tail) && classify(tail) === null) return "gateway";
   return "tooling";
 }
 
