@@ -47,7 +47,7 @@ import { accountEnv, accountsStatus, classify, failoverAccount, networkBlocked, 
 import { channelPrompt, channels, plannedChannels, resolveChannels, taskChannels, updateChannel } from "./channels";
 import { migrate } from "./migrate";
 import { recall, remember, trimExperience } from "./recall";
-import { due, validEvery } from "./schedule";
+import { due, scheduleBase, validEvery } from "./schedule";
 import { AGENT, areaOf, clisFor, routineOf } from "./work";
 import { editRule, guardRules } from "./guard";
 import { learningDigest } from "./learning";
@@ -102,7 +102,7 @@ async function routineNow(name: string, host: string): Promise<string> {
   return id;
 }
 
-function runRoutines(cfg: Cfg, host: string, primary: boolean) {
+export function runRoutines(cfg: Cfg, host: string, primary: boolean) {
   const state: Record<string, string> = existsSync(STATE) ? JSON.parse(readFileSync(STATE, "utf8")) : {};
   if (primary) maybeProposeNext(cfg, host, state);
   const coordinatorOnly = workerDisabled(cfg);
@@ -121,7 +121,7 @@ function runRoutines(cfg: Cfg, host: string, primary: boolean) {
       continue;
     }
     delete state[`${r.name}#invalid`];
-    if (!due(r.every, state[r.name])) continue;
+    if (!due(r.every, scheduleBase(state[r.name], r.created))) continue;
     if (r.kind === "learn") { // local session history → digest → task pinned to this host
       state[r.name] = new Date().toISOString();
       const d = collect(cfg);

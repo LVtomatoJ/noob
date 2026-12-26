@@ -19,7 +19,7 @@ import type { ServerWebSocket } from "bun";
 import { type AccountInfo, type AuthMode, AUTH_FILE, accountsInfo, validMode } from "./accounts";
 import { cliCommand, startModel } from "./runner";
 import { TITLES } from "./builtin-routines";
-import { type Cfg, DATA, JOURNAL_DAY, L, P, _commitPush, _pull, hm, isAgentCli, allowedClis, hostName, hostPriority, ownerTags, TAG_GLOSSARY, locked, list, loadConfig, onlineHosts, readDoc, UPDATE_REQUEST, watchCli } from "./core";
+import { type Cfg, DATA, JOURNAL_DAY, L, P, _commitPush, _pull, hm, isAgentCli, allowedClis, hostName, hostPriority, ownerTags, TAG_GLOSSARY, locked, list, loadConfig, localTimeZone, onlineHosts, readDoc, UPDATE_REQUEST, watchCli } from "./core";
 import { mediaResponse, ownerAttachments, sniffImage, uploadId, uploadProblem } from "../cloud/src/uploads";
 import { timingSafeEqual } from "node:crypto";
 import { SEARCHED, editProblem, readable, searchFiles, validPath } from "../cloud/src/files";
@@ -28,7 +28,7 @@ import { channels, updateChannel } from "./channels";
 import { localStore } from "./brain";
 import { AREA, type Brief, briefFeedback } from "./briefing";
 import { acceptRule, guardRules } from "./guard";
-import { nextRun } from "./schedule";
+import { nextRun, scheduleBase } from "./schedule";
 import { localSkills, skillStore } from "./skills";
 import { level, routineOf } from "./work";
 import { ensureWebClient } from "./webclient";
@@ -337,6 +337,7 @@ export function settingsView() {
   return {
     current: saved,
     effective: {
+      tz: localTimeZone(),
       agents: [], // apps from before skills list the fleet's roles from here
       autonomy: cfg.autonomy?.level ?? "onboarding",
       /** The CLIs of work nobody set a list for, in order. */
@@ -349,7 +350,7 @@ export function settingsView() {
           titles: r.desc ? undefined : TITLES[r.name], // the app has a language of its own
           every: r.every, enabled: r.enabled !== false, builtin: !!r.builtin, custom: !!r.custom, readonly: !!r.readonly,
           prompt: r.prompt, project: r.project, requires: r.requires, only_if: r.only_if, on_change: !!r.signal, each: (r.scheduler ?? (r.kind === "learn" ? "each" : "")) === "each", task: !r.kind || r.kind === "learn",
-          last: last[r.name], next: r.enabled === false ? undefined : nextRun(r.every, last[r.name]),
+          last: last[r.name], next: r.enabled === false ? undefined : nextRun(r.every, scheduleBase(last[r.name], r.created)),
           clis: r.cli ? [r.cli] : allowedClis(meta, cfg), clis_own: own(cfg.clis, r.name), autonomy: level(cfg, meta), autonomy_own: own(cfg.autonomy, r.name),
         };
       }),
@@ -424,6 +425,13 @@ export async function saveSettings(patch: Record<string, unknown>) {
     clean.mcp_servers = list;
   }
   const next = deep(cur, clean);
+  if (clean.routines) {
+    const known = new Set(loadConfig().routine.map((r: any) => r.name));
+    for (const name of Object.keys(clean.routines)) {
+      const r = next.routines[name];
+      if (r?.every && r.prompt && !r.removed && !known.has(name)) r.created = new Date().toISOString();
+    }
+  }
   writeFileSync(P("settings.json"), JSON.stringify(next, null, 2) + "\n");
   acceptRule("settings.json");
   await settingsHook?.(JSON.stringify(clean));
