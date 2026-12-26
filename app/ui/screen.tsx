@@ -50,9 +50,9 @@ export function ColumnBar(props: { title: string; sub?: string; back?: () => voi
 /** The middle column gives a little where the window is narrow. */
 export const listWidth = () => Math.round(Math.min(size.list, Math.max(280, windowSize().width * 0.34)));
 /** The middle column: a list, under a bar. `big`: the state in words, large, on top of the list. */
-export function ListColumn(props: { title: string; sub?: string; big?: string; bar?: JSX.Element; testID?: string; children?: JSX.Element }) {
+export function ListColumn(props: { title: string; sub?: string; big?: string; bar?: JSX.Element; /** Narrower than the others, for short rows. */ width?: number; testID?: string; children?: JSX.Element }) {
   return (
-    <View testID={props.testID} style={{ width: listWidth(), flexShrink: 0, backgroundColor: colors.list, borderRightWidth: 1, borderRightColor: colors.line }}>
+    <View testID={props.testID} style={{ width: props.width ?? listWidth(), flexShrink: 0, backgroundColor: colors.list, borderRightWidth: 1, borderRightColor: colors.line }}>
       <ColumnBar title={props.title} sub={props.big ? undefined : props.sub} first>{props.bar}</ColumnBar>
       <Scroll style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
         <View style={{ padding: 10, paddingBottom: 20, gap: 14 }}>

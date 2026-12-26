@@ -1,12 +1,16 @@
 // Notifications on this device: asking for them, showing them, and their settings.
-import { host, Notifications, Storage, platform, signal, untracked, View, Text, type ViewStyle } from "nsh";
+import { host, Notifications, Storage, platform, signal, untracked, View } from "nsh";
+import { Menu } from "nsh/base";
 import { hostCall, KEYS } from "./connect";
-import { type SettingsView, NOTIFY_KINDS, QUIET_PRESETS, quietKey, notifyPrefsOf, type NotifyPrefs, notifyPatch } from "./hub";
-import { L } from "./i18n";
+import type { Desk } from "./desk";
+import { type SettingsView, NOTIFY_KINDS, type NotifyKind, QUIET_PRESETS, type QuietHours, quietKey, notifyPrefsOf, type NotifyPrefs, notifyPatch, timeOf } from "./hub";
+import { L, lang } from "./i18n";
 import { type Hub } from "./look";
 import { Push as phonePush, registerPhone } from "./native-push";
-import { Group, Chip } from "./settings/parts";
-import { tints, colors, cardEdge, Indicator, radius, Button, Switch } from "./ui";
+import { clockIn, notificationFor } from "./notify";
+import { Problem } from "./parts";
+import { NotRead } from "./settings/parts";
+import { Button, Cap, colors, dense, float, Group, H, Icon, key, menuBox, menuEnter, MenuPanel, MenuRow, Row, Segmented, soft, Switch, T, V, well } from "./ui";
 
 // ---------------------------------------------------------------- notifications (Web Push through host.js; the system's in an installed app)
 
@@ -27,7 +31,7 @@ export function setBadge(count: number) {
   if (systemNotifications()) Notifications.setBadge(count).catch(() => {}); // iOS refuses it before the permission
   else hostCall("setBadge", { count });
 }
-const DEVICES: Record<string, string> = { macos: "Mac", ios: "iPhone", android: "Android", windows: "Windows", linux: "Linux" };
+export const DEVICES: Record<string, string> = { macos: "Mac", ios: "iPhone", android: "Android", windows: "Windows", linux: "Linux" };
 
 type PushInfo = { supported: boolean; ios: boolean; standalone: boolean; permission: string; subscribed: boolean; endpoint: string | null; device: string };
 
@@ -139,100 +143,7 @@ export function createPush(hub: Hub, success: (message: string) => void, native 
 }
 export type Push = ReturnType<typeof createPush>;
 
-export function Steps(props: { steps: string[] }) {
-  return (
-    <View style={{ gap: 8 }}>
-      <Each of={props.steps}>
-        {(s, i) => (
-          <View style={{ flexDirection: "row", gap: 10, alignItems: "flex-start" }}>
-            <View style={{ width: 22, height: 22, borderRadius: 11, alignItems: "center", justifyContent: "center", backgroundColor: tints.accent }}>
-              <Text style={{ fontSize: 12.5, fontWeight: "700", color: colors.accent }}>{String(i() + 1)}</Text>
-            </View>
-            <Text style={{ flex: 1, fontSize: 15, lineHeight: 22, color: colors.text }}>{s()}</Text>
-          </View>
-        )}
-      </Each>
-    </View>
-  );
-}
-
-export function NotifySettings(props: { push: Push; view: SettingsView | null; save: (patch: Record<string, unknown>) => void; wide: boolean }) {
-  const push = props.push;
-  const { prefs, setPrefs, state } = notifyModel(push, () => props.view, props.save);
-  const row = (): ViewStyle => ({ gap: 12, paddingHorizontal: 16, paddingVertical: 14, borderTopWidth: 0.5, borderTopColor: cardEdge() });
-  return (
-    <Group title={L("Notifications", "通知")} hint={systemNotifications() ? L("While Noob is running, decisions that need you appear as system notifications. Click one to jump to it.", "Noob 运行时，需要你拍板的事会发系统通知，点开直接到这一条。") : L("Decisions that need you are pushed to your phone. You can pick an option right from the notification.", "需要你拍板的事推送到手机；通知上可以直接选择选项。")}>
-      <View style={{ gap: 12, paddingHorizontal: 16, paddingVertical: 14 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-          <Indicator status={push.info()?.subscribed ? "online" : push.info()?.permission === "denied" ? "error" : "idle"} />
-          <View style={{ flex: 1, gap: 2 }}>
-            <Text style={{ fontSize: 15.5, fontWeight: "600", color: colors.text }}>{push.info()?.device ?? L("This device", "本设备")}</Text>
-            <Text testID="push-state" style={{ fontSize: 13.5, color: colors.muted }}>{state()}</Text>
-          </View>
-        </View>
-        <If when={push.needsHomeScreen()}>
-          <View style={{ gap: 10, padding: 14, borderRadius: radius.inset, backgroundColor: colors.inset, borderWidth: 1, borderColor: colors.line }}>
-            <Text style={{ fontSize: 15, fontWeight: "600", color: colors.text }}>{L("Turn on notifications on iPhone", "在 iPhone 上开启通知")}</Text>
-            <Steps steps={[L("In Safari, tap the Share button at the bottom", "在 Safari 里点底部的「分享」按钮"), L("Choose “Add to Home Screen”, then tap “Add”", "选「添加到主屏幕」，再点「添加」"), L("Open Noob from the Home Screen, sign in, and tap “Turn on notifications” here", "从主屏幕打开 Noob，登录后回到这里点「开启通知」")]} />
-          </View>
-        </If>
-        <If when={push.info()?.permission === "denied" && !push.needsHomeScreen()}>
-          <Text style={{ fontSize: 14, lineHeight: 21, color: colors.muted }}>{systemNotifications() ? L("Allow Noob in System Settings → Notifications, then come back and turn them on.", "在系统设置 → 通知里允许 Noob，再回来开启。") : L("Allow Noob in the browser’s site settings (or System Settings → Notifications), then reload and turn them on.", "在浏览器的网站设置（或系统设置 → 通知）里允许 Noob，然后刷新页面再开启。")}</Text>
-        </If>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-          <If
-            when={push.info()?.subscribed}
-            else={<Button testID="push-enable" label={L("Turn on notifications", "开启通知")} icon="bell" variant="primary" loading={push.busy()} disabled={!push.canAsk()} onPress={push.enable} />}
-          >
-            <Button testID="push-test" label={L("Send test notification", "发送测试通知")} icon="bell" loading={push.busy()} onPress={push.test} />
-            <Button testID="push-disable" label={L("Turn off on this device", "关闭本设备通知")} variant="ghost" onPress={push.disable} />
-          </If>
-        </View>
-        <If when={push.note()}>
-          <Text testID="push-note" style={{ fontSize: 14, lineHeight: 20, color: colors.danger }}>{push.note()}</Text>
-        </If>
-      </View>
-      <If when={props.view}>
-        <View style={row()}>
-          <Text style={{ fontSize: 14, fontWeight: "600", color: colors.muted }}>{L("What to push", "推送哪些")}</Text>
-          <Each of={NOTIFY_KINDS()}>
-            {(k) => (
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 36 }}>
-                <Text style={{ flex: 1, fontSize: 15.5, color: colors.text }}>{k()[1]}</Text>
-                <Switch
-                  testID={`notify-${k()[0]}`}
-                  label={k()[1]}
-                  checked={prefs().kinds[k()[0]]}
-                  onChange={(on) => setPrefs({ kinds: { ...prefs().kinds, [k()[0]]: on } })}
-                />
-              </View>
-            )}
-          </Each>
-        </View>
-        <View style={row()}>
-          <View style={{ gap: 2 }}>
-            <Text style={{ fontSize: 14, fontWeight: "600", color: colors.muted }}>{L("Quiet hours", "免打扰时段")}</Text>
-            <Text style={{ fontSize: 13, color: colors.faint }}>{L(`Recorded but not pushed during these hours (time zone ${prefs().tz})`, `这段时间只记下，不推送（时区 ${prefs().tz}）`)}</Text>
-          </View>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-            <Each of={QUIET_PRESETS()}>
-              {(q) => (
-                <Chip
-                  testID={`quiet-${quietKey(q().value)}`}
-                  label={q().label}
-                  on={quietKey(q().value) === quietKey(prefs().quiet_hours)}
-                  onPress={() => setPrefs({ quiet_hours: q().value })}
-                />
-              )}
-            </Each>
-          </View>
-        </View>
-      </If>
-    </Group>
-  );
-}
-
-// ---------------------------------------------------------------- settings on phones (iOS / Android Settings)
+// ---------------------------------------------------------------- settings: what is sent, and when
 
 /** What the notification settings show and change, for both layouts. */
 export function notifyModel(push: Push, view: () => SettingsView | null, save: (patch: Record<string, unknown>) => void) {
@@ -257,4 +168,149 @@ export function notifyModel(push: Push, view: () => SettingsView | null, save: (
     return i.subscribed ? L("On", "已开启") : L("Off", "未开启");
   };
   return { prefs, setPrefs, state, short };
+}
+
+const KIND_DETAIL = (): Record<NotifyKind, string> => ({
+  decision: L("What needs your call", "需要你拍板的事"), menu: L("What could follow a finished job", "做完一件事后可以接着做什么"), proposals: L("What Noob would like to do", "Noob 自己想做的事"),
+  login: L("An account needs signing in again", "某个账号要重新登录"), result: L("A task is done, or could not be done", "任务做完了，或者没做成"),
+});
+
+/** A notification as it arrives. `answers`: a browser's has buttons; the iPhone's come with a long press. */
+function Arrives(props: { answers: boolean }) {
+  const n = () => notificationFor({ kind: "decision", text: dense() ? L("Merge PR #42 (fix for the flaky login test)?", "合并 PR #42（登录测试修复）吗？") : L("Merge PR #42 (fix for the flaky login test)? A small change, CI is green. Recommended: merge", "合并 PR #42（登录测试修复）吗？改动很小，CI 全绿。建议：合并") }, { lang: lang() })!;
+  const mark = () => (dense() ? 38 : 40);
+  return (
+    <View testID="notify-preview" accessibilityLabel={L("An example of a notification", "通知的样子")} style={{ gap: 11, padding: 12, width: "100%", maxWidth: dense() ? 372 : undefined, borderRadius: dense() ? 20 : 24, borderCurve: "continuous", ...float() }}>
+      <H gap={11} style={{ alignItems: "flex-start" }}>
+        <View style={{ width: mark(), height: mark(), borderRadius: 11, borderCurve: "continuous", flexShrink: 0, alignItems: "center", justifyContent: "center", ...soft() }}><Cap size={25} /></View>
+        <V style={{ flex: 1 }}>
+          <H gap={8}><T t={dense() ? "row" : "subh"} w={600} lines={1} style={{ flex: 1 }}>{n().title}</T><T t="foot" c={colors.muted}>{L("now", "现在")}</T></H>
+          <T t={dense() ? "row" : "subh"} w={400}>{n().body}</T>
+        </V>
+      </H>
+      <If when={props.answers}>
+        <H gap={8}>
+          {[L("Merge", "合并"), L("Wait for a review", "等再审一次")].map((x) => <View style={{ flex: 1, height: dense() ? 28 : 40, borderRadius: dense() ? 9 : 20, borderCurve: "continuous", alignItems: "center", justifyContent: "center", ...soft() }}><T t={dense() ? "row" : "subh"} w={600} lines={1}>{x}</T></View>)}
+        </H>
+      </If>
+    </View>
+  );
+}
+
+const minutes = (hm: string) => { const [h, m] = hm.split(":").map(Number); return h * 60 + m; };
+/** The parts of a day, 0..1, the quiet hours cover: two where they pass midnight. */
+export const quietParts = (q: QuietHours): [number, number][] => {
+  if (!q) return [];
+  const a = minutes(q.start) / 1440, b = minutes(q.end) / 1440;
+  return a < b ? [[a, b]] : [[0, b], [a, 1]].filter(([x, y]) => y > x) as [number, number][];
+};
+/** A day in one groove, its quiet hours filled in; in a window with where the day is now. */
+function DayStrip(props: { quiet: QuietHours; tz: string }) {
+  const h = () => (dense() ? 28 : 8), ink = () => { const { boxShadow: _, ...rest } = key(); return rest; };
+  const now = () => minutes(clockIn(props.tz)) / 1440;
+  return (
+    <V gap={4}>
+      <View testID="quiet-strip" style={{ height: h(), borderRadius: dense() ? 9 : 4, borderCurve: "continuous", overflow: "hidden", ...well() }}>
+        <Each of={quietParts(props.quiet)}>{(p) => <View style={{ position: "absolute", top: 0, bottom: 0, left: `${p()[0] * 100}%`, width: `${(p()[1] - p()[0]) * 100}%`, ...ink() }} />}</Each>
+        <If when={dense()}><View style={{ position: "absolute", top: 0, bottom: 0, left: `${now() * 100}%`, width: 2, backgroundColor: colors.text, boxShadow: `0 0 0 1px ${colors.surface}` }} /></If>
+      </View>
+      <H style={{ justifyContent: "space-between" }}>{(dense() ? ["00:00", "06:00", "12:00", "18:00", "24:00"] : ["0", "6", "12", "18", "24"]).map((x) => <T t="cap" c={colors.muted} num>{x}</T>)}</H>
+    </V>
+  );
+}
+
+/** Notifications: what they look like on this device, which are sent, and when none are. */
+export function NotifySettings(props: { desk: Desk }) {
+  const d = props.desk, push = d.push, view = d.settings.view;
+  const { prefs, setPrefs, state } = notifyModel(push, view, d.settings.save);
+  void push.refresh(); // allowed or blocked in the system's settings meanwhile
+  const on = () => !!push.info()?.subscribed;
+  const device = () => push.info()?.device ?? L("This device", "本设备");
+  const count = () => Object.values(prefs().kinds).filter(Boolean).length;
+  const web = !systemNotifications();
+  const blocked = () => push.info()?.permission === "denied" && !push.needsHomeScreen();
+  /** Why nothing arrives, where the reason is not simply that it is off. */
+  const off = () => (push.info()?.supported && !blocked() && !push.needsHomeScreen() ? L(`${device()} gets no notifications.`, `这台设备（${device()}）收不到推送。`) : state());
+  const quiet = () => quietKey(prefs().quiet_hours), setQuiet = (id: string) => setPrefs({ quiet_hours: QUIET_PRESETS().find((q) => quietKey(q.value) === id)!.value });
+  const quietLabel = () => QUIET_PRESETS().find((q) => quietKey(q.value) === quiet())?.label ?? `${prefs().quiet_hours?.start}–${prefs().quiet_hours?.end}`;
+  const how = () => (web ? L("A press opens the card it is about. You can also answer right on the notification.", "点开直接到这一条，也可以在通知上直接选。")
+    : push.remote() === "on" ? L("They arrive with the app closed, too. Press and hold one with two or three options to answer it there.", "App 关着也会推送。有两三个选项的，长按通知就能直接答复。")
+    : L("While Noob is running, what needs your call appears as a system notification. A press opens it.", "Noob 运行时，需要你拍板的事会发系统通知，点开直接到这一条。"));
+  const night = () => L("Sign-ins and urgent decisions are sent all the same.", "登录提醒和紧急决定照样推送。");
+  const enable = (variant?: "primary") => <Button testID="push-enable" label={L("Turn on notifications", "开启通知")} icon="bell" variant={variant} size={variant ? "lg" : "md"} loading={push.busy()} disabled={!push.canAsk()} onPress={push.enable} />;
+  const kinds = () => NOTIFY_KINDS().map(([k, title]) => (
+    <Row title={title} sub={d.wide() ? KIND_DETAIL()[k] : undefined} end={<Switch testID={`notify-${k}`} label={title} checked={prefs().kinds[k]} onChange={(v) => setPrefs({ kinds: { ...prefs().kinds, [k]: v } })} />} />
+  ));
+  /** What stands in the way, and what to do about it. */
+  const Help = () => (
+    <>
+      <Problem testID="push-note" text={push.note() ?? ""} />
+      <If when={on() && push.remote() === "unset"}><T testID="push-unset" t="subh" c={colors.muted}>{state()}</T></If>
+      <If when={blocked()}><T t="subh" c={colors.muted}>{web ? L("Allow Noob in the browser’s site settings (or System Settings → Notifications), then reload and turn them on.", "在浏览器的网站设置（或系统设置 → 通知）里允许 Noob，然后刷新页面再开启。") : L("Allow Noob in System Settings → Notifications, then come back and turn them on.", "在系统设置 → 通知里允许 Noob，再回来开启。")}</T></If>
+      <If when={push.needsHomeScreen()}>
+        <Group title={L("Turn on notifications on iPhone", "在 iPhone 上开启通知")}>
+          {[L("In Safari, tap the Share button at the bottom", "在 Safari 里点底部的「分享」按钮"), L("Choose “Add to Home Screen”, then tap “Add”", "选「添加到主屏幕」，再点「添加」"), L("Open Noob from the Home Screen, sign in, and tap “Turn on notifications” here", "从主屏幕打开 Noob，登录后回到这里点「开启通知」")]
+            .map((s, i) => <Row lead={<T t="head" num>{String(i + 1)}</T>} title={s} lines={0} />)}
+        </Group>
+      </If>
+    </>
+  );
+  return (
+    <If when={d.wide()} else={
+      <>
+        <View testID="phone-notify" style={{ minHeight: 247, justifyContent: "space-between", gap: 8, paddingTop: 11, paddingHorizontal: 10, paddingBottom: 10, borderRadius: 34, borderCurve: "continuous", ...well() }}>
+          <V style={{ alignItems: "center" }}>
+            <T w={700} num style={{ fontSize: 58, lineHeight: 58, letterSpacing: -2 }}>{timeOf(new Date().toISOString())}</T>
+            <T t="subh" c={colors.muted} align="center">{on() && prefs().quiet_hours ? L(`${quietLabel()} noted, not sent`, `${quietLabel()} 只记下，不推送`) : new Date().toLocaleDateString(lang() === "zh" ? "zh-CN" : "en-US", { weekday: "long" })}</T>
+          </V>
+          <If when={on() && prefs().kinds.decision} else={
+            <T testID="push-state" t="subh" c={colors.muted} align="center" style={{ paddingHorizontal: 20, paddingBottom: 46 }}>{on() ? L("Decisions are not sent. They wait for you in Today.", "决定不推送，只在「今天」里等你。") : off()}</T>
+          }><Arrives answers={web} /></If>
+        </View>
+        <Help />
+        <If when={!on()}>{enable("primary")}</If>
+        <If when={view()} else={<NotRead settings={d.settings} />}>
+          <Group title={L("What is sent", "推送哪些")} foot={on() ? how() : undefined}>{kinds()}</Group>
+          <Group foot={prefs().quiet_hours ? night() + L(` Time zone: ${prefs().tz}.`, `按 ${prefs().tz} 的时间。`) : undefined}>
+            <Menu align="end" offset={6} margin={8} popupStyle={menuBox()} popupStartingStyle={menuEnter()} trigger={
+              <View role="button" testID="quiet-menu" accessibilityLabel={[L("Quiet hours", "免打扰时段"), quietLabel()].join(L(", ", "，"))}>
+                <Row title={L("Quiet hours", "免打扰时段")} trail={quietLabel()} end={<Icon name="updown" size={16} weight={2.2} tint={colors.muted} />} />
+              </View>
+            }>
+              <MenuPanel>{QUIET_PRESETS().map((q) => <MenuRow testID={`quiet-${quietKey(q.value)}`} label={q.label} checked={quietKey(q.value) === quiet()} onSelect={() => setQuiet(quietKey(q.value))} />)}</MenuPanel>
+            </Menu>
+            <If when={prefs().quiet_hours}><View style={{ paddingHorizontal: 16, paddingBottom: 12, paddingTop: 2 }}><DayStrip quiet={prefs().quiet_hours} tz={prefs().tz} /></View></If>
+          </Group>
+        </If>
+        <If when={on()}>
+          <H gap={10} style={{ flexWrap: "wrap" }}>
+            <Button testID="push-test" size="lg" grow label={L("Send a test", "发送测试通知")} loading={push.busy()} onPress={push.test} />
+            <Button testID="push-disable" size="lg" grow label={L("Turn off here", "关闭本设备通知")} disabled={push.busy()} onPress={push.disable} />
+          </H>
+        </If>
+      </>
+    }>
+      <H gap={20} style={{ flexWrap: "wrap", rowGap: 14 }}>
+        <V gap={2} style={{ flexGrow: 1, flexShrink: 1, flexBasis: 210 }}>
+          <T t="subh" c={colors.muted}>{device()}</T>
+          <T testID="push-state" t="huge" header style={dense() ? { fontSize: 34, lineHeight: 42 } : undefined}>{!on() ? (blocked() ? L("Blocked", "通知被拦截了") : L("Nothing is sent here", "不会收到通知")) : !view() ? L("On", "已开启") : count() === 5 ? L("All five kinds are sent", "五种都会推送") : count() ? L(`${count()} of 5 kinds are sent`, `推送其中 ${count()} 种`) : L("No kind is sent", "哪种都不推送")}</T>
+          <If when={!on()}><T c={colors.muted}>{blocked() || push.canAsk() ? "" : state()}</T></If>
+        </V>
+        <If when={on()} else={enable()}><Arrives answers={web} /></If>
+      </H>
+      <Help />
+      <If when={view()} else={<NotRead settings={d.settings} />}>
+        <Group title={L("What is sent", "推送哪些")} foot={on() ? how() : undefined} trailing={on() ? <H gap={2}>
+          <Button testID="push-disable" size="sm" variant="ghost" label={L("Turn off on this device", "关闭本设备通知")} disabled={push.busy()} onPress={push.disable} />
+          <Button testID="push-test" size="sm" label={L("Send test notification", "发送测试通知")} loading={push.busy()} onPress={push.test} />
+        </H> : undefined}>{kinds()}</Group>
+        <Group title={L("Quiet hours", "免打扰时段")} foot={L("Noted but not sent during these hours. ", "这段时间只记下，不推送；") + night() + L(` Time zone: ${prefs().tz}.`, `按 ${prefs().tz} 的时间。`)}>
+          <V gap={14} style={{ padding: 14 }}>
+            <Segmented fill label={L("Quiet hours", "免打扰时段")} options={QUIET_PRESETS().map((q) => ({ value: quietKey(q.value), label: q.label, testID: `quiet-${quietKey(q.value)}` }))} value={quiet()} onChange={setQuiet} />
+            <DayStrip quiet={prefs().quiet_hours} tz={prefs().tz} />
+          </V>
+        </Group>
+      </If>
+    </If>
+  );
 }

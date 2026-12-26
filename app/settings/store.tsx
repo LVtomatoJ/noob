@@ -5,7 +5,6 @@ import { L } from "../i18n";
 import { type Hub } from "../look";
 import { invalidatedOAuthServers } from "../mcp-servers";
 import { createSettingsToast } from "../settings-toast";
-import { type SettingsTab } from "./index";
 
 /** The team's settings, shared by the settings page and the pages it pushes on phones. */
 export function createSettings(hub: Hub) {
@@ -58,7 +57,8 @@ export function createSettings(hub: Hub) {
         loading = false;
       });
   };
-  async function save(patch: Record<string, unknown>) {
+  /** `quiet`: the page says itself what was saved. */
+  async function save(patch: Record<string, unknown>, quiet = false) {
     revision++;
     error.set("");
     toast.dismiss();
@@ -81,7 +81,7 @@ export function createSettings(hub: Hub) {
       pending.splice(pending.indexOf(item), 1);
       refresh();
       saving.update((n) => n - 1);
-      if (!saving() && !error()) {
+      if (!quiet && !saving() && !error()) {
         toast.show(L("Saved", "已保存"));
       }
     }
@@ -89,8 +89,6 @@ export function createSettings(hub: Hub) {
   // the command being added in 常用指令 (kept here: the settings page may be laid out again while typing)
   /** The command editor: `editing` is undefined when closed, "" for a new command, else the name being edited. */
   const commandDraft = { name: signal(""), text: signal(""), editing: signal<string | undefined>(undefined), note: signal("") };
-  /** The section the wide settings page shows (its sidebar picks it). */
-  const tab = signal<SettingsTab>("notify");
   /** The MCP server editor: `editing` as for commands. */
   const mcpDraft = { editing: signal<string | undefined>(undefined), name: signal(""), type: signal<"stdio" | "http">("stdio"), command: signal(""), env: signal(""), url: signal(""), headers: signal(""), note: signal("") };
   /** The team's shared keys (names only: values never come back to the app) and the key editor. */
@@ -141,6 +139,8 @@ export function createSettings(hub: Hub) {
     const r = await hub.api("DELETE", `/api/mcp-oauth?name=${encodeURIComponent(name)}`);
     if (r.ok && Array.isArray(r.data.servers)) { oauth.set(r.data.servers as never); toast.show(L("Signed out", "已退出登录")); }
   };
-  return { view, error, toast, saving, load, save, commandDraft, mcpDraft, tab, secrets, loadSecrets, putSecret, revealSecrets, hostAccounts, secretDraft, oauth, oauthBusy, loadOAuth, signIn, signOut };
+  /** The account editor is asked for, from the bar of the AI accounts page. */
+  const addAccount = signal(false);
+  return { hub, addAccount, view, error, toast, saving, load, save, commandDraft, mcpDraft, secrets, loadSecrets, putSecret, revealSecrets, hostAccounts, secretDraft, oauth, oauthBusy, loadOAuth, signIn, signOut };
 }
 export type Settings = ReturnType<typeof createSettings>;

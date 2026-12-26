@@ -4,8 +4,7 @@ import { type JSX, View } from "nsh";
 import type { Desk, Place, Route } from "../desk";
 import { L } from "../i18n";
 import { ReportsPage } from "../reader";
-import { PhoneSettings, PhoneSettingsSection, PhoneNotify, type PhoneSection, phoneSectionTitle } from "../settings/phone";
-import { TeamSettings } from "../settings";
+import { firstSetting, SettingPage, SettingsList, SettingsPage } from "../settings";
 import { Screen } from "../ui";
 import { AutomationPage, AutomationsPage } from "./automations";
 import { CardPage } from "./card";
@@ -39,11 +38,7 @@ export const PLACE: Record<Place, PlaceView> = {
   knowledge: { page: (d) => old(L("Knowledge", "知识库"), <KnowledgePage desk={d} />) },
   machines: { page: (d) => old(L("Machines", "执行节点"), <MachinesPage desk={d} />) },
   chat: { page: (d) => <ChatPage desk={d} /> },
-  settings: {
-    page: (d) => old(L("Settings", "设置"), d.wide()
-      ? <TeamSettings hub={d.hub} push={d.push} settings={d.settings} wide onOpen={d.open} onConnection={d.signIn} onDisconnect={d.signOut} />
-      : <PhoneSettings hub={d.hub} push={d.push} settings={d.settings} onOpen={d.open} onDisconnect={d.signOut} />),
-  },
+  settings: { page: (d) => <SettingsPage desk={d} />, List: (d) => <SettingsList desk={d} />, first: firstSetting },
 };
 
 export function pageOf(d: Desk, r: Route): JSX.Element {
@@ -59,7 +54,7 @@ export function pageOf(d: Desk, r: Route): JSX.Element {
     case "skill": return old(r.id, <SkillPage desk={d} id={r.id} />);
     case "doc": return old(r.path, <DocPage desk={d} path={r.path} />);
     case "host": return old(r.host, <MachineDetail hub={d.hub} host={r.host} wide={d.wide()} onTask={(id) => d.open({ name: "task", id })} />);
-    case "setting": return old(phoneSectionTitle(r.section as PhoneSection), r.section === "notify" ? <PhoneNotify push={d.push} settings={d.settings} /> : <PhoneSettingsSection section={r.section as PhoneSection} hub={d.hub} push={d.push} settings={d.settings} onOpen={d.open} onDisconnect={d.signOut} />);
+    case "setting": return <SettingPage desk={d} section={r.section} />;
     case "chat": return <ChatPage desk={d} at={r.at} />;
     case "noob": return null;
     default: return PLACE[r.name].page(d);
