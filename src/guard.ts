@@ -125,6 +125,9 @@ export const acceptRule = (rel: string) => {
   if (existsSync(SEEN())) put(join(SEEN(), rel), read(P(rel)));
 };
 
+/** The same for a file an update just put here. One with a record is no new file: a run deleted the owner's, which stays the rule. */
+export const acceptNew = (rel: string) => { if (!existsSync(join(SEEN(), rel))) acceptRule(rel); };
+
 /** `noob edit`: the owner changes a rule by hand, also while runs go on. `edit` works on a copy, so the change lands whole and
  *  accepted, and a file nothing could read never goes live. Says what came of it; a copy that was not taken over is kept. */
 export async function editRule(rel: string, edit: (copy: string) => Promise<unknown>): Promise<{ ok: boolean; said: string }> {

@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, w
 import { homedir } from "node:os";
 import { join, win32 } from "node:path";
 import { type Cfg, CODE, DATA, HOME_DIR, L, P, isCloudDeployHost } from "./core";
-import { acceptRule } from "./guard";
+import { acceptNew, acceptRule } from "./guard";
 import { machineName } from "./machine";
 import { sample } from "./resources";
 import { HISTORY_OFF } from "./sessions";
@@ -22,7 +22,7 @@ export function seedTemplates() {
       if (e.isDirectory()) { mkdirSync(P(r), { recursive: true }); walk(r); }
       else if (!existsSync(P(r))) {
         cpSync(join(CODE, "templates", r), P(r));
-        if (rel === "policies") acceptRule(`${rel}/${e.name}`); // tasks may be running: src/guard.ts would take it for a run's change
+        if (rel === "policies") acceptNew(`${rel}/${e.name}`); // tasks may be running: src/guard.ts would take it for a run's change
       }
     }
   };
@@ -267,6 +267,7 @@ export async function selfUpdate(opts: { busy?: number; force?: boolean; deploy?
   // Never restart under running work. A caller that says how busy the host is waits until it is idle; the daemon (a host
   // busy for hours, or the owner asking) updates the code now and lets the running tasks finish before it restarts.
   if ((opts.busy ?? 0) > 0 && !opts.force) return false;
+  const started = Date.now();
   const g = (...a: string[]) => $`git ${a}`.cwd(CODE).quiet().nothrow();
   if (!existsSync(join(CODE, ".git"))) return false;
   await g("fetch", "-q", "origin");
@@ -307,11 +308,12 @@ export async function selfUpdate(opts: { busy?: number; force?: boolean; deploy?
   if (deps.exitCode !== 0 || test.exitCode !== 0) {
     await g("reset", "--hard", "-q", head); // roll back a bad release
     await $`bun install --frozen-lockfile`.cwd(CODE).quiet().nothrow();
-    // A suite that outlived its deadline counts as a timeout: it is retried later rather than refused for good
-    const { kind, timedOut } = test.timedOut && deps.exitCode === 0
+    // A suite that outlived its deadline, or was killed (137: out of memory), counts as a timeout: it is retried later rather than refused for good
+    const killed = test.exitCode === 137;
+    const { kind, timedOut } = (test.timedOut || killed) && deps.exitCode === 0
       ? { kind: "timeout" as const, timedOut: 1 }
       : rejectionKind(deps.exitCode, `${test.stdout}\n${test.stderr}`);
-    try { mkdirSync(HOME_DIR, { recursive: true }); writeFileSync(REJECTED(), `${up} ${Date.now()} ${kind}`); } catch {}
+    try { mkdirSync(HOME_DIR, { recursive: true }); writeFileSync(REJECTED(), `${up} ${started} ${kind}`); } catch {}
     console.error(`self-update to ${up.slice(0, 7)} failed tests → rolled back to ${head.slice(0, 7)}`);
     const { hostName, journal, loadConfig } = await import("./core");
     const cfg = loadConfig();
@@ -319,7 +321,7 @@ export async function selfUpdate(opts: { busy?: number; force?: boolean; deploy?
       // Nothing for the medic to fix: the same suite passed CI, and the timeouts measure this host, not the code
       // (2026-12-02: a Mac with 600 MB of swap left took 20 min over the budget simulation's 2; each attempt woke
       // the medic, which only confirmed the load). Tell the owner, who can free the machine, and retry later.
-      const what = test.timedOut ? `the test suite did not finish within ${SUITE_DEADLINE_MS / 60_000} min and was stopped` : `${timedOut} test${timedOut === 1 ? "" : "s"} timed out`;
+      const what = test.timedOut ? `the test suite did not finish within ${SUITE_DEADLINE_MS / 60_000} min and was stopped` : killed ? "the test suite was killed, most likely because the machine ran out of memory" : `${timedOut} test${timedOut === 1 ? "" : "s"} timed out`;
       try { journal(hostName(cfg), `⏳ self-update to ${up.slice(0, 7)} deferred — ${what} ${hostLoad(cfg)}, which measures this machine, not the release. Retrying in ${TIMEOUT_RETRY_MS / 3600_000} h, or run \`noob update\` once the machine is free.`); } catch {}
       return false;
     }
