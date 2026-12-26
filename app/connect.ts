@@ -141,6 +141,10 @@ export function createHub(cfg: Config) {
   let retry: ReturnType<typeof setTimeout> | undefined;
   let failures = 0;
   let lastFrame = 0;
+  let feedInFlight: Promise<void> | null = null;
+  let statusInFlight: Promise<void> | null = null;
+  let statusAt = 0;
+  let openedOnce = false;
 
   /** Until when what is shown was current: null while it is, "" where nothing was ever read. A short reconnect leaves it null. */
   const asOf = signal<string | null>(null);
@@ -158,32 +162,37 @@ export function createHub(cfg: Config) {
     return evs.length && untracked(loaded) ? evs[evs.length - 1].ts : "";
   };
 
-  async function loadFeed() {
-    const since = last();
-    const slow = setTimeout(() => { if (isOld()) void stopped(); }, SLOW);
-    try {
-      const r = await hubFetch(`${cfg.url}/api/feed${since ? `?since=${encodeURIComponent(since)}` : ""}`, { headers });
-      if (r.status === 401) return conn.set("unauthorized");
-      const body = (await r.json()) as { events: HubEvent[] };
-      const ip = ipBlocked(r.status, body);
-      if (ip) { blockedIp.set(ip); cut.set(true); conn.set("blocked"); return void stopped(); } // retried with the socket: the device may change networks
-      if (untracked(conn) === "blocked") conn.set("connecting");
-      events.update((evs) => merge(untracked(loaded) ? evs : evs.filter((e) => !kept.includes(e)), body.events));
-      loaded.set(true);
-      hear();
-      if (untracked(asOf) !== null && untracked(conn) !== "offline") { if (fresh) asOf.set(null); else void loadStatus(); }
-    } catch {
-      // the socket's retries decide when a short break counts as offline; what is old already is said to be old at once
-      cut.set(true);
-      if (isOld()) void stopped();
-    } finally {
-      clearTimeout(slow);
-    }
+  function loadFeed() {
+    if (feedInFlight) return feedInFlight;
+    const run = (async () => {
+      const since = last();
+      const slow = setTimeout(() => { if (isOld()) void stopped(); }, SLOW);
+      try {
+        const r = await hubFetch(`${cfg.url}/api/feed${since ? `?since=${encodeURIComponent(since)}` : ""}`, { headers });
+        if (r.status === 401) return conn.set("unauthorized");
+        const body = (await r.json()) as { events: HubEvent[] };
+        const ip = ipBlocked(r.status, body);
+        if (ip) { blockedIp.set(ip); cut.set(true); conn.set("blocked"); return void stopped(); } // retried with the socket: the device may change networks
+        if (untracked(conn) === "blocked") conn.set("connecting");
+        events.update((evs) => merge(untracked(loaded) ? evs : evs.filter((e) => !kept.includes(e)), body.events));
+        loaded.set(true);
+        hear();
+        if (untracked(asOf) !== null && untracked(conn) !== "offline") { if (fresh) asOf.set(null); else void loadStatus(); }
+      } catch {
+        // the socket's retries decide when a short break counts as offline; what is old already is said to be old at once
+        cut.set(true);
+        if (isOld()) void stopped();
+      } finally {
+        clearTimeout(slow);
+      }
+    })().finally(() => { if (feedInFlight === run) feedInFlight = null; });
+    return (feedInFlight = run);
   }
 
   // a Worker no primary has reported to yet leaves these out
   const showStatus = (s: Status) => status.set({ ...s, tasks: s.tasks ?? { proposed: 0, inbox: 0, active: 0, blocked: 0, failed: 0, done: 0 }, active: s.active ?? [], decisions: s.decisions ?? [], hosts: s.hosts ?? [] });
   const setStatus = (s: Status) => {
+    statusAt = Date.now();
     hear();
     showStatus(s);
     mine = true;
@@ -191,13 +200,17 @@ export function createHub(cfg: Config) {
     if (untracked(asOf) !== null && untracked(loaded)) asOf.set(fresh ? null : heard);
   };
 
-  async function loadStatus() {
-    try {
-      const r = await hubFetch(`${cfg.url}/api/status`, { headers });
-      if (r.ok) setStatus(tidyTitles((await r.json()) as Status));
-    } catch {
-      /* the feed reports the connection */
-    }
+  function loadStatus() {
+    if (statusInFlight) return statusInFlight;
+    const run = (async () => {
+      try {
+        const r = await hubFetch(`${cfg.url}/api/status`, { headers });
+        if (r.ok) setStatus(tidyTitles((await r.json()) as Status));
+      } catch {
+        /* the feed reports the connection */
+      }
+    })().finally(() => { if (statusInFlight === run) statusInFlight = null; });
+    return (statusInFlight = run);
   }
 
   /** What is shown is no longer current: says until when it was. A launch without a connection shows what the device kept. */
@@ -232,12 +245,15 @@ export function createHub(cfg: Config) {
     const ws = openSocket(wsUrl(cfg.url, cfg.token));
     socket = ws;
     ws.onopen = () => {
+      const reconnect = openedOnce;
+      openedOnce = true;
       failures = 0;
       lastFrame = Date.now();
       hear();
       trying.set(false);
       conn.set("live");
-      loadStatus(); // whatever changed while disconnected; from here on the hub pushes it
+      // Initial boot already requested /api/status alongside /api/feed; only re-fetch on reconnect or if stale/unloaded.
+      if (reconnect || !untracked(status) || Date.now() - statusAt > 5_000) void loadStatus();
     };
     ws.onmessage = (m: { data: unknown }) => {
       if (ws === socket) { lastFrame = Date.now(); hear(); }
@@ -356,8 +372,13 @@ export function createHub(cfg: Config) {
   loadStatus();
   const pinger = setInterval(heartbeat, PING_EVERY);
   // back from the background (or a sleeping laptop): fetch what was missed and check the socket right away
+  let prevState = untracked(lifecycle);
   effect(() => {
-    if (lifecycle() !== "active") return untracked(keep); // the system may end the app from here on
+    const state = lifecycle();
+    const resumed = prevState !== "active" && state === "active";
+    prevState = state;
+    if (state !== "active") return untracked(keep); // the system may end the app from here on
+    if (!resumed) return;
     untracked(() => {
       if (disposed) return;
       if (failures && !socket) return revive(); // the next try may be two minutes away
