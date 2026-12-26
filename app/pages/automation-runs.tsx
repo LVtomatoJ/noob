@@ -4,8 +4,9 @@ import { type Desk, keepsWriting } from "../desk";
 import { type Automation, automationOf, automationTitle, cliName, isQueued, type TaskInfo } from "../hub";
 import { L } from "../i18n";
 import { ago, failure, since, STATE_OF } from "../parts";
-import { Button, colors, dense, Group, H, IconButton, Live, Para, Ring, Row, showAlert, T, TaskMark } from "../ui";
+import { Button, colors, dense, Group, H, IconButton, Live, Para, Ring, Row, T, TaskMark } from "../ui";
 import type { FleetClock } from "./automation-time";
+import { confirmEndTask } from "./task";
 
 const FIRST = 5;
 const waiting = (t: TaskInfo) => t.state === "inbox" || t.state === "nohost";
@@ -24,6 +25,7 @@ const refusal = (text: string, name: string) => {
 type Request = { posting?: boolean; queued?: boolean; error?: string; runs: Set<string>; events: Set<string> };
 const requests = signal(new Map<string, Request>()), unavailable = signal(false);
 keepsWriting(() => { requests.set(new Map()); unavailable.set(false); });
+const forget = (id: string) => requests.update((all) => { const rest = new Map(all); rest.delete(id); return rest; });
 export function manual(d: Desk, id: string) {
   const request = () => requests().get(id);
   const queued = () => live(d, id).some(waiting);
@@ -53,7 +55,7 @@ export function manual(d: Desk, id: string) {
     requests.update((all) => new Map(all).set(id, posted));
     const r = await d.hub.api("POST", "/api/routines/run", { name: id });
     if (request() !== posted) return;
-    if (r.status === 404) { unavailable.set(true); requests.update((all) => { const rest = new Map(all); rest.delete(id); return rest; }); return; }
+    if (r.status === 404) { unavailable.set(true); forget(id); return; }
     const error = r.ok ? "" : r.status === 409 && !r.data.error ? L("One run is already queued.", "已经有一次在排队了。") : failure(r);
     requests.update((all) => new Map(all).set(id, { ...before, queued: r.data.queued === true, error }));
   };
@@ -61,6 +63,11 @@ export function manual(d: Desk, id: string) {
 }
 export function RunButton(props: { desk: Desk; a: Automation; small?: boolean }) {
   const id = props.a.name, m = manual(props.desk, id);
+  // A cancelled or quiet run will disappear from status again. It still answered the request.
+  effect(() => {
+    const r = requests().get(id);
+    if (r && !r.posting && live(props.desk, id).some((t) => !r.runs.has(t.id))) untracked(() => forget(id));
+  });
   return (
     <If when={canRun(props.a) && !m.unavailable()}>
       <If when={props.small} else={<Button testID="run-now" icon={m.disabled() ? "clock" : "play"} label={m.label()} disabled={m.disabled()} onPress={() => void m.run()} />}>
@@ -96,17 +103,15 @@ function RunRow(props: { desk: Desk; task: TaskInfo; clock: FleetClock; now: num
     if (active()) return where();
     return [x.state !== "done" && !isQueued(x.state) && x.state !== "proposed" ? status() : "", where(), at()].filter(Boolean).join(" · ");
   };
-  const busy = signal(false), error = signal("");
+  const busy = signal(false), error = signal(""), unavailable = signal(false);
   const stop = async () => {
     if (busy() || !cancel()) return;
     const id = t().id;
     busy.set(true);
-    const ask = await showAlert({ title: L(`Cancel ${id}?`, `取消 ${id}？`), description: L("This task won’t run again.", "这个任务不会再执行。"),
-      actions: [{ id: "keep", label: L("Keep", "不取消"), role: "cancel" }, { id: "cancel", label: L("Cancel task", "取消任务") }] });
-    if (ask.action === "cancel" && cancel()) {
+    if (await confirmEndTask(id, false, false) && cancel()) {
       const r = await d.hub.api("POST", "/api/tasks/cancel", { id });
-      if (r.ok) { d.settings.toast.show(L("Cancelled", "已取消")); return; }
-      error.set(failure(r));
+      if (r.ok) { d.settings.toast.show(L("Cancellation requested", "已请求取消")); return; }
+      if (r.status === 404) unavailable.set(true); else error.set(failure(r));
     }
     busy.set(false);
   };
@@ -114,9 +119,9 @@ function RunRow(props: { desk: Desk; task: TaskInfo; clock: FleetClock; now: num
     <>
       <Row testID={t().quiet ? `quiet-${t().id}` : "task-row"} label={`${t().id} ${t().title}`} title={title()} lines={2} c={t().quiet ? colors.muted : colors.text}
         lead={active() ? <Ring size={dense() ? 17 : 20} /> : <TaskMark state={t().state} />}
-        sub={active() && step(t()) && dense() ? <Live mono={!!t().activity?.command}>{step(t())}</Live> : detail()} subLines={2}
+        sub={active() && step(t()) && dense() ? <Live mono={!!t().activity?.command}>{step(t())}</Live> : detail()} subLines={dense() ? 1 : 2}
         trail={cancel() ? undefined : active() ? (dense() ? [where(), since(t().started)].filter(Boolean).join(" · ") : L("Running", "还没做完")) : ago(t().updated)}
-        end={<If when={cancel()}><Button variant="ghost" testID={`cancel-${t().id}`} label={L("Cancel", "取消")} disabled={busy()} onPress={() => void stop()} /></If>}
+        end={<If when={cancel() && !unavailable()}><Button variant="ghost" testID={`cancel-${t().id}`} label={L("Cancel", "取消")} disabled={busy()} onPress={() => void stop()} /></If>}
         onPress={() => d.open({ name: "task", id: t().id })} go />
       <If when={error()}><Para><T c={colors.warn}>{error()}</T></Para></If>
     </>

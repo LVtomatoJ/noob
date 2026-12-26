@@ -8,7 +8,7 @@ import { clockOf, DAYS, everyOf, type FleetClock, KINDS, type Plan, UNITS } from
 
 const timeLabel = () => L("Time", "几点");
 export const byPrimary = () => L("By the primary machine’s clock", "按主控机的时间");
-export const zoneNote = (c: FleetClock) => c.zone ? L(`Times in ${c.zone}`, `按 ${c.zone} 时间`) : "";
+export const zoneNote = (c: FleetClock) => !c.known ? L(`Schedule in ${c.zone} · Dates in device time`, `计划按 ${c.zone} 时间，日期按本机时间`) : c.zone ? L(`Times in ${c.zone}`, `按 ${c.zone} 时间`) : "";
 export const reads = (p: Plan) => {
   const every = everyOf(p);
   if (p.kind === "other") return L("Unknown schedule", "看不懂这个时间");
@@ -116,7 +116,7 @@ export function Schedule(props: { plan: Plan; onChange: (p: Plan) => void; creat
   const name = (list: [string, string][], id: string) => list.find((x) => x[0] === id)?.[1] ?? id;
   const pick = (list: [string, string][], prefix: string) => list.map(([id, label]) => ({ id, label, testID: `${prefix}-${id}` }));
   const full = () => props.creating || !dense();
-  const options = () => KINDS().map(([value], i) => ({ value, label: [L("Daily", "每天"), L("Weekdays", "工作日"), L("Weekly", "每周"), L("Interval", "间隔")][i], testID: `kind-${value}` }));
+  const options = () => KINDS().map(([value], i) => ({ value, label: [L("Daily", "每天"), L("Weekdays", "工作日"), L("Weekly", "每周"), L("Interval", dense() ? "每隔一段时间" : "每隔")][i], testID: `kind-${value}` }));
   const hint = () => p().kind === "other" ? L("The primary can’t read this schedule. Pick one here.", "主控机看不懂这个时间，请重新选择。")
     : !everyOf(p()) ? L("Write the time like 09:00.", "时间请写成 09:00 这样。")
     : p().kind === "every" && !props.creating ? L("From the last run", "从上次运行算起") : props.creating ? "" : props.zone || byPrimary();
@@ -127,7 +127,7 @@ export function Schedule(props: { plan: Plan; onChange: (p: Plan) => void; creat
       </If>
       <H gap={8} style={{ flexWrap: "wrap" }}>
         <If when={full()} else={
-          <Dropdown testID="schedule-kind" label={L("Runs", "运行")} value={p().kind === "other" ? p().raw : name(KINDS(), p().kind)} options={pick(KINDS(), "kind")} selected={p().kind} onPick={(kind) => set({ kind: kind as Plan["kind"] })} />
+          <Dropdown testID="schedule-kind" hideLabel label={L("Runs", "运行")} value={p().kind === "other" ? p().raw : name(KINDS(), p().kind)} options={pick(KINDS(), "kind")} selected={p().kind} onPick={(kind) => set({ kind: kind as Plan["kind"] })} />
         }>
           <View testID="schedule-kind" style={{ flex: 1, minWidth: dense() ? 300 : "100%" }}>
             <Segmented label={L("How often", "多久运行一次")} fill options={options()} value={p().kind} onChange={(kind) => set({ kind })} />
@@ -138,7 +138,7 @@ export function Schedule(props: { plan: Plan; onChange: (p: Plan) => void; creat
           <Dropdown testID="schedule-unit" label={L("Unit", "单位")} value={name(UNITS(), p().unit)} options={pick(UNITS(), "unit")} selected={p().unit} onPick={(unit) => set({ unit: unit as Plan["unit"] })} />
         </If>
         <If when={!full() && p().kind === "weekly"}>
-          <Dropdown testID="schedule-day" label={L("Day", "哪天")} value={name(DAYS(), p().day)} options={pick(DAYS(), "day")} selected={p().day} onPick={(day) => set({ day })} />
+          <Dropdown testID="schedule-day" hideLabel label={L("Day", "哪天")} value={name(DAYS(), p().day)} options={pick(DAYS(), "day")} selected={p().day} onPick={(day) => set({ day })} />
         </If>
         <If when={p().kind !== "every" && p().kind !== "other"}>
           <View style={{ width: dense() ? undefined : "100%" }}><Time value={p().time} onChange={(time) => set({ time })} /></View>
