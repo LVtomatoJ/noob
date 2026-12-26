@@ -76,7 +76,7 @@ noob skill rollback <id> --reason "why"          # take back a learned version
 noob skill log                                   # latest changes to the library
 ```
 
-An id is `<name>` for a shared skill and `<project>/<name>` for a project's own; the project is the slug of its [channel](channels.md). The terminal acts with the machine key, so it can propose but not approve. Publishing or turning down a proposal, writing and editing a skill, going back to any version, archiving and locking are done in the app, under **Skills**.
+An id is `<name>` for a shared skill and `<project>/<name>` for a project's own; the project is the slug of its [channel](channels.md). The terminal acts with the machine key, so it can propose but not approve. Publishing or turning down a proposal, writing and editing a skill, going back to any version, archiving and locking are done in the app, under **Skills**; a proposal that waits is on **Today** as well.
 
 ## Store and versions
 
