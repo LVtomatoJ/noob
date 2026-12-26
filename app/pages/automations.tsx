@@ -5,7 +5,7 @@ import { type Desk, keepsWriting, type Route } from "../desk";
 import { areaAutonomy, type Automation, automationOf, automationTitle, autonomyLabel, cliKey, cliLabel, everyLabel, needsLabel, patches, type TaskInfo } from "../hub";
 import { L } from "../i18n";
 import { ago, AutonomyPick, Dropdown, Field, giveUp, RunnerPick, since, TextArea } from "../parts";
-import { BarButton, Button, colors, dense, Dot, focusRing, Group, H, hovered, Icon, IconButton, ListColumn, ListGroup, ListRow, Live, menuBox, menuEnter, MenuPanel, MenuRow, Note, Nothing, Panel, Para, Ring, Row, RowLine, Screen, showAlert, Switch, T, V, well } from "../ui";
+import { BarButton, Button, colors, dense, Dot, float, focusRing, Group, H, hovered, Icon, IconButton, ListColumn, ListGroup, ListRow, Live, menuBox, menuEnter, MenuPanel, MenuRow, Note, Nothing, Panel, Para, Ring, Row, RowLine, Screen, showAlert, Switch, T, V, well } from "../ui";
 import { canRun, manual, RunButton, RunMessage, running, Runs, step } from "./automation-runs";
 import { byPrimary, Days, reads, Schedule, zoneNote } from "./automation-schedule";
 import { fleetClock, everyOf, type Plan, planOf } from "./automation-time";
@@ -507,7 +507,10 @@ function OneAutomation(props: { desk: Desk; id: string }) {
     <>
       <Screen testID="automation" head="huge" title={a() ? automationTitle(a()!) : title()} sub={a() ? sub(a()!) : undefined} gap={d.wide() ? 24 : 20}
         actions={<If when={!d.wide() && (removable() || changed())}>
-          <Menu margin={8} align="end" popupStyle={menuBox()} popupStartingStyle={menuEnter()} trigger={<View><BarButton testID="automation-more" icon="more" label={L("More", "更多")} onPress={() => {}} /></View>}>
+          <Menu margin={8} align="end" popupStyle={menuBox()} popupStartingStyle={menuEnter()} trigger={
+            <View role="button" testID="automation-more" accessibilityLabel={L("More", "更多")} activeStyle={{ opacity: 0.7 }} focusStyle={focusRing()}
+              style={{ width: 44, height: 44, borderRadius: 22, justifyContent: "center", alignItems: "center", ...float() }}><Icon name="more" size={21} tint={colors.text} /></View>
+          }>
             <MenuPanel>
               <If when={changed()}><MenuRow testID="reset" icon="refresh" label={resetLabel()} disabled={busy()} onSelect={() => void reset()} /></If>
               <If when={removable()}><MenuRow testID="remove" icon="trash" label={discardLabel()} disabled={busy()} onSelect={() => void remove()} /></If>

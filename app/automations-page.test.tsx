@@ -286,3 +286,176 @@ describe("one automation", () => {
     expect(app.count("id:automation-mine")).toBe(0);
   });
 });
+
+describe("what starts next", () => {
+  test("the phone shows the nearest start and all live steps, with independent row actions", async () => {
+    const audit = run("T-0004", "audit", 7, { state: "active", activity: { command: "npm outdated" } });
+    const { s, network } = server({
+      routines: [routine({ name: "audit", next: iso(-90) }), routine({ name: "links", next: iso(-25) }), routine({ name: "old", enabled: false, next: iso(-1) })],
+      active: [audit, run("T-0005", "old", 1, { state: "active", activity: { step: "Reading README.md" } })],
+    });
+    const app = await visit(phone, network);
+    await app.waitFor("In 25 min");
+    expect([app.shows("npm outdated"), app.shows("Reading README.md")]).toEqual([true, true]);
+    await app.press("id:run-links");
+    await app.waitUntil(() => s.asked.length === 1);
+    expect(app.enabled("id:timeline-next")).toBe(false);
+    expect([s.asked, s.puts, s.limits]).toEqual([["links"], [], []]);
+    await app.press("id:running-T-0004");
+    await app.waitFor("id:page-task");
+  });
+
+  test("a window picks the live run, and the list can queue a copy without changing the selection", async () => {
+    const { s, network } = server({ routines: [routine({ name: "a" }), routine({ name: "b" })], active: [run("T-0100", "b", 1, { state: "active" })] });
+    const app = await visit(wide, network);
+    await app.waitFor("Queue another run");
+    await app.press("id:automation-a");
+    await app.waitFor("Run now");
+    s.queued = true;
+    await app.press("id:run-b");
+    await app.waitFor("text:/Queued to run/");
+    expect(app.enabled("id:run-b")).toBe(false);
+    expect(app.enabled("id:run-now")).toBe(true);
+    expect(s.asked).toEqual(["b"]);
+    expect(s.limits).toEqual([5, 5]);
+  });
+
+  test("the primary can decline a second waiting copy or lack manual runs altogether", async () => {
+    const { s, network } = server({ routines: [routine({ name: "links" })], active: [run("T-0120", "links", 1, { state: "active" })] });
+    s.runFails = 409;
+    const app = await visit(wide, network, "id:run-now");
+    await app.waitFor("text:/already queued/");
+    s.runFails = 404;
+    await app.press("id:run-now");
+    await app.waitUntil(() => !app.shows("id:run-now"));
+    expect([app.shows("id:run-links"), app.shows("id:problem")]).toEqual([false, false]);
+  });
+
+  test("a missing history hides the group and old settings still allow switching off", async () => {
+    const { s, network } = server({ routines: [{ name: "before", every: "hourly", enabled: true }] });
+    s.historyFails = 404;
+    const app = await visit(wide, network);
+    await app.waitFor("text:/Update Noob on the primary/");
+    await app.waitUntil(() => !app.shows("id:runs"));
+    expect([app.shows("id:problem"), app.shows("id:run-now"), app.shows("id:remove")]).toEqual([false, false, false]);
+    await app.press("id:switch-before");
+    await app.waitUntil(() => s.puts.length === 1);
+    expect(s.puts).toEqual([{ routines: { before: { enabled: false } } }]);
+  });
+
+  test("a follow-up opens its task even when its parent is older than the first page", async () => {
+    const child = run("T-0112", "audit", 10, { title: "Update image library", state: "failed", summary: "Build failed", source: "followup:T-0101", parent: "T-0101" });
+    const { network } = server({ routines: [routine({ name: "audit" })], tasks: [child, run("T-0113", "other", 5)] });
+    const app = await visit(wide, network);
+    await app.waitFor("text:/Follow-up to T-0101.*Build failed/");
+    expect(app.shows("Result of T-0113")).toBe(false);
+    await app.press("Update image library");
+    await app.waitFor("id:page-task");
+  });
+
+  test("an automation's run waiting on something slow stays in the list, and can be cancelled", async () => {
+    const parked = run("T-0236", "macos-check", 120, { state: "parked", title: "macos-check · 2026-11-04 10:00" });
+    const newer = Array.from({ length: 50 }, (_, i) => run(`T-${1000 + i}`, "macos-check", i));
+    const { network, s } = server({ routines: [routine({ name: "macos-check" })], recent: [parked], tasks: [...newer, parked] });
+    const app = await visit(wide, network);
+    await app.waitFor("id:runs >> text:Waiting on external result");
+    await app.waitUntil(() => app.count("id:task-row") === 6);
+    app.onDialog(() => "Keep");
+    await app.press("id:cancel-T-0236");
+    expect(s.cancelled).toEqual([]);
+    app.onDialog(() => "Cancel task");
+    await app.press("id:cancel-T-0236");
+    await app.waitUntil(() => s.cancelled.length === 1);
+    expect(s.cancelled).toEqual(["T-0236"]);
+    expect(s.limits).toEqual([5]);
+    await app.press("label:T-0236 macos-check · 2026-11-04 10:00");
+    await app.waitFor("id:page-task");
+  });
+});
+
+describe("changes and undo", () => {
+  test("on a phone a name can come from the instructions, creation waits for the next slot and Undo restores the draft", async () => {
+    const { s, network } = server({ effective: { tz: "Asia/Shanghai" } });
+    const app = await open("./App.tsx", { ...phone, storage: STORAGE, network, clock: { time: Date.parse("2026-12-25T01:00:00Z") } });
+    await go(app, "automations");
+    await app.press("id:new-automation");
+    await app.waitFor("text:/First run Tomorrow 09:00.*Asia\\/Shanghai/");
+    await app.type("id:automation-prompt", "Check links. Tell me what broke.");
+    await app.press("id:kind-weekly");
+    await app.press("id:day-FRI");
+    await app.waitFor("text:/First run Next Fri 09:00/");
+    await app.press("label:Hour 10");
+    await app.waitFor("text:/First run Today 10:00/");
+    await app.press("label:Type time, Hour 10");
+    await app.clear("id:schedule-time");
+    await app.type("id:schedule-time", "1017");
+    await app.press("id:automation-create");
+    await app.waitFor("id:automation-undo");
+    expect(s.puts).toEqual([{ routines: { "check-links": { desc: "Check links.", prompt: "Check links. Tell me what broke.", every: "weekly FRI 10:17", enabled: true } } }]);
+    expect(s.asked).toEqual([]);
+    await app.waitFor("Today 10:17");
+    await app.press("id:note-action");
+    await app.waitFor("id:automation-create");
+    expect(app.value("id:automation-prompt")).toBe("Check links. Tell me what broke.");
+    expect(s.puts[1]).toEqual({ routines: { "check-links": { removed: true } } });
+  });
+
+  test("a phone saves the new time without the unchanged text and can undo a deletion", async () => {
+    const { s, network } = server({ routines: [routine({ name: "mine", custom: true, desc: "Links" })] });
+    const app = await visit(phone, network, "id:automation-mine", "id:schedule");
+    await app.press("id:kind-weekdays");
+    await app.press("id:save-schedule");
+    await app.waitUntil(() => !app.shows("id:time-sheet"));
+    await app.press("id:edit-content");
+    await app.type("id:automation-prompt", " ");
+    await app.type("id:automation-desc", " report");
+    await app.press("id:save-content");
+    await app.waitUntil(() => s.puts.length === 2);
+    expect(s.puts).toEqual([{ routines: { mine: { every: "weekdays 09:00" } } }, { routines: { mine: { desc: "Links report" } } }]);
+    app.onDialog(() => "Delete");
+    await app.waitUntil(() => !app.shows("Saved"));
+    await app.press("id:automation-more");
+    await app.press("id:remove");
+    await app.waitFor("id:automation-undo");
+    await app.press("id:note-action");
+    await app.waitFor("id:automation");
+    await app.waitFor("Links report");
+    expect(s.puts.slice(2)).toEqual([{ routines: { mine: { removed: true } } }, { routines: { mine: { removed: false } } }]);
+  });
+
+  test("creation and deletion can fail, and Undo expires after a successful save", async () => {
+    const { s, network } = server();
+    const app = await open("./App.tsx", { ...wide, storage: STORAGE, network, clock: {} });
+    await go(app, "automations");
+    await app.press("id:new-automation");
+    await app.type("id:automation-prompt", "Check links");
+    s.fail = true;
+    await app.press("id:automation-create");
+    await app.waitFor("id:problem");
+    expect(app.value("id:automation-prompt")).toBe("Check links");
+    expect(app.shows("id:automation-undo")).toBe(false);
+    s.fail = false;
+    await app.press("id:automation-create");
+    await app.waitFor("id:automation-undo");
+    await app.clock!.runFor(5500);
+    expect(app.shows("id:automation-undo")).toBe(false);
+    s.fail = true;
+    app.onDialog(() => "Delete");
+    await app.press("id:remove");
+    await app.waitFor("id:problem");
+    await app.waitFor("id:remove");
+    expect([app.shows("id:automation-undo"), s.puts.length]).toEqual([false, 1]);
+  });
+
+  test("the project, runner and level each send only their own change", async () => {
+    const { s, network } = server({ routines: [routine({ name: "mine", custom: true })] });
+    const app = await visit(wide, network);
+    for (const [pick, option] of [["automation-project", "project-website"], ["runners-mine", "runners-mine-codex"], ["level-mine", "level-mine-onboarding"]]) {
+      await app.waitFor(`id:${pick}`);
+      await app.press(`id:${pick}`);
+      await app.press(`id:${option}`);
+    }
+    await app.waitUntil(() => s.puts.length === 3);
+    expect(s.puts).toEqual([{ routines: { mine: { project: "website" } } }, { clis: { areas: { mine: ["codex"] } } }, { autonomy: { areas: { mine: "onboarding" } } }]);
+  });
+});
