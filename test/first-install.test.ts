@@ -44,7 +44,7 @@ test.skipIf(process.platform === "win32")("a new install asks for the language, 
   // nor is the answer taken for something a run did, when one is under way here
   rmSync(join(enter.home, "data", "config.local.toml"));
   mkdirSync(join(enter.home, "data", "tasks", "active"), { recursive: true });
-  writeFileSync(join(enter.home, "data", "tasks", "active", "T-0001.md"), `---\nid: T-0001\ntitle: x\nsource: routine:evolve\nclaimed_by: ${/primary = "(.*?)"/.exec(readFileSync(join(enter.home, "data", "config.toml"), "utf8"))![1]}\n---\n`);
+  writeFileSync(join(enter.home, "data", "tasks", "active", "T-0001.md"), `---\nid: T-0001\ntitle: x\nsource: routine:evolve\nclaimed_by: pc\n---\n`);
   expect((await install(["n"], ["--primary"], enter.home)).local.learn.history).toBe(false);
   for (const x of [yes, no, enter, next]) rmSync(x.home, { recursive: true, force: true });
 }, 60_000);

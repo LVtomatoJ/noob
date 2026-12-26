@@ -112,6 +112,7 @@ test("collect: a machine whose owner said no keeps its conversations to itself, 
   expect(collect({ learn: { ...learn, history: false } } as any)).toMatchObject({ turns: 0, sessions: 0 });
   expect(collect({ learn: { ...learn, history: false } } as any, { full: true })).toMatchObject({ turns: 0, sessions: 0 });
   expect(collect({ learn: { ...learn, history: true } } as any).turns).toBe(1);
+  rmSync(local);
 });
 
 test("collect: a session file that changes only re-sends turns newer than the last read", () => {
@@ -133,4 +134,5 @@ test("collect: a session file that changes only re-sends turns newer than the la
   const r = collect(cfg);
   expect(r.turns).toBe(1);
   expect(readFileSync(r.file!, "utf8")).not.toContain("把按钮对齐");
+  rmSync(P("config.local.toml"));
 });
