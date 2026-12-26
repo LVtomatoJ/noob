@@ -24,4 +24,5 @@ jobs:
         with:
           ref: ${{ vars.NSH_VERSION || 'v0.10.0' }}
           target: linux
+      - run: nsh check
       - run: nsh test
