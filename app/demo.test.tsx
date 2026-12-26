@@ -41,7 +41,10 @@ describe("demo server", () => {
     expect(ch.channels.map((c) => c.slug)).toEqual(["website"]);
     expect((await hub.handle("GET", "/api/files/read?path=memory%2Fpreferences.md")).status).toBe(200);
     expect((await hub.handle("GET", "/media/flaky-login-test.md")).text).toContain("PR #42");
-    expect((await hub.handle("PUT", "/api/settings", { max_parallel: 2 })).status).toBe(200);
+    const view = (await hub.handle("PUT", "/api/settings", { slack: { channels: [] } })).data as { effective: { discord?: { state: string } } };
+    expect(view.effective.discord?.state).toBe("connected");
+    const check = (await hub.handle("POST", "/api/slack/check")).data as { check: { items: { id: string; status: string }[] } };
+    expect(check.check.items.length).toBe(10); // two tokens and eight permissions; the channel was taken off the list
   });
 });
 

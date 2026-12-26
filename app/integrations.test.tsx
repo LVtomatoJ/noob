@@ -1,6 +1,6 @@
 // Settings › Commands, MCP and keys, Slack and Discord.
 import { describe, expect, open, test } from "nsh/test";
-import { STORAGE, URL, go, hub } from "./testing";
+import { STORAGE, URL, go, hub, status } from "./testing";
 
 const wide = { storage: STORAGE, width: 1200, height: 800, platform: "macos" as const };
 describe("integrations", () => {
@@ -264,7 +264,7 @@ describe("integrations", () => {
 
   test("settings connects Slack: turn it on, paste the two tokens, and set what Noob may answer", async () => {
     const puts: any[] = [], sent: any[] = [];
-    let keys: { name: string; updated: string }[] = [];
+    let keys: { name: string; updated: string }[] = [], old = true;
     const manifest = { display_information: { name: "Noob" }, settings: { socket_mode_enabled: true } };
     let slack = { state: "off", received: 0, replied: 0, waiting: 0, names: { C0456EFGH: "eng-release" } as Record<string, string>, rules: { enabled: false, channels: [] as string[], daily_limit: 10, signature: "" }, manifest };
     const view = () => ({ current: {}, effective: { agents: [], autonomy: "onboarding", routines: [], max_parallel: 2, slack }, options: { clis: [], autonomy: [] } });
@@ -276,7 +276,7 @@ describe("integrations", () => {
         slack = { ...slack, rules: { ...slack.rules, ...p.slack }, state: p.slack?.enabled ? "setup" : slack.state };
         return { body: view() };
       },
-      [`POST ${URL}/api/slack/check`]: () => ({ body: { ok: true, check: { at: "2026-12-02T10:30:00Z", items: [
+      [`POST ${URL}/api/slack/check`]: () => old ? { status: 404, body: { error: "not found" } } : ({ body: { ok: true, check: { at: "2026-12-02T10:30:00Z", items: [
         { id: "app_token", status: "ok" }, { id: "user_token", status: "ok", detail: "@you · Acme" },
         { id: "scope:channels:history", status: "ok" }, { id: "scope:channels:read", status: "fail", code: "missing" },
         { id: "channel:C0456EFGH", status: "warn", detail: "eng-release", code: "not_in_channel" },
@@ -344,6 +344,9 @@ describe("integrations", () => {
     expect(puts[3]).toEqual({ slack: { channels: ["C0456EFGH"] } });
     await app.waitUntil(() => app.count("id:slack-channel-C0123ABCD") === 0);
     // Check: the result folds to one line, opened by itself when something needs attention, and folds on a press
+    await app.press("id:slack-check-run");
+    await app.waitFor("text:/^The server runs an older Noob/"); // and can be asked again after its update
+    old = false;
     await app.press("id:slack-check-run");
     await app.waitFor("text:2 of 5 checks need attention");
     await app.waitFor("id:slack-check-item-scope:channels:read");
@@ -421,10 +424,13 @@ describe("integrations", () => {
     expect(puts[4].discord.guilds[0].channels).toEqual([FORUM]);
   });
 
-  test("a missing Discord section offers the fleet update and waits for confirmation", async () => {
-    let updates = 0;
-    const app = await open("./App.tsx", { ...wide, network: {
+  test("a missing Discord section offers the fleet update, waits for confirmation, and is there once the update is through", async () => {
+    let updates = 0, state = "";
+    const fresh = () => state === "current", at = new Date().toISOString();
+    const app = await open("./App.tsx", { ...wide, clock: {}, network: {
       ...server([]),
+      [`GET ${URL}/api/settings`]: () => ({ body: { ...view([]), effective: { ...view([]).effective, ...(fresh() ? { discord: { state: "off", received: 0, replied: 0, waiting: 0, permissions: "0", rules: { enabled: false, guilds: [], daily_limit: 20, signature: "" } } } : {}) } } }),
+      [`GET ${URL}/api/status`]: () => ({ body: { ...status, ...(state ? { update: { at }, hosts: status.hosts.map((h) => ({ ...h, update: { at, ts: at, state } })) } : {}) } }),
       [`POST ${URL}/api/fleet/update`]: () => { updates++; return { body: { ok: true } }; },
     } });
     await go(app, "settings");
@@ -439,6 +445,13 @@ describe("integrations", () => {
     await app.press("id:discord-update");
     await app.waitUntil(() => updates === 1);
     await app.waitFor("text:Updating…");
+    state = "updating";
+    await app.clock!.runFor(121_000); // without a socket the status is read every two minutes
+    await app.waitFor("text:Updating · 0/1 done");
+    expect(app.shows("id:discord-enabled")).toBe(false);
+    state = "current";
+    await app.clock!.runFor(121_000);
+    await app.waitFor("id:discord-enabled");
   });
 
   test("Discord opens the failed setup step and keeps a signature on failure, separately from keywords", async () => {

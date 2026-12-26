@@ -16,8 +16,11 @@ export function UpdatePrimary(props: { st: Settings; id: Service; Wrap: Wrap }) 
   const { st, id, Wrap: W } = props;
   const now = signal(Date.now()), asking = signal(false);
   const line = () => fleetLine(st.hub, now());
+  let updating = false;
   effect(() => {
-    if (!line()?.busy) return;
+    // what the new version reports is not in the settings read before the update
+    if (!line()?.busy) { if (updating) st.load(); updating = false; return; }
+    updating = true;
     const timer = setTimeout(() => now.set(Date.now()), 5000);
     cleanup(() => clearTimeout(timer));
   });
@@ -129,7 +132,7 @@ export function Steps(props: { st: Settings; steps: Step[]; next: number }) {
           const expanded = () => i() === current();
           const toggle = () => open.set(expanded() ? -1 : i());
           return (
-            <Row testID={s().id} onPress={toggle} label={expanded() ? s().title + " " + s().hint : s().title} lines={0}
+            <Row testID={s().id} onPress={toggle} lines={0}
               lead={<Icon name={expanded() ? "chevron-up" : "chevron-down"} size={16} tint={colors.muted} />}
               title={`${i() + 1}. ${s().title}`} sub={expanded() ? s().hint : stored(s()) ? L("Saved", "已保存") : undefined} subLines={0}
               beside={<Button testID={stored(s()) ? `${s().actionID}-edit` : s().actionID}

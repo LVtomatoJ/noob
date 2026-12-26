@@ -99,6 +99,7 @@ export function Row(props: RowProps) {
   const inset = () => (props.lead || props.icon ? pad() + (dense() ? 20 : 28) + gap() : pad());
   const second = () => (props.you ? colors.onYou : colors.muted);
   const split = "beside" in props;
+  const hover = () => (props.onPress && !props.disabled ? { backgroundColor: props.you ? "rgba(74,10,0,0.14)" : colors.codeFill } : undefined);
   const row = (open: () => boolean) => (
     <View
       testID={props.testID}
@@ -106,10 +107,10 @@ export function Row(props: RowProps) {
       accessibilityLabel={props.onPress ? props.label : undefined}
       accessibilityState={props.onPress && props.disabled ? { disabled: true } : undefined}
       onPress={props.onPress && (() => { if (!props.disabled) props.onPress!(); })}
-      hoverStyle={props.onPress && !props.disabled ? { backgroundColor: props.you ? "rgba(74,10,0,0.14)" : colors.codeFill } : undefined}
+      hoverStyle={split ? undefined : hover()}
       activeStyle={props.onPress && !props.disabled ? { backgroundColor: props.you ? colors.youFill : colors.wash } : undefined}
       focusStyle={props.onPress ? focusRing(-3) : undefined}
-      style={{ minHeight: props.minHeight ?? (props.sub ? (dense() ? 54 : 60) : dense() ? 42 : 50), flexDirection: "row", alignItems: "center", gap: gap(), paddingLeft: pad(), paddingRight: split ? 0 : 14, paddingVertical: dense() ? 8 : 9, borderRadius: 0, ...(split ? { flex: 1, minWidth: 0 } : {}),
+      style={{ minHeight: props.minHeight ?? (props.sub || (split && !dense()) ? (dense() ? 54 : 60) : dense() ? 42 : 50), flexDirection: "row", alignItems: "center", gap: gap(), paddingLeft: pad(), paddingRight: split ? 0 : 14, paddingVertical: dense() ? 8 : 9, borderRadius: 0, ...(split ? { flex: 1, minWidth: 0 } : {}),
         backgroundColor: open() ? colors.wash : "transparent", opacity: props.disabled ? 0.45 : 1, transitionProperty: "background-color", transitionDuration: duration.quick }}
     >
       <If when={!split}><RowLine inset={inset()} you={props.you} /></If>
@@ -124,7 +125,7 @@ export function Row(props: RowProps) {
       <If when={props.go}><View style={{ marginRight: -4, opacity: 0.7 }}><Icon name="chevron" size={dense() ? 14 : 16} weight={2.4} tint={second()} /></View></If>
     </View>
   );
-  return withMenu(props.menu, (open) => (split ? <H gap={gap()} style={{ paddingRight: 14 }}><RowLine inset={inset()} you={props.you} />{row(open)}{props.beside}</H> : row(open)));
+  return withMenu(props.menu, (open) => (split ? <View hoverStyle={hover()} style={{ flexDirection: "row", alignItems: "center", gap: gap(), paddingRight: 14 }}><RowLine inset={inset()} you={props.you} />{row(open)}{props.beside}</View> : row(open)));
 }
 
 /** Plain words inside a card. */
