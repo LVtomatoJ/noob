@@ -47,6 +47,7 @@ import { accountEnv, accountsStatus, classify, failoverAccount, networkBlocked, 
 import { channelPrompt, channels, plannedChannels, resolveChannels, taskChannels, updateChannel } from "./channels";
 import { migrate } from "./migrate";
 import { recall, remember, trimExperience } from "./recall";
+import { proposal } from "./proposals";
 import { due, scheduleBase, validEvery } from "./schedule";
 import { AGENT, areaOf, clisFor, routineOf } from "./work";
 import { editRule, guardRules } from "./guard";
@@ -382,9 +383,20 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   // a rerun of the same task (woken from waiting, requeued) re-emits the followup it already spawned: reuse the open one
   const openKids = openFollowups(meta.id);
   remember({ ...meta, channels: chans }, res.lessons);
-  const asked = followupsOf(res, Infinity);
+  const asked = res.status === "needs_decision" && Array.isArray(res.items) && res.items.length ? [] : followupsOf(res, Infinity);
   const spawn = asked.slice(0, capped ? 0 : 8);
   for (const f of spawn) {
+    // A suggestion to repeat something always needs a pick, even in an autonomous project.
+    const project = (f.project && resolveChannels([f.project])[0]) || filed(f);
+    const offer = proposal({ ...f, project, prompt: f.prompt || f.body }, 1);
+    if (f.every !== undefined) {
+      const id = newTask(offer.title, offer.prompt, { source: `followup:${meta.id}`, gate: meta.gate_channels ?? meta.channels, propose: true,
+        extra: { depth: String(depth), ...(project ? { channels: project } : {}), ...(offer.why ? { why: offer.why } : {}),
+          ...(offer.every ? { every: offer.every } : {}), ...(offer.automation ? { automation: offer.automation } : {}) } });
+      children.push(id);
+      journal(host, `  ↳ ${id}: ${offer.title}`);
+      continue;
+    }
     const twin = sameFollowup(openKids, f);
     if (twin) {
       openKids.splice(openKids.indexOf(twin), 1); // the next one asked for is another check, not this one again
@@ -394,7 +406,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
       continue;
     }
     const id = newTask(f.title, f.body ?? "", { priority: f.priority ?? meta.priority, repo: f.repo, requires: f.requires, host: f.host,
-      source: `followup:${meta.id}`, gate: meta.gate_channels ?? meta.channels, extra: { depth: String(depth), ...((f as any).difficulty === "hard" ? { difficulty: "hard" } : {}), ...(ownerWork ? { origin: "owner" } : {}), ...(delegated ? { parent: meta.id } : {}), ...(filed(f) ? { channels: filed(f) } : {}) } });
+      source: `followup:${meta.id}`, gate: meta.gate_channels ?? meta.channels, extra: { depth: String(depth), ...((f as any).difficulty === "hard" ? { difficulty: "hard" } : {}), ...(ownerWork ? { origin: "owner" } : {}), ...(delegated ? { parent: meta.id } : {}), ...(project ? { channels: project } : {}), ...(offer.why ? { why: offer.why } : {}) } });
     children.push(id);
     journal(host, `  ↳ ${id}: ${f.title}`);
   }
@@ -578,7 +590,7 @@ async function answerReplies(cfg: Cfg, host: string, queued: ReturnType<typeof p
     if (r.id.startsWith("P-")) {
       if (resolveProposals(r.id, r.answer, `owner(${r.source})`)) {
         journal(host, `${r.id} owner approved: ${r.answer}`);
-        await notify(L(`${r.id} queued as you chose`, `${r.id} 已按你的选择排队`), cfg, room);
+        await notify(L(`Saved your choices for ${r.id}.`, `已保存你对 ${r.id} 的选择。`), cfg, room);
       } else if (open.has(r.id)) await notify(L(`${r.id} is still open: reply with item numbers (\`${r.id} 1,3\`), all or none`, `${r.id} 还没定：请回复编号（\`${r.id} 1,3\`）、all 或 none`), cfg, room);
       continue;
     }
@@ -594,14 +606,19 @@ async function answerReplies(cfg: Cfg, host: string, queued: ReturnType<typeof p
       } else await handleOwnerMessage(r.answer, undefined, true, room);
       continue;
     }
+    const card = P("decisions", "open", `${r.id}.md`);
+    const structured = open.has(r.id) && existsSync(card) && !!readDoc(card).meta.proposals;
     if (open.has(r.id) && r.answer.trim() === IGNORE) {
       ignoreDecision(r.id, `owner(${r.source})`);
       journal(host, `🙈 ${r.id} owner ignored it`);
-      await notify(L(`Ignored ${r.id}: the task continues, the agent decides and will not ask again`, `已忽略 ${r.id}：任务继续，由 agent 自己判断，不再追问`), cfg, room);
+      await notify(structured ? L(`Skipped ${r.id}.`, `已跳过 ${r.id}。`) : L(`Ignored ${r.id}: the task continues, the agent decides and will not ask again`, `已忽略 ${r.id}：任务继续，由 agent 自己判断，不再追问`), cfg, room);
     } else if (open.has(r.id)) {
-      closeDecision(r.id, r.answer, `owner(${r.source})`);
+      if (!closeDecision(r.id, r.answer, `owner(${r.source})`)) {
+        if (structured) await notify(L(`${r.id} is still open. Reply with item numbers, all or none.`, `${r.id} 还没定。请回复编号、all 或 none。`), cfg, room);
+        continue;
+      }
       journal(host, `✔ ${r.id} owner answered via ${r.source}: ${r.answer}`);
-      await notify(L(`Got ${r.id}: ${r.answer} — task requeued`, `收到 ${r.id}：${r.answer} — 任务已重新排队`), cfg, room);
+      await notify(structured ? L(`Saved your choices for ${r.id}.`, `已保存你对 ${r.id} 的选择。`) : L(`Got ${r.id}: ${r.answer} — task requeued`, `收到 ${r.id}：${r.answer} — 任务已重新排队`), cfg, room);
     } else if (wordsToAnsweredCard(r.id, r.answer) && !/^override\b/i.test(r.answer)) {
       // words to a card answered in the meantime (or from another channel): a new message about it, not a duplicate answer
       journal(host, L(`↩️ ${r.id} was already answered; the owner's words went to the chat assistant`, `↩️ ${r.id} 已经答过；这段话交给聊天助手处理`));
@@ -1074,7 +1091,7 @@ export function maybeProposeNext(cfg: Cfg, host: string, state: Record<string, s
   if (maxOpen > 0 && list(P("decisions", "open"), /^[DP]-.*\.md$/).length >= maxOpen) return;
   // Re-offer after the latest unanswered menu's cooldown, regardless of filename order.
   const pendingMenu = list(P("decisions", "open")).map((p) => readDoc(p).meta)
-    .filter((m) => m.kind === "menu")
+    .filter((m) => m.kind === "menu" && !m.suggestion)
     .sort((a, b) => Date.parse(b.created) - Date.parse(a.created))[0];
   const cooldown = (cfg.idle?.cooldown_minutes ?? 180) * 60_000;
   if (pendingMenu && Date.now() - Date.parse(pendingMenu.created) < cooldown) return;
@@ -1105,7 +1122,7 @@ Do not send a menu. If nothing qualifies, return done with one line saying why.`
     return;
   }
   const id = newTask(L("Propose next actions (fleet idle)", "空闲时提出接下来可以做的事"), `The fleet has been idle for ${Math.round(idleMin)} minutes.
-Offer the owner up to 7 numbered next actions, each ready to start and worth their time now (the next-actions skill says how). Return needs_decision only for candidates with new evidence or a prepared result that changes the owner's decision. If none qualify, return done with a brief no-change summary and no question, options, or followups; leave pending decisions unanswered.${pendingMenu ? `\nAn earlier menu ${pendingMenu.id} is still unanswered — assess what changed before offering a refresh.` : ""}`,
+Offer the owner up to 7 next actions as structured items (title, why, project if any, prompt, and every for recurring work), each ready to start and worth their time now (the next-actions skill says how). Return needs_decision only for candidates with new evidence or a prepared result that changes the owner's decision. If none qualify, return done with a brief no-change summary and no question, options, or followups; leave pending decisions unanswered.${pendingMenu ? `\nAn earlier menu ${pendingMenu.id} is still unanswered — assess what changed before offering a refresh.` : ""}`,
     { priority: "high", source: "idle", extra: { kind: "menu" } });
   state.last_menu = new Date().toISOString();
   state.last_idle_task = id;

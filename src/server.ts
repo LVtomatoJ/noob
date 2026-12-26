@@ -15,6 +15,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import type { ProposalItem } from "../app/hub";
 import type { ServerWebSocket } from "bun";
 import { type AccountInfo, type AuthMode, AUTH_FILE, accountsInfo, validMode } from "./accounts";
 import { cliCommand, startModel } from "./runner";
@@ -40,7 +41,7 @@ import { type McpServer, mcpProblem, mcpServers } from "../app/mcp-servers";
 
 export type Event = {
   id: string; ts: string; from: string; kind: "notice" | "decision" | "menu" | "proposals" | "login" | "owner" | "system";
-  text: string; ref?: string; client_id?: string; options?: string[]; attachments?: string[];
+  text: string; ref?: string; client_id?: string; options?: string[]; items?: ProposalItem[]; attachments?: string[];
   /** Said inside a task's own conversation: shown on the task page, not in the main channel. */
   thread?: boolean;
   /** Said in a channel (its slug): shown in that channel only, never in the main chat. */
@@ -393,7 +394,8 @@ export function accountPrefsPatch(v: unknown): Record<string, unknown> {
   return out;
 }
 
-export async function saveSettings(patch: Record<string, unknown>) {
+/** A card answer commits its settings together with the card. A direct save calls the hook below. */
+export function writeSettings(patch: Record<string, unknown>) {
   guardRules(); // the owner's change must not carry an agent's along
   const cur = existsSync(P("settings.json")) ? JSON.parse(readFileSync(P("settings.json"), "utf8")) : {};
   const deep = (a: any, b: any): any => {
@@ -435,6 +437,11 @@ export async function saveSettings(patch: Record<string, unknown>) {
   }
   writeFileSync(P("settings.json"), JSON.stringify(next, null, 2) + "\n");
   acceptRule("settings.json");
+  return clean;
+}
+
+export async function saveSettings(patch: Record<string, unknown>) {
+  const clean = writeSettings(patch);
   await settingsHook?.(JSON.stringify(clean));
   return settingsView();
 }

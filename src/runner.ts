@@ -17,6 +17,7 @@ import { mergePrompt } from "./merge";
 import { projectPrompt } from "./channels";
 import { recall } from "./recall";
 import { AGENT } from "./work";
+import type { Suggestion } from "./proposals";
 import { type Block, readBlocks } from "../app/blocks";
 import { claudeMcpConfig, codexMcpLaunch, mcpServers, usableMcp, withOAuth } from "../app/mcp-servers";
 import { accountEnv, claudeAuthArgs, claudeAuthSettings, onAccounts } from "./accounts";
@@ -34,6 +35,7 @@ export type Result = {
   question?: string;
   owner_approval_required?: boolean;
   options?: string[];
+  items?: Suggestion[];
   recommendation?: string;
   lessons?: string[];
   attachments?: string[];
@@ -43,7 +45,7 @@ export type Result = {
   /** Ask for a place in the owner's Briefing (src/briefing.ts); rationed per area of work. */
   attention?: { reason: "risk" | "milestone" | "blocker"; why: string };
   channels?: unknown[];
-  followups?: { title: string; body?: string; priority?: string; repo?: string; requires?: string; host?: string; channels?: unknown }[];
+  followups?: (Suggestion & { body?: string; priority?: string; repo?: string; requires?: string; host?: string; channels?: unknown })[];
 };
 
 export type RunLimits = {
@@ -83,13 +85,14 @@ End your final reply with EXACTLY one fenced \`\`\`json block; leave out what do
   "question": "needs_decision: what to decide, one sentence under 30 characters; name PRs and issues by full URL in summary and options",
   "options": ["A: <recommended> — consequence", "B: ... — consequence"],
   "recommendation": "A",
+  "items": [{"title": "short outcome", "why": "one sentence on why now", "project": "existing slug if any", "prompt": "what to do and verify", "every": "only if repeating: daily 08:00, weekly FRI 17:00 or 30m", "automation": "only to enable or change an existing automation: its exact name"}],
   "owner_approval_required": true,   // needs_decision, rare: the answer approves an action only the owner may approve and no precedent can stand in for (switching a running service, production config, permissions, secrets, money). Merge cards are held for the owner already
   "waiting_on": "waiting: what you wait for, with its link",
   "wait_kind": "human" | "ci" | "event",   // what ends it: a person acting (never woken by a timer), machines, or an outside event days away
   "wait_check": "a quick read-only shell command whose exit code changes when the wait is over; the daemon runs it and wakes you",
   "wait_minutes": 15,   // ci: wake you by then at the latest (5-120)
   "wait_until": "event: ISO date it is expected",
-  "followups": [{"title": "...", "body": "the goal, what done means and how to check it", "repo": "...", "requires": "only when it cannot run elsewhere: os:macos, ios, android, os:windows|windows-vm, bench; one machine must have all you name", "priority": "normal", "difficulty": "hard if it needs deep engineering or design", "channels": ["existing-slug: the project it belongs to, when that is not simply this task's own"]}],
+  "followups": [{"title": "...", "why": "one sentence on why now", "body": "the goal, what done means and how to check it", "repo": "...", "requires": "only when it cannot run elsewhere: os:macos, ios, android, os:windows|windows-vm, bench; one machine must have all you name", "priority": "normal", "difficulty": "hard if it needs deep engineering or design", "channels": ["existing-slug: the project it belongs to, when that is not simply this task's own"]}],
   "lessons": ["what a later run needs and cannot find in the code or the docs: the trap, when it applies, what to do instead. Most runs have none"],
   "attachments": ["/abs/path/screenshot.png", "/abs/path/report.md"],   // shown to the owner; a long report goes here, never as \"see file\"
   "attention": {"reason": "risk" | "milestone" | "blocker", "why": "one sentence"},   // rare, see below
@@ -102,6 +105,7 @@ The owner's app can draw a few things under the summary. When one reads faster t
  {"type": "next", "items": ["what the owner may want to say next, in their words"]}]   // 1-4 lines of at most 80 characters that name no D-, P- or L- id; not with needs_decision; pressing one only fills their message box
 Only figures you measured or read. Notifications, chat apps and the judge get the text alone: the summary stays complete without them, and what a yes approves stands in the option.
 Write summary, question and options in the owner's language (${L("English", "Simplified Chinese")} unless the owner writes otherwise), plain text, no emoji; keep identifiers, links and code as they are.
+For an idle menu or to suggest an automation, use needs_decision with items instead of options or followups. Each item stands alone in the owner's language. Numbering follows array order. The machine makes exactly the picked tasks and automations. Do not set them up yourself, even if an older instruction says to. For a followup proposing recurring work use the same every and automation fields and the body as its prompt.
 needs_decision: only after all preparation that does not depend on the answer. delegated: the followups are pieces of this task and you are woken with their results. A check only another machine can do is a followup with \`requires\`; say in the summary that it is open.
 waiting: never sit idle for something slow (CI, a review, a release, a deploy). First do every part that does not depend on it, then return waiting; other work runs and you are woken with your notes.
 The run ends when your own turn ends with none of your background tasks left. A sub-agent's background commands are killed then: have sub-agents finish their commands before they report.
