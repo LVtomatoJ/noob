@@ -136,6 +136,23 @@ describe("what could follow", () => {
     await again.waitUntil(() => !again.shows("id:could-follow"));
   });
 
+  test("a long suggestion shows on Today by its short name, or leads to its words; the task's page shows them whole", async () => {
+    const whole = "Move the rest — move the remaining three hundred pictures and measure ten loads", plain = "Move the remaining three hundred pictures as well and measure ten loads";
+    for (const [line, title, key] of [[whole, "Move the rest", "next-go"], [plain, plain, "next-look"]]) {
+      const posts: Post[] = [], app = await open("./App.tsx", { ...phone, clock: {}, network: { ...net(posts, able, [next("n1", "T-0005", [line])]), [`GET ${URL}/api/tasks/get?*`]: { body: done } } });
+      await app.waitFor(`id:could-follow >> text:${title}`);
+      if (key === "next-go") expect(app.shows(whole)).toBe(false);
+      expect(app.shows(`id:next-go-T-0005`)).toBe(key === "next-go");
+      await app.press(key === "next-go" ? "id:next-T-0005" : "id:next-look-T-0005");
+      await app.waitFor(`id:task-page >> id:block-next >> text:${line}`);
+      await app.press("id:task-page >> id:next-do");
+      await app.clock!.runFor(6000);
+      await app.waitUntil(() => posts.length === 1);
+      expect(posts[0]).toMatchObject({ text: line, mode: "do" });
+      app.dispose();
+    }
+  });
+
   test("a suggestion stands for a day, one for each task that is done and quiet, three at most", () => {
     const now = Date.parse(ts(60)), t = (id: string, state = "done") => ({ id, title: id, state });
     const s = { ...able, decisions: [], active: [t("T-6", "active")], recent: ["T-1", "T-2", "T-3", "T-4", "T-6"].map((id) => t(id)).concat(t("T-5", "failed")) } as unknown as Status;

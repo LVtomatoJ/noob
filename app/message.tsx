@@ -120,6 +120,8 @@ export function optionOf(e: HubEvent, c: string): Option {
 export const optionName = (e: HubEvent, c: string) => { const o = optionOf(e, c); return o.name || o.whole; };
 /** What an option's button says: all of it where that fits, else the short name its writer gave it. Empty where there is neither. */
 export const buttonWords = (e: HubEvent, c: string) => { const o = optionOf(e, c); return roomOf(o.whole) <= 56 ? o.whole : o.name && roomOf(o.name) <= 28 ? o.name : ""; };
+/** A suggestion where it is only summed up (Today): all of it where that fits, else its short name. Empty where there is neither. */
+export const briefly = (line: string) => { const first = line.split(DASH)[0]; return roomOf(line) <= 56 ? line : first !== line && roomOf(first) <= 40 ? first : ""; };
 /** Every option has words for a button, so one press answers. Where not, the card's own page shows them in full and one is picked there. */
 export const pressable = (e: HubEvent) => choicesOf(e).every((c) => buttonWords(e, c));
 /** The answers one press gives where a question is only summed up (Today, the menu bar): every option by its short name, the
