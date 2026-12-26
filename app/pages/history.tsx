@@ -25,7 +25,10 @@ const FAILED_STATES = new Set(["failed", "cancelled"]);
 const FILTER_IDS: readonly FilterId[] = ["", "active", "waiting", "blocked", "done", "failed"];
 const SEARCH_DEBOUNCE_MS = 220;
 
-const normalizeState = (s?: string): FilterId => (FILTER_IDS.includes((s ?? "") as FilterId) ? (s as FilterId) : "");
+const normalizeState = (s?: string): FilterId => {
+  const v = s ?? "";
+  return FILTER_IDS.includes(v as FilterId) ? (v as FilterId) : "";
+};
 
 type FilterDef = { id: FilterId; label: string; a11y: string };
 const FILTERS = (): FilterDef[] => [

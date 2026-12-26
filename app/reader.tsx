@@ -98,7 +98,7 @@ export function titleOf(src: string, known?: string): string | null {
       const cached = docCache.get(src);
       const text = cached && untracked(cached).text;
       if (text != null) hit.set(docTitle(text));
-      else if (/^https?:\/\//i.test(src)) {
+      else if (!cached && /^https?:\/\//i.test(src)) {
         void hubFetch(src).then(async (r) => { if (r.ok) noteTitle(src, docTitle(stripFrontMatter(await r.text()))); }).catch(() => {});
       }
     }
@@ -672,6 +672,7 @@ export function DocPane(props: DocPaneProps) {
                 align="end"
                 offset={6}
                 margin={12}
+                onOpenChange={({ open }) => { if (open) sizeOpen.set(false); }}
                 popupStyle={menuBox(menuPopup())}
                 popupStartingStyle={menuEnter("bottom")}
                 trigger={
