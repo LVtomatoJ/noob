@@ -17,7 +17,6 @@ import {
   Icon, type IconName, ListColumn, ListGroup, ListRow, mono, Nothing, Para, raise, Row, RowLine, Screen,
   SearchField, showAlert, T, TaskMark, V,
 } from "../ui";
-import { asks } from "./today";
 
 /** What closed decision cards asked, from events the app already holds (fallback when an older server sends no `title`). */
 const askedMap = (d: Desk) => computed(() => new Map(
@@ -133,7 +132,7 @@ export function KnowledgePage(props: { desk: Desk }) {
   const firstOwner = () => ownerGroup()?.items[0];
   effect(() => {
     const first = firstOwner();
-    if (first && !d.wide()) void store.loadOwnerPreview(first.path);
+    if (first && !d.wide()) void store.loadOwnerPreview(first);
   });
   const ownerLines = () => {
     const first = firstOwner(), p = store.ownerPreview();
@@ -405,6 +404,8 @@ export function KnowledgeNone(props: { desk: Desk }) {
 
 // ---------------------------------------------------------------- one document (P-Doc / M-Docs / M-DocEdit)
 
+/** How many versions the history lists. */
+const VERSIONS = 15;
 type ContextItem = { id: string; icon: IconName; title: string; sub: string; onPress: () => void };
 
 export function DocPage(props: { desk: Desk; path: string }) {
@@ -445,7 +446,7 @@ export function DocPage(props: { desk: Desk; path: string }) {
 
   const loadHistory = async () => {
     const mine = ++histSeq;
-    const r = await d.hub.api("GET", `/api/files/history?path=${encodeURIComponent(props.path)}&limit=15&content=1`);
+    const r = await d.hub.api("GET", `/api/files/history?path=${encodeURIComponent(props.path)}&limit=${VERSIONS + 1}&content=1`); // one more: the oldest shown is compared with it
     if (!alive || mine !== histSeq) return;
     // 404 / 403 on an older server means "not there yet": stay quiet and hide the section
     history.set(r.ok && Array.isArray(r.data.history) ? (r.data.history as HistoryEntry[]) : null);
@@ -460,9 +461,14 @@ export function DocPage(props: { desk: Desk; path: string }) {
     doc.set(now);
     stale.set(false);
     setDraft(props.path, null);
-    store.notifySaved(props.path, now.content);
+    store.notifySaved(props.path, now);
     void loadHistory();
   };
+  // saved by this page after it was left: opened again meanwhile, it shows what was saved
+  effect(() => {
+    const s = store.saved(), now = untracked(doc);
+    if (s?.path === props.path && now && s.doc.version > now.version) untracked(() => { doc.set(s.doc); void loadHistory(); });
+  });
   const rebase = (x: Draft, now: Doc) => {
     if (x.text === now.content) { settle(now); return; } // an earlier save arrived though its answer did not
     stale.set(false);
@@ -497,11 +503,17 @@ export function DocPage(props: { desk: Desk; path: string }) {
     saving.set(true);
     problem.set("");
     const r = await d.hub.api("POST", "/api/files/write", { path: props.path, content: x.text, version: x.from.version });
-    if (!alive) return;
+    const now: Doc = { content: x.text, version: Number(r.data.version), updated: r.data.updated as string | undefined };
+    if (!alive) { // the page was left: its draft and the list were not
+      if (!r.ok) return d.settings.toast.show(L(`“${pageTitle()}” was not saved. What you typed is kept.`, `「${pageTitle()}」没有保存，你写的内容还在。`));
+      const left = untracked(draft); // opened again meanwhile, more may stand in it
+      if (left?.from.version === x.from.version) setDraft(props.path, left.text === x.text ? null : { ...left, base: x.text, from: now });
+      return store.notifySaved(props.path, now);
+    }
     saving.set(false);
     if (r.ok) {
       justSaved.set(true);
-      settle({ content: x.text, version: Number(r.data.version), updated: r.data.updated as string | undefined });
+      settle(now);
     } else if (r.status === 409) {
       stale.set(true);
     } else {
@@ -531,6 +543,16 @@ export function DocPage(props: { desk: Desk; path: string }) {
     });
     if (res.action !== "revert" || !alive) return;
     reverting.set(true);
+    justSaved.set(false);
+    // the server takes back whatever is there now: only what stood here when it was asked for may go
+    const live = await read();
+    if (!alive) return;
+    if (typeof live === "string" || live.version !== doc()!.version) {
+      reverting.set(false);
+      if (typeof live !== "string") settle(live);
+      d.settings.toast.show(typeof live === "string" ? live : isLastChange ? L("Not undone: the file changed meanwhile and now reads as shown", "没有撤掉：文件刚被改过，现在是这样") : L("Not restored: the file changed meanwhile and now reads as shown", "没有恢复：文件刚被改过，现在是这样"));
+      return;
+    }
     const body = target.seq > 0 ? { path: props.path, seq: target.seq } : { path: props.path, version: target.version };
     const r = await d.hub.api("POST", "/api/files/revert", body);
     if (!alive) return;
@@ -539,12 +561,11 @@ export function DocPage(props: { desk: Desk; path: string }) {
       d.settings.toast.show(why(r));
       return;
     }
-    justSaved.set(false);
     const now = await read();
     if (!alive) return;
     if (typeof now !== "string") {
       doc.set(now);
-      store.notifySaved(props.path, now.content);
+      store.notifySaved(props.path, now);
     }
     void loadHistory();
     d.settings.toast.show(isLastChange ? L("Undid the last change", "已撤掉上次修改") : L(`Restored v${target.version}`, `已回到 v${target.version}`));
@@ -577,8 +598,8 @@ export function DocPage(props: { desk: Desk; path: string }) {
   };
 
   const taskLookup = (id: string): TaskInfo | undefined => {
-    const s = d.hub.status();
-    return s?.active?.find((t) => t.id === id) ?? s?.recent?.find((t) => t.id === id);
+    const s = d.hub.status(), active = s?.active?.find((t) => t.id === id);
+    return active ? { ...active, state: "active" } : s?.recent?.find((t) => t.id === id);
   };
 
   /** Real sources that add to or use this page: automations, projects, tasks, rules. */
@@ -628,18 +649,6 @@ export function DocPage(props: { desk: Desk; path: string }) {
         sub: L("How far Noob goes on its own", "Noob 自己能做到哪一步"),
         onPress: () => d.openSettings("permissions"),
       });
-    }
-    if (props.path === "policies/gates.md") {
-      const w = d.waiting().find((x) => x.kind !== "proposals");
-      if (w) {
-        out.push({
-          id: `gate-${w.id}`,
-          icon: "merge",
-          title: asks(w).title,
-          sub: L("Waiting for you because of this rule", "因为这一条，它在等你"),
-          onPress: () => d.open({ name: "card", id: w.id }),
-        });
-      }
     }
     return out;
   };
@@ -889,7 +898,7 @@ export function DocPage(props: { desk: Desk; path: string }) {
                   return (
                     <Row
                       testID={`used-${id()}`}
-                      lead={<TaskMark state={t()?.state ?? "done"} />}
+                      lead={<If when={t()} else={<Icon name="layers" size={dense() ? 18 : 21} tint={colors.muted} />}>{(x) => <TaskMark state={x().state} />}</If>}
                       title={t()?.title ?? id()}
                       sub={t() ? id() : undefined}
                       trail={t()?.updated ? ageLabel(t()!.updated) : undefined}
@@ -917,12 +926,12 @@ export function DocPage(props: { desk: Desk; path: string }) {
                 testID="doc-history-toggle"
                 icon="history"
                 title={L("Version history", "版本历史")}
-                trail={L(`${history()!.length} versions`, `${history()!.length} 个版本`)}
+                trail={history()!.length > VERSIONS ? L(`Latest ${VERSIONS} versions`, `最近 ${VERSIONS} 个版本`) : L(`${history()!.length} versions`, `${history()!.length} 个版本`)}
                 end={<Icon name={historyOpen() ? "chevron-up" : "chevron-down"} size={dense() ? 14 : 16} weight={2.2} tint={colors.muted} />}
                 onPress={() => historyOpen.set(!historyOpen())}
               />
               <If when={historyOpen()}>
-                <Each of={history()!} key={(e) => `${e.seq}-${e.version}`}>
+                <Each of={history()!.slice(0, VERSIONS)} key={(e) => `${e.seq}-${e.version}`}>
                   {(entry, idx) => {
                     const older = () => history()![idx() + 1] ?? null;
                     const lines = () => entryDiffLines(entry(), older());

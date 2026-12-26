@@ -83,6 +83,15 @@ describe("machines", () => {
     expect(out.shows("text:/^2 out of quota, the first back at /")).toBe(true);
   });
 
+  test("an account beside the pinned one is not usable there, unless the pinned one is switched off", async () => {
+    const pinned = (state: string) => ({ hosts: [machine("box", { accounts: [{ cli: "claude", name: "default", auth: "oauth", mode: "default", state }, { cli: "claude", name: "spare", auth: "oauth", mode: "default", state: "ok" }] })] });
+    const app = await page({}, pinned("login"));
+    expect([app.shows("id:machine-claude-box >> text:Sign-in needed"), app.shows("id:machine-claude-box >> text:Usable")]).toEqual([true, false]);
+    expect(app.shows("id:quota-claude >> text:1 needs signing in")).toBe(true);
+    const off = await page({}, pinned("off"));
+    expect(off.shows("id:machine-claude-box >> text:Usable")).toBe(true);
+  });
+
   test("updates every machine after a confirm and follows each one", async () => {
     let updates = 0;
     const at = ago(1);

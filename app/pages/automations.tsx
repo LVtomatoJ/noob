@@ -1,11 +1,11 @@
 // 自动化: the prompts Noob runs on a schedule or when something changes, and one of them with its runs.
-import { cleanup, computed, effect, signal, untracked, View } from "nsh";
+import { cleanup, computed, effect, lifecycle, signal, untracked, View } from "nsh";
 import { Input, Menu } from "nsh/base";
 import { type Desk, keepsWriting, type Route } from "../desk";
 import { areaAutonomy, type Automation, automationOf, automationTitle, autonomyLabel, cliKey, cliLabel, everyLabel, needsLabel, patches, type TaskInfo } from "../hub";
 import { L } from "../i18n";
 import { ago, AutonomyPick, Dropdown, Field, FieldLabel, giveUp, RunnerPick, since, TextArea } from "../parts";
-import { BarButton, Button, colors, dense, Dot, fieldFocus, float, focusRing, Group, H, hovered, Icon, IconButton, ListColumn, ListGroup, ListRow, Live, menuBox, menuEnter, MenuPanel, MenuRow, Note, Nothing, Panel, Para, Ring, Row, RowLine, Screen, showAlert, Switch, T, V, well } from "../ui";
+import { BarButton, Button, colors, dense, Dot, fieldFocus, float, focusRing, Frame, Group, H, hovered, Icon, IconButton, ListColumn, ListGroup, ListRow, Live, menuBox, menuEnter, MenuPanel, MenuRow, Note, Nothing, Panel, Para, Ring, Row, RowLine, Screen, showAlert, Switch, T, V, well } from "../ui";
 import { canRun, manual, RunButton, RunMessage, running, Runs, step } from "./automation-runs";
 import { byPrimary, Days, reads, Schedule, zoneNote } from "./automation-schedule";
 import { fleetClock, everyOf, type Plan, planOf } from "./automation-time";
@@ -50,7 +50,7 @@ function useSettings(d: Desk, refresh = false) {
 type Save = ReturnType<typeof useSettings>;
 
 /** What is being written, by automation ("" a new one): leaving the page does not lose it. */
-type Written = { desc?: string; prompt?: string; plan?: Plan; project?: string };
+type Written = { desc?: string; prompt?: string; plan?: Plan; project?: string; /** the text and name it had when writing began */ from?: { prompt: string; desc: string } };
 const drafts = signal<Record<string, Written>>({});
 keepsWriting(() => drafts.set({}));
 const drop = (id: string) => drafts.update(({ [id]: _, ...rest }) => rest);
@@ -90,8 +90,29 @@ function useClock(d: Desk) {
   const clock = computed(() => fleetClock(tz()));
   return { now, clock };
 }
+const GAP = 5 * 60_000;
+let asked = 0;
+/** The primary works out the next start after each run, so it is read again when a run starts or ends. Some starts leave no run to see: while one is overdue it is
+ *  read every five minutes. That is a few requests a run and at most 288 a day, only from a page somebody looks at, and writes nothing. */
+function follow(d: Desk, now: () => number) {
+  const frame = Frame();
+  const runs = computed(() => { const s = d.hub.status(); return s && [...s.active, ...(s.recent ?? [])].filter((t) => automationOf(t)).map((t) => `${t.id}:${t.state}`).join(); });
+  const late = () => !d.hub.offline() && d.hub.status()?.hub?.online !== false && routines(d).some((a) => (next(a) ?? Infinity) < now() - 60_000);
+  let seen: string | null | undefined = null;
+  effect(() => {
+    const key = runs(), due = late() && now() - asked >= GAP;
+    if (!d.settings.view() || key == null || lifecycle() !== "active" || !frame.top()) return;
+    const moved = seen !== null && seen !== key;
+    seen = key;
+    if (!moved && !due) return;
+    asked = Date.now();
+    untracked(() => void d.settings.load());
+  });
+}
 function board(d: Desk) {
   const save = useSettings(d, true), { now, clock } = useClock(d);
+  asked = Date.now();
+  follow(d, now);
   const enabled = computed(() => on(d));
   const off = () => routines(d).filter((a) => !a.enabled && a.task !== false);
   const own = () => routines(d).filter((a) => a.task === false);
@@ -137,7 +158,7 @@ const OnOff = (props: { a: Automation; save: Save; detail?: boolean }) => (
 
 function Problem(props: { desk: Desk }) {
   return <If when={props.desk.settings.error()}><H gap={8}><T testID="problem" c={colors.warn} style={{ flex: 1 }}>{props.desk.settings.error()}</T>
-    <If when={!props.desk.settings.view()}><Button label={L("Try again", "重试")} onPress={props.desk.settings.load} /></If></H></If>;
+    <If when={!props.desk.settings.view()}><Button label={L("Try again", "重试")} onPress={() => void props.desk.settings.load()} /></If></H></If>;
 }
 
 function Due(props: { board: Board; a: Automation; list?: boolean }) {
@@ -427,7 +448,8 @@ function NewAutomation(props: { desk: Desk; close?: () => void }) {
 
 function OneAutomation(props: { desk: Desk; id: string }) {
   const d = props.desk, id = props.id, c = useClock(d);
-  const save = useSettings(d), busy = () => !!d.settings.saving();
+  const save = useSettings(d), checking = signal(false), busy = () => checking() || !!d.settings.saving();
+  follow(d, c.now);
   const a = () => routines(d).find((x) => x.name === id);
   const works = (x: Automation) => x.task !== false;
   const current = () => running(d, id)[0];
@@ -445,7 +467,7 @@ function OneAutomation(props: { desk: Desk; id: string }) {
     return ms <= c.now() ? until(0) : c.clock().at(ms, c.now()).label;
   };
 
-  const desc = written(id, "desc"), prompt = written(id, "prompt"), plan = written(id, "plan");
+  const desc = written(id, "desc"), prompt = written(id, "prompt"), plan = written(id, "plan"), from = written(id, "from");
   const editing = signal(prompt() !== undefined || desc() !== undefined), timing = signal(false);
   const planNow = () => plan() ?? planOf(a()?.every ?? "");
   const planned = () => !!plan() && everyOf(plan()!) !== everyOf(planOf(a()?.every ?? ""));
@@ -455,6 +477,10 @@ function OneAutomation(props: { desk: Desk; id: string }) {
       ...(a()?.builtin || called === undefined || called === named(a()).trim() ? {} : { desc: called }) };
   };
   const edited = () => Object.keys(content()).length > 0;
+  const texts = () => ({ prompt: a()?.prompt?.trim() ?? "", desc: named(a()).trim() });
+  const type = (field: typeof desc) => (v: string) => { if (!from()) from.set(texts()); field.set(v); };
+  /** What saving would replace that was not there when writing began. */
+  const others = () => (Object.keys(content()) as ("prompt" | "desc")[]).filter((k) => from() && texts()[k] !== from()![k]).map((k) => texts()[k]).join("\n\n");
   const savePlan = async () => {
     const p = plan();
     if (busy() || !p || !planned() || !everyOf(p)) return;
@@ -462,13 +488,21 @@ function OneAutomation(props: { desk: Desk; id: string }) {
   };
   const saveText = async () => {
     if (busy() || !edited() || !(prompt() ?? a()?.prompt)?.trim()) return;
+    // another device may have changed it since this one last read it
+    const seen = others();
+    checking.set(true);
+    await d.settings.load();
+    checking.set(false);
+    if (d.settings.error() || !a() || others() !== seen) return;
+    if (!edited()) return discardText();
     const said = prompt(), called = desc();
     if (!(await save(patches.routine(id, content())))) return;
     if (prompt() === said) prompt.set(undefined);
     if (desc() === called) desc.set(undefined);
+    from.set(edited() ? texts() : undefined);
     if (!edited()) editing.set(false);
   };
-  const discardText = () => { prompt.set(undefined); desc.set(undefined); editing.set(false); };
+  const discardText = () => { prompt.set(undefined); desc.set(undefined); from.set(undefined); editing.set(false); };
   const discardPlan = () => { plan.set(undefined); timing.set(false); };
   const draft = (schedule: boolean) => {
     const what = schedule ? "schedule" : "content";
@@ -493,7 +527,17 @@ function OneAutomation(props: { desk: Desk; id: string }) {
     if (r.action !== "reset" || !changed() || busy()) return;
     const enabled = a()?.enabled !== false, was = asIs();
     // null drops everything set here, the switch too: put that back, so nothing starts that was off
-    if (await save({ routines: { [id]: null } })) { left.set(was); if (await save(patches.routine(id, { enabled }))) drop(id); }
+    if (!await save({ routines: { [id]: null } })) return;
+    left.set(was);
+    drop(id);
+    while (!await save(patches.routine(id, { enabled }))) {
+      const again = await showAlert({
+        title: L("The switch was not saved", "开关没有保存"),
+        description: enabled ? L("The original is back. It was on, but until this is saved it may stay off.", "已恢复原来的内容。它本来是开着的，保存之前可能不会运行。") : L("The original is back. It was off, but until this is saved it may run by itself.", "已恢复原来的内容。它本来是关着的，保存之前可能会自己运行。"),
+        actions: [{ id: "leave", label: L("Not now", "先不管"), role: "cancel" }, { id: "again", label: L("Try again", "重试") }],
+      });
+      if (again.action !== "again") return;
+    }
   };
   const remove = async () => {
     if (!removable() || busy()) return;
@@ -594,8 +638,12 @@ function OneAutomation(props: { desk: Desk; id: string }) {
                 <If when={x().prompt !== undefined} else={<Para><T c={colors.muted}>{noPrompt(x())}</T></Para>}>
                   <If when={d.wide() || editing()} else={<Para><T t="title3" w={500} style={{ lineHeight: 30 }} select>{x().prompt!}</T></Para>}>
                     <V gap={10} style={{ padding: 14 }}>
-                      <TextArea testID="automation-prompt" name={PROMPT_LABEL()} minHeight={dense() ? 42 : 132} value={prompt() ?? x().prompt!} onChange={prompt.set} />
-                      <If when={!x().builtin}><Field testID="automation-desc" label={NAME_LABEL()} value={desc() ?? named(x())} onChange={desc.set} maxLength={200} /></If>
+                      <TextArea testID="automation-prompt" name={PROMPT_LABEL()} minHeight={dense() ? 42 : 132} value={prompt() ?? x().prompt!} onChange={type(prompt)} />
+                      <If when={!x().builtin}><Field testID="automation-desc" label={NAME_LABEL()} value={desc() ?? named(x())} onChange={type(desc)} maxLength={200} /></If>
+                      <If when={others()}><V testID="content-changed" gap={4}>
+                        <T t="subh" c={colors.warn}>{L("This was changed elsewhere after you started writing. Saving replaces it with yours. It now says:", "你开始写之后，这里在别处改过。保存会换成你写的。现在是：")}</T>
+                        <T t="subh" select>{others()}</T>
+                      </V></If>
                       <If when={edited()}><Problem desk={d} /></If>
                       <If when={edited() || editing()}>{draft(false)}</If>
                     </V>
@@ -605,7 +653,7 @@ function OneAutomation(props: { desk: Desk; id: string }) {
               <If when={!d.wide() || works(x())}>
                 <Group testID="limits" title={d.wide() ? L("Project and permissions", "项目和权限") : L("How it runs", "怎么运行")} foot={works(x()) ? rules(x()) : undefined}>
                   <If when={!d.wide()}>
-                    <Row testID="schedule" icon="clock" title={scheduleTitle()} end={<H gap={4} style={{ maxWidth: "68%" }}><T t="subh" num c={colors.muted} lines={2}>{planned() ? reads(planNow()) : everyLabel(x().every)}</T><Icon name="updown" size={16} tint={colors.muted} /></H>} onPress={() => timing.set(true)} />
+                    <Row testID="schedule" icon="clock" title={scheduleTitle()} sub={planned() ? L(`Not saved yet: ${reads(planNow())}`, `还没保存：${reads(planNow())}`) : undefined} end={<H gap={4} style={{ maxWidth: "68%" }}><T t="subh" num c={colors.muted} lines={2}>{everyLabel(x().every)}</T><Icon name="updown" size={16} tint={colors.muted} /></H>} onPress={() => timing.set(true)} />
                   </If>
                   <If when={works(x())}>
                     <Options desk={d} a={x()} save={save} />

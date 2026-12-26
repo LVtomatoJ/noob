@@ -31,13 +31,12 @@ export function createSettings(hub: Hub) {
     const current = pending.reduce((state, item) => merge(state, item.patch), confirmed.current);
     view.set(settingsShown({ ...confirmed, current }));
   }
-  let loading = false;
-  const load = () => {
-    if (loading) return;
-    loading = true;
+  let loading: Promise<void> | null = null;
+  const load = (): Promise<void> => {
+    if (loading) return loading;
     error.set("");
     const started = revision;
-    hub.settings()
+    return loading = hub.settings()
       .then((v) => {
         if (started === revision && !saving()) {
           const prev = confirmed;
@@ -54,7 +53,7 @@ export function createSettings(hub: Hub) {
         if (started === revision && !saving()) error.set(String((e as { message?: unknown })?.message ?? e));
       })
       .finally(() => {
-        loading = false;
+        loading = null;
       });
   };
   /** `quiet`: the page says itself what was saved. */

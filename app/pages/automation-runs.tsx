@@ -25,6 +25,8 @@ const refusal = (text: string, name: string) => {
 type Request = { posting?: boolean; queued?: boolean; error?: string; runs: Set<string>; events: Set<string> };
 const requests = signal(new Map<string, Request>()), unavailable = signal(false);
 keepsWriting(() => { requests.set(new Map()); unavailable.set(false); });
+/** This long without a sign of the run, it has come and gone unseen: a status leaves out quiet ones. Counted up so its page reads the runs again. */
+const ANSWER = 2 * 60_000, unseen = signal(0);
 const forget = (id: string) => requests.update((all) => { const rest = new Map(all); rest.delete(id); return rest; });
 export function manual(d: Desk, id: string) {
   const request = () => requests().get(id);
@@ -57,7 +59,15 @@ export function manual(d: Desk, id: string) {
     if (request() !== posted) return;
     if (r.status === 404) { unavailable.set(true); forget(id); return; }
     const error = r.ok ? "" : r.status === 409 && !r.data.error ? L("One run is already queued.", "已经有一次在排队了。") : failure(r);
-    requests.update((all) => new Map(all).set(id, { ...before, queued: r.data.queued === true, error }));
+    const sent = { ...before, queued: r.data.queued === true, error };
+    requests.update((all) => new Map(all).set(id, sent));
+    const settle = () => {
+      if (request() !== sent || reason()) return;
+      if (d.hub.offline() || d.hub.status()?.hub?.online === false) { setTimeout(settle, ANSWER); return; }
+      forget(id);
+      unseen.update((n) => n + 1);
+    };
+    setTimeout(settle, ANSWER);
   };
   return { label, message, disabled, run, reason, unavailable };
 }
@@ -144,7 +154,7 @@ export function Runs(props: { desk: Desk; id: string; clock: FleetClock; now: nu
     if (r.ok || missing()) { tasks.set(ours); total.set(ours.length ? Number(r.data.total) || ours.length : 0); }
   };
   const moves = computed(() => live(d, id).map((t) => `${t.id}:${t.state}`).join());
-  effect(() => { moves(); untracked(() => void load()); });
+  effect(() => { moves(); unseen(); untracked(() => void load()); });
   const rows = computed(() => {
     const current = live(d, id), seen = new Set((tasks() ?? []).map((t) => t.id));
     // A run waiting on CI can be older than a whole page of results. Status still knows where it is.

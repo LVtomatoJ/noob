@@ -247,11 +247,12 @@ export function lastChangeHeadline(info: LastChangeInfo): string {
   return L(`Noob changed ${diff.added + diff.removed} lines`, `Noob 改了 ${diff.added} 行，去掉 ${diff.removed} 行`);
 }
 
-/** Diff lines between an arbitrary history entry and the entry before it (or its full content when oldest). */
+/** Diff lines between an arbitrary history entry and the entry before it (all of it when it is the first). */
 export function entryDiffLines(entry: HistoryEntry, older?: HistoryEntry | null): string[] | null {
   if (entry.content == null) return null;
   const cur = decodeBase64Utf8(entry.content);
   if (cur == null) return null;
+  if (!older && entry.version > 1) return null; // the one before is no longer kept: what changed is not known
   if (!older || older.content == null) {
     return cur.split(/\r?\n/).filter((l, i, arr) => i < arr.length - 1 || l !== "").map((l) => `+ ${l}`);
   }
@@ -434,7 +435,8 @@ function createKnowledgeStore(hub: Hub) {
   const found = signal<Found[] | null>(null);
   const searching = signal(false);
   const searchError = signal("");
-  const saves = signal(0);
+  /** The last save that went through: a page that shows the file and did not make it takes it over. */
+  const saved = signal<{ path: string; doc: Doc } | null>(null);
   const ownerPreview = signal<{ path: string; lines: string[] } | null>(null);
 
   let loadSeq = 0;
@@ -450,20 +452,16 @@ function createKnowledgeStore(hub: Hub) {
     });
   };
 
-  let previewPath = "";
-  const loadOwnerPreview = async (path: string) => {
-    if (!path || previewPath === path) return;
-    previewPath = path;
+  let previewed = "";
+  const loadOwnerPreview = async ({ path, version, updated }: KnowledgeItem) => {
+    const want = `${path} ${version} ${updated}`;
+    if (previewed === want) return;
+    previewed = want;
     const r = await hub.api("GET", `/api/files/read?path=${encodeURIComponent(path)}`);
-    if (previewPath !== path) return;
+    if (previewed !== want) return;
     if (r.ok && typeof r.data.content === "string") {
       ownerPreview.set({ path, lines: previewLines(r.data.content, 3) });
-    }
-  };
-  const updatePreview = (path: string, content: string) => {
-    if (untracked(ownerPreview)?.path === path || previewPath === path) {
-      ownerPreview.set({ path, lines: previewLines(content, 3) });
-    }
+    } else previewed = ""; // the next visit asks again
   };
 
   let searchSeq = 0;
@@ -505,16 +503,15 @@ function createKnowledgeStore(hub: Hub) {
   const toggle = (key: string) =>
     unfolded.update((u) => (u.includes(key) ? u.filter((k) => k !== key) : [...u, key]));
 
-  const notifySaved = (path?: string, content?: string) => {
-    if (path && content != null) updatePreview(path, content);
-    saves.update((n) => n + 1);
+  const notifySaved = (path: string, doc: Doc) => {
+    saved.set({ path, doc });
     void load();
     const q = untracked(searched);
     if (q) void search(q);
   };
 
   return {
-    lists, error, unfolded, query, searched, found, searching, searchError, saves, ownerPreview,
+    lists, error, unfolded, query, searched, found, searching, searchError, saved, ownerPreview,
     load, loadOwnerPreview, search, toggle, notifySaved,
   };
 }
