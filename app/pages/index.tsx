@@ -15,7 +15,7 @@ import { DocPage, KnowledgePage } from "./knowledge";
 import { MachineDetail } from "./machine";
 import { MachinesPage } from "./machines";
 import { ProjectAbout, ProjectsPage, ProjectTasks } from "./projects";
-import { SkillPage, SkillsPage } from "./skills";
+import { firstSkill, SkillPage, SkillsList, SkillsNone, SkillsPage, SkillVersionsPage } from "./skills";
 import { TaskDetail } from "./task";
 import { firstToday, TodayList, TodayPage } from "./today";
 
@@ -35,7 +35,7 @@ export const PLACE: Record<Place, PlaceView> = {
   today: { page: (d) => <TodayPage desk={d} />, List: (d) => <TodayList desk={d} />, first: firstToday },
   projects: { page: (d) => old(L("Projects", "项目"), <ProjectsPage desk={d} />, true) },
   automations: { page: (d) => old(L("Automations", "自动化"), <AutomationsPage desk={d} />, true) },
-  skills: { page: (d) => old("Skills", <SkillsPage desk={d} />) },
+  skills: { page: (d) => <SkillsPage desk={d} />, List: (d) => <SkillsList desk={d} />, first: firstSkill, none: (d) => <SkillsNone desk={d} /> },
   knowledge: { page: (d) => old(L("Knowledge", "知识库"), <KnowledgePage desk={d} />) },
   machines: { page: (d) => old(L("Machines", "执行节点"), <MachinesPage desk={d} />) },
   chat: { page: (d) => <ChatPage desk={d} /> },
@@ -56,7 +56,8 @@ export function pageOf(d: Desk, r: Route): JSX.Element {
     case "project": return old(r.slug, <ProjectTasks desk={d} slug={r.slug} />);
     case "about": return old(r.slug, <ProjectAbout desk={d} slug={r.slug} />);
     case "automation": return old(r.id, <AutomationPage desk={d} id={r.id} />);
-    case "skill": return old(r.id, <SkillPage desk={d} id={r.id} />);
+    case "skill": return <SkillPage desk={d} id={r.id} />;
+    case "skill-versions": return <SkillVersionsPage desk={d} id={r.id} version={r.version} />;
     case "doc": return old(r.path, <DocPage desk={d} path={r.path} />);
     case "host": return old(r.host, <MachineDetail hub={d.hub} host={r.host} wide={d.wide()} onTask={(id) => d.open({ name: "task", id })} />);
     case "setting": return old(phoneSectionTitle(r.section as PhoneSection), r.section === "notify" ? <PhoneNotify push={d.push} settings={d.settings} /> : <PhoneSettingsSection section={r.section as PhoneSection} hub={d.hub} push={d.push} settings={d.settings} onOpen={d.open} onDisconnect={d.signOut} />);

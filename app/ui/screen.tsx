@@ -50,10 +50,10 @@ export function ColumnBar(props: { title: string; sub?: string; back?: () => voi
 /** The middle column gives a little where the window is narrow. */
 export const listWidth = () => Math.round(Math.min(size.list, Math.max(280, windowSize().width * 0.34)));
 /** The middle column: a list, under a bar. `big`: the state in words, large, on top of the list. */
-export function ListColumn(props: { title: string; sub?: string; big?: string; bar?: JSX.Element; testID?: string; children?: JSX.Element }) {
+export function ListColumn(props: { title: string; sub?: string; big?: string; back?: () => void; bar?: JSX.Element; foot?: JSX.Element; testID?: string; children?: JSX.Element }) {
   return (
     <View testID={props.testID} style={{ width: listWidth(), flexShrink: 0, backgroundColor: colors.list, borderRightWidth: 1, borderRightColor: colors.line }}>
-      <ColumnBar title={props.title} sub={props.big ? undefined : props.sub} first>{props.bar}</ColumnBar>
+      <ColumnBar title={props.title} sub={props.big ? undefined : props.sub} back={props.back} first>{props.bar}</ColumnBar>
       <Scroll style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
         <View style={{ padding: 10, paddingBottom: 20, gap: 14 }}>
           <If when={props.big}>
@@ -65,6 +65,7 @@ export function ListColumn(props: { title: string; sub?: string; big?: string; b
           {props.children}
         </View>
       </Scroll>
+      <If when={props.foot}><View style={{ flexShrink: 0 }}>{props.foot}</View></If>
     </View>
   );
 }
@@ -84,8 +85,8 @@ export type ScreenProps = {
   head?: "huge" | "large" | "small";
   /** The large words at rest, where they say more than the bar's title. */
   heading?: string;
-  /** The way back, where it is not simply the page below. */
-  back?: () => void;
+  /** The way back, where it is not simply the page below. `null` hides it (e.g. a sibling column already carries it). */
+  back?: (() => void) | null;
   /** Buttons at the end of the bar (`BarButton`s). */
   actions?: JSX.Element;
   /** What stays at the bottom: the answers, or the writing field. */
@@ -104,7 +105,7 @@ export type ScreenProps = {
 
 export function Screen(props: ScreenProps) {
   const frame = Frame();
-  const back = () => props.back ?? frame.back();
+  const back = () => (props.back === undefined ? frame.back() : props.back ?? undefined);
   return <If when={isWide()} else={<Phone {...props} back={back()} />}><Column {...props} back={back()} /></If>;
 }
 
@@ -112,7 +113,7 @@ function Column(props: ScreenProps) {
   const w = () => props.width ?? size.column;
   return (
     <View testID={props.testID} style={{ flex: 1, minWidth: 0, backgroundColor: colors.window }}>
-      <ColumnBar title={props.title} sub={props.sub} back={props.back}>{props.actions}</ColumnBar>
+      <ColumnBar title={props.title} sub={props.sub} back={props.back ?? undefined}>{props.actions}</ColumnBar>
       {props.fill ? <View style={{ flex: 1, minHeight: 0 }}>{props.fill({ top: 0, bottom: 0 })}</View> : (
         <Scroll style={{ flex: 1 }} contentStyle={{ overflow: "hidden" }} keyboardShouldPersistTaps="handled" onScroll={props.onScroll && ((e) => props.onScroll!(e.offset.y))}>
           <View style={{ width: "100%", maxWidth: w() + 64, alignSelf: "center", paddingHorizontal: 32, paddingTop: 24, paddingBottom: 32, gap: props.gap ?? 22 }}>{props.children}</View>

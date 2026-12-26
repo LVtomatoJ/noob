@@ -23,6 +23,7 @@ export type Route =
   /** "" makes a new one. */
   | { name: "automation"; id: string }
   | { name: "skill"; id: string }
+  | { name: "skill-versions"; id: string; version?: number }
   | { name: "doc"; path: string }
   | { name: "host"; host: string }
   | { name: "setting"; section: string };
