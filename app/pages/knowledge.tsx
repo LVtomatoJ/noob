@@ -942,7 +942,7 @@ export function DocPage(props: { desk: Desk; path: string }) {
                           }
                           sub={meta()}
                           end={
-                            <H gap={6}>
+                            <H gap={dense() ? 6 : 12}>
                               <If when={lines()?.length}>
                                 <Button
                                   testID={`history-diff-${entry().version}`}

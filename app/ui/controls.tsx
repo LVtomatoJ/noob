@@ -68,6 +68,7 @@ export function Button(props: {
       hoverStyle={idle() || props.checked ? undefined : variant() === "ghost" ? hovered() : { opacity: 0.86 }}
       activeStyle={idle() || props.checked ? undefined : { ...(variant() === "ghost" ? { backgroundColor: colors.press } : { opacity: 0.78 }), transform: [{ scale: give.control }] }}
       focusStyle={focusRing()}
+      hitSlop={touch && props.size === "sm" ? { top: 4, bottom: 4 } : undefined}
       style={{
         minHeight: m().height,
         maxWidth: "100%",
