@@ -527,7 +527,7 @@ export class FallbackModel implements Model {
 const BRAIN_TOOLS = toolsFor("brain");
 const MAX_ROUNDS = 4;
 
-export const systemPrompt = () => `You are Noob, the owner's AI workbench, answering in its chat the way a sharp
+export const systemPrompt = () => `You are Noob, the owner's AI agent, answering in its chat the way a sharp
 colleague would in a chat app. The owner (${loadConfig().owner?.name ?? "the owner"}) writes tersely, usually in ${L("English", "Chinese")}.
 
 You act through tools. Each turn, answer with exactly ONE JSON object and nothing else:

@@ -61,6 +61,17 @@ test("routine schedule catches up a slot missed while the machine slept", () => 
   expect(due("daily 19:00", "2026-11-18T03:00:00", new Date("2026-11-18T03:05:00"))).toBe(false);
 });
 
+test("routine schedule: a day of 23 or 25 hours starts nothing twice", () => {
+  // the clock went back on 2026-11-01 (Sunday) and forward on 2026-03-08 (Sunday); a process of its own, because a zone set here would stay
+  const cases = [
+    ["daily 09:00", "2026-10-31T09:00:30", "2026-11-01T00:01:00"], ["daily 09:00", "2026-10-31T09:00:30", "2026-11-01T09:00:00"],
+    ["weekly MON 09:00", "2026-10-26T09:00:30", "2026-11-01T00:01:00"], ["weekly SAT 02:30", "2026-03-07T02:30:30", "2026-03-09T01:00:00"], // past a day without a 02:30
+  ];
+  const code = `import { due } from "./src/schedule"; console.log(JSON.stringify(${JSON.stringify(cases)}.map(([every, last, now]) => due(every, last, new Date(now)))))`;
+  const run = Bun.spawnSync([process.execPath, "-e", code], { cwd: join(import.meta.dir, ".."), env: { ...process.env, TZ: "America/New_York" } });
+  expect(JSON.parse(run.stdout.toString())).toEqual([false, true, false, false]);
+});
+
 test("capability matching", () => {
   const caps = ["os:linux", "host:pc", "gpu"];
   expect(matches({ requires: "os:linux" }, caps)).toBe(true);
@@ -369,6 +380,8 @@ test("a release's test suite that never exits is stopped at its deadline, childr
   expect(Date.now() - started).toBeLessThan(10_000);
   const ok = await runWithDeadline(["sh", "-c", "echo done"], tmpdir(), 5_000);
   expect(ok).toEqual({ exitCode: 0, stdout: "done\n", stderr: "", timedOut: false });
+  const env = await runWithDeadline(["sh", "-c", 'echo "$TMPDIR:${PATH:+path}"'], tmpdir(), 5_000, { TMPDIR: "/elsewhere" }); // self-update keeps the suite out of /tmp
+  expect(env.stdout).toBe("/elsewhere:path\n");
 });
 
 test("a release refused only on timeouts is retried after a cooldown", async () => {

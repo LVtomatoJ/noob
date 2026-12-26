@@ -15,15 +15,18 @@ const TITLES: Record<string, [string, string]> = {
   notice: ["Noob", "Noob"],
 };
 
+/** The time of day in `tz`, "23:05". */
+export function clockIn(tz: string | undefined, now = new Date()) {
+  try { return new Intl.DateTimeFormat("en-GB", { timeZone: tz || "UTC", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now); }
+  catch { return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`; } // no Intl: the runtime's own clock
+}
+
 /** Is `now` inside the quiet hours (`{start, end}` from the app, "23:00-08:00" written by hand) in `tz`? */
 export function inQuiet(range: Quiet | undefined, tz: string | undefined, now = new Date()) {
   const text = range && typeof range === "object" ? `${range.start}-${range.end}` : range;
   const m = text?.match(/^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$/);
   if (!m) return false;
-  let hm: string;
-  try { hm = new Intl.DateTimeFormat("en-GB", { timeZone: tz || "UTC", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now); }
-  catch { hm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`; } // no Intl: the runtime's own clock
-  const [h, mi] = hm.split(":").map(Number), t = h * 60 + mi;
+  const [h, mi] = clockIn(tz, now).split(":").map(Number), t = h * 60 + mi;
   const a = +m[1] * 60 + +m[2], b = +m[3] * 60 + +m[4];
   return a <= b ? t >= a && t < b : t >= a || t < b;
 }

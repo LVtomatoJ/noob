@@ -10,7 +10,7 @@
 //   POST /api/files/revert {path, seq|version, msg?} → {path, rev, version} (writes the old content as a new version)
 //   GET  /api/files/list?prefix=<dir/> → {files:[{path, title?, size, updated, version, by?, used?}]}   (owner read; READABLE prefixes only)
 //   GET  /api/files/read?path=        → {path, content (utf8), size, updated, version} | 404
-//   GET  /api/files/search?q=         → {files:[{path, updated, lines}]}: rules, memory and knowledge holding every word
+//   GET  /api/files/search?q=         → {files:[{path, title?, updated, lines}]}: rules, memory and knowledge holding every word
 //   POST /api/files/write {path, content, version} → {path, version, updated} | 409 when it changed since `version`
 //        What the owner reads, looks through and edits in the app. config.toml and everything else stay machine-only.
 //
@@ -196,7 +196,8 @@ export function searchFiles(files: { path: string; text: string; updated?: strin
     if (!words.every((w) => all.includes(w) || f.path.toLowerCase().includes(w))) return [];
     const lines = f.text.split("\n").filter((l) => { const x = l.toLowerCase(); return words.some((w) => x.includes(w)); })
       .sort((a, b) => words.filter((w) => b.toLowerCase().includes(w)).length - words.filter((w) => a.toLowerCase().includes(w)).length);
-    return [{ path: f.path, updated: f.updated, count: lines.length, lines: lines.slice(0, 4).map((l) => l.trim().slice(0, 300)) }];
+    const title = pageTitle(f.text);
+    return [{ path: f.path, ...(title ? { title } : {}), updated: f.updated, count: lines.length, lines: lines.slice(0, 4).map((l) => l.trim().slice(0, 300)) }];
   }).sort((a, b) => b.count - a.count).slice(0, 60);
 }
 /** An owner's edit, checked: the problem, or null. */

@@ -20,7 +20,7 @@
 - Machines never accept inbound connections; they call the Worker.
 - Shared state is a set of files: tasks, decisions, memory, policies, projects, settings. Each machine keeps a local mirror (`DATA`) so runs read and write plain Markdown; `src/sync.ts` syncs it with the Worker (`cloud/src/files.ts`).
 - Commits are compare-and-swap per path (`base_version`). A 409 means another host won; task claims rely on this, so exactly one host claims a task.
-- The Worker keeps `history` for 90 days, at most 20k rows and 30 versions per path, and always the latest version of a path. Past 500 MB of storage only the latest version stays, and none for `reports/`. Journals, logs, heartbeats, `memory/experience/`, `memory/lessons.md` and `memory/judge-feedback.md` have no history. An owner session can list the kept versions of a file and put one back (`/api/files/history`, `/revert`); neither the app nor the command line offers it yet.
+- The Worker keeps `history` for 90 days, at most 20k rows and 30 versions per path, and always the latest version of a path. Past 500 MB of storage only the latest version stays, and none for `reports/`. Journals, logs, heartbeats, `memory/experience/`, `memory/lessons.md` and `memory/judge-feedback.md` have no history. In the app, **Knowledge** shows the kept versions of a file and puts one back (`/api/files/history`, `/revert`, with an owner session); the command line does not.
 - Skills are not part of this sync. They have a store of their own in the same Durable Object, with their own versions ([skills.md](skills.md)).
 - The primary mirrors chat events to the Worker and takes the owner's messages, settings and MCP writes from its inbox (`src/cloud.ts`). A hibernating WebSocket (`/api/host/stream`) says that something arrived; the primary then fetches the items (`GET /api/host/inbox`). It polls, once a minute, only while the socket is down.
 - Chat brain (`src/brain.ts`): every owner message that isn't a bare `D-0012 A` goes to a fast model (Claude Haiku via the local `claude` CLI, a pre-spawned warm process; other models and CLIs take over when it fails) that runs a short loop over Noob's tools (`cloud/src/tools.ts`, shared with the MCP server): answer, look up, create/amend/cancel/reprioritise tasks, answer decisions, remember, edit or delete memories. It can read skills but not change them. The owner's model login stays on the primary; only the message and the reply cross the Worker. Latency per message: `~/.noob/brain.jsonl`.
@@ -106,9 +106,9 @@ Installations from before skills had agents with roles. `noob migrate` shows wha
 | `cloud/src/files.ts`, `cloud/src/skills.ts` | file sync and history; the skill store |
 | `cloud/src/tools.ts`, `cloud/src/mcp.ts` | tools shared by the chat and the [MCP server](mcp.md) |
 | `cloud/src/budget.ts` | the daily Cloudflare budget and what is dropped when it runs short |
-| `app/App.tsx` | the NSH client: window, navigation, chat, task pages, settings |
-| `app/pages/` | the places: workbench, projects, automations, skills, machines, knowledge |
-| `app/desk.ts`, `app/parts.tsx`, `app/ui/` | what a page is given, the pieces pages share, the component layer |
+| `app/App.tsx`, `app/shell.tsx` | the NSH client: sign-in and window; the places, the pages open in them, keys and notifications |
+| `app/pages/` | the places and pages: today, projects, automations, skills, knowledge, machines, chat; handing over a job, search |
+| `app/desk.ts`, `app/parts.tsx`, `app/ui/` | what a page is given, the pieces pages share, the component layer ([`DESIGN.md`](../DESIGN.md)) |
 | `templates/` | default config, policies and memory seeded into a new install, and the shipped skills |
 | `presets/routines.toml` | optional automations to copy |
 
@@ -146,20 +146,22 @@ Auth: `Authorization: Bearer` with the machine key or an owner session from sign
 | `PUT /api/settings` | owner | change them |
 | `GET /api/usage` | both | today's requests, rows and storage against the budget |
 | `GET /api/tasks`, `/api/tasks/get` | both | task list and one task |
-| `POST /api/tasks/cancel`, `/api/routines/run` | owner | cancel a task, start an automation now |
+| `POST /api/tasks/cancel`, `/retry`, `/restore`, `/api/routines/run` | owner | cancel a task, run a failed one again, take a cancel back, start an automation now |
+| `GET /api/search` | owner | words in the messages and reports |
 | `GET /api/channels`, `/api/channels/feed` | both | projects and their digest |
 | `POST /api/channels` | owner | open, edit, archive a project |
 | `POST /api/uploads`, `/api/media`, `GET /media/<id>` | both | images sent with a message, screenshots and recordings |
 | `/api/push/vapid` | both | Web Push key |
 | `/api/push/answer` | owner | answer from a notification |
 | `/api/push/subscribe`, `/unsubscribe`, `/test` | owner | Web Push for a device |
+| `POST /api/push/phone` | owner | this iPhone takes pushes from Apple ([ios-push.md](ios-push.md)) |
 | `GET /api/files/list`, `/read`, `/search` | both | read policies, memory, knowledge, closed decisions, reports |
 | `POST /api/files/write` | owner | edit a Markdown file in `policies/`, `memory/` or `knowledge/` |
 | `/api/files/history`, `/revert` | owner | audit and undo |
 | `/api/files/changes`, `/commit` | machine | file sync |
 | `GET /api/skills`, `/get`, `/log`, `POST /api/skills/fetch` | both | catalogue, one skill, changes, file contents |
 | `POST /api/skills/propose`, `/seed`, `/rollback` | both | offer a change, fill an empty store, take a version back; a machine can roll back only a learned version |
-| `POST /api/skills/save`, `/publish`, `/reject`, `/archive`, `/restore`, `/lock`, `/mode` | owner | decide about skills |
+| `POST /api/skills/save`, `/publish`, `/reject`, `/reopen`, `/archive`, `/restore`, `/lock`, `/mode` | owner | decide about skills |
 | `POST /api/events`, `PUT /api/host/state`, `GET /api/host/inbox` | both | the primary's bridge: events and status up, the owner's messages down |
 | `WS /api/host/stream` | machine | tells the primary that its inbox has something, and how many clients are watching |
 | `POST /api/host/join` | owner | a new machine gets the key |

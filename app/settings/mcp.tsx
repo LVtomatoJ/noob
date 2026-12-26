@@ -1,172 +1,142 @@
-// The MCP servers agents may use.
-import { View, Text } from "nsh";
-import { Input } from "nsh/base";
+// The MCP servers shared by every machine.
+import { signal, View } from "nsh";
 import { L } from "../i18n";
-import { canSignIn, mcpServers, type McpServer, joinCommand, formatPairs, mcpVars, parsePairs, splitCommand, mcpProblem } from "../mcp-servers";
-import { MONO, SetRow, FieldLabel, fieldHover, fieldLook, FieldHint, FormDialog, Field } from "../parts";
-import { type Settings } from "./store";
-import { SettingsItem, colors, Button, Switch, Icon, fieldFocus, Segmented } from "../ui";
+import { canSignIn, mcpServers, type McpServer, joinCommand, formatPairs, mcpVars, parsePairs, splitCommand, mcpProblem, looksSecret } from "../mcp-servers";
+import { Field, TextArea } from "../parts";
+import { Button, colors, Row, Segmented, Switch, T, touch } from "../ui";
+import { Editor } from "./editor";
+import { priv } from "./parts";
+import type { Settings } from "./store";
 
-/** The shared MCP servers: one row each (its command or address, an on/off switch), then "Add". */
+/** A short token may have no recognizable prefix. A credential field still needs a reference. */
+function literal(s: McpServer) {
+  const sensitive = /(?:^|[-_])(?:authorization|password|secret|token|api[-_]?key)$/i;
+  const reference = (v: string) => /^(?:[a-z]+\s+)?\$\{[a-z_]\w*\}$/i.test(v);
+  const arg = (s.args ?? []).some((v, i, args) => {
+    const [name, ...value] = v.split("=");
+    return (sensitive.test(name) || name === "--key") && !reference(value.length ? value.join("=") : args[i + 1] ?? "");
+  });
+  // A long executable path can look like an opaque token. Still check it for known key prefixes.
+  const command = s.command ?? "";
+  const path = /^(?:\/|\.{1,2}\/|~\/|[a-z]:[\\/])/i.test(command);
+  return arg || looksSecret(path ? "run " + command : command) ||
+    Object.entries(s.env ?? s.headers ?? {}).some(([k, v]) => sensitive.test(k) && !!v && !reference(v)) ||
+    !!(s.url && (/^https?:\/\/[^/]*@/.test(s.url) || /[?&](?:token|access_token|key|api[_-]?key)=(?!\$\{)[^&]+/i.test(s.url)));
+}
+
 export function McpRows(props: { settings: Settings }) {
-  const { view, save } = props.settings;
-  const list = () => mcpServers(view()?.current?.mcp_servers);
-  const d = props.settings.mcpDraft;
+  const st = props.settings, d = st.mcpDraft;
+  const list = () => mcpServers(st.view()?.current.mcp_servers);
   const open = (s?: McpServer) => {
     d.name.set(s?.name ?? ""); d.type.set(s?.type ?? "stdio");
     d.command.set(s?.command ? joinCommand([s.command, ...(s.args ?? [])]) : "");
     d.env.set(formatPairs(s?.env)); d.url.set(s?.url ?? ""); d.headers.set(formatPairs(s?.headers, ": ")); d.note.set("");
     d.editing.set(s?.name ?? "");
   };
-  const toggle = (name: string, on: boolean) => save({ mcp_servers: list().map((s) => (s.name === name ? { ...s, enabled: on } : s)) });
-  const missingKeys = (s: McpServer) => { const have = new Set((props.settings.secrets() ?? []).map((k) => k.name)); return mcpVars(s).filter((v) => !have.has(v)); };
-  const st = props.settings;
+  const toggle = async (name: string, enabled: boolean) => {
+    if (!st.saving() && (await st.load())) await st.save({ mcp_servers: list().map((s) => s.name === name ? { ...s, enabled } : s) });
+  };
+  const missing = (s: McpServer) => st.secrets() ? mcpVars(s).filter((v) => !st.secrets()!.some((k) => k.name === v)) : [];
   void st.loadOAuth();
-  const signedIn = (name: string) => (st.oauth() ?? []).find((o) => o.name === name && o.signed_in);
+  const signedIn = (name: string) => st.oauth()?.some((o) => o.name === name && o.signed_in);
+  const busy = signal("");
+  const authorize = async (name: string) => {
+    if (busy() || st.oauthBusy() || st.saving()) return;
+    busy.set(name);
+    try {
+      if (signedIn(name)) await st.signOut(name);
+      else await st.signIn(name);
+    } finally { busy.set(""); }
+  };
   return (
     <>
+      <If when={!list().length}><Row title={st.view() ? L("No MCP servers yet", "还没有 MCP 服务") : L("Loading…", "读取中…")} /></If>
       <Each of={list()} key={(s) => s.name}>
-        {(s, i) => (
-          <SettingsItem first={i() === 0} testID={`mcp-row-${s().name}`} style={{ flexDirection: "row", alignItems: "center" }}>
-            <View
-              role="button"
-              accessibilityLabel={L(`Edit MCP server ${s().name}`, `编辑 MCP 服务 ${s().name}`)}
-              onPress={() => open(s())}
-              style={{ flex: 1, minWidth: 0, gap: 3 }}
-            >
-              <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
-                <Text style={{ fontSize: 15.5, fontWeight: "500", color: s().enabled === false ? colors.faint : colors.text, numberOfLines: 1 }}>{s().name}</Text>
-                <Text style={{ fontSize: 12.5, color: colors.faint }}>{s().type === "http" ? "HTTP" : "stdio"}</Text>
-              </View>
-              <Text style={{ fontFamily: MONO, fontSize: 12.5, lineHeight: 18, color: colors.muted, numberOfLines: 1 }}>{s().type === "http" ? s().url : joinCommand([s().command ?? "", ...(s().args ?? [])])}</Text>
-              <If when={missingKeys(s()).length}>
-                <Text style={{ fontSize: 12.5, color: colors.faint, numberOfLines: 1 }}>{L(`Not in Keys (each machine needs it set): ${missingKeys(s()).join(", ")}`, `「密钥」里没有，需各机器自行设置：${missingKeys(s()).join("、")}`)}</Text>
-              </If>
-              <If when={canSignIn(s()) && signedIn(s().name)}>
-                <Text testID={`mcp-oauth-state-${s().name}`} style={{ fontSize: 12.5, color: colors.faint, numberOfLines: 1 }}>{L("Signed in for every machine", "已登录，所有机器共用")}</Text>
-              </If>
-            </View>
-            <If when={canSignIn(s())}>
-              <If
-                when={signedIn(s().name)}
-                else={<Button label={L("Sign in", "登录")} size="sm" variant="secondary" loading={st.oauthBusy() === s().name} onPress={() => void st.signIn(s().name)} testID={`mcp-signin-${s().name}`} />}
-              >
-                <Button label={L("Sign out", "退出")} size="sm" variant="ghost" onPress={() => void st.signOut(s().name)} testID={`mcp-signout-${s().name}`} />
-              </If>
-            </If>
-            <Switch testID={`mcp-enabled-${s().name}`} label={s().name} checked={s().enabled !== false} onChange={(on) => toggle(s().name, on)} />
-          </SettingsItem>
+        {(s) => (
+          <View testID={`mcp-row-${s().name}`}>
+            <Row testID={`mcp-edit-${s().name}`} icon="plug" title={s().name} go label={L(`Edit MCP server ${s().name}`, `编辑 MCP 服务 ${s().name}`)}
+              onPress={() => open(s())} sub={s().type === "http" ? `HTTP · ${priv(s().url!)}` : joinCommand([s().command ?? "", ...(s().args ?? [])])}
+              below={<If when={missing(s()).length}><T t="foot" c={colors.warn} testID={`mcp-missing-${s().name}`}>
+                {L(`Set on each machine or add to Keys: ${missing(s()).join(", ")}`, `在各机器上设置，或添加到「密钥」：${missing(s()).join("、")}`)}
+              </T></If>} />
+            <Row title={s().enabled ? L("Enabled", "已开启") : L("Off", "未开启")}
+              sub={canSignIn(s()) && signedIn(s().name) ? <T t="foot" c={colors.muted} testID={`mcp-oauth-state-${s().name}`}>{L("Signed in for every machine", "已登录，所有机器共用")}</T> : undefined}
+              end={<>
+                <If when={canSignIn(s()) && st.oauth()}>
+                  <Button label={signedIn(s().name) ? L("Sign out", "退出") : L("Sign in", "登录")} size={touch ? "md" : "sm"}
+                    testID={`mcp-${signedIn(s().name) ? "signout" : "signin"}-${s().name}`}
+                    disabled={!!busy() || !!st.saving()} loading={busy() === s().name} onPress={() => void authorize(s().name)} />
+                </If>
+                <Switch testID={`mcp-enabled-${s().name}`} label={s().name} checked={s().enabled !== false} disabled={!!st.saving()} onChange={(on) => void toggle(s().name, on)} />
+              </>} />
+          </View>
         )}
       </Each>
-      <SetRow first={!list().length} label={L("Add MCP server", "添加 MCP 服务")} tone="accent" leading={<Icon name="plus" size={16} tint={colors.info} />} onPress={() => open()} testID="mcp-new" />
-      <McpEditor settings={props.settings} />
+      <Row testID="mcp-new" icon="plus" title={L("Add MCP server", "添加 MCP 服务")} onPress={() => open()} disabled={!st.view()} />
+      <McpEditor settings={st} />
     </>
   );
 }
 
-/** A multi-line monospace field, for "KEY=value" lines. */
-function PairsField(props: { label: string; value: string; onChange: (v: string) => void; placeholder: string; hint: string; testID: string }) {
-  return (
-    <View style={{ gap: 6 }}>
-      <FieldLabel label={props.label} />
-      <Input
-        autoComplete="off"
-        testID={props.testID}
-        multiline
-        value={props.value}
-        onChange={({ value }) => props.onChange(value)}
-        placeholder={props.placeholder}
-        class="placeholder:text-faint"
-        hoverStyle={fieldHover()}
-        focusStyle={fieldFocus()}
-        style={{ ...fieldLook(), height: 88, paddingVertical: 9, fontFamily: MONO, fontSize: 13, lineHeight: 20 }}
-      />
-      <FieldHint text={props.hint} />
-    </View>
-  );
-}
-
-/** New / edit / delete one MCP server, in a dialog. */
 function McpEditor(props: { settings: Settings }) {
-  const { view, save } = props.settings;
-  const d = props.settings.mcpDraft;
+  const st = props.settings, d = st.mcpDraft;
   const isNew = () => d.editing() === "";
-  const close = () => d.editing.set(undefined);
-  const list = () => mcpServers(view()?.current?.mcp_servers);
-  const draft = (): McpServer => {
-    const prev = list().find((s) => s.name === d.editing());
-    const base = { name: d.name().trim(), enabled: prev?.enabled ?? true };
-    if (d.type() === "http") return { ...base, type: "http", url: d.url().trim(), headers: parsePairs(d.headers(), ":") };
+  const http = () => d.type() === "http";
+  const draft = (enabled = true): McpServer => {
+    const name = d.name().trim();
+    if (http()) return { name, enabled, type: "http", url: d.url().trim(), headers: parsePairs(d.headers(), ":") };
     const [command = "", ...args] = splitCommand(d.command());
-    return { ...base, type: "stdio", command, args, env: parsePairs(d.env()) };
+    return { name, enabled, type: "stdio", command, args, env: parsePairs(d.env()) };
   };
-  const problem = (s: McpServer) => {
-    const p = mcpProblem(s, list().filter((o) => o.name !== d.editing()));
-    if (!p) return "";
-    if (p.code === "name") return L("Name: letters, digits, - and _, up to 40", "名称只能用字母、数字、- 和 _，最多 40 个字符");
-    if (p.code === "duplicate") return L(`“${s.name}” already exists`, `已经有「${s.name}」了`);
-    if (p.code === "command") return L("Write the command that starts the server", "填写启动服务的命令");
-    if (p.code === "url") return L("The address starts with https://", "地址以 https:// 开头");
-    return L(`${p.field} looks like a key. Add it under Keys and write \${NAME} here`, `${p.field} 看起来是密钥。请在「密钥」里添加，这里写 \${NAME}`);
+  const problem = (s: McpServer, list: McpServer[]) => {
+    const p = mcpProblem(s, list.filter((o) => o.name !== d.editing()));
+    if (p?.code === "name") return L("Start with a letter or digit. Use up to 40 letters, digits, - or _.", "请以字母或数字开头，只用字母、数字、- 和 _，最多 40 个字符。");
+    if (p?.code === "duplicate") return L(`“${s.name}” already exists`, `已经有「${s.name}」了`);
+    if (p?.code === "command") return L("Enter the command that starts the server.", "填写启动服务的命令。");
+    if (p?.code === "url") return L("Enter a server address starting with https:// or http://.", "请填写以 https:// 或 http:// 开头的服务地址。");
+    const lines = (http() ? d.headers() : d.env()).split("\n").map((line) => line.trim()).filter(Boolean);
+    if (lines.some((line) => line.indexOf(http() ? ":" : "=") < 1)) return http()
+      ? L("Use Name: value for each header.", "每个请求头写成 Name: value。") : L("Use KEY=value for each variable.", "每个变量写成 KEY=value。");
+    if (p || literal(s)) return L("Add the key under Keys and use ${NAME} here.", "请先在「密钥」里添加密钥，这里写 ${NAME}。");
+    return "";
   };
-  const ok = () => !!d.name().trim() && (d.type() === "http" ? !!d.url().trim() : !!d.command().trim());
-  const submit = async () => {
-    const s = draft();
-    const bad = problem(s);
-    if (bad) return d.note.set(bad);
-    const cur = list();
-    const i = cur.findIndex((o) => o.name === d.editing());
-    close();
-    await save({ mcp_servers: i < 0 ? [...cur, s] : cur.map((o, j) => (j === i ? s : o)) });
-  };
-  const remove = async () => {
-    const n = d.editing();
-    close();
-    await save({ mcp_servers: list().filter((s) => s.name !== n) });
+  const save = async (remove = false) => {
+    if (!(await st.load())) { d.note.set(st.error()); return false; }
+    const list = mcpServers(st.view()?.current.mcp_servers);
+    const i = list.findIndex((o) => o.name === d.editing());
+    if (!isNew() && i < 0) { d.note.set(L("This server was removed.", "这个服务已被删除。")); return false; }
+    if (remove) list.splice(i, 1);
+    else {
+      const s = draft(list[i]?.enabled), bad = problem(s, list);
+      if (bad) { d.note.set(bad); return false; }
+      if (i < 0) list.push(s);
+      else list[i] = s;
+    }
+    await st.save({ mcp_servers: list });
+    d.note.set(st.error());
+    return !st.error();
   };
   const edit = (f: (v: string) => void) => (v: string) => { f(v); d.note.set(""); };
   return (
-    <FormDialog
-      testID="mcp-editor"
-      open={d.editing() !== undefined}
-      onClose={close}
-      width={540}
-      scroll
+    <Editor settings={st} id="mcp" open={d.editing() !== undefined} close={() => d.editing.set(undefined)} note={d.note()}
       title={isNew() ? L("Add MCP server", "添加 MCP 服务") : L("Edit MCP server", "编辑 MCP 服务")}
-      subtitle={isNew() ? L("Every agent on every machine can use its tools.", "所有机器上的 Agent 都能使用它的工具。") : d.editing()}
-      footer={
-        <>
-          <If when={!isNew()}>
-            <Button label={L("Delete", "删除")} variant="ghost" tone="danger" onPress={() => void remove()} testID="mcp-delete" />
-          </If>
-          <View style={{ flex: 1 }} />
-          <Button label={L("Cancel", "取消")} variant="ghost" onPress={close} testID="mcp-cancel" />
-          <Button label={isNew() ? L("Add", "添加") : L("Save", "保存")} variant="primary" disabled={!ok()} onPress={() => void submit()} testID="mcp-save" />
-        </>
-      }
-    >
-      <Field label={L("Name", "名称")} value={d.name()} onChange={edit(d.name.set)} placeholder={L("e.g. github", "例如：github")} testID="mcp-name" autoFocus={isNew()} />
-      <Segmented
-        options={[{ value: "stdio", label: L("Command (stdio)", "本地命令（stdio）") }, { value: "http", label: L("Remote (HTTP)", "远程（HTTP）") }] as const}
-        value={d.type()}
-        onChange={(v) => { d.type.set(v); d.note.set(""); }}
-        fill
-      />
-      <If
-        when={d.type() === "http"}
-        else={
-          <>
-            <Field label={L("Command", "命令")} value={d.command()} onChange={edit(d.command.set)} placeholder="npx -y @modelcontextprotocol/server-github" testID="mcp-command" hint={L("Each machine runs it, so it must be installed there.", "每台机器各自运行，需要在机器上可用。")} />
-            <PairsField label={L("Environment", "环境变量")} value={d.env()} onChange={edit(d.env.set)} placeholder={"GITHUB_PERSONAL_ACCESS_TOKEN=${GITHUB_TOKEN}"} hint={L("One KEY=value per line.", "每行一个 KEY=value。")} testID="mcp-env" />
-          </>
-        }
-      >
-        <Field label={L("Address", "地址")} value={d.url()} onChange={edit(d.url.set)} placeholder="https://mcp.example.com/mcp" testID="mcp-url" keyboardType="url" autoComplete="url" />
-        <PairsField label={L("Headers", "请求头")} value={d.headers()} onChange={edit(d.headers.set)} placeholder={"Authorization: Bearer ${EXAMPLE_TOKEN}"} hint={L("One Name: value per line.", "每行一个 Name: value。")} testID="mcp-headers" />
-      </If>
-      <If when={d.note()}>
-        <Text testID="mcp-note" style={{ fontSize: 13, color: colors.danger }}>{d.note()}</Text>
-      </If>
-    </FormDialog>
+      ready={!!d.name().trim() && !!(http() ? d.url() : d.command()).trim()} action={isNew() ? L("Add", "添加") : L("Save", "保存")} save={() => save()}
+      remove={isNew() ? undefined : { question: L(`Delete ${d.editing()} from every machine?`, `从所有机器删除 ${d.editing()}？`), run: () => save(true) }}>
+      {() => <>
+        <Field label={L("Name", "名称")} value={d.name()} onChange={edit(d.name.set)} placeholder="github" testID="mcp-name" autoFocus={isNew()} />
+        <Segmented label={L("Connection", "连接方式")} fill value={d.type()} onChange={(v) => { d.type.set(v); d.note.set(""); }}
+          options={[{ value: "stdio", label: L("Command (stdio)", "本地命令（stdio）") }, { value: "http", label: L("Remote (HTTP)", "远程（HTTP）") }] as const} />
+        <If when={http()} else={<>
+          <Field label={L("Command", "命令")} value={d.command()} onChange={edit(d.command.set)} placeholder="npx -y @modelcontextprotocol/server-github" testID="mcp-command"
+            hint={L("Each machine needs this command installed.", "请在每台机器上安装这个命令。")} />
+          <TextArea mono minHeight={88} label={L("Environment", "环境变量")} value={d.env()} onChange={edit(d.env.set)} placeholder={"GITHUB_PERSONAL_ACCESS_TOKEN=${GITHUB_TOKEN}"}
+            hint={L("One KEY=value per line. Use ${NAME} for keys.", "每行一个 KEY=value。密钥写成 ${NAME}。")} testID="mcp-env" />
+        </>}>
+          <Field label={L("Address", "地址")} value={d.url()} onChange={edit(d.url.set)} placeholder="https://mcp.example.com/mcp" testID="mcp-url" keyboardType="url" autoComplete="url" />
+          <TextArea mono minHeight={88} label={L("Headers", "请求头")} value={d.headers()} onChange={edit(d.headers.set)} placeholder={"Authorization: Bearer ${EXAMPLE_TOKEN}"}
+            hint={L("One Name: value per line. Use ${NAME} for keys.", "每行一个 Name: value。密钥写成 ${NAME}。")} testID="mcp-headers" />
+        </If>
+      </>}
+    </Editor>
   );
 }

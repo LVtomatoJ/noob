@@ -19,8 +19,9 @@ repos: example/website, example/docs
 Deploys from main. The staging address is in the README.
 ```
 
-The text below the front matter is the project's notes. You edit name, goal, notes and repositories in the app, and
-archive or restore a project there. The slug comes from the name once and never changes, so links and tasks stay valid.
+The text below the front matter is the project's notes. An optional line `due: 2026-03-01` gives it a due date,
+which runs see beside the goal. You edit name, goal, due date, notes and repositories in the app, and archive or restore a
+project there. The slug comes from the name once and never changes, so links and tasks stay valid.
 
 ## How work gets into a project
 
@@ -71,17 +72,19 @@ The same holds when the planner files a follow-up: it then waits for your approv
 
 ## In the app
 
-A project has three views:
+**Projects** lists them, the busiest first. A project has:
 
 - **Activity**: what was said inside it, plus the results and cards of its tasks and automations, which also stay in the
   main chat. The newest 200 messages load first, earlier ones on request, up to 5,000. The
   Worker never tidies away what was said inside a project; an app connected to a machine directly sees its last seven days.
-- **Tasks**: open ones first, with what waits for your approval, then the history.
-- **About**: goal, repositories, notes, who runs its tasks and how freely, its knowledge files, skills and automations.
-  You archive and restore it here.
+- **Tasks**: open ones first, with what waits for your approval, then the history. A phone shows them above the
+  conversation, on the same page.
+- **About**: goal, due date, repositories, notes, who runs its tasks and how freely, its knowledge files, skills and
+  automations. You archive and restore it here.
 
 Unread counts use one record per message on each device, shared by the main chat, projects and task pages: a message read
-in one place is read everywhere on that device. **Mark all as read** is in the account menu.
+in one place is read everywhere on that device. In a window, a right click on **Chat** in the sidebar offers **Mark all as
+read**.
 
 ## Traffic budget
 

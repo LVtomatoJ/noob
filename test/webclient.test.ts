@@ -3,7 +3,7 @@ import { $ } from "bun";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { ensureWebClient } from "../src/webclient";
+import { ensureWebClient, webHeaders } from "../src/webclient";
 
 // Every tar call is a process spawn (~3s for Git's tar.exe on Windows under PowerShell, more under load), and most
 // tests make two (release() packs, ensureWebClient unpacks) — that overruns bun's 5s default. Under this host's load
@@ -120,4 +120,9 @@ describe("ensureWebClient", () => {
     expect(index()).toBe("local");
     expect(requests).toEqual([]);
   }, TAR);
+});
+
+test("a browser keeps what is named by its content, and asks again for the rest", () => {
+  for (const f of ["assets/fonts/NoobSans-Bold.0123456789.woff2", "nsh.f236be129f.wasm", "browser.2a42df32b0/dom.js"]) expect(webHeaders(f)["cache-control"]).toContain("immutable");
+  for (const f of ["index.html", "sw.js", "manifest.webmanifest", "icons/192.png"]) expect(webHeaders(f)).toEqual({});
 });

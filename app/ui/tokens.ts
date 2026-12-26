@@ -1,160 +1,111 @@
-/**
- * Noob's design tokens: the one place for sizes, the corner-radius ladder, spacing, type and the floating glass.
- * Colors live in `theme.ts` (from `theme.json`); components in `controls.tsx` read only these.
- */
-import type { ViewStyle } from "nsh";
-import { platform } from "nsh";
-import { alpha, colors } from "./theme";
+// Noob's sizes: controls, corners, spacing and type. Colours and materials are in `theme.ts`; components read only these.
+import type { TextStyle, ViewStyle } from "nsh";
+import { context, platform, windowSize } from "nsh";
+import { colors, float } from "./theme";
 
 /** A touch screen: 44-point targets. */
 export const touch = !(platform.idiom === "desktop" || platform.idiom === "mac");
 
-/**
- * Sizes: one scale for every control, as gpui-kit's `Size`: a `md` control (a button, an icon button, a field, a
- * number input) is `control` high, a `sm` one `controlSm`, so any of them line up in a row. An icon button is a
- * square of its size's height.
- */
+/** From this width on the window has columns: the sidebar, a list, and what is picked in it. */
+const WIDE = 860;
+/** A touch screen roomy both ways (an iPad mini upright, a foldable's inner display) has them too. */
+const ROOMY = 640;
+export const isWide = () => {
+  const { width, height } = windowSize();
+  return width >= WIDE || (touch && width >= ROOMY && height >= ROOMY);
+};
+/** A small window of its own (the tray's): the desktop's sizes, however narrow the main window is, whose width `windowSize` tells. */
+export const Small = context(false);
+/** Columns and a pointer: the small sizes of a desktop. Everything else takes the phone's. */
+export const dense = () => !touch && (Small() || isWide());
+
+/** Sizes shared by every control: a `md` one is `control` high, a `sm` one `controlSm`, a `lg` one (the answers at the foot of a page) `controlLg`. */
 export const size = {
   text: 17,
   line: 26,
   small: 15,
   tiny: 13,
-  field: touch ? 44 : 32,
+  field: touch ? 50 : 34,
   control: touch ? 44 : 32,
-  controlSm: touch ? 40 : 24,
-  row: touch ? 44 : 34,
-  bar: touch ? 56 : 52,
-  sidebar: 288,
-  column: 880,
+  controlSm: touch ? 36 : 28,
+  controlLg: touch ? 50 : 36,
+  row: touch ? 44 : 32,
+  /** The top bar of a column. */
+  bar: 52,
+  sidebar: 208,
+  /** The sidebar folded to its icons. */
+  rail: 64,
+  /** The middle column. */
+  list: 336,
+  /** The reading width of the last column. */
+  column: 680,
 };
 
-/**
- * Type steps (points), each with its line height: a label never sets its own. On a touch screen they follow iOS's
- * Dynamic Type defaults: xs Footnote 13, sm Subheadline 15, md Body 17.
- */
+/** Type steps (points), each with its line height. */
 export const font = touch
   ? ({ key: 12, badge: 12, xs: 13, sm: 15, md: 17, lg: 20 } as const)
-  : ({ key: 12, badge: 12, xs: 12, sm: 14, md: 16, lg: 17 } as const);
+  : ({ key: 11.5, badge: 12, xs: 12.5, sm: 13.5, md: 14, lg: 15 } as const);
 export const leading = touch
   ? ({ key: 16, badge: 16, xs: 18, sm: 20, md: 22, lg: 25 } as const)
-  : ({ key: 16, badge: 16, xs: 16, sm: 20, md: 22, lg: 24 } as const);
+  : ({ key: 16, badge: 16, xs: 18, sm: 19, md: 21, lg: 21 } as const);
 
-/** What moves with a control's size: its height, side padding, gaps, glyph and type. Shared by every control. */
-export const controlMetrics = (sm: boolean) =>
-  sm
-    ? { height: size.controlSm, padX: 8, gap: 4, icon: 14, font: font.xs, line: leading.xs }
-    : { height: size.control, padX: 12, gap: 6, icon: 16, font: font.sm, line: leading.sm };
+/** The text styles: size, line height, weight; first on a phone, then in a desktop's columns. */
+const TYPE = {
+  /** The one large thing of a screen: its state in words. */
+  huge: [[42, 48, 700], [27, 34, 700]],
+  large: [[34, 41, 700], [27, 34, 700]],
+  title: [[28, 34, 700], [25, 32, 700]],
+  title2: [[22, 28, 700], [20, 26, 700]],
+  title3: [[20, 25, 600], [17, 24, 600]],
+  head: [[17, 22, 600], [15, 21, 600]],
+  body: [[17, 24, 400], [14, 21, 400]],
+  /** The title of a row. */
+  row: [[17, 22, 400], [13.5, 19, 500]],
+  subh: [[15, 20, 400], [12.5, 18, 400]],
+  foot: [[13, 18, 400], [12, 17, 400]],
+  cap: [[12, 16, 400], [11.5, 16, 500]],
+} as const satisfies Record<string, readonly (readonly [number, number, number])[]>;
+export type TypeName = keyof typeof TYPE;
+export const ty = (name: TypeName, weight?: number): TextStyle => {
+  const [fontSize, lineHeight, fontWeight] = TYPE[name][dense() ? 1 : 0];
+  return { fontSize, lineHeight, fontWeight: weight ?? fontWeight, ...(fontSize >= 25 ? { letterSpacing: fontSize >= 40 ? -1 : -0.4 } : {}) };
+};
 
-/**
- * The corner-radius ladder, largest first: the composer, then fields, then buttons and rows, then icon buttons, then
- * badges and keys. Restrained on purpose: a small button never gets a pill.
- */
+/** What moves with a control's size: its height, side padding, gaps, glyph and type. */
+export type ControlSize = "sm" | "md" | "lg";
+export const controlMetrics = (s: ControlSize = "md") =>
+  s === "sm" ? { height: size.controlSm, padX: touch ? 14 : 12, gap: 5, icon: touch ? 16 : 14, font: touch ? 14 : 13, line: 18 }
+    : s === "lg" ? { height: size.controlLg, padX: touch ? 22 : 16, gap: 7, icon: touch ? 20 : 16, font: touch ? 17 : 14, line: 20 }
+      : { height: size.control, padX: touch ? 18 : 14, gap: 6, icon: touch ? 18 : 15, font: touch ? 16 : 13.5, line: 20 };
+
+/** Corners. A button is a pill; what holds rows has the soft corners of the platform, larger on a phone. */
 export const corner = {
-  composer: 24,
-  /** Round compact control plus its uniform four-point inset. */
-  composerCompact: (touch ? 44 : 36) / 2 + 4,
-  /** A sheet or an iOS menu: the softest floating surface, as the system's. */
-  sheet: 24,
-  /** A centered dialog (the settings editors). */
-  dialog: 16,
-  /** A settings card: a group of rows on one surface. */
-  group: 14,
-  /** A menu's popup. */
-  popup: 10,
-  /** Controls stay tight: a field (an input, a number input, a search field), then a button, then an icon button. */
-  field: 7,
-  control: 6,
-  /** A sidebar or list row. */
-  item: 8,
-  icon: 5,
-  badge: 4,
-  key: 3,
-} as const;
+  get card() { return dense() ? 16 : 26; },
+  composer: touch ? 28 : 22,
+  sheet: touch ? 38 : 22,
+  dialog: 22,
+  get group() { return dense() ? 16 : 26; },
+  popup: touch ? 26 : 13,
+  field: touch ? 20 : 10,
+  control: touch ? 22 : 9,
+  item: 10,
+  icon: 9,
+  badge: 9,
+  key: 5,
+};
 
-/**
- * The text of every control at the `md` size (a field, a number input, a search field, a button, a dropdown): one size
- * on the desktops. Phones keep fields at 16 pt, under which iOS zooms a focused field.
- */
-export const controlFont = touch ? 16 : font.sm;
+/** The text of a field. A phone keeps it at 16 or more, under which iOS zooms a focused field. */
+export const controlFont = touch ? 17 : 14;
 
-/** Spacing steps (points). */
 export const space = { xs: 4, sm: 6, md: 8, lg: 12, xl: 16, xxl: 24 } as const;
 
+/** Quiet fills as the text colour's opacity, for what is drawn over a surface of its own. */
+export const fill = { rest: 0.06, hover: 0.1, press: 0.13, ghostHover: 0.06, ghostPress: 0.12, selected: 0.085, menuOpen: 0.05 } as const;
 
-/**
- * The quiet fills of controls, as the text color's opacity over whatever surface they sit on: the same steps in light
- * and dark. `rest` is a secondary control's own fill, `hover` and `press` its states; a ghost control starts clear and
- * takes `hover` / `press`, and the selected or checked one keeps `selected`.
- */
-export const fill = { rest: 0.07, hover: 0.12, press: 0.16, ghostHover: 0.1, ghostPress: 0.15, selected: 0.12, menuOpen: 0.06 } as const;
-
-/** A control's edge: a neutral hairline of the text color, so it reads as part of the surface rather than a grey line. */
-export const edge = { rest: 0.11, hover: 0.18 } as const;
-
-/** Durations shared by hover / state transitions (milliseconds). */
 export const duration = { quick: 120, settle: 180, enter: 420 } as const;
 
-/**
- * Press feedback, kept small: a control gives a little under the finger and settles back (`duration.settle`). Rows
- * barely move.
- */
-export const press = { control: 0.96, row: 0.985 } as const;
+/** A control gives a little under the finger; a row barely moves. */
+export const press = { control: 0.97, row: 0.99 } as const;
 
-/**
- * A floating surface, for the composer and the sidebar: Apple's Liquid Glass where it is drawn (iOS 26, macOS 26), a
- * blur elsewhere (Windows included). Linux and Android before 12 draw no backdrop, so they stay opaque there, or what is
- * behind would show through the text on it.
- */
-export const glass = (tint: string, cornerRadius: number): ViewStyle => ({
-  borderRadius: cornerRadius,
-  borderCurve: "continuous",
-  borderWidth: 1,
-  borderColor: alpha(colors.text, 0.1),
-  boxShadow: "0 8px 28px rgba(0,0,0,0.1)",
-  ...(platform.os === "linux" || (platform.os === "android" && Number(platform.version) < 31)
-    ? { backgroundColor: tint }
-    : { backgroundColor: alpha(tint, 0.55), glassEffect: "regular" as const, backdropFilter: "blur(20px)" }),
-});
-
-/**
- * A card that lies on Windows' see-through window (a decision in the timeline, nothing scrolling under it): its fill
- * thinned so the Acrylic shows through, as the pane it sits in does. No blur of its own: the material under it is
- * already blurred. Elsewhere the fill as given.
- */
-export const seeThrough = (fill: string): string => (platform.os === "windows" ? alpha(fill, 0.55) : fill);
-
-/** iOS 26 and later draw Liquid Glass; earlier iOS falls back to a blur. */
-export const iosGlass = platform.os === "ios" && Number.parseFloat(platform.version) >= 26;
-
-/**
- * The surface of a menu or sheet on iOS. On iOS 26 it is the bare native glass: no fill over the material, which would
- * hide it, and no hairline or shadow, since the material draws its own edge. Earlier iOS has no glass, so the blur
- * there carries a nearly opaque `tint` with a hairline, which keeps the rows readable over whatever is behind.
- */
-export const menuGlass = (tint: string, cornerRadius: number): ViewStyle => ({
-  borderRadius: cornerRadius,
-  borderCurve: "continuous",
-  ...(iosGlass
-    ? { borderWidth: 0, backgroundColor: "transparent", boxShadow: "none", glassEffect: "regular" as const, backdropFilter: "blur(20px)" }
-    : { borderWidth: 1, borderColor: alpha(colors.text, 0.1), backgroundColor: alpha(tint, 0.9), backdropFilter: "blur(20px)",
-        boxShadow: "0 10px 32px rgba(0,0,0,0.16)" }),
-});
-
-/**
- * The floating surface of a message composer, which the conversation scrolls under. On iOS 26 it is the bare native
- * glass, as `menuGlass`: iOS draws a view's background over its glass (NSH #866), so any fill there veils the
- * material, and the glass draws its own edge, so it takes no hairline or shadow either. Earlier iOS keeps the blur
- * with a light tint; the desktops keep their tinted glass.
- */
-export const composerGlass = (active = false): ViewStyle => ({
-  ...glass(colors.field, corner.composer),
-  // Keep the material, fill, border and overflow mask on the same curve.
-  // Use the same circular outline for the compact pill and expanded field.
-  borderCurve: "circular",
-  ...(platform.os === "ios" ? { backgroundColor: iosGlass ? "transparent" : alpha(colors.field, 0.25) } : {}),
-  boxShadow: iosGlass ? "none" : "0 4px 16px rgba(0,0,0,0.06)",
-  borderWidth: platform.os === "ios" || platform.os === "macos" ? 0 : 1,
-  borderColor: alpha(colors.text, active ? 0.22 : 0.1),
-  transitionProperty: "border-color",
-  transitionDuration: duration.quick,
-});
+/** The writing field: one white, soft-edged object that the page scrolls under. */
+export const composerLook = (): ViewStyle => ({ ...float(true), ...(platform.os === "ios" ? {} : { backgroundColor: colors.field }), borderRadius: corner.composer, borderCurve: "circular" });

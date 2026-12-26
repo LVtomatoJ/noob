@@ -1,6 +1,6 @@
 // noob: the server's shapes and the pure logic of the timeline (no UI, no I/O), shared by App.tsx and the tests.
+import { settles } from "./answers";
 import { L } from "./i18n";
-import { isWaiting } from "./badge";
 
 export type Kind = "notice" | "decision" | "menu" | "proposals" | "login" | "owner" | "system";
 
@@ -46,7 +46,7 @@ export type HostInfo = {
   clis?: string[];
   accounts?: { cli: string; name: string; label?: string; state: "ok" | "cooldown" | "login" | "off"; until?: string; model?: string;
     /** How it signs in, as whom (email or API host, never a secret), the owner's pinned mode, and whether the next run uses it. */
-    auth?: "oauth" | "api"; identity?: string; mode?: "auto" | "oauth" | "api"; active?: boolean }[];
+    auth?: "oauth" | "api"; identity?: string; mode?: "auto" | "oauth" | "api" | (string & {}); active?: boolean }[];
   running?: { id: string; title: string; agent: string; started?: string; activity?: Activity }[];
   recent?: { id: string; title: string; state?: string; finished?: string }[];
   /** The code the machine runs: its git commit, and that commit on GitHub. */
@@ -134,9 +134,10 @@ export function taskConversation(task: TaskInfo, events: HubEvent[]): HubEvent[]
   // The notice that reported a run repeats its summary, with the task title on the line before it and
   // "Waiting on"/"等待: …" after it when the run parked; compare inside the event text too, or the result shows twice.
   const shown = (text: string) => { const s = text.trim(); return !!s && (same(s) || all.some((e) => e.text.includes(s))); };
-  if (task.request && !same(task.request)) {
+  // The message the task was made from is the request, whole and with its images; the request is cut and lists host paths.
+  if (task.request && !events.some((e) => e.id === task.message)) {
     const { text, attachments } = requestAttachments(task.request);
-    all.push({
+    if (!same(text)) all.push({
       id: `request:${task.id}`, ts: task.created ?? task.started ?? events[0]?.ts ?? "1970-01-01T00:00:00Z",
       from: "owner", kind: "owner", ref: task.id, text, ...(attachments.length ? { attachments } : {}),
     });
@@ -172,7 +173,7 @@ export const automationOf = (t: { source?: string }): string | undefined => t.so
 
 /** An item id the owner answers: decisions, proposals (lists to approve) and logins. */
 export const ITEM_ID = /^[DLP]-[A-Z]?\d{4,}$/;
-const LEADING_ID = /^\s*([DLP]-[A-Z]?\d{4,})\b/;
+const LEADING_ID = /^\s*([DLP]-[A-Z]?\d{4,})\b(.*)$/s;
 
 /** Events that ask the owner something, shown as a card with buttons. */
 export function isAsk(e: HubEvent): boolean {
@@ -186,6 +187,19 @@ export function asksOf(events: HubEvent[]): HubEvent[] {
   return events.filter((e) => isAsk(e) && last.get(e.ref!) === e);
 }
 
+/** A sign-in waits while its link is good, 30 minutes (startLogin in src/accounts.ts); the hub's list of open cards never has
+ *  it. It is over sooner once its machine says so: "claude-work logged in, …", a notice that names the card, or a later
+ *  report in which no account there needs one. The minute is for clocks that differ. */
+export function loginOpen(e: HubEvent, s: Status | null, events: HubEvent[], now = Date.now()): boolean {
+  const sent = Date.parse(e.ts), h = s?.hosts.find((x) => x.host === e.from.split("@")[1]);
+  if (now - sent >= 30 * 60_000 || (h?.accounts && Date.parse(h.seen ?? "") > sent + 60_000 && !h.accounts.some((a) => a.state === "login"))) return false;
+  return !events.some((x) => {
+    if (x.kind !== "notice" || x.ts <= e.ts) return false;
+    const m = x.from === e.from && x.text.match(/^([^-\s]+)-(.+?) (?:logged in, |登录成功)/);
+    return x.text.includes(e.ref!) || (!!m && e.text.includes(m[1]) && [`"${m[2]}"`, `「${m[2]}」`].some((name) => e.text.includes(name)));
+  });
+}
+
 /** The one-tap answers of an ask: numbers (and all / none) for menus and proposals, letters for decisions. */
 export function choicesOf(e: HubEvent): string[] {
   const o = e.options ?? [];
@@ -195,6 +209,14 @@ export function choicesOf(e: HubEvent): string[] {
     return [...new Set(nums.map((x) => (/^\d+$/.test(x) ? x : x.toLowerCase())))].sort((a, b) => rank(a) - rank(b));
   }
   return [...new Set(o.map((x) => (x.match(/^\s*([A-Z])\s*[:：.]/) ?? [])[1]).filter((x): x is string => !!x))];
+}
+
+/** These words alone are an answer the card offers: an option's letter or number, and for a list several numbers, all or none. */
+export function offers(e: HubEvent, text: string): boolean {
+  const said = text.trim().toLowerCase(), list = e.kind === "menu" || e.kind === "proposals";
+  if (list && /^(all|none|全部|都不要)$/.test(said)) return true;
+  const picks = said.split(/\s*[,，]\s*/), has = (e.options ?? []).map((o) => o.match(/^\s*([a-z]|\d+)(?![\w-])/i)?.[1].toLowerCase());
+  return (list || picks.length === 1) && picks.every((p) => has.includes(p));
 }
 
 /** The line the server adds under a card's text, "Recommended: *B*" or "建议：*B*". The last one: the agent's own words above it may have such a line too. */
@@ -207,6 +229,9 @@ export function recommended(e: HubEvent): string | null {
   return m?.[1].trim().match(/^(?:all|none|[A-Za-z]|\d+)(?=$|[\s:：.)、,，(（])/i)?.[0] ?? null;
 }
 
+/** Its choices in the order its page shows them: the recommended one first. */
+export const offered = (e: HubEvent) => { const rec = recommended(e); return choicesOf(e).sort((a, b) => Number(b === rec) - Number(a === rec)); };
+
 /** A card's text without the line that names the recommended option, which carries a mark instead. A line that says more than which one stays. */
 export function cardText(text: string): string {
   const m = recommendLine(text);
@@ -217,12 +242,12 @@ export const choiceLabel = (c: string) => (c === "all" ? L("All", "全部") : c 
 
 /** The ids the owner has already answered, from the owner's own messages. */
 export function answeredIds(events: HubEvent[]): Set<string> {
-  const done = new Set<string>();
+  const done = new Set<string>(), lists = new Set(events.filter((e) => e.items?.length).map((e) => e.ref));
   for (const e of events) {
     if (e.kind !== "owner") continue;
-    if (e.ref) done.add(e.ref);
+    if (e.ref && settles(e.ref, lists.has(e.ref), e.text)) done.add(e.ref);
     const m = e.text.match(LEADING_ID);
-    if (m) done.add(m[1]);
+    if (m && settles(m[1], lists.has(m[1]), m[2])) done.add(m[1]);
   }
   return done;
 }
@@ -232,8 +257,6 @@ export { answerOf } from "./answers";
 export const TAGS = (): Partial<Record<Kind, string>> => ({ decision: L("Decide", "需要决定"), menu: L("Next", "下一步"), proposals: L("Approve", "待批准"), login: L("Login", "登录") });
 
 export const isHub = (from: string) => /^hub/.test(from);
-export const displayName = (from: string) => from.replace(/@.*/, "");
-export const initials = (from: string) => (from || "?").replace(/@.*/, "").slice(0, 2).toUpperCase();
 export const isVideo = (url: string) => /\.(mp4|webm|mov)(\?|$)/i.test(url);
 /** A sound file: played inline in its message by an audio card, never handed to the image decoder or the browser. */
 export const isAudio = (url: string) => /\.(wav|mp3|m4a|aac|ogg|oga|opus|flac)(\?|$)/i.test(url);
@@ -254,6 +277,8 @@ export function dateTimeOf(iso: string, now = new Date()): string {
   const date = y === now.getFullYear() ? L(`${mon} ${day}`, `${m} 月 ${day} 日`) : L(`${mon} ${day}, ${y}`, `${y} 年 ${m} 月 ${day} 日`);
   return `${date} ${timeOf(iso)}`;
 }
+/** The same, or only its time when it is today; "" for no date. */
+export const clock = (iso: string, now = new Date()) => (Number.isNaN(Date.parse(iso)) ? "" : dayKey(iso) === dayKey(now.toISOString()) ? timeOf(iso) : dateTimeOf(iso, now));
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 export function dayLabel(key: string, now = new Date()): string {
   if (key === dayKey(now.toISOString())) return L("Today", "今天");
@@ -335,15 +360,8 @@ export function sentAt(events: readonly { ts: string }[], now = Date.now()): str
   return new Date(Math.max(now, newest + 1)).toISOString();
 }
 
-/** Decisions waiting for the owner (held decisions and proposals). */
-export const waiting = (s: Status | null) => (s?.decisions ?? []).filter(isWaiting);
-
 export const osOf = (h: HostInfo) => (h.caps.find((c) => c.startsWith("os:")) ?? "").slice(3);
 export const loadOf = (h: HostInfo) => Math.max(0, Math.min(100, Math.round((h.stats?.loadRatio ?? 0) * 100)));
-
-export function greeting(hour = new Date().getHours()): string {
-  return hour < 6 ? L("Up late", "夜深了") : hour < 12 ? L("Good morning", "早上好") : hour < 18 ? L("Good afternoon", "下午好") : L("Good evening", "晚上好");
-}
 
 /** "http://x:8787/" → "http://x:8787"; adds http:// when no scheme is given. */
 export function normalizeUrl(url: string): string {
@@ -476,7 +494,6 @@ export const cliName = (cli: string) => CLI_NAME[cli] ?? cli;
 export const cliLabel = (clis: string[]) => CLI_LABELS()[cliKey(clis)] ?? clis.map((c) => CLI_NAME[c] ?? c).join(" → ");
 const AUTONOMY_LABELS = (): Record<string, string> => ({ onboarding: L("Onboarding", "学习期"), assisted: L("Assisted", "协助"), autonomous: L("Autonomous", "自主") });
 export const autonomyLabel = (a: string) => AUTONOMY_LABELS()[a] ?? a;
-export const INTERVALS = ["15m", "30m", "1h", "2h", "6h", "1d"];
 const DAYS: Record<string, [string, string]> = { MON: ["Mon", "一"], TUE: ["Tue", "二"], WED: ["Wed", "三"], THU: ["Thu", "四"], FRI: ["Fri", "五"], SAT: ["Sat", "六"], SUN: ["Sun", "日"] };
 /** A routine's schedule in words: "30m" → 每 30 分钟, "weekly FRI 17:00" → 每周五 17:00. */
 export function everyLabel(every: string): string {
@@ -492,7 +509,6 @@ export function everyLabel(every: string): string {
   }
   return e;
 }
-export const intervalsWith = (every: string) => (INTERVALS.includes(every) ? INTERVALS : [...INTERVALS, every]);
 
 /** The settings as the page shows them: what was saved (`current`) laid over what the primary last reported
  *  (`effective`). Through the cloud a save only updates `current` until the primary reports back, so every control
@@ -570,7 +586,7 @@ export const slackCreateUrl = (manifest: unknown) => `https://api.slack.com/apps
 /** Channel IDs typed by the owner ("C0123ABCD, C0456" or links to them) → the IDs. */
 export const slackChannels = (text: string): string[] => [...new Set((text.toUpperCase().match(/\b[CGD](?=[A-Z0-9]*\d)[A-Z0-9]{6,14}\b/g) ?? []))];
 /** How Noob's default signature reads in Slack (src/slack.ts `signature`), for the settings preview. */
-export const slackSignature = (user?: string) => `🤖 Noob (lead) · Opus 5.6 acting for @${user || "you"}`;
+export const slackSignature = (user?: string) => `🤖 Noob · Opus 5.6 acting for @${user || "you"}`;
 
 export type DiscordGuildRule = { id: string; name?: string; channels: string[] };
 export type DiscordRules = { enabled: boolean; guilds: DiscordGuildRule[]; daily_limit: number; signature: string; keywords?: string[] };
@@ -651,9 +667,9 @@ export function slashQuery(draft: string): string | null {
 const NOTIFY_KIND_IDS = ["decision", "menu", "proposals", "login", "result"] as const;
 export type NotifyKind = (typeof NOTIFY_KIND_IDS)[number];
 export const NOTIFY_KINDS = (): [NotifyKind, string][] => [
-  ["decision", L("Decisions", "决策")],
+  ["decision", L("Decisions", "决定")],
   ["menu", L("Suggested next steps", "下一步建议")],
-  ["proposals", L("Proposals", "待批任务")],
+  ["proposals", L("Proposals", "提议")],
   ["login", L("Login", "登录")],
   ["result", L("Results", "结果通知")],
 ];
@@ -668,19 +684,11 @@ export const QUIET_PRESETS = (): { label: string; value: QuietHours }[] => [
 ];
 export const quietKey = (q: QuietHours) => (q ? `${q.start}-${q.end}` : "off");
 
-/** The saved preferences (every kind on and no quiet hours until the owner changes them). */
+/** The saved preferences (every kind on and no quiet hours until the owner changes them, which then are in `tz`). */
 export function notifyPrefsOf(view: SettingsView | null, tz: string): NotifyPrefs {
   const saved = (view?.current?.notify_prefs ?? {}) as Partial<NotifyPrefs>;
   const kinds = Object.fromEntries(NOTIFY_KIND_IDS.map((k) => [k, saved.kinds?.[k] ?? true])) as Record<NotifyKind, boolean>;
-  return { kinds, quiet_hours: saved.quiet_hours ?? null, tz: saved.tz ?? tz };
-}
-export const notifyPatch = (prefs: NotifyPrefs) => ({ notify_prefs: prefs });
-
-/** The event to draw "以下为新消息" above: the first one from others after what was last seen. */
-export function firstUnread(events: HubEvent[], seenTs: string | null): string | null {
-  if (!seenTs) return null;
-  const e = events.find((x) => x.ts > seenTs && x.kind !== "owner");
-  return e ? e.id : null;
+  return { kinds, quiet_hours: saved.quiet_hours ?? null, tz: (saved.quiet_hours && saved.tz) || tz };
 }
 
 // ---------------------------------------------------------------- the team's rules and memory (read-only views)
@@ -722,7 +730,7 @@ export function groupRules(lists: Record<string, DataFile[]>): RuleGroup[] {
     { key: "knowledge", title: L("Projects", "项目知识"), hint: L("Facts about one project. Work on it finds them first.", "某个项目的事实，做这个项目时优先查到。"), items: md("knowledge/").map(item("knowledge/")), older: [] },
     { key: "experience", title: L("Experience", "经验"), hint: L("Lessons from finished work. Newer ones have replaced the older ones.", "做过的工作留下的教训。更早的已经被后来的取代。"), items: live.filter((it) => !about.includes(it)), older: memory.filter((it) => isArchived(it.path)) },
     { key: "policies", title: L("Rules", "规则"), hint: L("What is allowed and what waits for you. Only you change these.", "哪些可以做、哪些要等你。只有你能改。"), items: md("policies/").map(item("policies/")), older: [] },
-    { key: "decisions", title: L("Precedents", "决策先例"), hint: L("Settled decisions, newest first; similar questions follow them.", "已经拍板的决策，最新的在前，之后同类问题照此处理。"), items: decisions.slice(0, RECENT_PRECEDENTS), older: decisions.slice(RECENT_PRECEDENTS) },
+    { key: "decisions", title: L("Past decisions", "以前的决定"), hint: L("Settled decisions, newest first; similar questions follow them.", "已经拍板的决定，最新的在前，之后同类问题照此处理。"), items: decisions.slice(0, RECENT_PRECEDENTS), older: decisions.slice(RECENT_PRECEDENTS) },
     { key: "roles", title: L("Old notes", "以前的笔记"), hint: L("Kept from an earlier version. Looked up when a task needs them.", "旧版本留下的，任务需要时才会查。"), items: [], older: md("agents/").map(item("agents/")) },
   ].filter((g) => g.key !== "roles" || g.older.length);
 }
@@ -738,6 +746,9 @@ export function needsLabel(needs = ""): string {
   if (o && parts.length === 1) return L(`${os[o.slice(3)] ?? o.slice(3)} machine`, `${os[o.slice(3)] ?? o.slice(3)} 机器`);
   return L(`A machine with ${parts.join(" + ")}`, `有 ${parts.join(" + ")} 的机器`);
 }
+
+/** The same inside a sentence: "Waiting for a machine with docker". */
+export const needsWords = (needs?: string) => needsLabel(needs).replace(/^A /, "a ");
 
 /** Not finished and not running now: queued, waiting on sub-tasks or something slow, or waiting for a machine that can run it. */
 export const isQueued = (state?: string) => state === "inbox" || state === "waiting" || state === "parked" || state === "nohost";

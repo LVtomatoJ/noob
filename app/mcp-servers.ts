@@ -62,15 +62,6 @@ export function mcpProblem(s: McpServer, others: McpServer[] = []): null | { cod
   return bad ? { code: "secret", field: bad[0] } : null;
 }
 
-/** Problems of the whole list (first one), for the server before it writes. */
-export function mcpListProblem(list: McpServer[]): null | { name: string; code: string; field?: string } {
-  for (let i = 0; i < list.length; i++) {
-    const p = mcpProblem(list[i]!, list.slice(0, i));
-    if (p) return { name: list[i]!.name, ...p };
-  }
-  return null;
-}
-
 // ---------------------------------------------------------------- editing as text (one "KEY=value" per line)
 
 export const formatPairs = (m: Record<string, string> | undefined, sep = "=") => Object.entries(m ?? {}).map(([k, v]) => `${k}${sep}${v}`).join("\n");
@@ -84,14 +75,14 @@ export function parsePairs(text: string, sep: "=" | ":" = "="): Record<string, s
   }
   return out;
 }
-/** A command line split like a shell would (quotes kept together), first word the command. */
-export function splitCommand(line: string): string[] {
-  const out: string[] = [];
-  const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
-  for (let m; (m = re.exec(line));) out.push(m[1] ?? m[2] ?? m[3]!);
-  return out;
-}
-export const joinCommand = (parts: string[]) => parts.map((p) => (/[\s"]/.test(p) ? `'${p}'` : p)).join(" ");
+const QUOTED = /"[^"]*"|'[^']*'/g;
+/** A command line split like a shell would (quotes kept together, quoted parts that touch are one word), first word the
+ *  command. A backslash is only a backslash: Windows paths are typed as they are. */
+export const splitCommand = (line: string): string[] =>
+  [...line.matchAll(/((?:"[^"]*"|'[^']*')+)|\S+/g)].map((m) => m[1]?.replace(QUOTED, (q) => q.slice(1, -1)) ?? m[0]);
+/** The line `splitCommand` reads back as the same words. With both quotes in one, each part is in the other quote. */
+export const joinCommand = (parts: string[]) => parts.map((p) =>
+  p && !/[\s"']/.test(p) ? p : !p.includes("'") ? `'${p}'` : !p.includes('"') ? `"${p}"` : p.match(/'+|[^']+/g)!.map((s) => (s[0] === "'" ? `"${s}"` : `'${s}'`)).join("")).join(" ");
 
 // ---------------------------------------------------------------- handing them to the agent CLIs
 

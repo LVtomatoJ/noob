@@ -1,0 +1,90 @@
+// Today: what waits comes first, a card is answered where it stands, and every row leads somewhere.
+import { describe, expect, open, test } from "nsh/test";
+import { STORAGE, URL, go, hub, status, ts } from "./testing";
+
+const phone = { width: 390, height: 844, platform: "ios" as const, storage: STORAGE };
+const wide = { width: 1280, height: 860, platform: "macos" as const, storage: STORAGE };
+
+describe("today", () => {
+  test("a phone answers the first card in place; the answer can be taken back, and leaves once", async () => {
+    const posts: { text: string }[] = [];
+    const app = await open("./App.tsx", { ...phone, network: hub(posts), clock: {} });
+    await app.waitFor("1 waiting for you");
+    await app.press("id:first-yes");
+    await app.waitFor("id:sent-note >> text:Undo");
+    expect(app.shows("id:needs-you")).toBe(false);
+    await app.press("id:sent-note >> text:Undo");
+    await app.waitFor("id:needs-you");
+    await app.clock!.runFor(8000);
+    expect(posts).toEqual([]);
+    await app.press("id:first-yes");
+    await app.clock!.runFor(8000);
+    await app.waitUntil(() => posts.length === 1);
+    expect(posts[0]).toMatchObject({ text: "D-0001 B" });
+  });
+
+  test("the second press of a double tap does not answer the card that takes the first one's place", async () => {
+    const posts: { text: string }[] = [], next = { id: "n", ts: ts(9), from: "hub", kind: "decision", ref: "D-0002", text: "Delete the old database?\n\nRecommended: *A*", options: ["A: Delete it", "B: Keep it"] };
+    const app = await open("./App.tsx", { ...phone, clock: {}, network: { ...hub(posts, [next]), [`GET ${URL}/api/status`]: { body: { ...status, decisions: [...status.decisions, { id: "D-0002", kind: "decision", held: true }] } } } });
+    await app.press("id:first-yes");
+    await app.waitFor("id:first-D-0002");
+    await app.press("id:first-yes");
+    await app.clock!.runFor(8000);
+    expect(posts.map((p) => p.text)).toEqual(["D-0001 B"]);
+    await app.press("id:first-yes"); // meant for it
+    await app.clock!.runFor(8000);
+    expect(posts.map((p) => p.text)).toEqual(["D-0001 B", "D-0002 A"]);
+  });
+
+  test("the figures on the first card are rounded, named, and said to be the agent's", async () => {
+    const blocks = [{ type: "compare", title: "Monthly cost", from: "Before", to: "After", rows: [{ label: "Hosting", from: 1234567.891, to: 99.5, unit: "USD" }] }];
+    const app = await open("./App.tsx", { ...phone, network: { ...hub([]), [`GET ${URL}/api/feed`]: { body: { events: [{ id: "c", ts: ts(9), from: "hub", kind: "decision", ref: "D-0001", text: "Move?", options: ["A: Yes"], blocks }] } } } });
+    await app.waitFor("id:first-D-0001 >> text:1,234,567.89");
+    await app.waitFor("id:first-D-0001 >> text:/Monthly cost · Hosting/");
+    await app.waitFor("id:first-D-0001 >> text:/not verified/");
+  });
+
+  test("a window opens with what waits, and a row of the list takes its place", async () => {
+    const app = await open("./App.tsx", { ...wide, network: hub([]) });
+    await app.waitFor("id:page-card");
+    await app.press("id:running-T-0007");
+    await app.waitFor("id:page-task");
+    await app.waitUntil(() => !app.shows("id:page-card"));
+    expect(app.shows("id:today-list")).toBe(true);
+  });
+
+  test("what failed is said, and no answer is asked for where none waits", async () => {
+    const calm = { ...status, decisions: [], active: [], recent: [{ id: "T-0011", title: "Publish the site", agent: "noob", state: "failed", updated: ts(50), summary: "The build broke" }] };
+    const app = await open("./App.tsx", { ...phone, network: { ...hub([]), [`GET ${URL}/api/feed`]: { body: { events: [] } }, [`GET ${URL}/api/status`]: { body: calm } } });
+    await app.waitFor("id:problem-T-0011");
+    expect(app.shows("id:needs-you")).toBe(false);
+    await app.press("id:problem-T-0011");
+    await app.waitFor("id:page-task");
+  });
+
+  test("a screen reader hears what a sighted reader sees: the words of a row, and beside a note its way back", async () => {
+    const app = await open("./App.tsx", { ...phone, storage: { "hub.url": "http://demo", "hub.token": "demo", "hub.notifyAsked": "1", "hub.lang": "en" } });
+    await app.waitFor("id:problem-T-0112");
+    const name = (what: string) => app.accessibility(what)!.name;
+    expect(name("id:problem-T-0112")).toMatch(/^Dependency audit: .*Failed · The new major version/);
+    expect(name("id:running-T-0118")).toMatch(/npm outdated.*min$/);
+    expect(name("id:first-D-0041 >> role:button >> nth=0")).toMatch(/45 \/ 50 Before.*50 \/ 50 After/);
+    // VoiceOver does not enter a named status or a button, so nothing to press may be inside one
+    await app.press("id:first-yes");
+    await app.waitFor("id:note-action");
+    expect(app.accessibility("role:status")!.children).toEqual([]);
+  });
+
+  test("the next automation of today is said by its time, without a date", async () => {
+    const calm = { ...status, decisions: [], active: [], recent: [] }, routine = { name: "deps", desc: "Dependency audit", every: "daily 14:00", enabled: true, next: new Date(2026, 11, 26, 14).toISOString() };
+    const app = await open("./App.tsx", { ...wide, clock: { time: new Date(2026, 11, 26, 9) }, network: { ...hub([]), [`GET ${URL}/api/feed`]: { body: { events: [] } }, [`GET ${URL}/api/status`]: { body: calm },
+      [`GET ${URL}/api/settings`]: { body: { effective: { autonomy: "assisted", clis: ["claude"], routines: [routine] }, current: {}, options: { clis: [], autonomy: [] } } } } });
+    await app.waitFor("Next automation · Today 14:00");
+  });
+
+  for (const size of [phone, wide]) test(`${size.platform}: every place opens and leads back`, async () => {
+    const app = await open("./App.tsx", { ...size, network: hub([]) });
+    for (const place of ["projects", "skills", "knowledge", "machines", "chat", "settings", "automations", "today"] as const) await go(app, place);
+    await app.waitFor(size === phone ? "id:today" : "id:today-list");
+  });
+});

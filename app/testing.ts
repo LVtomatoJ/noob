@@ -1,7 +1,7 @@
 // What the tests of the whole app share: a hub that answers, and where they start.
 export const URL = "http://hub.test:8787";
-// most tests start in the chat (the workbench is the first page otherwise) with the projects open in the sidebar
-export const STORAGE = { "hub.url": URL, "hub.token": "tok", "hub.home": "chat", "hub.channelsOpen": "1" };
+// every test starts at Today; `go` leads to the other places
+export const STORAGE = { "hub.url": URL, "hub.token": "tok", "hub.notifyAsked": "1" };
 export const ts = (min: number) => new Date(Date.now() - (60 - min) * 60000).toISOString();
 
 export const events = [
@@ -73,3 +73,15 @@ export function auth(log: Auth, opts: { start?: number; code?: string } = {}) {
 export const newLog = (): Auth => ({ starts: [], verifies: [], logouts: 0 });
 
 export const here = (f: string) => decodeURIComponent(new (globalThis as any).URL(`./${f}`, import.meta.url).pathname);
+
+type App = { press: (what: string) => Promise<unknown>; shows: (what: string) => boolean; waitFor: (what: string) => Promise<unknown>; waitUntil: (ok: () => boolean) => Promise<unknown> };
+/** Goes to a place the way the owner does: by the sidebar of a window, by the tabs of a phone. */
+export async function go(app: App, place: "today" | "projects" | "automations" | "skills" | "knowledge" | "machines" | "chat" | "settings") {
+  await app.waitUntil(() => app.shows("id:sidebar") || app.shows("id:tab-noob") || app.shows("id:back"));
+  if (app.shows("id:sidebar")) return void (await app.press(`id:nav-${place}`));
+  // a page over the tabs hides them
+  while (!app.shows("id:tab-noob")) { await app.press("id:back"); await app.waitUntil(() => app.shows("id:tab-noob") || app.shows("id:back")); }
+  const tab = ["today", "projects", "automations"].includes(place);
+  await app.press(`id:tab-${tab ? place : "noob"}`);
+  if (!tab) { await app.press(`id:nav-${place}`); await app.waitFor(`id:page-${place}`); }
+}

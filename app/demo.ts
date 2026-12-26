@@ -2,9 +2,10 @@
 // in-memory hub instead of a Worker: a small simulated fleet with tasks, cards, projects, automations, skills and files. Nothing leaves
 // the device, so it serves App Store review, screenshots and UI work without anyone's real server.
 // `scripts/demo-server.ts` serves the same hub over HTTP and WebSocket for local development of the real network path.
+import { settles } from "./answers";
 import type { Block } from "./blocks";
 import { L } from "./i18n";
-import type { Automation, HubEvent, Status, TaskInfo, SettingsView } from "./hub";
+import { type Automation, type HubEvent, type Status, type TaskInfo, settingsShown, type SettingsView } from "./hub";
 import { type Channel, channelDigest, slugify } from "./channels";
 import { createDemoSkills } from "./demo-skills";
 
@@ -31,7 +32,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
   const pace = opts.pace ?? 1; // 0 in tests: the team answers at once
   const iso = (agoMin = 0) => new Date(now() - agoMin * MIN).toISOString();
   const listeners = new Set<Listener>();
-  let seq = 0, taskSeq = 120, cardSeq = 40;
+  let seq = 0, taskSeq = 120;
 
   const events: HubEvent[] = [];
   const tasks: Task[] = [];
@@ -45,7 +46,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
   const titleIn = (text: string) => (text.match(/^question:\s*(.+)$/m) ?? text.match(/^#\s+(.+)$/m))?.[1];
   const skills = createDemoSkills(iso);
   const docs = new Map<string, string>();
-  let demoSecrets: { name: string; updated: string }[] = [{ name: "SLACK_APP_TOKEN", updated: iso(60 * 24 * 3) }, { name: "SLACK_USER_TOKEN", updated: iso(60 * 24 * 3) }];
+  let demoSecrets: { name: string; updated: string }[] = [{ name: "DISCORD_BOT_TOKEN", updated: iso(60 * 24 * 3) }, { name: "SLACK_APP_TOKEN", updated: iso(60 * 24 * 3) }, { name: "SLACK_USER_TOKEN", updated: iso(60 * 24 * 3) }];
   const DEMO_IP = "203.0.113.7";
   let demoAllowList: string[] = [];
   const demoAllow = () => ({ entries: demoAllowList.map((value) => ({ value, mine: value === DEMO_IP || value === "203.0.113.0/24" })), on: demoAllowList.length > 0, ip: DEMO_IP, machines: [], pending: null });
@@ -121,12 +122,12 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
     channels.push({ slug: "website", name: L("Website", "网站改版"), goal: L("Launch the new website by Friday", "周五前上线新网站"), created: iso(60 * 50), archived: false, due: friday(), repos: ["acme/website"], notes: L("Static site. `npm test` runs the link and image checks.", "静态网站。`npm test` 会检查链接和图片。") });
     cards.push(
       { id: "D-0041", kind: "decision", question: L("Merge PR #42 (flaky login test fix)?", "合并 PR #42（登录测试修复）吗？"), held: true, task: "T-0116", open: true,
-        options: [L("A: Merge it", "A: 合并"), L("B: Wait for another review", "B: 等再审一次"), L("C: Close it", "C: 关闭")] },
-      { id: "P-0007", kind: "proposals", question: L("Routine suggestions", "例行任务建议"), held: false, open: true,
+        options: [L("A: Merge it", "A: 合并"), L("B: Wait for another review", "B: 等再审一次"), L("C: Close the PR", "C: 关闭 PR")] },
+      { id: "P-0007", kind: "proposals", question: L("Automation suggestions", "自动化提议"), held: false, open: true,
         options: [L("1 Check broken links on the website every day", "1 每天检查网站死链"), L("2 Post a Friday summary of finished work", "2 每周五总结完成的工作"), "all", "none"] },
     );
 
-    docs.set("/media/demo-report.md", L(
+    docs.set("/media/flaky-login-test.md", L(
       "# Flaky login test\n\n**Cause:** the test clicked *Sign in* before the session cookie was written, so one run in ten saw no session.\n\n**Fix:** wait for the cookie before navigating (PR #42).\n\n| Runs | Before | After |\n|---|---|---|\n| CI | 45 / 50 | 50 / 50 |\n",
       "# 登录测试不稳定\n\n**原因：**测试在 session cookie 写入前就点了「登录」，所以十次里有一次拿不到 session。\n\n**修复：**跳转前先等 cookie（PR #42）。\n\n| 运行 | 修复前 | 修复后 |\n|---|---|---|\n| CI | 45 / 50 | 50 / 50 |\n"));
     files.set("memory/preferences.md", { updated: iso(60 * 30), content: L(
@@ -148,7 +149,11 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
     ]);
     Object.assign(files.get("memory/lessons.md")!, { version: 2, by: "linux-box", updated: iso(38) });
     Object.assign(files.get("knowledge/website.md")!, { used: ["T-0115", "T-0117"] });
-    Object.assign(files.get("memory/preferences.md")!, { by: "owner", used: ["T-0116", "T-0117", "T-0118"] });
+    past.set("memory/preferences.md", [
+      { seq: ++seq, version: 2, ts: iso(60 * 30), by: "studio", msg: "", task: "T-0112", content: files.get("memory/preferences.md")!.content },
+      { seq: ++seq, version: 1, ts: iso(60 * 24 * 12), by: "owner", msg: "", content: files.get("memory/preferences.md")!.content.replace(/- [^\n]*\n$/, "") },
+    ]);
+    Object.assign(files.get("memory/preferences.md")!, { version: 2, by: "studio", used: ["T-0116", "T-0117", "T-0118"] });
     files.set("agents/dev/memory.md", { updated: iso(60 * 24 * 30), content: L("# Old notes on development\n\n- CI needs Node 22.\n", "# 以前的开发笔记\n\n- CI 需要 Node 22。\n") });
     files.set("decisions/closed/D-0038.md", { updated: iso(60 * 24 * 4), content: L( // as closeDecision in src/decisions.ts files it
       `---\nid: D-0038\nquestion: Merge the fix of the flaky checkout test?\noptions: A: Merge it | B: Close it and look for the cause\nrecommendation: A\nanswer: B\nanswered_by: owner(app)\nanswered: ${iso(60 * 24 * 4)}\n---\n## Context\nThe test passes with the fix, but it also fails on main without it.\n\n## Options\n- A: Merge it\n- B: Close it and look for the cause\n\n## Answer (owner(app))\nB\n`,
@@ -179,12 +184,17 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
           { host: "win-pc", priority: 0, tags: [], caps: ["os:windows", "arch:x64", "cli:claude"] },
         ],
         max_parallel: 3,
-        tz: "Asia/Shanghai",
+        tz: new Intl.DateTimeFormat().resolvedOptions().timeZone, // clock() above uses this device’s local time
         media_days: 30,
         slack: {
           state: "connected", team: "Acme", user: L("you", "你"), received: 6, replied: 2, waiting: 0,
           rules: { enabled: true, channels: ["C0123ABCD"], daily_limit: 10, signature: "" },
           manifest: { display_information: { name: "Noob" } },
+        },
+        discord: {
+          state: "connected", bot: "noob", app: "2100000000000000001", permissions: "274877975552", received: 4, replied: 1, waiting: 0,
+          guilds: [{ id: "2100000000000000002", name: "Acme", channels: [{ id: "2100000000000000003", name: "help" }, { id: "2100000000000000004", name: "questions", forum: true }] }],
+          rules: { enabled: true, guilds: [{ id: "2100000000000000002", name: "Acme", channels: ["2100000000000000003"] }], daily_limit: 20, signature: "" },
         },
       },
       options: { clis: [["claude"], ["codex", "claude"], ["claude", "codex"], ["codex"], ["agy", "claude"], ["claude", "agy"], ["agy"], ["claude", "codex", "agy"]], autonomy: ["onboarding", "assisted", "autonomous"] },
@@ -206,7 +216,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
     ] satisfies Block[] });
     emit({ ...at(75), from: "owner", kind: "owner", text: L("The login test keeps failing on CI, please look into it", "CI 上登录测试老是挂，帮我看看") });
     emit({ ...at(74), from: "hub", kind: "notice", ref: "T-0116", text: L("On it: T-0116 Fix the flaky login test.", "收到，已建任务 T-0116：修复不稳定的登录测试。") });
-    emit({ ...at(40), from: "noob@linux-box", kind: "notice", ref: "T-0116", text: L("Fixed: the test raced the session cookie. PR #42 waits for it; 50 CI runs passed. [Report](/media/demo-report.md)", "修好了：测试和 session cookie 有竞争。PR #42 改为等待 cookie，CI 连跑 50 次全过。[报告](/media/demo-report.md)") });
+    emit({ ...at(40), from: "noob@linux-box", kind: "notice", ref: "T-0116", attachments: ["/media/flaky-login-test.md"], text: L("Fixed: the test raced the session cookie. PR #42 waits for it; 50 CI runs passed.", "修好了：测试和 session cookie 有竞争。PR #42 改为等待 cookie，CI 连跑 50 次全过。") });
     const d = cards[0];
     emit({ ...at(39), from: "hub", kind: "decision", ref: d.id, text: L(`${d.question}\n\nThe fix is small and CI is green: 50 of 50 runs passed, 45 of 50 before.\n\nRecommended: *A*`, `${d.question}\n\n改动很小，CI 全绿：连跑 50 次都过，之前 50 次里过 45 次。\n\n建议：*A*`), options: d.options,
       similar: [{ id: "D-0038", question: L("Merge the fix of the flaky checkout test?", "合并结账测试的修复吗？"), answer: L("B: Close it and look for the cause", "B: 关掉，先找原因"), at: iso(60 * 24 * 4) }], blocks: [
@@ -216,30 +226,35 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         { title: L("The task that found the cause", "查出原因的任务"), ref: "T-0116" },
       ] },
     ] satisfies Block[] });
-    emit({ ...at(20), from: "hub", kind: "proposals", ref: "P-0007", text: L("Routines I could take over. Pick the ones to approve:\n1. Check broken links on the website every day\n2. Post a Friday summary of finished work", "这些例行工作我可以接手，选你要批准的：\n1. 每天检查网站死链\n2. 每周五总结完成的工作"), options: cards[1].options, items: [
+    emit({ ...at(20), from: "hub", kind: "proposals", ref: "P-0007", text: L("Automations I could set up. Pick the ones to approve:\n1. Check broken links on the website every day\n2. Post a Friday summary of finished work", "这些事我可以自动做，选你要批准的：\n1. 每天检查网站死链\n2. 每周五总结完成的工作"), options: cards[1].options, items: [
       { n: 1, title: L("Check broken links on the website every day", "每天检查网站死链"), why: L("Two links broke this month and stayed broken for days", "这个月断过两个链接，都过了好几天才发现"), project: "website", every: "daily 08:00", automation: "links" },
       { n: 2, title: L("Post a Friday summary of finished work", "每周五总结完成的工作"), why: L("You asked for one by hand on the last two Fridays", "最近两个周五你都手动要过一次"), every: "weekly FRI 17:00" },
     ] });
     emit({ ...at(5), from: "hub", kind: "notice", ref: "T-0117", channel: "website", text: L("Started T-0117: drafting the launch blog post.", "开始 T-0117：起草发布博客。") });
   }
+  let fleetWaits = false; // "update all machines": the busy ones wait a while
   let seeded = false;
   const ensure = () => { if (!seeded) { seeded = true; seed(); } };
 
   // ---------------------------------------------------------------- views
   const count = (s: string) => tasks.filter((t) => t.state === s).length;
+  const modes = new Map<string, string>(), backupUntil = iso(-130);
+  let update: { at: string; ts: string; state: string } | undefined;
   function status(): Status & { hub: { online: boolean; seen: string } } {
     const active = tasks.filter((t) => t.state === "active");
+    const slots = (settingsView.current.host as { max_parallel?: number } | undefined)?.max_parallel ?? settingsView.effective.max_parallel ?? 3;
     const host = (name: string, os: string, arch: string, clis: string[], primary: boolean) => ({
       host: name, caps: [`os:${os}`, `arch:${arch}`, ...clis.map((c) => `cli:${c}`)], primary, seen: iso(0),
       busy: active.filter((t) => t.host === name).length, os, arch, clis, lan: primary ? "192.168.1.10" : "192.168.1.23",
       stats: { loadRatio: primary ? 0.31 : 0.58, cores: primary ? 12 : 16, memFreePct: 46, diskFreeGB: primary ? 412 : 180, diskFreePct: 58 },
       accounts: [
-        ...clis.map((cli) => ({ cli, name: "default", state: "ok" as const, auth: "oauth" as const, active: true })),
-        ...(primary ? [{ cli: "claude", name: "backup", label: L("Backup", "备用"), state: "cooldown" as const, auth: "oauth" as const, until: iso(-130) }] : []),
+        ...clis.map((cli) => ({ cli, name: "default", state: "ok" as const, auth: "oauth" as const, mode: modes.get(`${name}/${cli}`), active: modes.get(`${name}/${cli}`) !== "backup" })),
+        ...(primary ? [{ cli: "claude", name: "backup", label: L("Backup", "备用"), state: "cooldown" as const, auth: "oauth" as const, mode: modes.get(`${name}/claude`), until: backupUntil }] : []),
       ],
       running: active.filter((t) => t.host === name).map((t) => ({ id: t.id, title: t.title, agent: t.agent, started: t.started, activity: t.activity })),
       recent: tasks.filter((t) => t.host === name && t.state === "done").slice(0, 3).map((t) => ({ id: t.id, title: t.title, state: "done", finished: t.finished })),
-      slots: 3, free: Math.max(0, 3 - active.filter((t) => t.host === name).length),
+      slots, free: Math.max(0, slots - active.filter((t) => t.host === name).length),
+      update: update && fleetWaits && active.some((t) => t.host === name) ? { ...update, state: "waiting" } : update,
       rev: "e2ddc14b7f0c3d9a8e6f5b4c3d2e1f0a9b8c7d6e", rev_url: "https://github.com/LVtomatoJ/noob",
     });
     return {
@@ -248,7 +263,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       recent: tasks.filter((t) => t.state !== "active" && t.state !== "cancelled" && !t.quiet).sort((a, b) => String(b.updated).localeCompare(String(a.updated))),
       decisions: cards.filter((c) => c.open).map(({ id, kind, question, held, task }) => ({ id, kind, question, held, ...(task ? { task } : {}) })),
       hosts: [host("studio", "macos", "arm64", ["claude", "codex", "agy"], true), host("linux-box", "linux", "x64", ["claude", "codex"], false)],
-      skills: skills.status(),
+      update, skills: skills.status(),
       hub: { online: true, seen: iso(0) },
     };
   }
@@ -286,7 +301,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         if (have) have.enabled = true;
         else if (x.every) { x.automation = "friday-summary"; settingsView.effective.routines.push({ name: x.automation, desc: x.title, every: x.every, enabled: true, custom: true, task: true, prompt: x.title, ...clock(17, 5) }); }
       }
-      return later(900, () => say({ from: "hub", kind: "notice", ref, text: n ? L(`Approved ${n} routine${n > 1 ? "s" : ""}. They start on their next schedule.`, `已批准 ${n} 个例行任务，到点就会开始。`) : L("Noted, none of them.", "好的，都不要。") }));
+      return later(900, () => say({ from: "hub", kind: "notice", ref, text: n ? L(n === 1 ? "Approved 1 automation. It starts on its next schedule." : `Approved ${n} automations. They start on their next schedule.`, `已批准 ${n} 个自动化，到点就会开始。`) : L("Noted, none of them.", "好的，都不要。") }));
     }
     later(900, () => say({ from: "hub", kind: "notice", ref: card.task ?? ref, text: L(`Got ${id}: ${choice}.`, `收到 ${id}：${choice}。`) }));
     if (/^A/i.test(choice)) later(2500, () => say({ from: "noob@linux-box", kind: "notice", ref: card.task, text: L("Merged PR #42 (squash). CI on main is green.", "已合并 PR #42（squash），main 上 CI 全绿。") }));
@@ -303,8 +318,10 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
   function work(owner: HubEvent) {
     const text = owner.text.trim();
     const m = text.match(/^\s*([DLP]-[A-Z]?\d{4,})\s+(.+)$/s);
-    if (m) return answer(m[1], m[2].trim(), owner.ref);
-    if (owner.ref && /^[DLP]-/.test(owner.ref)) return answer(owner.ref, text, owner.ref);
+    const id = m?.[1] ?? (/^[DLP]-/.test(owner.ref ?? "") ? owner.ref! : ""), said = m ? m[2].trim() : text;
+    if (id && !settles(id, !!events.find((e) => e.ref === id)?.items?.length, said)) // as the servers: a question about a list leaves it open
+      return later(900, () => say({ from: "hub", kind: "notice", text: L("Each one takes a few minutes on a machine that is free. The list stays open until you pick.", "每一件只占空闲机器几分钟。清单还开着，等你选。") }));
+    if (id) return answer(id, said, owner.ref);
     if (owner.thread && owner.ref) {
       const at = tasks.find((x) => x.id === owner.ref && x.state === "active");
       if (at?.activity) later(700, () => { if (at.activity) { at.activity = { ...at.activity, at: iso(), heard: owner.id }; pushStatus(); } });
@@ -396,6 +413,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
           return o;
         };
         settingsView = { ...settingsView, current: deep(settingsView.current, b) };
+        if (b.host) pushStatus();
         return ok(settingsView);
       }
       case "GET /api/tasks": {
@@ -478,8 +496,20 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         later(600, () => { const t = newTask(r.desc || String(b.name), r.prompt ?? "", r.project); t.source = source; if (busy) { t.state = "inbox"; delete t.activity; delete t.started; } pushStatus(); });
         return ok({ ok: true, queued: busy });
       }
+      case "POST /api/slack/check": return ok({ ok: true, check: { at: iso(), items: [
+        { id: "app_token", status: "ok" }, { id: "user_token", status: "ok", detail: `@${L("you", "你")} · Acme` },
+        ...["channels:history", "groups:history", "im:history", "mpim:history", "chat:write", "channels:read", "groups:read", "users:read"].map((s) => ({ id: `scope:${s}`, status: "ok" })),
+        ...settingsShown(settingsView).effective.slack!.rules.channels.map((c) => ({ id: `channel:${c}`, status: "ok" })),
+      ] } });
+      case "POST /api/fleet/auth":
+        modes.set(`${b.host}/${b.cli}`, String(b.mode));
+        later(400, pushStatus);
+        return ok();
       case "POST /api/fleet/update":
-        later(800, () => say({ from: "hub", kind: "system", text: L("Every machine is already on the latest version.", "所有机器都已经是最新版本。") }));
+        update = { at: iso(), ts: iso(), state: "updating" }; fleetWaits = false;
+        pushStatus();
+        later(800, () => { update = { at: update!.at, ts: iso(), state: "current" }; fleetWaits = true; pushStatus(); });
+        later(4_000, () => { fleetWaits = false; pushStatus(); say({ from: "hub", kind: "system", text: L("Every machine is on the latest version.", "所有机器都已经是最新版本。") }); });
         return ok();
       case "GET /api/files/list": {
         const prefix = q("prefix");
@@ -492,7 +522,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       case "GET /api/files/history": {
         const path = q("path"), f = files.get(path);
         const all = past.get(path) ?? (f ? [{ seq: 1, version: f.version ?? 1, ts: f.updated, by: f.by ?? "studio", msg: "", content: f.content }] : []);
-        return ok({ history: all.slice(0, Number(q("limit")) || 50).map(({ content, ...h }) => ({ ...h, hash: String(h.seq), deleted: false, size: content.length, ...(q("content") === "1" ? { content } : {}) })) });
+        return ok({ history: all.slice(0, Number(q("limit")) || 50).map(({ content, ...h }) => ({ ...h, hash: String(h.seq), deleted: false, size: content.length, ...(q("content") === "1" ? { content: btoa(String.fromCharCode(...new TextEncoder().encode(content))) } : {}) })) });
       }
       case "POST /api/files/revert": {
         const path = String(b.path ?? ""), h = past.get(path)?.find((x) => x.seq === Number(b.seq)), f = files.get(path);
@@ -505,7 +535,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         const words = q("q").toLowerCase().split(/\s+/).filter(Boolean);
         return ok({ files: words.length ? [...files].filter(([path]) => !/^(?:reports|decisions)\//.test(path)).flatMap(([path, f]) => {
           const lines = f.content.split("\n").filter((l) => words.some((w) => l.toLowerCase().includes(w)));
-          return words.every((w) => `${path}\n${f.content}`.toLowerCase().includes(w)) ? [{ path, updated: f.updated, count: lines.length, lines: lines.slice(0, 4) }] : [];
+          return words.every((w) => `${path}\n${f.content}`.toLowerCase().includes(w)) ? [{ path, title: titleIn(f.content), updated: f.updated, count: lines.length, lines: lines.slice(0, 4) }] : [];
         }) : [] });
       }
       case "POST /api/files/write": {

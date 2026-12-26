@@ -26,7 +26,7 @@ function chat(calls: string[], over: Partial<MenuChat> = {}): MenuChat {
   return {
     sidebar: true, pending: 2,
     settings: c("settings"), toggleSidebar: c("sidebar"), go: (place) => calls.push(`go:${place}`), tasks: c("tasks"),
-    next: c("next"), previous: c("previous"), reply: c("reply"), bottom: c("bottom"), compose: c("compose"), shortcuts: c("shortcuts"),
+    next: c("next"), previous: c("previous"), reply: c("reply"), bottom: c("bottom"), compose: c("compose"), search: c("search"), shortcuts: c("shortcuts"),
     ...over,
   };
 }
@@ -59,21 +59,23 @@ describe("application menu", () => {
     const calls: string[] = [];
     const m = appMenu(chat(calls), app(calls));
     const go = sub(m, "Go");
-    expect(item(go, "Next Decision").shortcut).toBe("alt+j");
+    expect(item(go, "Next Thing Waiting").shortcut).toBe("alt+j");
     expect(item(sub(m, "Help"), "Keyboard Shortcuts").when).toBe("notEditing");
     item(sub(m, "Noob"), "Settings…").onSelect!();
     item(sub(m, "View"), "Hide Sidebar").onSelect!();
-    item(go, "Next Decision").onSelect!();
-    item(go, "Workbench").onSelect!();
+    item(go, "Next Thing Waiting").onSelect!();
+    item(go, "Today").onSelect!();
     item(go, "Skills").onSelect!();
     item(go, "All Tasks").onSelect!();
-    expect(calls).toEqual(["settings", "sidebar", "next", "go:workbench", "go:skills", "tasks"]);
+    item(go, "Hand Over a Job…").onSelect!();
+    item(go, "Search…").onSelect!();
+    expect(calls).toEqual(["settings", "sidebar", "next", "go:today", "go:skills", "tasks", "compose", "search"]);
   });
 
-  test("no decisions waiting disables the decision items; a folded sidebar offers to show it", () => {
+  test("nothing waiting disables the items about it; a folded sidebar offers to show it", () => {
     lang.set("en");
     const m = appMenu(chat([], { pending: 0, sidebar: false }), app([]));
-    expect(item(sub(m, "Go"), "Next Decision").disabled).toBe(true);
+    for (const label of ["Next Thing Waiting", "Previous Thing Waiting", "Reply to It"]) expect(item(sub(m, "Go"), label).disabled).toBe(true);
     expect(item(sub(m, "Go"), "All Tasks").disabled).toBe(false);
     expect(item(sub(m, "View"), "Show Sidebar")).toBeDefined();
   });

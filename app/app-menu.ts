@@ -1,8 +1,8 @@
 // The application menu: macOS's menu bar (on Windows it is each window's bar, hidden here with the title bar; on Linux
 // only its shortcuts work). It follows NSH's standard layout: the app menu, Edit, View, Go, Window and Help, with the
 // platform's roles for the system's own items. Noob picks its language itself (./i18n), so the roles carry its labels.
-import { effect } from "nsh";
-import { isAvailable as hasWindow, Menu, type MenuItem } from "nsh/desktop";
+import { effect, untracked } from "nsh";
+import { isAvailable as hasWindow, Menu, type MenuItem, Window } from "nsh/desktop";
 import { type Place, PLACES } from "./desk";
 import { L } from "./i18n";
 
@@ -21,7 +21,9 @@ export type MenuChat = {
   previous: () => void;
   reply: () => void;
   bottom: () => void;
+  /** Hand over a job. */
   compose: () => void;
+  search: () => void;
   shortcuts: () => void;
 };
 
@@ -113,12 +115,13 @@ export function appMenu(chat: MenuChat | null, app: MenuApp): MenuItem[] {
         ...PLACES().map(([place, label]) => ({ label, disabled: off, onSelect: () => chat?.go(place) })),
         { label: L("All Tasks", "全部任务"), disabled: off, onSelect: () => chat?.tasks() },
         sep,
-        { label: L("Next Decision", "下一个待决策"), shortcut: "alt+j", disabled: noDecision, onSelect: () => chat?.next() },
-        { label: L("Previous Decision", "上一个待决策"), shortcut: "alt+k", disabled: noDecision, onSelect: () => chat?.previous() },
-        { label: L("Reply to Decision", "回复当前决策"), shortcut: "alt+r", disabled: noDecision, onSelect: () => chat?.reply() },
+        { label: L("Next Thing Waiting", "下一件等你的事"), shortcut: "alt+j", disabled: noDecision, onSelect: () => chat?.next() },
+        { label: L("Previous Thing Waiting", "上一件等你的事"), shortcut: "alt+k", disabled: noDecision, onSelect: () => chat?.previous() },
+        { label: L("Reply to It", "回复这件事"), shortcut: "alt+r", disabled: noDecision, onSelect: () => chat?.reply() },
         sep,
         { label: L("Back to Bottom", "回到底部"), shortcut: "alt+g", disabled: off, onSelect: () => chat?.bottom() },
-        { label: L("Focus Message Box", "聚焦输入框"), shortcut: "mod+k", disabled: off, onSelect: () => chat?.compose() },
+        { label: L("Hand Over a Job…", "交代一件事…"), shortcut: "mod+n", disabled: off, onSelect: () => chat?.compose() },
+        { label: L("Search…", "搜索…"), shortcut: "mod+k", disabled: off, onSelect: () => chat?.search() },
       ],
     },
     {
@@ -146,5 +149,7 @@ export function appMenu(chat: MenuChat | null, app: MenuApp): MenuItem[] {
 /** Sets the application menu on desktops, following `chat`, the app's state and the language. */
 export function setupAppMenu(chat: () => MenuChat | null, app: () => MenuApp) {
   if (!hasWindow) return;
-  effect(() => Menu.setApplicationMenu(appMenu(chat(), app())));
+  // on macOS the menu outlives the main window, which closing only hides: what an item does is to be seen
+  const front = (c: MenuChat) => Object.fromEntries(Object.entries(c).map(([k, v]) => [k, typeof v === "function" ? (...a: unknown[]) => { untracked(() => Window.get("main"))?.focus(); (v as (...a: unknown[]) => void)(...a); } : v])) as MenuChat;
+  effect(() => { const c = chat(); Menu.setApplicationMenu(appMenu(c && front(c), app())); });
 }

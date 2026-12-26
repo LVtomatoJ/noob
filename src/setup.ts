@@ -1,6 +1,6 @@
 // noob init / install / update — out-of-the-box setup and self-update.
 import { $ } from "bun";
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, win32 } from "node:path";
 import { type Cfg, CODE, DATA, HOME_DIR, L, P, isCloudDeployHost } from "./core";
@@ -8,6 +8,7 @@ import { acceptNew, acceptRule } from "./guard";
 import { machineName } from "./machine";
 import { sample } from "./resources";
 import { HISTORY_OFF } from "./sessions";
+import { taskTmpEnv } from "./tasktmp";
 
 const STATE_DIRS = [
   "tasks/proposed", "tasks/rejected", "tasks/waiting", "tasks/inbox", "tasks/active", "tasks/blocked", "tasks/failed", "tasks/done",
@@ -198,8 +199,8 @@ export const SUITE_DEADLINE_MS = 30 * 60_000;
 
 /** Run a command to completion, or kill its whole process group once `ms` passes (caffeinate and bun test's own
  *  workers included, so nothing is left holding the code directory). */
-export async function runWithDeadline(cmd: string[], cwd: string, ms: number): Promise<{ exitCode: number; stdout: string; stderr: string; timedOut: boolean }> {
-  const p = Bun.spawn(cmd, { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: process.platform !== "win32", windowsHide: true });
+export async function runWithDeadline(cmd: string[], cwd: string, ms: number, env: Record<string, string> = {}): Promise<{ exitCode: number; stdout: string; stderr: string; timedOut: boolean }> {
+  const p = Bun.spawn(cmd, { cwd, env: { ...process.env, ...env }, stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: process.platform !== "win32", windowsHide: true });
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
@@ -304,7 +305,10 @@ export async function selfUpdate(opts: { busy?: number; force?: boolean; deploy?
   // A sleeping Mac can exhaust test timeouts during maintenance wakes. Keep it awake only for validation
   // (-s also prevents system sleep on AC); caffeinate releases its assertions and preserves the test exit code.
   const testCmd = process.platform === "darwin" ? ["/usr/bin/caffeinate", "-is", "bun", "test"] : ["bun", "test"];
-  const test = await runWithDeadline(testCmd, CODE, SUITE_DEADLINE_MS);
+  // Not in /tmp on Linux: agents had filled its quota there, and a valid release failed 13 tests with EDQUOT (2026-12-26)
+  const tmpEnv = taskTmpEnv("update");
+  const test = await runWithDeadline(testCmd, CODE, SUITE_DEADLINE_MS, tmpEnv);
+  if (tmpEnv.TMPDIR) try { rmSync(tmpEnv.TMPDIR, { recursive: true, force: true }); } catch {} // the suite leaves folders behind
   if (deps.exitCode !== 0 || test.exitCode !== 0) {
     await g("reset", "--hard", "-q", head); // roll back a bad release
     await $`bun install --frozen-lockfile`.cwd(CODE).quiet().nothrow();

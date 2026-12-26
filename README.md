@@ -6,14 +6,17 @@ An AI agent that does the work on your own machines and asks you for the decisio
 
 [Install](#install) · [Desktop app](#apps) · [How it works](docs/architecture.md) · [Contributing](CONTRIBUTING.md)
 
-<img width="2000" height="1390" alt="The workbench: two cards wait for an answer, with the running tasks beside them" src="website/public/screenshot.png" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="website/public/shots/window-en-dark.webp" />
+  <img width="100%" alt="Noob in a wide window: the places on the left, then Today with what waits for you on top, and the question that is open beside it" src="website/public/screenshot.png" />
+</picture>
 
 Noob is a background service on one or more of your computers, plus a small server in your own Cloudflare account. It runs the AI command-line tools you already have (Claude Code, Codex, Antigravity). You tell it what you need from a browser, a phone or the desktop app, and it comes back with a result or a question.
 
 - **One agent does every task.** It plans, does the work and checks it. It calls in a second agent only for an independent review or for parts that can run side by side. Work that must not have your rights goes to a [guest worker](docs/guest-workers.md).
 - **Skills say how.** A skill is a folder with a `SKILL.md`: how to review a pull request, write a report, judge a screen. The agent picks the ones that fit the task. Seventeen come with Noob, and you can add your own, for all work or for one project. More in [docs/skills.md](docs/skills.md).
 - **Skills improve.** Noob learns from failed work and from your corrections, and proposes a new version with its evidence. You publish it or turn it down, or let low-risk changes go live by themselves. Every version is kept, and a learned one that clearly does worse than the one before is taken back automatically.
-- **You decide what matters.** A merge, a release or a choice only you can make arrives as a card with options and a recommendation. Answer it in one tap.
+- **You decide what matters.** A merge, a release or a choice only you can make arrives as a card with options, a recommendation and what it is based on. Answer it in one tap.
 - **Automations** start work by themselves, at a set time or when something happens: a daily report, a look at open pull requests, a weekly check.
 - **Every machine helps.** Machines take tasks when they are online and are never waited for, unless only one of them can do the job.
 
@@ -89,7 +92,7 @@ Email codes, language and updates work differently for such a Worker: see [deplo
 
 ## Apps
 
-Your Noob address works in any browser. On a phone, add it to the home screen and turn on notifications there; there is no Android or iPhone app to download.
+Your Noob address works in any browser. On a phone, add it to the home screen and turn on notifications there; there is no Android or iPhone app to download. A notification opens the question it is about, and some browsers let you answer on the notification itself.
 
 The desktop app is optional. It still installs under the project's earlier name, **Noop**:
 
@@ -109,16 +112,19 @@ To look around first, install the app and choose **Try the demo** on its sign-in
 
 ## Use
 
-Say what you need, in your own words. Noob makes it a task, works on it and reports back. The app has six places:
+Say what you need, in your own words. Noob makes it a task, works on it and reports back. The app has these places:
 
 | Place | What it holds |
 |---|---|
-| Workbench | What waits for you, what is running, problems and recent results, and the conversation |
+| Today | What waits for you, what went wrong, what is under way and what is done |
 | Projects | Long-running goals, each with its own tasks, automations, knowledge and skills |
 | Automations | Work that starts by itself, at a set time or when something happens |
 | Skills | The library, its versions and the changes Noob proposes |
-| Machines | Which computers are online and how work is spread over them |
 | Knowledge | Your rules, what Noob remembers and what it knows about each project |
+| Machines | Which computers are online and how work is spread over them |
+| Chat | Everything you and Noob said to each other |
+
+You can add something to a task at any time. Claude Code takes it in while it works; Codex and Antigravity get it when their current run ends. A failed task can run again, and a cancelled one can come back. One search finds tasks, projects, reports and what was said.
 
 How much it does without asking is up to you, for everything or for a single automation or project:
 

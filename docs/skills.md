@@ -76,7 +76,7 @@ noob skill rollback <id> --reason "why"          # take back a learned version
 noob skill log                                   # latest changes to the library
 ```
 
-An id is `<name>` for a shared skill and `<project>/<name>` for a project's own; the project is the slug of its [channel](channels.md). The terminal acts with the machine key, so it can propose but not approve. Publishing or turning down a proposal, writing and editing a skill, going back to any version, archiving and locking are done in the app, under **Skills**.
+An id is `<name>` for a shared skill and `<project>/<name>` for a project's own; the project is the slug of its [channel](channels.md). The terminal acts with the machine key, so it can propose but not approve. Publishing or turning down a proposal, writing and editing a skill, going back to any version, archiving and locking are done in the app, under **Skills**; a proposal that waits is on **Today** as well.
 
 ## Store and versions
 
@@ -89,7 +89,7 @@ A version never changes once it is stored. The skill points at the version in us
 | `proposed` | waits for the owner |
 | `active` | in use |
 | `superseded` | replaced by a later version or a newer proposal |
-| `rejected` | turned down; the same content is not accepted as a proposal again |
+| `rejected` | turned down; the same content is not accepted as a proposal again, but the owner can let it wait again |
 | `rolled_back` | was in use and was taken back; the same content, proposed again, waits for the owner |
 
 Each version also has an origin: `builtin` (shipped with Noob, in the first fill or a later release), `owner` (saved by the owner) or `learned` (came in as a proposal, also after the owner approved it).

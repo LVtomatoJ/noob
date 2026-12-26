@@ -38,7 +38,7 @@ import { localSkills, skillStore } from "./skills";
 import { isPick } from "./autonomy";
 import { IGNORE } from "./decisions";
 import { level, routineOf } from "./work";
-import { ensureWebClient } from "./webclient";
+import { ensureWebClient, webHeaders } from "./webclient";
 import { localSecretList, localSecretPut, localSecretReveal } from "./secrets";
 import { checkSlack, OLD_MARK, SLACK_MANIFEST, slackOn, slackStatus } from "./slack";
 import { DISCORD_PERMISSIONS, discordRules, discordStatus } from "./discord";
@@ -307,7 +307,7 @@ export function status() {
     tasks: Object.fromEntries(["proposed", "inbox", "active", "waiting", "blocked", "failed", "done"].map((f) => [f, count(f)])),
     active,
     // every open task (queued, waiting on sub-tasks or something slow, blocked), the newest finished ones that did something and
-    // what failed in the last three days (the app's Problems, app/workbench.ts), unless its automation went well since; a task copied in two folders mid-sync shows once, as running
+    // what failed in the last three days (the app's Problems, app/today.ts), unless its automation went well since; a task copied in two folders mid-sync shows once, as running
     recent: (() => {
       const rest = others.filter((t) => !active.some((a) => a.id === t.id));
       const open = rest.filter((t) => ["inbox", "nohost", "waiting", "parked", "blocked"].includes(t.state));
@@ -872,7 +872,7 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
       if (existsSync(join(NSH_WEB, "index.html")) && !url.pathname.startsWith("/api/") && !url.pathname.startsWith("/media/")) {
         const rel = url.pathname === "/" ? "index.html" : decodeURIComponent(url.pathname).replace(/^\/+/, "");
         const f = join(NSH_WEB, rel);
-        if (!rel.includes("..") && existsSync(f) && statSync(f).isFile()) return new Response(Bun.file(f));
+        if (!rel.includes("..") && existsSync(f) && statSync(f).isFile()) return new Response(Bun.file(f), { headers: webHeaders(rel) });
       }
       if (url.pathname === "/" || url.pathname === "/index.html")
         return new Response(Bun.file(join(import.meta.dir, "..", "web", "index.html")));

@@ -1,5 +1,5 @@
 - The product is now called Noob. The app keeps its earlier name for now.
-- A new workbench: what waits for you, what is running, problems and results in one place.
+- Today: what waits for you, what went wrong, what is under way and what is done, in one place.
 - Projects, automations, skills, machines and knowledge each have their own page.
 - One agent does every task and works by skills you can read, change and roll back.
 - Noob proposes better versions of its skills; you decide which ones it uses.

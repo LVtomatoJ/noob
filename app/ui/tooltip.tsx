@@ -2,10 +2,10 @@ import type { ViewStyle } from "nsh";
 import { Text, View } from "nsh";
 import { Tooltip as BaseTooltip } from "nsh/base";
 import { createPresence, type PopupSide } from "./popup";
-import { alpha, colors } from "./theme";
+import { colors, float } from "./theme";
 import { corner, font, leading, space } from "./tokens";
 
-/** The bubble: the popup surface (the theme's `popover`, one hairline, a soft shadow) at the badge's tighter radius. */
+/** The bubble: the popup surface at the badge's tighter radius. */
 const bubble = (): ViewStyle => ({
   flexDirection: "row",
   alignItems: "center",
@@ -14,10 +14,7 @@ const bubble = (): ViewStyle => ({
   paddingVertical: space.xs,
   borderRadius: corner.icon,
   borderCurve: "continuous",
-  borderWidth: 0.5,
-  borderColor: alpha(colors.text, 0.12),
-  backgroundColor: colors.popover,
-  boxShadow: "0 4px 12px rgba(0,0,0,0.12)",
+  ...float(true),
 });
 
 /** What a tooltip shows: its text, then the keys of a `shortcut`, faint. Also the static sample of the preview. */

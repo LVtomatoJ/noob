@@ -1,128 +1,107 @@
-// 执行节点: the machines work runs on, what each does and still has in quota, and how work is spread over them.
-import { cleanup, signal, Text, View } from "nsh";
-import type { JSX, Signal } from "nsh";
+// The same machines in three places: at a glance on Noob, side by side here, and one at a time on their own pages.
+import { cleanup, computed, signal, View, windowSize, type JSX, type Signal } from "nsh";
 import { Input } from "nsh/base";
 import { type Desk, keepsWriting } from "../desk";
-import { cliName, type HostInfo, loadOf, osOf, patches, updateLine } from "../hub";
+import { activityLine, cliName, type HostInfo, loadOf, patches, type SettingsView, updateLine } from "../hub";
 import { L } from "../i18n";
-import { ago, Block, clock, Empty, fieldHover, fieldLook, Head, Line, linkColor, Page, PrimaryBadge, Problem, RunnerPick, since } from "../parts";
-import { Badge, Button, colors, controlFont, fieldFocus, Indicator, NumberField, SettingsGroup, SettingsItem, size, Spinner, touch } from "../ui";
+import { ago, clock, fieldLook, PrimaryBadge, RunnerPick, since } from "../parts";
+import { accountTitle } from "../settings/accounts";
+import { privName } from "../settings/parts";
+import { BarButton, Button, Card, Code, colors, controlFont, corner, dense, duration, fieldFocus, focusRing, Group, H, hovered, Icon, Live, Meter, NumberField, Panel, Ring, Row, RowLine, Screen, T, V, well } from "../ui";
 
-/** The programs that do the work, in the order they are listed everywhere. */
-const RUNNERS = ["claude", "codex", "agy"];
+export const RUNNERS = ["claude", "codex", "agy"];
+type HostRow = NonNullable<SettingsView["effective"]["hosts"]>[number] & { seen?: string };
+export type Machine = HostInfo & { worker_disabled?: boolean };
+export type Account = NonNullable<HostInfo["accounts"]>[number];
 const OS: Record<string, string> = { macos: "macOS", linux: "Linux", windows: "Windows" };
-/** A machine as the settings know it, online or not. */
-type HostRow = { host: string; priority: number; primary?: boolean; tags?: string[]; caps?: string[] };
-/** `worker_disabled`: its heartbeat says it schedules and judges but takes no tasks. */
-type Machine = HostInfo & { worker_disabled?: boolean };
-/** Part of a line; quiet unless it has a colour. */
-type Words = { text: string; color?: string };
-type Account = NonNullable<HostInfo["accounts"]>[number];
+export const abilities = (h: { caps?: string[] }) => (h.caps ?? []).filter((c) => !/^(host|arch|cli|os):/.test(c));
+export function system(h: HostRow | Machine, full = true) {
+  const cap = (name: string) => h.caps?.find((c) => c.startsWith(name + ":"))?.slice(name.length + 1);
+  const os = ("os" in h && h.os) || cap("os") || "";
+  return [OS[os] ?? os, full && (("arch" in h && h.arch) || cap("arch"))].filter(Boolean).join(" ");
+}
+const cores = (n?: number) => n ? L(`${n} cores`, `${n} 核`) : "";
+const join = (xs: string[]) => xs.filter(Boolean).join(L(", ", "，"));
+const loading = () => L("Loading…", "读取中…");
+export const runners = (h: Machine) => [...new Set([...(h.clis ?? []), ...(h.accounts ?? []).map((a) => a.cli)])];
+export const busy = (h: Machine) => h.running?.length || h.busy || 0;
+export const idle = (h: Machine) => h.worker_disabled ? L("Schedules and judges only, takes no tasks", "只负责调度和判断，不接任务") : busy(h) ? L(`${busy(h)} running`, `${busy(h)} 个运行中`) : L("Idle", "空闲");
 
-/** What a machine can do besides its OS and CLIs: every tag it reported, detected or the owner's. */
-const abilities = (h: { caps?: string[] }) => (h.caps ?? []).filter((c) => !/^(host|arch|cli|os):/.test(c));
-const osName = (h: { caps?: string[] }) => { const os = osOf({ caps: h.caps ?? [] } as HostInfo); return OS[os] ?? os; };
-/** An account's name as Settings › AI accounts shows it (`accountTitle` in App.tsx). */
-const accountTitle = (a: Account) => a.label || (a.name !== "default" && a.name !== "api" ? a.name
-  : a.cli === "claude" ? (a.name === "api" ? "claude-api" : "claude") : a.cli === "agy" ? "antigravity" : a.cli);
-/** Heartbeats lag: a cooldown that is over by the clock is over. */
-const stateOf = (a: Account, now: number) => (a.state === "cooldown" && a.until && Date.parse(a.until) <= now ? "ok" : a.state);
+/** Quotas and updates age without another heartbeat. The clock never fetches anything. */
+export function localClock() {
+  const now = signal(Date.now()), timer = setInterval(() => now.set(Date.now()), 5000);
+  cleanup(() => clearInterval(timer));
+  return now;
+}
+
+export function fleet(d: Desk) {
+  const s = d.hub.status, lost = () => s()?.hub?.online === false;
+  const known = () => d.settings.view()?.effective.hosts ?? [];
+  const row = (host: string) => known().find((h) => h.host === host);
+  // The list is pushed by the primary. If it goes away its last push still calls it online.
+  const online = computed((): Machine[] => (s()?.hosts ?? []).filter((h) => !(lost() && h.primary)));
+  const offline = computed(() => {
+    if (!s()) return [];
+    const all = new Map<string, HostRow>(known().map((h) => [h.host, h]));
+    for (const h of s()?.hosts ?? []) {
+      if (lost() && h.primary) all.set(h.host, { priority: 0, ...all.get(h.host), ...h });
+      else all.delete(h.host);
+    }
+    return [...all.values()].map((h) => lost() && h.primary ? { ...h, seen: s()?.hub?.seen ?? h.seen } : h);
+  });
+  const workers = () => online().filter((h) => !h.worker_disabled);
+  const free = () => !lost() && workers().length && workers().every((h) => h.free != null) ? workers().reduce((n, h) => n + h.free!, 0) : undefined;
+  // Pins and task requirements can override priority. Never break a tie or guess a missing capacity.
+  const first = () => {
+    if (!free()) return;
+    const available = workers().filter((h) => h.free! > 0).map((h) => row(h.host));
+    if (!available.every((h) => h != null)) return;
+    const [a, b] = available.sort((a, b) => b.priority - a.priority);
+    return a && a.priority !== b?.priority ? a.host : undefined;
+  };
+  return { lost, online, offline, known, row, free, first, running: () => online().reduce((n, h) => n + busy(h), 0) };
+}
+
+export const stateOf = (a: Account, now: number) => a.state === "cooldown" && a.until && Date.parse(a.until) <= now ? "ok" : a.state;
 const backAt = (until?: string) => (until ? L(`, back at ${clock(until)}`, `，${clock(until)} 恢复`) : "");
-const accountState = (a: Account, now: number): Words => ({
-  ok: { text: L("usable", "可用") }, cooldown: { text: L("out of quota", "额度用完") + backAt(a.until), color: colors.warn },
-  login: { text: L("needs signing in", "需要登录"), color: colors.danger }, off: { text: L("paused", "已暂停"), color: colors.faint },
-} as Record<string, Words>)[stateOf(a, now)] ?? { text: a.state };
+export const accountState = (a: Account, now: number) => ({
+  ok: L("Usable", "可用"), cooldown: L("Out of quota", "额度用完") + backAt(a.until),
+  login: L("Sign-in needed", "需要登录"), off: L("Paused", "已暂停"),
+})[stateOf(a, now)] ?? a.state;
 
-/** One runner's accounts over all machines in a line, each counted once: by its email, a shared Claude account by its
- *  name, any other login by its machine. One that works on some machine works; paused ones are left out. */
-function quota(hosts: HostInfo[], cli: string, now: number): Words[] {
-  const best = new Map<string, { state: string; until?: string }>();
-  const rank = ["ok", "cooldown", "login"];
-  for (const h of hosts) for (const a of h.accounts ?? []) {
-    const state = stateOf(a, now), key = a.identity?.includes("@") ? a.identity : cli === "claude" ? a.name : `${h.host}/${a.name}`, was = best.get(key);
-    if (a.cli !== cli || state === "off") continue;
-    if (!was || rank.indexOf(state) < rank.indexOf(was.state) || (state === was.state && (a.until ?? "") < (was.until ?? ""))) best.set(key, { state, until: a.until });
+/** The accounts a run may use on a machine, as `applyMode` in src/accounts.ts: a pin leaves only its own, unless that one is switched off or gone. */
+const inReach = (h: Machine, cli: string) => {
+  const on = (h.accounts ?? []).filter((a) => a.cli === cli && a.state !== "off"), pinned = on.filter((a) => !a.mode || a.mode === "auto" || [a.name, a.auth ?? "oauth"].includes(a.mode));
+  return pinned.length ? pinned : on;
+};
+/** Count a shared login once, at its best state on any of these machines. A local login belongs to its own machine. */
+export function quota(hosts: Machine[], cli: string, now: number) {
+  const best = new Map<string, Account>(), rank = ["ok", "cooldown", "login"];
+  for (const h of hosts) for (const a of inReach(h, cli)) {
+    const key = a.identity?.includes("@") ? a.identity : cli === "claude" ? a.name : `${h.host}/${a.name}`, was = best.get(key);
+    const order = (x: Account) => rank.indexOf(stateOf(x, now));
+    if (!was || order(a) < order(was) || (order(a) === order(was) && (a.until || "~") < (was.until || "~"))) best.set(key, a);
   }
-  const of = (state: string) => [...best.values()].filter((a) => a.state === state);
+  const of = (state: string) => [...best.values()].filter((a) => stateOf(a, now) === state);
   const ok = of("ok").length, cooling = of("cooldown").length, login = of("login").length;
   const next = of("cooldown").map((a) => a.until ?? "").filter(Boolean).sort()[0];
-  const out: Words[] = [];
-  if (ok) out.push({ text: L(`${ok} ${ok === 1 ? "account" : "accounts"} usable`, `${ok} 个账号可用`), color: colors.text });
-  if (cooling) out.push({ text: L(`${cooling} out of quota`, `${cooling} 个额度用完`) + (next && cooling > 1 ? L(`, the first back at ${clock(next)}`, `，最早 ${clock(next)} 恢复`) : backAt(next)), color: ok ? colors.muted : colors.warn });
-  if (login) out.push({ text: L(`${login} ${login === 1 ? "needs" : "need"} signing in`, `${login} 个需要登录`), color: colors.danger });
-  if (!out.length) out.push({ text: hosts.some((h) => h.clis?.includes(cli) || h.accounts?.some((a) => a.cli === cli)) ? L("No account in use", "没有启用的账号") : L("Not on any machine that is online", "在线的机器都没装"), color: colors.faint });
-  return out;
+  const installed = hosts.some((h) => runners(h).includes(cli));
+  const paused = !best.size && hosts.some((h) => h.accounts?.some((a) => a.cli === cli && a.state === "off"));
+  const ready = hosts.some((h) => !h.worker_disabled && inReach(h, cli).some((a) => stateOf(a, now) === "ok"));
+  const note = [
+    ok ? L(`${ok} ${ok === 1 ? "account" : "accounts"} usable`, `${ok} 个账号可用`) : "",
+    cooling ? L(`${cooling} out of quota`, `${cooling} 个额度用完`) + (next && cooling > 1 ? L(`, the first back at ${clock(next)}`, `，最早 ${clock(next)} 恢复`) : backAt(next)) : "",
+    login ? L(`${login} ${login === 1 ? "needs" : "need"} signing in`, `${login} 个需要登录`) : "",
+  ].filter(Boolean).join(" · ") || (installed ? L("No account in use", "没有启用的账号") : L("Not on any machine that is online", "在线的机器都没装"));
+  const warning = next ? L(`Back at ${clock(next)}`, `${clock(next)} 恢复`) : cooling ? L("Out of quota", "额度用完") : login ? L("Sign-in needed", "需要登录") : "";
+  const short = ok ? L("Usable", "可用") : paused ? L("Paused", "已暂停") : installed ? L("Installed", "已安装") : L("Not installed", "没装");
+  return { ok, ready, cooling, login, note, warning, short, next: next && clock(next) };
 }
+
 /** The code most machines run; the primary's when it is a draw. Hashes only: which one is newer cannot be told from here. */
 function usualRev(hosts: HostInfo[]): string | undefined {
   const count = (h: HostInfo) => hosts.filter((x) => x.rev === h.rev).length;
   return hosts.filter((h) => h.rev).sort((a, b) => count(b) - count(a) || Number(!!b.primary) - Number(!!a.primary))[0]?.rev;
-}
-
-/** One fact about a machine or a runner: its name, then what there is to say, wrapping under itself. */
-function Fact(props: { label: string; testID?: string; say?: Words[]; children?: JSX.Element }) {
-  return (
-    <View testID={props.testID} style={{ flexDirection: "row", gap: 12 }}>
-      <Text style={{ width: 76, flexShrink: 0, fontSize: 13, lineHeight: 20, color: colors.faint }}>{props.label}</Text>
-      <View style={{ flex: 1, minWidth: 0, gap: touch ? 20 : 0 }}>
-        <If when={props.say}>
-          <Text style={{ fontSize: 13, lineHeight: 20, color: colors.faint }}>
-            <Each of={props.say ?? []}>{(w, i) => <Text style={{ color: w().color ?? colors.muted }}>{(i() ? " · " : "") + w().text}</Text>}</Each>
-          </Text>
-        </If>
-        {props.children}
-      </View>
-    </View>
-  );
-}
-
-/** A machine that is online: its line opens its page; under it what it runs, its runners, and whatever is not as it should be. */
-function MachineEntry(props: { desk: Desk; host: Machine; now: number; usual?: string }) {
-  const d = props.desk, h = () => props.host;
-  const update = () => updateLine(h(), d.hub.status()?.update?.at, props.now);
-  const disk = () => h().stats?.diskFreeGB, memory = () => h().stats?.memFreePct;
-  const tight = () => [
-    loadOf(h()) >= 90 ? L(`Load ${loadOf(h())}%`, `负载 ${loadOf(h())}%`) : "",
-    (memory() ?? 100) < 10 ? L(`${memory()}% memory free`, `内存只剩 ${memory()}%`) : "",
-    (disk() ?? 100) < 10 ? L(`${disk()} GB disk free`, `磁盘只剩 ${disk()} GB`) : "",
-  ].filter(Boolean);
-  const runners = () => RUNNERS.filter((c) => h().accounts?.some((a) => a.cli === c) || h().clis?.includes(c));
-  return (
-    <View testID={`machine-${h().host}`} style={{ gap: 2 }}>
-      <Line testID={`machine-open-${h().host}`} title={h().host} mark={<Indicator status="online" />} onPress={() => d.open({ name: "host", host: h().host })}
-        detail={[osName(h()), L(`load ${loadOf(h())}%`, `负载 ${loadOf(h())}%`), disk() != null ? L(`${disk()} GB free`, `磁盘剩 ${disk()} GB`) : ""].filter(Boolean).join(" · ")}
-        aside={<If when={h().primary}><PrimaryBadge host={h().host} /></If>} />
-      <View style={{ gap: 4, paddingLeft: 20 }}>
-        <If when={tight().length}><Fact label={L("Resources", "资源")} testID={`machine-tight-${h().host}`} say={[{ text: tight().join(" · "), color: colors.warn }]} /></If>
-        <If when={update()} else={
-          <If when={h().rev && props.usual && h().rev !== props.usual}>
-            <Fact label={L("Version", "版本")} testID={`machine-version-${h().host}`} say={[{ text: L("Runs other code than the rest; update all machines to match them", "和其他机器不一致，更新所有机器即可统一"), color: colors.warn }]} />
-          </If>
-        }>
-          {(u) => <Fact label={L("Update", "更新")} testID={`machine-update-${h().host}`} say={[{ text: u().text, color: u().tone === "bad" ? colors.danger : colors.muted }]} />}
-        </If>
-        <Fact label={L("Now", "正在做")} say={h().running?.length ? undefined : [{ text: h().worker_disabled ? L("Schedules and judges only, takes no tasks", "只负责调度和判断，不接任务") : L("Idle", "空闲") }]}>
-          <Each of={h().running ?? []} key={(t) => t.id}>
-            {(t) => (
-              <View role="link" testID={`machine-task-${t().id}`} accessibilityLabel={`${t().id} ${t().title}`} hitSlop={touch ? 10 : 2} onPress={() => d.open({ name: "task", id: t().id })}
-                hoverStyle={{ opacity: 0.8 }} style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
-                <Text style={{ flexShrink: 1, minWidth: 0, fontSize: 13, lineHeight: 20, color: linkColor(), numberOfLines: 1 }}>{t().title}</Text>
-                <Text style={{ flexShrink: 0, fontSize: 12.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{since(t().started)}</Text>
-              </View>
-            )}
-          </Each>
-        </Fact>
-        <Each of={runners()} key={(c) => c}>
-          {(c) => {
-            const mine = () => (h().accounts ?? []).filter((a) => a.cli === c());
-            const named = (a: Account) => (mine().length > 1 || a.label ? `${accountTitle(a)} ` : "");
-            return <Fact label={cliName(c())} testID={`machine-${c()}-${h().host}`} say={mine().length ? mine().map((a) => { const w = accountState(a, props.now); return { ...w, text: named(a) + w.text }; }) : [{ text: L("installed", "已安装") }]} />;
-          }}
-        </Each>
-        <If when={abilities(h()).length}><Fact label={L("Can do", "能力")} say={abilities(h()).map((text) => ({ text }))} /></If>
-      </View>
-    </View>
-  );
 }
 
 /** What was typed per machine and not saved yet: leaving the page does not lose it. */
@@ -142,188 +121,427 @@ function hostDraft<T>(d: Desk, field: "host_priority" | "host_tags", draft: Sign
     if (!failed()) draft.update((all) => Object.fromEntries(Object.entries(all).filter(([host, v]) => !sent.some(([h, x]) => h === host && x === v))));
     busy.set(false);
   };
-  return { of: (host: string): T | undefined => draft()[host], set: (host: string, v: T) => draft.update((all) => ({ ...all, [host]: v })), changed: () => changed().length > 0, busy, failed, save, reset: () => { draft.set({}); failed.set(false); } };
+  return { of: (host: string): T | undefined => draft()[host], set: (host: string, v: T) => draft.update((all) => ({ ...all, [host]: v })), changed: () => changed().length > 0, busy, failed, save, reset: () => { draft.update((all) => Object.fromEntries(Object.entries(all).filter(([host]) => !hosts().some((h) => h.host === host)))); failed.set(false); } };
 }
 function DraftBar(props: { id: string; problem?: string; draft: { changed: () => boolean; busy: () => boolean; failed: () => boolean; save: () => unknown; reset: () => void } }) {
   return (
     <If when={props.draft.changed() || props.problem}>
       <View style={{ gap: 8, paddingHorizontal: 14, paddingVertical: 11 }}>
-        <Problem text={props.problem || (props.draft.failed() ? L("Not saved, try again", "没有保存，请重试") : "")} />
+        <If when={props.problem || props.draft.failed()}><T t="subh" c={colors.warn}>{props.problem || L("Not saved, try again", "没有保存，请重试")}</T></If>
         <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-          <Button testID={`${props.id}-reset`} label={L("Discard", "放弃")} variant="ghost" disabled={props.draft.busy()} onPress={props.draft.reset} />
-          <Button testID={`${props.id}-save`} label={L("Save", "保存")} variant="primary" disabled={props.draft.busy() || !!props.problem} onPress={props.draft.save} />
+          <T t="subh" c={colors.muted} style={{ flex: 1 }}>{props.id === "tags" ? L("Tags", "标签") : L("Priority", "优先级")}</T>
+          <Button testID={`${props.id}-reset`} label={L("Discard", "放弃")} accessibilityLabel={props.id === "tags" ? L("Discard tag changes", "放弃标签改动") : L("Discard priority changes", "放弃优先级改动")} variant="ghost" disabled={props.draft.busy()} onPress={props.draft.reset} />
+          <Button testID={`${props.id}-save`} label={L("Save", "保存")} accessibilityLabel={props.id === "tags" ? L("Save tags", "保存标签") : L("Save priority", "保存优先级")} variant="secondary" disabled={props.draft.busy() || !!props.problem} onPress={props.draft.save} />
         </View>
       </View>
     </If>
   );
 }
 
-const PRIORITY_MAX = 99; // what the primary keeps either way of 0 (settingsPatch in src/server.ts)
-/** Machine priority: higher takes tasks first, 0 is the default, negative only when others can't. */
-function HostPriorityRows(props: { desk: Desk; hosts: HostRow[] }) {
-  const draft = hostDraft(props.desk, "host_priority", drafts.host_priority, () => props.hosts, (host, v) => props.hosts.find((h) => h.host === host)?.priority !== v, (v) => v);
-  return (
-    <>
-      <Each of={props.hosts} key={(h) => h.host}>
-        {(h, i) => (
-          <SettingsItem first={i() === 0} style={{ flexDirection: "row", alignItems: "center" }}>
-            <Text style={{ flex: 1, minWidth: 0, fontSize: 14.5, color: colors.text, numberOfLines: 1 }}>{h().host}</Text>
-            <NumberField testID={`priority-${h().host}`} accessibilityLabel={L(`Task priority of ${h().host}`, `${h().host} 的任务优先级`)} min={-PRIORITY_MAX} max={PRIORITY_MAX}
-              value={draft.of(h().host) ?? h().priority} onChange={(v) => { if (Math.abs(v) <= PRIORITY_MAX) draft.set(h().host, v); }} />
-          </SettingsItem>
-        )}
-      </Each>
-      <DraftBar id="priority" draft={draft} />
-    </>
-  );
-}
 const tagsText = (tags: string[] | undefined) => (tags ?? []).join(", ");
 const tagsList = (text: string) => [...new Set(text.split(/[\s,，]+/).map((t) => t.trim().toLowerCase()).filter(Boolean))];
 /** The words the primary would drop or change without saying so (`ownerTags` in src/core.ts, settingsPatch in src/server.ts). */
 const notTags = (text: string) => tagsList(text).filter((t) => !/^[a-z0-9:._|-]{1,32}$/.test(t) || /^-?(?:host|os|arch|cli):/.test(t));
 const TAGS_MAX = 20;
-/** Machine tags: what a machine can do that it cannot detect. Tasks name a tag in `requires`, so the scheduler only sends
- *  Android work to a machine tagged android. */
-function HostTagRows(props: { desk: Desk; hosts: HostRow[] }) {
-  const draft = hostDraft(props.desk, "host_tags", drafts.host_tags, () => props.hosts, (host, v) => tagsText(tagsList(v)) !== tagsText(props.hosts.find((h) => h.host === host)?.tags), tagsList);
+function edits(d: Desk, hosts: () => HostRow[]) {
+  const priority = hostDraft(d, "host_priority", drafts.host_priority, hosts, (host, v) => hosts().find((h) => h.host === host)?.priority !== v, (v) => v);
+  const tags = hostDraft(d, "host_tags", drafts.host_tags, hosts, (host, v) => tagsText(tagsList(v)) !== tagsText(hosts().find((h) => h.host === host)?.tags), tagsList);
   const problem = () => {
-    for (const { host } of props.hosts) {
-      const text = draft.of(host) ?? "", bad = notTags(text), n = tagsList(text).length;
+    for (const { host } of hosts()) {
+      const text = tags.of(host) ?? "", bad = notTags(text), n = tagsList(text).length;
       if (bad.length) return L(`${host}: “${bad[0]}” cannot be a tag. Use up to 32 of a-z, 0-9 and . _ -; a system or program is not one.`, `${host}：「${bad[0]}」不能当标签。只能用 a-z、0-9 和 . _ -，最多 32 个字符；系统和程序不用写。`);
       if (n > TAGS_MAX) return L(`${host}: at most ${TAGS_MAX} tags, there are ${n}`, `${host}：最多 ${TAGS_MAX} 个标签，现在有 ${n} 个`);
     }
     return "";
   };
+  return { priority, tags, problem };
+}
+type Edits = ReturnType<typeof edits>;
+const priorityHint = () => L("Machines with a higher priority number take work first. Other machines wait up to 10 minutes while a preferred machine is online and has room. Tasks sent to a specific machine still go there.", "优先级数字大的先接任务。它在线且有余力时，其他机器最多等它 10 分钟。指定了机器的任务不受影响。");
+const tagsHint = () => L("Add missing capabilities with commas between them. Use “-tag” to remove one. Only machines with a required tag get the task.", "用逗号分隔标签。没认出来的在这里补，认错的写「-标签」去掉。需要某个标签的任务只派给有它的机器。");
+
+function Priority(props: { row: HostRow; edit: Edits }) {
+  const draft = props.edit.priority, host = () => props.row.host;
+  return <NumberField testID={`priority-${host()}`} accessibilityLabel={L(`Task priority of ${host()}`, `${host()} 的任务优先级`)} min={-99} max={99}
+    value={draft.of(host()) ?? props.row.priority} onChange={(v) => { if (Math.abs(v) <= 99) draft.set(host(), v); }} />;
+}
+
+function Tags(props: { row: HostRow; edit: Edits; name?: boolean }) {
+  const draft = props.edit.tags, host = () => props.row.host;
   return (
-    <>
-      <Each of={props.hosts} key={(h) => h.host}>
-        {(h, i) => (
-          <SettingsItem first={i() === 0} testID={`tags-row-${h().host}`} style={{ gap: 8 }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-              <Text style={{ fontSize: 14.5, color: colors.text, marginRight: 4 }}>{h().host}</Text>
-              <Each of={[osName(h()), ...abilities(h())].filter(Boolean)}>{(t) => <Badge label={t()} variant="neutral" size="sm" />}</Each>
-            </View>
-            <Input
-              autoComplete="off"
-              autoCapitalize="none"
-              autoCorrect={false}
-              testID={`tags-${h().host}`}
-              accessibilityLabel={L(`Tags of ${h().host}`, `${h().host} 的标签`)}
-              value={draft.of(h().host) ?? tagsText(h().tags)}
-              onChange={({ value }) => draft.set(h().host, value)}
-              placeholder={L("e.g. android, bench, windows-vm", "例如：android, bench, windows-vm")}
-              class="placeholder:text-faint"
-              hoverStyle={fieldHover()}
-              focusStyle={fieldFocus()}
-              style={{ ...fieldLook(), height: size.field, fontSize: controlFont }}
-            />
-          </SettingsItem>
-        )}
-      </Each>
-      <DraftBar id="tags" draft={draft} problem={problem()} />
-    </>
+    <H gap={8} testID={`tags-row-${host()}`} style={{ minHeight: dense() ? 36 : 60 }}>
+      <RowLine />
+      <T t="row" lines={2} style={{ maxWidth: "40%" }}>{props.name ? host() : L("Tags", "标签")}</T>
+      <Input testID={`tags-${host()}`} accessibilityLabel={L(`Tags of ${host()}`, `${host()} 的标签`)} value={draft.of(host()) ?? tagsText(props.row.tags)}
+        onChange={({ value }) => draft.set(host(), value)} autoComplete="off" autoCapitalize="none" autoCorrect={false}
+        placeholder={L("Add tags", "添加标签")} class="placeholder:text-faint" focusStyle={fieldFocus()}
+        style={{ ...fieldLook(), flex: 1, minWidth: 0, height: dense() ? 28 : 44, fontSize: controlFont, textAlign: "right" }} />
+    </H>
   );
 }
-const TAGS_HINT = () => L(
-  "Next to the name is what the machine reported it can do. Add what it missed, separated by commas; “-tag” takes out a wrong one. Tasks that need a tag only go to machines that have it.",
-  "名字旁边是机器自己报告的能力。没认出来的在这里补，用逗号分隔；认错的写「-标签」去掉。需要某个标签的任务，只派给有它的机器。",
-);
-const PRIORITY_HINT = () => L(
-  "The higher number takes work first; the others wait up to 10 minutes for it while it is online and has room. Work that names a machine goes there regardless.",
-  "数字大的先接任务；它在线且有余力时，其他机器最多等它 10 分钟。指定了机器的任务不受影响。",
-);
 
-/** A setting with its control at the end, or under it where the line is too short. */
-function Choice(props: { first?: boolean; label: string; detail?: string; children: JSX.Element }) {
+function Saves(props: { edit: Edits }) {
+  return <>
+    <DraftBar id="priority" draft={props.edit.priority} />
+    <DraftBar id="tags" draft={props.edit.tags} problem={props.edit.problem()} />
+  </>;
+}
+
+/** Detail and the phone's distribution sheet share the same unsaved changes. Only save the hosts on this page. */
+export function Assignment(props: { desk: Desk; rows: HostRow[] }) {
+  const edit = edits(props.desk, () => props.rows);
   return (
-    <SettingsItem first={props.first} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center" }}>
-      <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 160, minWidth: 0, gap: 2 }}>
-        <Text style={{ fontSize: 14.5, color: colors.text }}>{props.label}</Text>
-        <If when={props.detail}><Text style={{ fontSize: 13, lineHeight: 18, color: colors.muted }}>{props.detail}</Text></If>
-      </View>
-      {props.children}
-    </SettingsItem>
+    <If when={props.rows.length}>
+      <Group title={L("Machine priority", "机器优先级")} foot={priorityHint()}>
+        <Each of={props.rows} key={(r) => r.host}>{(r) => <Row title={r().host} end={<Priority row={r()} edit={edit} />} />}</Each>
+        <DraftBar id="priority" draft={edit.priority} />
+      </Group>
+      <Group title={L("Machine tags", "机器标签")} foot={tagsHint()}>
+        <Each of={props.rows} key={(r) => r.host}>{(r) => (
+          <V style={{ paddingHorizontal: 16 }}>
+            <Tags row={r()} edit={edit} name />
+            <If when={abilities(r()).length}><T t="foot" c={colors.muted} style={{ paddingBottom: 8 }}>{abilities(r()).join(" · ")}</T></If>
+          </V>
+        )}</Each>
+        <DraftBar id="tags" draft={edit.tags} problem={edit.problem()} />
+      </Group>
+    </If>
   );
+}
+
+const spreadTitle = () => L("Assign tasks", "分配任务");
+export function SettingsError(props: { desk: Desk }) {
+  const st = props.desk.settings;
+  return <If when={st.error() && !st.error().includes("404")}>
+    <H testID="spread-error" gap={8}><T t="subh" c={colors.warn} style={{ flex: 1 }}>{st.error()}</T>
+      <If when={!st.view()}><Button label={L("Try again", "重试")} onPress={st.load} /></If>
+    </H>
+  </If>;
+}
+function Defaults(props: { desk: Desk }) {
+  const st = props.desk.settings;
+  return (
+    <If when={st.view()} else={<If when={!st.error()}><T c={colors.muted}>{loading()}</T></If>}>
+      {(v) => (
+        <Group testID="spread" title={props.desk.wide() ? spreadTitle() : undefined} foot={props.desk.wide() ? priorityHint() : L("Projects and automations can have their own order.", "项目和自动化可以另设自己的顺序。")}>
+          <If when={v().options.clis.length}>
+            <Row title={L("Runners", "运行器")} end={<View style={{ maxWidth: "72%" }}><RunnerPick hideLabel view={v()} area="general" own={v().effective.clis ?? null} save={st.save} /></View>} />
+          </If>
+          <Row title={L("Tasks per machine", "每台同时做几件")} lines={0} subLines={0}
+            sub={v().effective.max_parallel == null ? L("Not set: each machine goes by its processor cores.", "还没设置，各机器按自己的 CPU 核数决定。") : undefined}
+            end={<NumberField testID="parallel" accessibilityLabel={L("Tasks each machine runs at once", "每台机器同时运行的任务数")} value={v().effective.max_parallel ?? 2} min={1} max={32}
+              onChange={(n) => { if (n >= 1 && n <= 32 && n !== v().effective.max_parallel) st.save(patches.maxParallel(n)); }} />} />
+        </Group>
+      )}
+    </If>
+  );
+}
+
+function Segments(props: { n: number; pct: number; small?: boolean }) {
+  const count = () => Math.max(1, Math.min(props.small ? 12 : 32, props.n));
+  return (
+    <H gap={3} style={{ flex: 1 }}>
+      <Each of={Array.from({ length: count() }, (_, i) => i)} key={(i) => i}>{(i) => (
+        <View style={{ flex: 1, height: props.small ? 8 : 12, ...well(), borderRadius: 3, overflow: "hidden" }}>
+          <View style={{ height: "100%", width: `${Math.max(0, Math.min(100, props.pct * count() - 100 * i()))}%`, backgroundColor: props.pct >= 90 && !props.small ? colors.warn : colors.text }} />
+        </View>
+      )}</Each>
+    </H>
+  );
+}
+
+export function ResourceBar(props: { pct?: number; label: string }) {
+  return <If when={props.pct != null} else={<View style={{ height: 6 }} />}><Meter pct={props.pct!} label={props.label} tone={props.pct! >= 90 ? "warn" : undefined} /></If>;
+}
+export const used = (free?: number) => free == null ? undefined : 100 - free;
+const percent = (n?: number) => n == null ? "—" : `${n}%`;
+function Gauge(props: { title: string; pct?: number; value: string }) {
+  return (
+    <H gap={12} style={{ minHeight: 22 }}>
+      <T t="subh" c={colors.muted} style={{ width: dense() ? 56 : 70 }}>{props.title}</T>
+      <V style={{ flex: 1 }}><ResourceBar pct={props.pct} label={`${props.title} ${percent(props.pct)}`} /></V>
+      <T t="subh" num w={500} align="right" style={{ minWidth: 84 }}>{props.value}</T>
+    </H>
+  );
+}
+
+export const load = (h: Machine) => h.stats?.loadRatio == null ? undefined : loadOf(h);
+const freeDisk = (n?: number) => n == null ? "—" : L(`${n} GB free`, `剩 ${n} GB`);
+const loadText = (h: Machine) => L(`Load ${percent(load(h))}`, `负载 ${percent(load(h))}`);
+const tight = (h: Machine) => [
+  (load(h) ?? 0) >= 90 ? loadText(h) : "",
+  (h.stats?.memFreePct ?? 100) < 10 ? L(`${h.stats!.memFreePct}% memory free`, `内存只剩 ${h.stats!.memFreePct}%`) : "",
+  (h.stats?.diskFreeGB ?? 100) < 10 ? L(`${h.stats!.diskFreeGB} GB disk free`, `磁盘只剩 ${h.stats!.diskFreeGB} GB`) : "",
+].filter(Boolean).join(" · ");
+
+export function Press(props: { testID: string; label: string; onPress: () => void; children: JSX.Element }) {
+  return <View role="button" testID={props.testID} accessibilityLabel={props.label} onPress={props.onPress} hoverStyle={hovered()} activeStyle={{ backgroundColor: colors.wash }}
+    focusStyle={focusRing(-3)} style={{ transitionProperty: "background-color", transitionDuration: duration.quick }}>{props.children}</View>;
+}
+function Overview(props: { desk: Desk; h: Machine; first: boolean }) {
+  const h = () => props.h, wide = props.desk.wide, mem = () => used(h().stats?.memFreePct), disk = () => h().stats?.diskFreeGB;
+  const hardware = () => [system(h()), cores(h().stats?.cores)].filter(Boolean).join(" · ");
+  return (
+    <Press testID={`machine-open-${h().host}`} label={`${h().host}, ${hardware()}, ${loadText(h())}`} onPress={() => props.desk.open({ name: "host", host: h().host })}>
+      <V gap={wide() ? 0 : 10} style={{ paddingHorizontal: wide() ? 18 : 16, paddingTop: wide() ? 16 : 14, paddingBottom: wide() ? 10 : 16 }}>
+        <H gap={8}>
+          <T t={dense() ? "title2" : "title3"} w={700} style={{ flexShrink: 1 }} lines={1}>{h().host}</T>
+          <If when={h().primary}><PrimaryBadge host={h().host} /></If>
+          <If when={wide()} else={<T t="foot" c={colors.muted} align="right" lines={2} style={{ flex: 1 }}>{runners(h()).map(cliName).join(L(", ", "、"))}</T>}>
+            <If when={props.first}><T t="subh" c={colors.muted} align="right" style={{ flex: 1 }}>{L("First in line", "先接任务")}</T></If>
+          </If>
+        </H>
+        <If when={wide()}><T t="subh" lines={1} c={colors.muted}>{hardware() || L("Online", "在线")}</T></If>
+        <H gap={6} style={{ alignItems: "baseline", marginTop: wide() ? 8 : 0, flexWrap: "wrap" }}>
+          <T num w={700} style={{ fontSize: wide() ? 34 : 38, lineHeight: 42, letterSpacing: -1 }}>{load(h()) ?? "—"}<T t="title3" w={600}>{load(h()) != null ? "%" : ""}</T></T>
+          <T t="subh" c={colors.muted}>{join([L("load", "负载"), wide() ? "" : cores(h().stats?.cores)])}</T>
+          <If when={!wide() && disk() != null}><T t="subh" num c={colors.muted} align="right" style={{ flexGrow: 1 }}>{L(`${disk()} GB free`, `磁盘剩 ${disk()} GB`)}</T></If>
+        </H>
+        <If when={wide()} else={<If when={load(h()) != null}><H style={{ height: 12 }}><Segments n={h().stats?.cores ?? 1} pct={load(h())!} /></H></If>}>
+          <V style={{ paddingTop: 6, paddingBottom: 10 }}><ResourceBar pct={load(h())} label={loadText(h())} /></V>
+          <Gauge title={L("Memory", "内存")} pct={mem()} value={mem() == null ? "—" : L(`${mem()}% used`, `已用 ${mem()}%`)} />
+          <Gauge title={L("Disk", "磁盘")} pct={used(h().stats?.diskFreePct)} value={freeDisk(disk())} />
+        </If>
+      </V>
+    </Press>
+  );
+}
+
+export function Running(props: { desk: Desk; h: Machine; detail?: boolean; rows?: number; now: number }) {
+  const wide = props.desk.wide, mine = () => props.h.running ?? [];
+  const large = () => props.detail && !dense();
+  return (
+    <V style={wide() && !props.detail ? { ...well(), borderRadius: corner.item, marginHorizontal: 10, marginBottom: 8, overflow: "hidden", minHeight: 48 * (props.rows ?? 1), justifyContent: "center" } : undefined}>
+      <If when={!mine().length}><Row title={idle(props.h)} lines={0} minHeight={48} /></If>
+      <Each of={mine()} key={(t) => t.id}>{(t) => {
+        const a = () => t().activity, line = () => activityLine(a(), props.now);
+        const step = () => (line()?.quiet ? line()?.text : a()?.command || a()?.step || line()?.text || a()?.model)?.slice(0, 320);
+        const time = () => since(t().started, new Date(props.now).toISOString());
+        return (
+          <Row testID={`machine-task-${t().id}`} minHeight={large() ? 80 : wide() ? 48 : 62} onPress={() => props.desk.open({ name: "task", id: t().id })}
+            lead={<Ring size={large() ? 26 : dense() ? 16 : 20} />}
+            title={<T t={large() ? "title3" : "row"} w={props.detail || wide() ? 600 : 500} lines={props.detail ? 2 : 1}>{t().title}</T>}
+            sub={(!wide() || props.detail) && step() ? <Live testID={`machine-step-${t().id}`} mono={!!a()?.command && !line()?.quiet} lines={props.detail ? 2 : 1} c={line()?.quiet ? colors.warn : colors.muted}>{step()!}</Live> : undefined}
+            trail={large() && /^\d/.test(time()) ? undefined : time()} end={large() && /^\d/.test(time()) ? <H gap={3} style={{ alignItems: "baseline" }}><T t="large" num>{time().split(" ")[0]}</T><T t="subh" c={colors.muted}>{time().split(" ").slice(1).join(" ")}</T></H> : undefined} />
+        );
+      }}</Each>
+    </V>
+  );
+}
+
+const factHeight = () => dense() ? 32 : 52;
+function Fact(props: { title: string; testID?: string; children: JSX.Element }) {
+  return <H testID={props.testID} gap={8} style={{ minHeight: factHeight() }}>
+    <RowLine /><T t="row" style={{ flexGrow: 1 }}>{props.title}</T>{props.children}
+  </H>;
+}
+
+const hasCapacity = (h: Machine) => h.slots != null || h.free != null;
+export function Slots(props: { h: Machine; align?: boolean }) {
+  const h = () => props.h;
+  return (
+    <If when={hasCapacity(h())} else={<If when={props.align}><View style={{ height: factHeight() }} /></If>}>
+      <Fact title={L("Running", "同时在做")} testID={`slots-${h().host}`}>
+        <If when={h().free != null}><T t="subh" c={colors.muted} num>{L(`${h().free} free`, `还能接 ${h().free} 件`)}</T></If>
+        <If when={h().slots}>
+          <V style={{ width: Math.min(60, h().slots! * 15) }}><Segments small n={h().slots!} pct={100 * busy(h()) / h().slots!} /></V>
+          <T t="row" num>{`${busy(h())} / ${h().slots}`}</T>
+        </If>
+      </Fact>
+    </If>
+  );
+}
+function Runner(props: { h: Machine; cli: string; now: number }) {
+  const q = computed(() => quota([props.h], props.cli, props.now));
+  return (
+    <Fact title={cliName(props.cli)} testID={`machine-${props.cli}-${props.h.host}`}>
+      <If when={q().warning}><T t="subh" num c={colors.warn} style={{ flexShrink: 1 }} lines={1}>{q().warning}</T></If>
+      <If when={q().ok}><Icon name="check" size={14} weight={2.5} tint={colors.text} /></If>
+      <If when={q().ok || !q().warning}><T t="row" c={q().ok ? colors.text : colors.muted}>{q().short}</T></If>
+    </Fact>
+  );
+}
+function Entry(props: { desk: Desk; h: Machine; now: number; edit: Edits; fleet: ReturnType<typeof fleet>; rows: number; usual?: string }) {
+  const h = () => props.h, d = props.desk, f = props.fleet;
+  const update = () => updateLine(h(), d.hub.status()?.update?.at, props.now);
+  return (
+    <Card testID={`machine-${h().host}`} style={d.wide() ? column : undefined}>
+      <Overview desk={d} h={h()} first={f.first() === h().host} />
+      <Running desk={d} h={h()} rows={props.rows} now={props.now} />
+      <If when={d.wide()}>
+        <V style={{ paddingHorizontal: 18, paddingBottom: 6 }}>
+          <Slots h={h()} align={f.online().some(hasCapacity)} />
+          <Each of={RUNNERS} key={(c) => c}>{(c) => <Runner cli={c()} h={h()} now={props.now} />}</Each>
+          <If when={f.row(h().host)}>{(r) => <>
+            <Tags row={r()} edit={props.edit} />
+            <Fact title={L("Priority", "优先级")}><Priority row={r()} edit={props.edit} /></Fact>
+          </>}</If>
+        </V>
+      </If>
+      <If when={tight(h()) || update() || (props.usual && h().rev && h().rev !== props.usual)}>
+        <V gap={6} style={{ paddingHorizontal: 16, paddingBottom: 12 }}>
+          <If when={tight(h())}><T t="subh" c={colors.warn} testID={`machine-tight-${h().host}`}>{tight(h())}</T></If>
+          <If when={update()} else={<If when={props.usual && h().rev && h().rev !== props.usual}>
+            <T t="subh" c={colors.warn} testID={`machine-version-${h().host}`}>{L("Runs different code. Update all machines to match.", "版本和其他机器不一致，更新所有机器即可统一。")}</T>
+          </If>}>
+            {(u) => <T t="subh" testID={`machine-update-${h().host}`} c={u().tone === "bad" ? colors.warn : colors.muted}>{u().text}</T>}
+          </If>
+        </V>
+      </If>
+    </Card>
+  );
+}
+
+const column = { flexBasis: 264, flexGrow: 1, flexShrink: 1, minWidth: 0 };
+export const offlineSince = (seen?: string) => seen ? L(`Last seen ${ago(new Date(seen).toISOString())}`, `最后在线 ${ago(new Date(seen).toISOString())}`) : L("Offline", "离线");
+function Away(props: { r: HostRow; desk: Desk; edit: Edits; editable: boolean }) {
+  const r = () => props.r;
+  return (
+    <V testID={`machine-offline-${r().host}`} style={{ borderRadius: corner.card, overflow: "hidden", ...(props.desk.wide() ? { borderWidth: 1, borderColor: colors.line } : well()) }}>
+      <If when={props.desk.wide()} else={
+        <Row icon="offline" iconTint={colors.muted} c={colors.muted} w={600} title={r().host} sub={r().seen ? offlineSince(r().seen) : undefined} trail={join([L("Offline", "离线"), system(r(), false)])} end={r().primary ? <PrimaryBadge host={r().host} /> : undefined} />
+      }>
+        <V style={{ paddingHorizontal: 18, paddingTop: 16, paddingBottom: 6 }}>
+          <H gap={8}><T t="title2" c={colors.muted} lines={1} style={{ flexShrink: 1 }}>{r().host}</T><If when={r().primary}><PrimaryBadge host={r().host} /></If></H>
+          <T t="subh" c={colors.muted}>{system(r())}</T>
+          <T t="large" c={colors.muted} style={{ marginTop: 8 }}>{L("Offline", "离线")}</T>
+          <T t="row" c={colors.muted} style={{ paddingBottom: 12 }}>{r().seen ? offlineSince(r().seen) : L("No new tasks until it’s back", "回来之前不会派任务给它")}</T>
+          <If when={props.editable}>
+            <Tags row={r()} edit={props.edit} />
+            <Fact title={L("Priority", "优先级")}><Priority row={r()} edit={props.edit} /></Fact>
+          </If>
+        </V>
+      </If>
+    </V>
+  );
+}
+
+const quotaTitle = () => L("Accounts and quota", "账号与额度");
+export function Quota(props: { hosts: Machine[]; now: number; title?: string; trailing?: string; onPress: () => void; testID: string }) {
+  const list = () => RUNNERS.map((cli) => ({ cli, ...quota(props.hosts, cli, props.now) }));
+  return (
+    <Group title={props.title ?? quotaTitle()} trailing={props.trailing} testID="quota">
+      <Press label={list().map((x) => `${cliName(x.cli)} ${x.note}`).join(", ")} testID={props.testID} onPress={props.onPress}>
+        <H style={{ paddingVertical: 13, alignItems: "stretch" }}>
+          <Each of={list()} key={(x) => x.cli}>{(x, i) => (
+            <V testID={`quota-${x().cli}`} gap={4} style={{ flex: x().cli === "claude" ? 1.25 : x().cli === "agy" ? 1.15 : 1, paddingLeft: windowSize().width < 360 ? 8 : 12, paddingRight: 6, borderLeftWidth: i() ? 1 : 0, borderColor: colors.line }}>
+              <T t="subh" w={600}>{cliName(x().cli)}</T>
+              <T t="foot" num c={colors.muted}>{x().ok ? L(`${x().ok} usable`, `${x().ok} 个可用`) : x().warning ? L("None usable", "暂无可用") : x().short}</T>
+              <If when={x().warning}><T t="foot" num c={colors.warn}>{x().warning}</T></If>
+            </V>
+          )}</Each>
+        </H>
+      </Press>
+    </Group>
+  );
+}
+
+function Accounts(props: { desk: Desk; hosts: Machine[]; now: number }) {
+  const manage = () => props.desk.openSettings("claude");
+  // Keep conflicting reports separate, even when machines share a login.
+  const rows = computed(() => {
+    const result = new Map<string, { cli: string; account: string; hosts: string[]; state: string; warn: boolean }>();
+    for (const cli of RUNNERS) for (const h of props.hosts) for (const a of h.accounts ?? []) {
+      if (a.cli !== cli) continue;
+      const state = stateOf(a, props.now);
+      const key = JSON.stringify([cli, a.name, a.identity, a.label, state, a.until, !!a.active]);
+      const row = result.get(key) ?? { cli, hosts: [], account: a.name === "default" && !a.label ? cli === "claude" ? L("Default", "默认") : L("Local login", "各机器自己的登录") : privName(accountTitle(a)),
+        state: a.active && state === "ok" ? L("In use", "使用中") : accountState(a, props.now), warn: state === "cooldown" || state === "login" };
+      row.hosts.push(h.host);
+      result.set(key, row);
+    }
+    return [...result.entries()];
+  });
+  return (
+    <If when={props.desk.wide()} else={<Quota hosts={props.hosts} now={props.now} testID="manage-accounts" onPress={manage} />}>
+      <Group title={quotaTitle()} testID="quota" trailing={<Button variant="ghost" size={dense() ? "sm" : "md"} testID="manage-accounts" label={L("Manage accounts", "管理账号")} onPress={manage} />}>
+        <H style={{ paddingHorizontal: 14, minHeight: 32 }}>
+          <Each of={[L("Runner", "运行器"), L("Account", "账号"), L("Machines", "在哪台"), L("Status", "状态")]} key={(t) => t}>
+            {(t, i) => <T t="cap" c={colors.muted} align={i() === 3 ? "right" : undefined} style={{ flex: i() === 0 ? 0.7 : 1 }}>{t()}</T>}
+          </Each>
+        </H>
+        <Each of={rows()} key={([key]) => key}>{(item) => {
+          const x = () => item()[1];
+          return <H style={{ paddingHorizontal: 14, paddingVertical: 9 }}>
+            <RowLine /><T t="row" w={600} style={{ flex: 0.7 }}>{cliName(x().cli)}</T><T t="row" style={{ flex: 1 }}>{x().account}</T>
+            <T t="row" c={colors.muted} style={{ flex: 1 }}>{x().hosts.join(L(", ", "、"))}</T>
+            <T t="row" num c={x().warn ? colors.warn : colors.text} align="right" style={{ flex: 1 }}>{x().state}</T>
+          </H>;
+        }}</Each>
+        <Each of={RUNNERS} key={(cli) => cli}>{(cli) => (
+          <Row title={cliName(cli())} testID={`quota-${cli()}`} sub={quota(props.hosts, cli(), props.now).note} subLines={0} />
+        )}</Each>
+      </Group>
+    </If>
+  );
+}
+
+function Join() {
+  const open = signal(false), title = () => L("Add a machine", "添加机器");
+  return <>
+    <Group><Row testID="join-machine" icon="plus" title={title()} go onPress={() => open.set(true)} /></Group>
+    <Panel testID="join" open={open()} title={title()} onClose={() => open.set(false)}>
+      <T>{L("Run the command on the new machine. Enter your Noob address and sign in.", "在新机器上运行对应的命令，输入你的 Noob 地址并登录。")}</T>
+      <V gap={8}><T t="head">{L("macOS or Linux", "macOS 或 Linux")}</T><Code>curl -fsSL https://raw.githubusercontent.com/LVtomatoJ/noob/main/install.sh | bash</Code></V>
+      <V gap={8}><T t="head">Windows PowerShell</T><Code>irm https://raw.githubusercontent.com/LVtomatoJ/noob/main/install.ps1 | iex</Code></V>
+      <V gap={8}><T t="head">{L("Already installed", "已安装 Noob")}</T><Code>noob init</Code></V>
+    </Panel>
+  </>;
 }
 
 export function MachinesPage(props: { desk: Desk }) {
-  const d = props.desk, s = d.hub.status;
+  const d = props.desk, s = d.hub.status, f = fleet(d), edit = edits(d, f.known);
+  const now = localClock(), panel = signal(false);
   d.settings.load();
-  // quotas come back and updates fall silent by the clock alone: read it again every few seconds, nothing is fetched
-  const now = signal(Date.now());
-  const timer = setInterval(() => now.set(Date.now()), 5000);
-  cleanup(() => clearInterval(timer));
-  const e = () => d.settings.view()?.effective;
-  // the primary sends this list, so once it is gone the list still calls it online
-  const lost = () => s()?.hub?.online === false;
-  const online = (): Machine[] => (s()?.hosts ?? []).filter((h) => !(lost() && h.primary));
-  const offline = () => {
-    const known = new Map([...(s()?.hosts ?? []), ...(e()?.hosts ?? [])].map((h) => [h.host, h] as const));
-    for (const h of online()) known.delete(h.host);
-    return [...known.values()];
-  };
-  const running = () => online().reduce((n, h) => n + (h.running?.length ?? 0), 0);
   const update = () => (now(), d.fleetUpdate.line());
+  const updateTitle = () => update()?.busy ? L("Updating…", "正在更新…") : L("Update all machines", "更新所有机器");
+  const off = () => f.offline().length ? L(`${f.offline().length} offline`, `${f.offline().length} 台离线`) : "";
+  const heading = () => s() ? join([L(`${f.online().length} online`, `${f.online().length} 台在线`), d.wide() ? off() : ""]) : loading();
+  const next = () => f.first() ? L(`${f.first()} takes new tasks first`, `新任务先给 ${f.first()}`) : "";
+  const room = () => f.free() == null ? "" : L(`room for ${f.free()} more`, `还能再接 ${f.free()} 件`);
+  const running = () => f.running() ? L(`${f.running()} ${f.running() === 1 ? "task" : "tasks"} running`, d.wide() ? `${f.running()} 件在做` : `${f.running()} 个任务进行中`) : "";
+  const rows = () => Math.max(1, ...f.online().map((h) => h.running?.length ?? 0));
+  const usual = computed(() => usualRev(f.online()));
+  const last = () => s()?.hub?.seen ? ago(new Date(s()!.hub!.seen!).toISOString()) : "";
   return (
-    <Page testID="machines" wide={d.wide()}>
-      <View style={{ gap: 12 }}>
-        <Head detail={s() ? [L(`${online().length} online`, `${online().length} 台在线`), offline().length ? L(`${offline().length} offline`, `${offline().length} 台离线`) : "", running() ? L(`${running()} ${running() === 1 ? "task" : "tasks"} running`, `${running()} 个任务进行中`) : ""].filter(Boolean).join(" · ") : L("Loading…", "读取中…")}
-          aside={<Button testID="machines-update" label={update()?.busy ? L("Updating…", "正在更新…") : L("Update all machines", "更新所有机器")} loading={update()?.busy} disabled={update()?.busy || !s()} onPress={d.fleetUpdate.run} />} />
-        <If when={update()}>
-          {(u) => (
-            <View testID="machines-update-line" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <If when={u().busy}><Spinner size={12} tint={colors.muted} /></If>
-              <Text style={{ flexShrink: 1, fontSize: 13, lineHeight: 18, color: u().tone === "bad" ? colors.danger : colors.muted }}>{u().text}</Text>
-            </View>
-          )}
-        </If>
-        <If when={lost()}>
-          <Problem testID="machines-lost" text={L(`The primary is offline${s()!.hub!.seen ? ` (last seen ${ago(new Date(s()!.hub!.seen!).toISOString())})` : ""}. This is what it last reported; automations and new work wait until it is back.`, `主控机离线${s()!.hub!.seen ? `（最后在线：${ago(new Date(s()!.hub!.seen!).toISOString())}）` : ""}。下面是它最后一次上报的情况，自动化和新任务要等它回来。`)} />
-        </If>
-      </View>
-
-      <If when={s()}>
-        <View testID="machine-list" style={{ gap: 20 }}>
-          <Each of={online()} key={(h) => h.host}>{(h) => <MachineEntry desk={d} host={h()} now={now()} usual={usualRev(online())} />}</Each>
-          <If when={offline().length}>
-            <View>
-              <Each of={offline()} key={(h) => h.host}>
-                {(h) => <Line testID={`machine-offline-${h().host}`} dim title={h().host} mark={<Indicator status="idle" />} detail={[L("Offline", "离线"), osName(h()), ...abilities(h())].filter(Boolean).join(" · ")} aside={<If when={h().primary}><PrimaryBadge host={h().host} /></If>} />}
-              </Each>
-            </View>
-          </If>
-          <If when={!online().length && !offline().length}><Empty text={L("No machine has reported yet. One shows here once its service is running.", "还没有机器上报。机器装好并启动服务后会出现在这里。")} /></If>
-        </View>
-
-        <If when={online().length}>
-          <Block testID="quota" title={L("Accounts and quota", "账号与额度")} aside={<Button size="sm" variant="ghost" testID="manage-accounts" label={L("Manage accounts", "管理账号")} onPress={() => d.openSettings("claude")} />}>
-            <View style={{ gap: 6 }}><Each of={RUNNERS}>{(c) => <Fact label={cliName(c())} testID={`quota-${c()}`} say={quota(online(), c(), now())} />}</Each></View>
-          </Block>
-        </If>
+    <Screen testID="machines" title={L("Machines", "执行节点")} head="huge" heading={heading()} sub={!d.wide() ? join([off(), running()]) : undefined} width={1160} gap={d.wide() ? 18 : 14}
+      actions={<>
+        <If when={!d.wide() && (d.settings.view() || !d.settings.error().includes("404"))}><BarButton icon="sliders" label={spreadTitle()} testID="assign" onPress={() => panel.set(true)} /></If>
+        <BarButton icon="refresh" text={d.wide() ? updateTitle() : undefined} label={updateTitle()} testID="machines-update" disabled={!s() || update()?.busy} onPress={d.fleetUpdate.run} />
+        <If when={d.wide()}><BarButton icon="compose" primary text={L("Hand over a job", "交代一件事")} label={L("Hand over a job", "交代一件事")} onPress={() => d.ask()} /></If>
+      </>}>
+      <If when={d.wide()}>
+        <V gap={2}>
+          <T t="huge" header style={{ fontSize: 40, lineHeight: 48, letterSpacing: -1 }}>{heading()}</T>
+          <If when={s()}><T c={colors.muted} num>{join([running(), room(), next()])}</T></If>
+        </V>
       </If>
-
-      <Block testID="spread" title={L("How work is spread", "分配任务")}>
-        <Problem testID="spread-error" text={d.settings.error()} again={e() ? undefined : d.settings.load} />
-        <If when={d.settings.view()} else={<If when={!d.settings.error()}><Empty text={L("Loading…", "读取中…")} /></If>}>
-          {(v) => (
-            <SettingsGroup title="">
-              <Choice first label={L("Default runners", "默认运行器")} detail={L("A project or an automation can have an order of its own.", "项目和自动化可以另设自己的顺序。")}>
-                <RunnerPick view={v()} area="general" own={v().effective.clis ?? null} save={d.settings.save} />
-              </Choice>
-              <Choice label={L("Tasks each machine runs at once", "每台机器同时运行的任务数")} detail={v().effective.max_parallel == null ? L("Not set: each machine goes by its processor cores.", "还没设置：各机器按自己的 CPU 核数决定。") : undefined}>
-                <NumberField testID="parallel" accessibilityLabel={L("Tasks each machine runs at once", "每台机器同时运行的任务数")} value={v().effective.max_parallel ?? 2} min={1} max={32}
-                  onChange={(n) => { if (n >= 1 && n <= 32 && n !== v().effective.max_parallel) d.settings.save(patches.maxParallel(n)); }} />
-              </Choice>
-            </SettingsGroup>
-          )}
-        </If>
-      </Block>
-      <If when={(e()?.hosts ?? []).length > 1}>
-        <Block title={L("Machine priority", "机器优先级")} hint={PRIORITY_HINT()}><SettingsGroup title=""><HostPriorityRows desk={d} hosts={e()!.hosts!} /></SettingsGroup></Block>
+      <If when={update()}>{(u) => <H gap={8} testID="machines-update-line">
+        <If when={u().busy}><Ring size={16} /></If><T t="subh" style={{ flex: 1 }} c={u().tone === "bad" ? colors.warn : colors.muted}>{u().text}</T>
+      </H>}</If>
+      <If when={f.lost()}>
+        <T testID="machines-lost" t="subh" c={colors.warn}>{L(`The primary is offline${last() ? ` (last seen ${last()})` : ""}. This is what it last reported. New work and automations wait until it’s back.`, `主控机离线${last() ? `（最后在线：${last()}）` : ""}。下面是它最后一次上报的情况，自动化和新任务要等它回来。`)}</T>
       </If>
-      <If when={(e()?.hosts ?? []).length}>
-        <Block title={L("Machine tags", "机器标签")} hint={TAGS_HINT()}><SettingsGroup title=""><HostTagRows desk={d} hosts={e()!.hosts!} /></SettingsGroup></Block>
+      <SettingsError desk={d} />
+      <If when={s() && !f.online().length && !f.offline().length}>
+        <T c={colors.muted}>{L("No machine has reported yet. One shows here once its service is running.", "还没有机器上报。机器装好并启动服务后会出现在这里。")}</T>
       </If>
-    </Page>
+      <V testID="machine-list" gap={14} style={d.wide() ? { flexDirection: "row", alignItems: "flex-start", flexWrap: "wrap" } : undefined}>
+        <Each of={f.online()} key={(h) => h.host}>{(h) => <Entry desk={d} h={h()} fleet={f} rows={rows()} now={now()} edit={edit} usual={usual()} />}</Each>
+        <If when={d.wide() || f.offline().length}><V gap={18} style={d.wide() ? column : undefined}>
+          <Each of={f.offline()} key={(r) => r.host}>{(r) => <Away r={r()} desk={d} edit={edit} editable={!!f.row(r().host)} />}</Each>
+          <If when={d.wide()}><Defaults desk={d} /></If>
+        </V></If>
+      </V>
+      <If when={d.wide()}><Saves edit={edit} /></If>
+      <If when={f.online().length}><Accounts desk={d} hosts={f.online()} now={now()} /></If>
+      <If when={!d.wide()}>
+        <If when={room()}><T t="subh" num c={colors.muted}>{join([room(), next()])}</T></If>
+        <Panel testID="assign-panel" fields open={panel()} title={spreadTitle()} onClose={() => panel.set(false)}>
+          <SettingsError desk={d} /><Defaults desk={d} /><Assignment desk={d} rows={f.known()} />
+        </Panel>
+      </If>
+      <Join />
+    </Screen>
   );
 }

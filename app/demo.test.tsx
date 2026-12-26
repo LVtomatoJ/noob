@@ -28,6 +28,10 @@ describe("demo server", () => {
     expect(hub.status().decisions.map((d) => d.id)).toEqual(["D-0041", "P-0007"]);
     await hub.handle("POST", "/api/messages", { text: "D-0041 A", reply_to: "D-0041" });
     expect(hub.status().decisions.map((d) => d.id)).toEqual(["P-0007"]);
+    await hub.handle("POST", "/api/messages", { text: "What would the second one cost?", reply_to: "P-0007" }); // a list takes only a pick
+    expect(hub.status().decisions.map((d) => d.id)).toEqual(["P-0007"]);
+    await hub.handle("POST", "/api/messages", { text: "P-0007 1" });
+    expect(hub.status().decisions).toEqual([]);
   });
 
   test("history, task detail, channels, files and settings answer", async () => {
@@ -40,41 +44,31 @@ describe("demo server", () => {
     const ch = (await hub.handle("GET", "/api/channels")).data as { channels: { slug: string }[] };
     expect(ch.channels.map((c) => c.slug)).toEqual(["website"]);
     expect((await hub.handle("GET", "/api/files/read?path=memory%2Fpreferences.md")).status).toBe(200);
-    expect((await hub.handle("GET", "/media/demo-report.md")).text).toContain("PR #42");
-    expect((await hub.handle("PUT", "/api/settings", { max_parallel: 2 })).status).toBe(200);
+    expect((await hub.handle("GET", "/media/flaky-login-test.md")).text).toContain("PR #42");
+    const view = (await hub.handle("PUT", "/api/settings", { slack: { channels: [] } })).data as { effective: { discord?: { state: string } } };
+    expect(view.effective.discord?.state).toBe("connected");
+    const check = (await hub.handle("POST", "/api/slack/check")).data as { check: { items: { id: string; status: string }[] } };
+    expect(check.check.items.length).toBe(10); // two tokens and eight permissions; the channel was taken off the list
   });
 });
 
 describe("demo in the app", () => {
-  test("the test account opens a working chat at once, without codes or any network", async () => {
+  test("the test account opens the demo at once, without codes or any network", async () => {
     const app = await open("./App.tsx", { network: {} });
     await app.waitFor("Sign in to Noob");
     await app.type("id:email", "Demo@example.com");
     await app.press("id:send-code");
-    await app.waitFor("id:composer");
+    await app.waitFor("id:today");
     await app.waitFor("text:/Merge PR #42/");
     expect(app.storage()["hub.url"]).toBe("http://demo");
     expect(app.storage()["hub.email"]).toBe("demo@example.com");
-  });
-
-  test("a cancelled task's open page says how it ended, and its skills open their page", async () => {
-    const app = await open("./App.tsx", { storage: { "hub.url": "http://demo", "hub.token": "demo", "hub.notifyAsked": "1", "hub.lang": "zh" }, width: 1280, height: 820, platform: "macos" });
-    await app.press("label:/T-0117/ >> nth=0");
-    await app.waitFor("id:cancel-task");
-    app.onDialog(() => "取消任务");
-    await app.press("id:cancel-task");
-    await app.waitUntil(() => app.shows("text:已取消") && !app.shows("id:cancel-task"), { timeout: 6000 });
-    await app.press("id:nav-workbench");
-    await app.press("label:T-0116 修复不稳定的登录测试");
-    await app.press("id:task-skills >> text:deliver-change v2");
-    await app.waitFor("id:skill-page");
   });
 
   test("the visible Try the demo link opens the demo on every platform", async () => {
     const app = await open("./App.tsx", { network: {} });
     await app.waitFor("id:try-demo");
     await app.press("id:try-demo");
-    await app.waitFor("id:composer");
+    await app.waitFor("id:today");
     expect(app.storage()["hub.url"]).toBe("http://demo");
   });
 
@@ -88,6 +82,6 @@ describe("demo in the app", () => {
     await app.waitFor("text:/Demo server: enter DEMO2026/");
     await app.type("id:totp", "000000");
     await app.type("id:code", "DEMO2026");
-    await app.waitFor("id:composer");
+    await app.waitFor("id:today");
   });
 });
