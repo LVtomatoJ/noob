@@ -16,7 +16,7 @@ import { ImagePager, viewerDialog } from "./media";
 import type { Outgoing } from "./message";
 import { PastedDoc } from "./reader";
 import {
-  colors, composerLook, controlFont, dense, Frame, focusRing, H, hovered, Icon, IconButton, Live, RowLine, T, touch,
+  colors, composerLook, controlFont, dense, Frame, focusRing, H, hovered, Icon, IconButton, layers, Live, RowLine, T, touch,
 } from "./ui";
 
 /** Images attached to a message being written (pasted, dropped, picked); one set per composer. */
@@ -248,7 +248,9 @@ export function Composer(props: {
   const at = signal(0);
   effect(() => { query(); at.set(0); });
   effect(() => { if (query() != null && !untracked(d.settings.view)) d.settings.load(); });
-  const listed = () => query() != null && frame.top();
+  let over = 0; // dialogs on screen when the "/" was typed: a later one lies over the list, and the keys are its own
+  effect(() => { if (query() == null) over = layers().length; });
+  const listed = () => query() != null && frame.top() && layers().length <= over;
   function run(c: CommandItem) {
     d.boxes.clear(box);
     if (c.action === "update-fleet") d.fleetUpdate.run();
@@ -256,7 +258,8 @@ export function Composer(props: {
   }
   function deliver(text: string, attached: Attachment[]) {
     if (props.send) return props.send(text, attached);
-    props.onSent?.(d.sender.send({ text, files: attached, ref: untracked(box.ref) ?? props.about, channel: props.channel, box: props.box }));
+    const id = d.sender.send({ text, files: attached, ref: untracked(box.ref) ?? props.about, channel: props.channel, box: props.box });
+    props.onSent?.(id);
   }
   function submit() {
     speech.stop(true);

@@ -13,7 +13,7 @@ import { hostCall } from "./connect";
 import { type Desk, type Place, type Route, sameRoute, type Tab, tabOf } from "./desk";
 import { DropTarget } from "./drop";
 import { HelpSheet } from "./help";
-import { asksOf, choicesOf, choiceLabel } from "./hub";
+import { asksOf, choicesOf, choiceLabel, slashQuery } from "./hub";
 import { L, lang } from "./i18n";
 import { type Hub, READER_WIDTH, toggleTheme } from "./look";
 import { answerText, type Outgoing } from "./message";
@@ -65,10 +65,14 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
   const topPage = () => nav.routes().at(-1)!;
   /** On a phone the places under the Noob tab are pages over it. */
   const sub = (p: Place): Route[] => (tabOf(p) === "noob" ? [{ name: p }] : []);
-  const keep = (next: Route[]) => { // pages that stay keep their state: the stack tells them apart by identity
-    const now = untracked(nav.routes);
-    nav.setRoutes([ROOT, ...next.map((r) => now.find((x) => x !== ROOT && sameRoute(x as Route, r)) ?? r)]);
-  };
+  /** What is open, without the page of the place itself. */
+  const pages = () => nav.routes().filter((r): r is Route => r !== ROOT);
+  /** The place's list stands beside the pages: what is picked in it is the bottom of the stack, so neither Escape nor the browser's back takes it away and leaves the column empty. */
+  const listed = () => wide() && !!PLACE[place()].List;
+  const keep = (next: Route[]) => untracked(() => { // pages that stay keep their state: the stack tells them apart by identity
+    const now = pages(), kept = next.map((r) => now.find((x) => sameRoute(x, r)) ?? r);
+    nav.setRoutes(listed() && kept.length ? kept : [ROOT, ...kept]);
+  });
   // In a window a place opens with its first item in the last column. Set once: when that item goes, the page stays.
   let opened: Place | null = null, auto: Route | null = null;
   const enter = (p: Place, ...routes: Route[]) => {
@@ -86,7 +90,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
     const first = PLACE[p].first?.(desk);
     if (!first) return;
     opened = p;
-    if (untracked(nav.routes).length === 1) { auto = first; nav.setRoutes([ROOT, first]); }
+    if (!untracked(pages).length) { auto = first; keep([first]); }
   });
   // A window made narrow or wide keeps what is open; only the pages that are a list beside it come and go.
   let was = untracked(wide);
@@ -95,16 +99,20 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
     if (now === was) return;
     was = now;
     untracked(() => {
-      const pages = nav.routes().slice(1) as Route[], own = sub(place());
-      if (now) { keep(own.length && sameRoute(pages[0], own[0]) ? pages.slice(1) : pages); opened = nav.routes().length > 1 ? place() : null; }
-      else keep([...own, ...pages.filter((r) => r !== auto)]);
+      const open = pages(), own = sub(place());
+      if (now) {
+        const rest = own.length && sameRoute(open[0], own[0]) ? open.slice(1) : open;
+        if (!rest.length) return enter(place());
+        keep(rest); opened = place();
+      }
+      else keep([...own, ...open.filter((r) => r !== auto)]);
     });
   });
   // Any page change takes the keyboard down with the field it served.
   let last: Page | undefined;
-  effect(() => { const t = topPage(); if (last !== undefined && t !== last) Keyboard.dismiss(); last = t; });
+  effect(() => { const t = topPage(); if (last !== undefined && t !== last && t !== auto) Keyboard.dismiss(); last = t; }); // not for the first item, which comes with the data: a job may be half written over it
   const top = (): Route => { const t = topPage(); return t === ROOT ? { name: !wide() && tabOf(place()) === "noob" ? "noob" : place() } : (t as Route); };
-  const open = (r: Route) => { if (!sameRoute(untracked(top), r)) nav.push(r); };
+  const open = (r: Route) => { if (untracked(() => listed() && !pages().length)) keep([r]); else if (!sameRoute(untracked(top), r)) nav.push(r); };
   const pick = (r: Route) => { if (untracked(wide)) { auto = null; keep([r]); } else open(r); };
 
   // ---- what waits
@@ -133,8 +141,8 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
     hub, wide, settings, push, skills, reads, sender, boxes,
     projects: { list: channels.list, error: channels.error, load: channels.load, unread: channels.unread, save: channels.save },
     open, pick, top, show,
-    selected: (r) => wide() && sameRoute(nav.routes()[1] as Route | undefined, r),
-    back: () => { nav.pop(); },
+    selected: (r) => wide() && sameRoute(pages()[0], r),
+    back: () => { if (untracked(nav.routes).length > 1) nav.pop(); else keep([]); }, // a page whose thing was deleted leaves, also beside the list
     openPlace: (p) => enter(p),
     openProject: (slug) => enter("projects", { name: "project", slug }),
     openChat: (at) => (at ? enter("chat", { name: "chat", at }) : enter("chat")),
@@ -273,7 +281,12 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
   };
   const choose = (n: number) => { if (covered()) return; const id = untracked(target), e = id ? card(id) : undefined, c = e && choicesOf(e)[n]; if (e && c) sender.answer(e.ref!, c); };
   const compose = () => { if (covered()) return; const c = composerNow(); if (c) c.focus(); else desk.ask(); };
-  const reply = () => { const id = untracked(target); if (id && !covered()) { replying.set(id); setTimeout(() => composerNow()?.focus(), 30); } };
+  const reply = () => {
+    const id = untracked(target);
+    if (!id || covered()) return;
+    if (untracked(top).name === "chat") boxes.of("").ref.set(id); else replying.set(id); // the chat's box says what it replies to; a card has a box of its own
+    setTimeout(() => composerNow()?.focus(), 30);
+  };
   effect(() => props.onMenu?.({
     sidebar: !rail(), pending: count(), settings: () => desk.openSettings(), toggleSidebar: fold,
     go: desk.openPlace, tasks: () => open({ name: "tasks" }), next: () => step(1), previous: () => step(-1), reply,
@@ -297,7 +310,10 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
     const bind = (run: () => void, when: "always" | "notEditing" = "always") => cleanup(keymap.bind("escape", run, { when }));
     const layer = layers().at(-1);
     if (layer) { if (layer.appCloses && layer.close) bind(layer.close); return; }
-    if (top().name === "chat" && boxes.of("").ref()) return bind(() => boxes.of("").ref.set(null));
+    if (top().name === "chat") {
+      if (slashQuery(boxes.of("").text()) != null) return; // the list of commands has the key
+      if (boxes.of("").ref()) return bind(() => boxes.of("").ref.set(null));
+    }
     if (replying()) return bind(() => replying.set(null));
     if (touch) { // with a hardware keyboard, which leaves neither a field nor a page by itself
       bind(() => Keyboard.dismiss());
@@ -321,7 +337,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
     </If>
   );
   /** A phone's way back is the page below; in a window what was picked in the list needs none. */
-  const backOf = (r: Page) => () => (nav.routes().indexOf(r) > (wide() ? 1 : 0) ? desk.back : undefined);
+  const backOf = (r: Page) => () => (nav.routes().indexOf(r) > 0 ? desk.back : undefined);
   const list = () => PLACE[place()].List;
 
   /** What the note at the foot says: the last thing sent that could not leave, or can still be taken back; not where it is in sight. */
@@ -340,7 +356,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
   };
 
   /** The project in the last column. */
-  const project = () => { const r = nav.routes()[1] as Route | undefined; return place() === "projects" && r?.name === "project" ? r.slug : null; };
+  const project = () => { const r = pages()[0]; return place() === "projects" && r?.name === "project" ? r.slug : null; };
   const dropping = signal<string[] | null>(null); // a file drag over the window: the offered files (empty until the system reports them)
   return (
     <View
@@ -352,7 +368,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
     >
       <If when={wide()}>
         <View onTouchStartCapture={releaseKeyboard} style={{ flexDirection: "row", flexShrink: 0 }}><Sidebar desk={desk} place={place} project={project} rail={rail()} onFold={fold} /></View>
-        <Sheet side="left" testID="sidebar-over" open={unfolded()} onOpenChange={({ open }) => { if (!open) unfolded.set(false); }} closeOnSwipe={touch} accessibilityLabel={L("Sidebar", "侧栏")} backdropClass="bg-scrim" popupStyle={{ width: size.sidebar, height: "100%" }}>
+        <Sheet side="left" open={unfolded()} onOpenChange={({ open }) => { if (!open) unfolded.set(false); }} closeOnSwipe={touch} accessibilityLabel={L("Sidebar", "侧栏")} backdropClass="bg-scrim" popupStyle={{ width: size.sidebar, height: "100%" }}>
           <Sidebar desk={desk} place={place} project={project} rail={false} over onFold={fold} onPicked={() => unfolded.set(false)} />
         </Sheet>
       </If>
@@ -360,7 +376,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
       <View testID="pane" style={{ flex: 1, minWidth: 0 }}>
         <NavStack state={nav} testID="pages" style={{ flex: 1, minWidth: 0 }}>
           {(page, index) => (
-            <NavPage testID={`page-${page.name}`} headerVisible={false} animation={wide() && index() <= 1 ? "none" : "default"} style={{ backgroundColor: colors.window }}>
+            <NavPage testID={`page-${page.name}`} headerVisible={false} animation={wide() && index() <= (listed() ? 0 : 1) ? "none" : "default"} style={{ backgroundColor: colors.window }}>
               <Frame.Provider value={{ back: backOf(page), top: () => topPage() === page }}>{page.name === "root" ? <Root /> : pageOf(desk, page as Route)}</Frame.Provider>
             </NavPage>
           )}

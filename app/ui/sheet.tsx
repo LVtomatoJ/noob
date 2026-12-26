@@ -71,10 +71,10 @@ function Below(props: PanelProps) {
   const bottom = () => (keyboardFrame().height ? 10 : Math.max(16, safeArea().bottom));
   return (
     <Sheet
-      testID={props.testID} side="bottom" open={props.open} closeOnSwipe onOpenChange={({ open }) => { if (!open) props.onClose(); }} accessibilityLabel={props.title} backdropClass="bg-scrim"
+      side="bottom" open={props.open} closeOnSwipe onOpenChange={({ open }) => { if (!open) props.onClose(); }} accessibilityLabel={props.title} backdropClass="bg-scrim"
       popupStyle={{ ...sheet(), marginBottom: keyboardFrame().height, borderTopLeftRadius: corner.sheet, borderTopRightRadius: corner.sheet, borderCurve: "continuous", overflow: "hidden", maxHeight: most(), ...(props.tall ? { height: most() } : {}) }}
     >
-      <View style={{ flexShrink: 1, minHeight: 0, ...(props.tall ? { flex: 1 } : {}) }}>
+      <View testID={props.testID} style={{ flexShrink: 1, minHeight: 0, ...(props.tall ? { flex: 1 } : {}) }}>
         <View style={{ width: 36, height: 5, borderRadius: 3, backgroundColor: colors.press, marginTop: 6, alignSelf: "center" }} />
         <View style={{ height: 52, flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14 }}>
           <View style={{ flex: 1, alignItems: "flex-start" }}><BarButton testID={`${props.testID}-close`} icon="close" label={words.close()} onPress={props.onClose} /></View>
