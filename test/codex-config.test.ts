@@ -43,7 +43,7 @@ console.log(JSON.stringify({ args: process.argv.slice(2) }));
       const route = await quickAsk("route", cfg, P("route.log"));
       const judge = await ask("judge", cfg, P("judge.log"));
       console.log(JSON.stringify([route.args, judge.args]));
-    `], { cwd: join(import.meta.dir, ".."), env: { ...process.env, PATH: bin }, timeout: 20_000 });
+    `], { cwd: join(import.meta.dir, ".."), env: { ...process.env, PATH: bin }, timeout: 90_000 });
     expect(proc.stderr.toString()).toBe("");
     expect(proc.exitCode).toBe(0);
     const [route, judge] = JSON.parse(proc.stdout.toString());

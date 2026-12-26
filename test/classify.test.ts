@@ -96,10 +96,16 @@ test("a network Anthropic refuses is neither a login nor a quota problem", () =>
   expect(failureKind("agent returned no result block", out)).toBe("network");
   expect(failureKind("agent returned no result block", "Error: bun: command not found")).toBe("tooling");
   expect(failureKind("the branch does not build", "tsc: 4 errors")).toBe("task");
+  expect(failureKind("agent returned no result block", "half a sentence\n[killed]\n[exit 137] some\n[exit 1] stderr")).toBe("killed"); // systemd-oomd
+  expect(failureKind("agent returned no result block", "saw [exit 137] in a log\n[exit 1] boom")).toBe("tooling"); // only the run's own exit counts
   // a gateway 5xx is an outage upstream, not this machine's tooling: retry without a medic
   const gw = "API Error: 503 No available accounts: no available accounts (request id: x). This is a server-side issue, usually temporary — try again in a moment.";
   expect(failureKind("agent returned no result block", gw)).toBe("gateway");
   expect(failureKind("agent returned no result block", "API Error: 529 overloaded")).toBe("tooling"); // quota wall: handled by failover
+  // the connection to the model API dropped mid-run; the hook error after it is only the CLI shutting down
+  const dropped = "API Error: Connection dropped (ECONNRESET). A VPN, firewall, or security software can cause this. Check those or switch networks, then try again.\n[exit 1] SessionEnd hook [node x.mjs SessionEnd] failed: Hook cancelled";
+  expect(failureKind("agent returned no result block", dropped)).toBe("gateway");
+  expect(failureKind("agent returned no result block", "git fetch: ECONNRESET\n[exit 1] boom")).toBe("tooling"); // only the model API's own drop counts
 });
 
 test("a ChatGPT web-page 403 is the network, not the medic", () => {

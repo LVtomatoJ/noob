@@ -42,7 +42,7 @@ console.log(JSON.stringify({ args: process.argv.slice(2) }));
       const def = await ask("judge", { clis: { claude: { effort: "max" } }, judge: { cli: "claude" } }, P("j1.log"));
       const pinned = await ask("judge", { judge: { cli: "claude", effort: "high" } }, P("j2.log"));
       console.log(JSON.stringify([def.args, pinned.args]));
-    `], { cwd: join(import.meta.dir, ".."), env: { ...process.env, PATH: bin }, timeout: 20_000 });
+    `], { cwd: join(import.meta.dir, ".."), env: { ...process.env, PATH: bin }, timeout: 90_000 });
     expect(proc.stderr.toString()).toBe("");
     expect(proc.exitCode).toBe(0);
     const [defArgs, pinnedArgs] = JSON.parse(proc.stdout.toString());

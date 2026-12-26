@@ -76,6 +76,9 @@ test("a reply the owner chose on a card goes out only after the answer, from tha
   expect(checkReply(r, s, cfg, today, {})).toContain("no owner answer");
   expect(checkReply(r, s, cfg, today, { answer: "A", task: "T-2", by: "owner(chat)" })).toContain("another task");
   expect(checkReply(r, s, cfg, today, { answer: "C: 不回复", by: "owner" })).toContain("chose not to reply");
+  expect(checkReply(r, s, cfg, today, { answer: "忽略", by: "owner(chat)" })).toContain("chose not to reply"); // set aside, not approved
+  for (const answer of ["已取消", "Done"]) expect(checkReply(r, s, cfg, today, { answer, by: "owner(app)" })).toContain("without choosing a reply"); // its task was closed
+  expect(checkReply(r, { ...s, cards: ["D-1"] }, cfg, today, { answer: "A", task: "T-1", by: "owner(chat)" })).toContain("one card covers one reply");
   expect(checkReply(r, s, cfg, today, { answer: "A", task: "T-1", by: "owner(chat)" })).toBeNull();
   // the judge never picks a reply that goes out under the owner's name (T-13840)
   expect(checkReply(r, s, cfg, today, { answer: "A", task: "T-1", by: "judge" })).toContain("not the owner");

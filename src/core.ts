@@ -229,6 +229,8 @@ const TAG_ALIASES: Record<string, string> = {
   "os:android": "android", "android-emulator": "android", emulator: "android",
   "os:ios": "ios", "ios-simulator": "ios", simulator: "ios", "cli:xcodebuild": "xcode",
   "windows": "os:windows|windows-vm", "os:windows": "os:windows|windows-vm",
+  macos: "os:macos", mac: "os:macos", osx: "os:macos", darwin: "os:macos", "os:mac": "os:macos", "os:darwin": "os:macos",
+  linux: "os:linux",
 };
 /** Rewrites each requirement through the alias table ("os:android" → "android"); unknown words stay as written. */
 export function normalizeRequires(req?: string): string {
@@ -276,10 +278,26 @@ export function hostCaps(cfg: Cfg): string[] {
 /** One requirement; "a|b" means either cap will do (e.g. cli:bun|cli:node). */
 export const capOk = (req: string, caps: string[]) => req.split("|").some((r) => caps.includes(r.trim()));
 
-/** The first requirement no known host satisfies, or "" when the fleet cannot establish a missing capability. */
+/** The first requirement no known host satisfies, all of them ("a+b") when each has a host but no single host has the set,
+ *  or "" when the fleet cannot establish a missing capability. */
 export function unrunnableReason(reqs: string[], hostCapsList: string[][]): string {
   if (!hostCapsList.length) return "";
-  return reqs.find((r) => !hostCapsList.some((caps) => capOk(r, caps))) ?? "";
+  const norm = normalizeRequires(reqs.join(",")).split(",").filter(Boolean);
+  return norm.find((r) => !hostCapsList.some((caps) => capOk(r, caps)))
+    ?? (hostCapsList.some((caps) => norm.every((r) => capOk(r, caps))) ? "" : norm.join("+"));
+}
+
+/** Why no machine in `hosts` can take a task, for the owner: the tags nobody has, or which machine has which part of the
+ *  set. "" when one of them, online or not, can. */
+export function whyUnservable(meta: Record<string, string>, hosts: Pick<HostBeat, "host" | "caps">[]): string {
+  if (!hosts.length || hosts.some((h) => matches(meta, h.caps))) return "";
+  const reqs = taskReqs(meta);
+  const having = (r: string) => hosts.filter((h) => capOk(r, h.caps)).map((h) => h.host);
+  const nobody = reqs.filter((r) => !having(r).length);
+  return nobody.length
+    ? L(`no machine has ${nobody.map((r) => `"${r}"`).join(", ")}`, `没有机器带${nobody.map((r) => `「${r}」`).join("、")}标签`)
+    : L(`no single machine has all of ${reqs.map((r) => `"${r}" (${having(r).join(", ")})`).join(", ")}`,
+      `没有一台机器同时带${reqs.map((r) => `「${r}」（${having(r).join("、")}）`).join("和")}`);
 }
 
 /** Toolchain a repo needs, read from its manifest files. Empty when the repo dir is not on this machine. */
@@ -293,12 +311,13 @@ export function repoRequires(repo?: string): string[] {
   return out;
 }
 
-/** A task matches if every comma-separated requirement is in the host's caps (plus what its local repo needs). */
-export function matches(meta: Record<string, string>, caps: string[]): boolean {
-  const reqs = [meta.requires, meta.host && meta.host !== "any" ? `host:${meta.host}` : "", ...repoRequires(meta.repo)]
+/** Everything a task needs of its machine: its tags, its host, and what its local repo needs. */
+const taskReqs = (meta: Record<string, string>): string[] =>
+  [meta.requires, meta.host && meta.host !== "any" ? `host:${meta.host}` : "", ...repoRequires(meta.repo)]
     .join(",").split(",").map((s) => s.trim()).filter(Boolean);
-  return reqs.every((r) => capOk(r, caps));
-}
+
+/** A task matches if every comma-separated requirement is in the host's caps (plus what its local repo needs). */
+export const matches = (meta: Record<string, string>, caps: string[]): boolean => taskReqs(meta).every((r) => capOk(r, caps));
 
 /** Hook set by the CLI so core stays free of policy imports. */
 export let approvalGate: (source: string, channels?: string, filed?: string) => boolean = () => false;
@@ -488,9 +507,10 @@ export function heartbeat(cfg: Cfg, busy: number, stats?: unknown) {
 
 /** Caps of every machine that has ever written a heartbeat. Offline hosts stay listed, so a routine pinned to a
  *  capability only they have (a Linux build host that is asleep) is not mistaken for one nobody can satisfy. */
-export function knownHostCaps(): string[][] {
-  return list(P("fleet", "hosts"), /\.json$/).map((p) => (JSON.parse(readFileSync(p, "utf8")) as HostBeat).caps ?? []);
-}
+export const knownHostCaps = (): string[][] => knownHosts().map((h) => h.caps);
+const knownHosts = (): HostBeat[] => list(P("fleet", "hosts"), /\.json$/).map((p) => ({ caps: [], ...JSON.parse(readFileSync(p, "utf8")) }) as HostBeat);
+/** Every known machine that runs tasks, online or not. */
+export const knownWorkers = (): HostBeat[] => knownHosts().filter((h) => !h.worker_disabled);
 
 export function onlineHosts(cfg: Cfg): HostBeat[] {
   // heartbeats go up lazily (LAZY_PUSH_MS), so a shorter window would flap machines offline
@@ -619,9 +639,14 @@ async function _claim(path: string, host: string): Promise<string | null> {
   const raw = readFileSync(path);
   const { meta, body } = readDoc(path);
   const dest = P("tasks", "active", `${meta.id}.md`);
-  writeDoc(dest, { ...meta, claimed_by: host, started: now(), host_caps: hostCaps(loadConfig()).join(",") }, body);
+  writeDoc(dest, { ...meta, parked: undefined, unservable_since: undefined, claimed_by: host, started: now(), host_caps: hostCaps(loadConfig()).join(",") }, body);
   unlinkSync(path);
-  if (await _commitPush(`[${host}] claim ${meta.id}: ${meta.title}`)) return dest;
+  if (await _commitPush(`[${host}] claim ${meta.id}: ${meta.title}`)) {
+    // The winner may have claimed the task and already moved it on (waiting, done). The commit then conflicts only on the
+    // queued copy we both deleted, the pull drops our claim, and the retry has nothing left to send: true without a claim.
+    // The task is the winner's: starting it crashed the worker, and putting it back would run it twice.
+    return existsSync(dest) && readDoc(dest).meta.claimed_by === host ? dest : null;
+  }
   // undo only our claim (other pending local results stay queued); after a lost race the pull already applied the winner
   sync.revertLocal([relative(DATA, dest), relative(DATA, path)]);
   // A claim of ours restored from the sync base is a stale copy: its delete never reached the Worker, so the base still

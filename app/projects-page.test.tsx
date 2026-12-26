@@ -503,6 +503,23 @@ describe("a project's conversation", () => {
     expect(widths[1]).toBe(widths[0]);
   });
 
+  test("a half-typed command leaves the keys to the project's other tabs, and waits in the conversation", async () => {
+    const { app, go } = await talk();
+    await go("shop");
+    await app.type("id:composer", "/");
+    await app.waitFor("id:commands");
+    await app.press("About");
+    await app.waitFor("id:notes");
+    expect(app.shows("id:commands")).toBe(false);
+    await app.type("id:notes", " and new");
+    const typed = app.value("id:notes");
+    await app.keyboard.press("Escape");
+    expect(app.value("id:notes")).toBe(typed);
+    await app.press("Activity");
+    await app.waitFor("id:commands");
+    expect(app.value("id:composer")).toBe("/");
+  });
+
   test("an update brings back what stands in each composer, and nothing that was sent or deleted", async () => {
     let kept: string | undefined;
     const run = (storage: object) => talk({}, { storage: { "hub.url": URL, "hub.token": "tok", "hub.notifyAsked": "1", ...storage }, modules: { "nsh/updater": {
@@ -531,7 +548,7 @@ describe("a project's conversation", () => {
 });
 
 describe("a project's dialog asks before what was typed is thrown away", () => {
-  for (const [platform, width] of [["ios", 390], ["android", 390], ["macos", 1280], ["web", 1280]] as const) test(`${platform}: a press beside it, Esc and Cancel`, async () => {
+  for (const [platform, width] of [["ios", 390], ["android", 390], ["macos", 1280], ["windows", 1280], ["linux", 1280], ["web", 1280]] as const) test(`${platform}: a press beside it, Esc and Cancel`, async () => {
     const app = await demo({ platform, width, height: 820 });
     await app.waitFor("id:workbench");
     if (width < 700) await app.press("菜单");

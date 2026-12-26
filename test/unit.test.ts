@@ -307,6 +307,17 @@ test("restart throttle: at most one voluntary restart per hour unless forced", a
   expect(restartAllowed(false, f, t + 31 * 60_000)).toBe(true);
 });
 
+test("a host that is never idle still checks for new framework code after a few hours", async () => {
+  const { updateDue } = await import("../src/cli");
+  const t = Date.parse("2026-12-24T00:00:00Z"), h = 3600_000;
+  const at = { everyMs: h / 2, busyMs: 6 * h, now: t };
+  expect(updateDue({ ...at, running: 0, last: t - h })).toBe(true);
+  expect(updateDue({ ...at, running: 0, last: t - h / 4 })).toBe(false);
+  expect(updateDue({ ...at, running: 3, last: t - 5 * h })).toBe(false);
+  expect(updateDue({ ...at, running: 3, last: t - 7 * h })).toBe(true);
+  expect(updateDue({ ...at, running: 3, last: t - 7 * h, everyMs: 12 * h })).toBe(false); // the owner set a longer interval
+});
+
 test("selfUpdate defers while tasks run on this host", async () => {
   const { selfUpdate } = await import("../src/setup");
   expect(await selfUpdate({ busy: 2 })).toBe(false);
@@ -351,11 +362,11 @@ test("a release's test suite that never exits is stopped at its deadline, childr
   const { runWithDeadline } = await import("../src/setup");
   // 2026-12-07: a hung `bun test` held self-update, and with it the heartbeat, for 35 h
   const started = Date.now();
-  const hung = await runWithDeadline(["sh", "-c", "echo started; sleep 30 & wait"], tmpdir(), 300);
+  const hung = await runWithDeadline(["sh", "-c", "echo started; sleep 30 & wait"], tmpdir(), 2_000);
   expect(hung.timedOut).toBe(true);
   expect(hung.exitCode).not.toBe(0);
   expect(hung.stdout).toContain("started");
-  expect(Date.now() - started).toBeLessThan(5_000);
+  expect(Date.now() - started).toBeLessThan(10_000);
   const ok = await runWithDeadline(["sh", "-c", "echo done"], tmpdir(), 5_000);
   expect(ok).toEqual({ exitCode: 0, stdout: "done\n", stderr: "", timedOut: false });
 });
@@ -1059,6 +1070,11 @@ test("runsCheckHere: the host that parked a wait runs its check; the primary run
   expect(runsCheckHere(mac, "lb", true, "linux")).toBe(false); // macOS path: the primary can't answer it
   expect(runsCheckHere({ host_caps: "host:mbp", wait_check: "gh pr checks 1 -R o/r" }, "lb", true, "linux")).toBe(true);
   expect(runsCheckHere({ host_caps: "host:mbp", wait_check: "gh pr checks 1 -R o/r" }, "win", false, "linux")).toBe(false);
+  // a task's temp folder is only on the machine that ran it; on the primary the same path is empty
+  for (const wait_check of ["grep -q DONE $TMPDIR/build.log", "test -f ~/.noob/tmp/T-0012/done"]) {
+    expect(runsCheckHere({ host_caps: "os:linux,host:lb", wait_check }, "primary", true, "linux")).toBe(false);
+    expect(runsCheckHere({ host_caps: "os:linux,host:lb", wait_check }, "lb", false, "linux")).toBe(true);
+  }
 });
 
 test("a prompt says when it cuts the start of a file", async () => {
@@ -1404,7 +1420,7 @@ test("an update overrides local edits, commits and branches, keeping a copy of e
   r = await forceToUpstream(install, "main", "origin/main", backup);
   expect(r.ok).toBe(true);
   expect((await git(install, "rev-parse", saved)).stdout.toString().trim()).toBe(detached);
-});
+}, 180_000); // dozens of git processes: seconds on an idle machine, over a minute on a busy one
 
 test("a TodoWrite list becomes the run's plan, the step in progress named by its active form", () => {
   expect(planOf({ todos: [

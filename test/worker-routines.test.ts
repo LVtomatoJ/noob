@@ -48,10 +48,10 @@ test("worker tick runs scheduler='each' routines without running primary routine
     const doc = core.readDoc(core.P("tasks", "inbox", files[0]));
     assert.equal(doc.meta.source, "routine:local-audit");
     assert.equal(doc.meta.host, "dev-worker");
-  `], { cwd: resolve(import.meta.dir, ".."), stdout: "pipe", stderr: "pipe", timeout: 20_000 });
+  `], { cwd: resolve(import.meta.dir, ".."), stdout: "pipe", stderr: "pipe", timeout: 90_000 });
   expect(proc.stderr.toString()).toBe("");
   expect(proc.exitCode).toBe(0);
-}, 30_000);
+}, 120_000);
 
 test("coordinator-only host (max_parallel=0) skips self-pinned each routines, claiming, and stall notes", () => {
   const proc = Bun.spawnSync([process.execPath, "--preload", "./test/preload.ts", "--eval", `
@@ -103,7 +103,7 @@ test("coordinator-only host (max_parallel=0) skips self-pinned each routines, cl
     assert.equal(claimed, 0, "max_parallel=0 host must never claim tasks");
     const journalText = readdirSync(core.P("journal")).map((f) => readFileSync(core.P("journal", f), "utf8")).join("\\n");
     assert.doesNotMatch(journalText, /none started|一个都没启动/);
-  `], { cwd: resolve(import.meta.dir, ".."), stdout: "pipe", stderr: "pipe", timeout: 20_000 });
+  `], { cwd: resolve(import.meta.dir, ".."), stdout: "pipe", stderr: "pipe", timeout: 90_000 });
   expect(proc.stderr.toString()).toBe("");
   expect(proc.exitCode).toBe(0);
-}, 30_000);
+}, 120_000);

@@ -1,5 +1,7 @@
 // Builds the prompt for an agent, runs Claude Code / Codex / Antigravity (`agy`) headless, parses the structured result.
 import { leaseHeld, registerAgent, unregisterAgent } from "./bench";
+import { scoped, stopScope } from "./scope";
+import { usesTaskTmp } from "./tasktmp";
 import { stallCheck } from "./stall";
 import { FLAGS_PER_DAY } from "./briefing";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -83,7 +85,7 @@ End your final reply with EXACTLY one fenced \`\`\`json block; leave out what do
   "wait_check": "a quick read-only shell command whose exit code changes when the wait is over; the daemon runs it and wakes you",
   "wait_minutes": 15,   // ci: wake you by then at the latest (5-120)
   "wait_until": "event: ISO date it is expected",
-  "followups": [{"title": "...", "body": "the goal, what done means and how to check it", "repo": "...", "requires": "only when it cannot run elsewhere: os:macos, ios, android, os:windows|windows-vm, bench", "priority": "normal", "difficulty": "hard if it needs deep engineering or design", "channels": ["existing-slug: the project it belongs to, when that is not simply this task's own"]}],
+  "followups": [{"title": "...", "body": "the goal, what done means and how to check it", "repo": "...", "requires": "only when it cannot run elsewhere: os:macos, ios, android, os:windows|windows-vm, bench; one machine must have all you name", "priority": "normal", "difficulty": "hard if it needs deep engineering or design", "channels": ["existing-slug: the project it belongs to, when that is not simply this task's own"]}],
   "lessons": ["what a later run needs and cannot find in the code or the docs: the trap, when it applies, what to do instead. Most runs have none"],
   "attachments": ["/abs/path/screenshot.png", "/abs/path/report.md"],   // shown to the owner; a long report goes here, never as \"see file\"
   "attention": {"reason": "risk" | "milestone" | "blocker", "why": "one sentence"},   // rare, see below
@@ -227,6 +229,7 @@ export function cliCommand(cli: string, cfg: Cfg, gateOverride = false, mcpArgs:
     // The prompt is sent over stdin as an NDJSON user event (no temp file, no 128 KB arg limit, no read_file truncation).
     const cmd = ["agy", "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands"];
     for (const dir of codexWritableDirs(homedir(), [...(cfg.resources?.work_dirs ?? []), ...(cfg.resources?.workspace_dir ? [cfg.resources.workspace_dir] : [])])) cmd.push("--add-dir", dir);
+    if (extraEnv.TMPDIR) cmd.push("--add-dir", extraEnv.TMPDIR); // the task's own temp folder (src/tasktmp.ts); Codex allows $TMPDIR by itself
     cmd.push("--model", c.model ?? AGY_DEFAULT_MODEL);
     if (c.effort) cmd.push("--effort", String(c.effort));
     if (c.mode) cmd.push("--mode", String(c.mode));
@@ -292,13 +295,14 @@ export function startModel(cli: string, cmd: string[], codexHome?: string): stri
 
 /** Where the task runs and where scratch goes. Every Noob working copy lives under ~/.noob/work so the owner can
  *  delete them all at once; the owner's own checkouts (and the folders around them) are never written to. */
-export function workspaceNote(meta: Record<string, string | undefined>, root = ROOT): string {
+export function workspaceNote(meta: Record<string, string | undefined>, root = ROOT, platform: string = process.platform): string {
   const ws = meta.workspace || root, work = WORK_DIR.replace(homedir(), "~");
   const repoLine = !meta.repo || !meta.workspace ? ws
     : !statSync(join(ws, ".git"), { throwIfNoEntry: false })?.isFile() // a linked worktree has a .git file, a clone a folder
     ? `${ws} — a folder for this task; Noob made no git worktree of ${meta.repo} in it. If you need the code and it is not there yet, clone it into this folder.`
     : `${ws} — your own git worktree of ${meta.repo}, made by Noob for this task (detached at the remote's default branch: fetch and create your branch here). The owner has their own checkout of it: never switch its branch, write files in it, or create worktrees or folders inside it or next to it (no \`../<repo>-x\`).`;
-  return `${repoLine}   Scratch space (more checkouts, worktrees, logs, build targets): ${work} only — never the owner's source folders, never inside the hub folder ${root}, which syncs to the cloud. Name anything you add there after the task (e.g. ${work}/<repo>-${meta.id}, ${work}/${meta.id}-logs); if you need a second worktree, \`git worktree add ${work}/<repo>-${meta.id}-2\`. Remove extra worktrees (\`git worktree remove\`) once their branch is pushed and you return done; Noob removes the task's own workspace after the task closes.`;
+  return `${repoLine}   Scratch space (more checkouts, worktrees, logs, build targets): ${work} only — never the owner's source folders, never inside the hub folder ${root}, which syncs to the cloud. Name anything you add there after the task (e.g. ${work}/<repo>-${meta.id}, ${work}/${meta.id}-logs); if you need a second worktree, \`git worktree add ${work}/<repo>-${meta.id}-2\`. Remove extra worktrees (\`git worktree remove\`) once their branch is pushed and you return done; Noob removes the task's own workspace after the task closes.`
+    + (usesTaskTmp(platform) ? ` Temporary files go in $TMPDIR (this task's own folder, removed after the task closes; \`mktemp\` uses it), never in /tmp: it is a small memory disk shared by every agent here, and once it is full their commands lose all output. Tell sub-agents the same.` : "");
 }
 
 /** Running agent processes by task id (so the owner can cancel one). */
@@ -350,6 +354,8 @@ const UNREACHABLE = /Can't reach the API server|workspace routing discovery (?:f
 export const STALLED = "\n[stalled]";
 /** Marker for a process stopped at its work deadline so the caller can run checkpoint recovery. */
 export const RUN_LIMIT = "\n[run-limit]";
+/** Marks a run ended by SIGKILL, which never comes from us: the machine ran out of memory (src/scope.ts). */
+export const KILLED = "\n[killed]";
 
 /** The MCP flags and environment of one run. Keys (shared ones from the team, or this machine's own variables) never
  *  go on the command line: Claude reads a private 0600 file that is removed when the run ends, Codex gets them in its
@@ -384,7 +390,8 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   while (leaseHeld()) await Bun.sleep(2000);
   const agyJson = cli === "agy" && cmd.includes("stream-json");
   const input = promptStdin(agyJson ? agyUserMessage(prompt) : prompt);
-  const proc = Bun.spawn(unshim(cmd), {
+  const scope = `${logFile.split("/").pop()!.replace(/\.log$/, "")}-${Date.now()}`;
+  const proc = Bun.spawn(scoped(unshim(cmd), scope), {
     cwd: existsSync(dir) ? dir : ROOT, stdin: input.stdin, stdout: "pipe", stderr: "pipe",
     // Claude -p stops background subagents 10 min after the last turn; our own run limit bounds the run instead
     // NOOB_MODEL: the run's model, for signatures the agent's commands add (`noob slack reply`)
@@ -394,6 +401,8 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   if (mcp.file) void proc.exited.finally(() => { try { rmSync(mcp.file!, { force: true }); } catch {} });
   const tid = logFile.split("/").pop()!.match(/^([A-Z]-[\w]*?\d{4})-\d{10,}/)?.[1];
   if (tid) { agentProcs.set(tid, proc); try { registerAgent(tid, proc.pid); } catch {} }
+  // from here on, not after the streams end: a command the killed agent left behind may hold them open
+  const swept = proc.exited.then((code) => (code === 137 ? stopScope(scope) : undefined));
   void proc.exited.then(() => {
     if (tid && agentProcs.get(tid) === proc) agentProcs.delete(tid);
     if (tid) try { unregisterAgent(tid, proc.pid); } catch {}
@@ -537,6 +546,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   }, 30_000);
   const [raw, err] = await Promise.all([read(proc.stdout, json, true), read(proc.stderr, false)]);
   const code = await proc.exited;
+  await swept;
   clearTimeout(timer);
   clearInterval(watch);
   if (tid) agentActivity.delete(tid);
@@ -568,7 +578,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
     writeFileSync(logFile, `${first}\n\n[retried after ${why}]\n${readFileSync(logFile, "utf8")}`); // keep both attempts
     return again;
   }
-  return out + (code ? `\n[exit ${code}] ${err.slice(-2000)}` : "");
+  return out + (code === 137 ? KILLED : "") + (code ? `\n[exit ${code}] ${err.slice(-2000)}` : "");
 }
 
 export function parseResult(out: string): Result {

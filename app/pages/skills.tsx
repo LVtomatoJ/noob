@@ -1,12 +1,11 @@
 // Skills: the methods Noob works by. First the changes that wait for the owner, then the library, what changed in it lately and how it learns; a skill's own page has
 // its method, how the runs that used it went, and every version it had.
 import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
-import { AlertDialog } from "nsh/base";
 import { type Desk, keepsWriting } from "../desk";
 import { type FileChange, fileChanges, type Part } from "../diff";
 import { cliName } from "../hub";
 import { L } from "../i18n";
-import { ago, Block, clock, Dropdown, Empty, failure, Field, FieldHint, giveUp, Head, Line, MONO, Page, Problem, TextArea } from "../parts";
+import { ago, Block, clock, Dropdown, Empty, failure, Field, FieldHint, giveUp, Head, Line, MONO, Page, Problem, showAlert, TextArea } from "../parts";
 import { type Skill, type SkillDetail, type SkillFile, type SkillLog, skillSummary, type SkillVersion } from "../skills";
 import { alpha, Badge, Button, colors, hovered, Icon, Indicator, type IndicatorStatus, radius, SearchField, Segmented, touch } from "../ui";
 
@@ -97,7 +96,7 @@ const reader = (d: Desk, id: string, kept: Kept = new Map()): Read => (v) => {
 };
 
 const ask = async (title: string, description: string, action: string) =>
-  (await AlertDialog.show({ title, description, actions: [{ id: "cancel", label: L("Cancel", "取消"), role: "cancel" }, { id: "go", label: action }] })).action === "go";
+  (await showAlert({ title, description, actions: [{ id: "cancel", label: L("Cancel", "取消"), role: "cancel" }, { id: "go", label: action }] })).action === "go";
 
 // ---------------------------------------------------------------- what changed
 const signColor = (op: string) => (op === "+" ? colors.up : op === "-" ? colors.danger : colors.faint);

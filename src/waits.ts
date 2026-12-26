@@ -85,6 +85,12 @@ export function isMergeCard(meta: { question?: string; options?: string; kind?: 
   return /合并|\bmerge\b/i.test(meta.question ?? "");
 }
 
+/** An option that merges a PR ("现在合并 https://…/pull/75 — …"). Cards ask neutral questions ("#75 怎么处理？"), so the
+ *  question alone does not show that the answer needs the merge gate; it may be the only place that names the PR. */
+export const mergesPr = (option: string, question = ""): boolean =>
+  /(?<![不别未已]|不要|没有)合并(?!进|冲突|到(?!\s*main))|(?<!not |n't |without )\bmerge\b(?! main| into| conflict)/i.test(option)
+  && /(?:\/pull\/|#)\d+/.test(`${option}\n${question}`);
+
 /** First line of a merge card: the PR link and what the owner has to do. */
 export function mergeHeadline(text: string): string {
   const url = text.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/)?.[0];

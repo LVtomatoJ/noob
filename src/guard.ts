@@ -120,7 +120,13 @@ export function guardRules() {
 }
 
 /** The daemon just wrote this file for the owner (settings, an address): that is the new rule. */
-export const acceptRule = (rel: string) => put(join(SEEN(), rel), read(P(rel)));
+export const acceptRule = (rel: string) => {
+  // with no record yet, the next look accepts everything; one file alone would make the others look like a run's additions
+  if (existsSync(SEEN())) put(join(SEEN(), rel), read(P(rel)));
+};
+
+/** The same for a file an update just put here. One with a record is no new file: a run deleted the owner's, which stays the rule. */
+export const acceptNew = (rel: string) => { if (!existsSync(join(SEEN(), rel))) acceptRule(rel); };
 
 /** `noob edit`: the owner changes a rule by hand, also while runs go on. `edit` works on a copy, so the change lands whole and
  *  accepted, and a file nothing could read never goes live. Says what came of it; a copy that was not taken over is kept. */

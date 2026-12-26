@@ -98,6 +98,18 @@ describe("images", () => {
     await app.waitFor("id:image-viewer");
   });
 
+  test("an image that cannot be copied or saved says so", async () => {
+    const shot = { id: "i1", ts: ts(8), from: "lead@mac", kind: "notice", text: "截图", attachments: ["/media/1-a.png"] };
+    const app = await open("./App.tsx", { ...desk, network: { ...hub([], [shot]), [`GET ${URL}/media/1-a.png?*`]: { status: 404 } } });
+    for (const [row, title] of [["id:copy-image", "Couldn’t copy the image"], ["id:save-image", "Couldn’t save the image"]]) {
+      await app.waitFor("label:View full size");
+      await app.rightClick("label:View full size");
+      await app.waitFor(row);
+      await app.press(row);
+      await app.waitUntil(() => app.dialogs().some((d) => d.title === title));
+    }
+  });
+
   test("on a phone the zoomed images page by swipe, without side arrows", async () => {
     const shots = { id: "i1", ts: ts(8), from: "lead@mac", kind: "notice", text: "截图", attachments: ["/media/1-a.png", "/media/2-b.png"] };
     const app = await open("./App.tsx", { storage: STORAGE, width: 390, height: 844, platform: "ios", network: { ...hub([], [shots]) } });
@@ -146,6 +158,48 @@ describe("images", () => {
     console.log("viewer", JSON.stringify(v), "root", JSON.stringify(root));
     // equal margins left and right: the viewer is not pushed to one side
     expect(Math.abs(v.x - root.x - (root.x + root.width - v.x - v.width))).toBeLessThan(1);
+  });
+
+  test("Escape closes the full-size viewer, not the task page under it", async () => {
+    const shot = { id: "r9", ts: ts(9), from: "dev@linux-box", kind: "notice", ref: "T-0005", thread: true, text: "截图", attachments: ["/media/1-a.png"] };
+    const app = await open("./App.tsx", {
+      ...desk,
+      network: {
+        ...hub([], [{ id: "e1", ts: ts(1), from: "dev@linux-box", kind: "notice", text: "见 T-0005" }, shot]),
+        [`GET ${URL}/api/tasks/get?*`]: { body: { id: "T-0005", title: "调研", agent: "dev", state: "done", created: ts(1), request: "调研", runs: [] } },
+      },
+    });
+    await app.press("id:task-chip-T-0005 >> nth=0");
+    await app.waitFor("label:View full size");
+    await app.press("label:View full size");
+    await app.waitFor("id:image-viewer");
+    await app.keyboard.press("Escape");
+    await app.waitFor("id:image-viewer", { state: "gone" });
+    expect(app.shows("id:task-composer")).toBe(true);
+    // the next one leaves the page as before
+    await app.keyboard.press("Escape");
+    await app.waitUntil(() => !app.shows("id:task-composer"));
+  });
+
+  test("Escape closes the full-size viewer before what waits under it: a pending reply, a half-typed command", async () => {
+    const shot = { id: "i1", ts: ts(8), from: "lead@mac", kind: "notice", text: "截图", attachments: ["/media/1-a.png"] };
+    const app = await open("./App.tsx", { ...desk, network: { ...hub([], [shot]) } });
+    await app.waitFor("id:opt-D-0001-B");
+    await app.keyboard.press("r");
+    await app.waitFor("id:reply-chip");
+    for (const typed of ["", "/"]) {
+      if (typed) await app.type("id:composer", typed);
+      await app.press("label:View full size");
+      await app.waitFor("id:image-viewer");
+      await app.keyboard.press("Escape");
+      await app.waitFor("id:image-viewer", { state: "gone" });
+      expect(app.shows("id:reply-chip")).toBe(true);
+      expect(app.value("id:composer")).toBe(typed);
+    }
+    await app.keyboard.press("Escape");
+    await app.waitFor("id:commands", { state: "gone" });
+    await app.keyboard.press("Escape");
+    await app.waitFor("id:reply-chip", { state: "gone" });
   });
 
   test("a video is a still with a play badge that plays full size in the viewer, paged with its message's images", async () => {
@@ -444,6 +498,29 @@ describe("images", () => {
     await app.submit("id:composer");
     await app.waitUntil(() => posts.length === 1, { timeout: 8000 });
     expect(posts[0].attachments?.length).toBe(1);
+  });
+
+  for (const platform of ["ios", "linux"] as const) test(`images sent without words do not move when the hub has them and the recall button goes away (${platform})`, async () => {
+    const posts: { text: string; attachments?: string[] }[] = [];
+    const above = { id: "above", ts: ts(1), from: "agent", kind: "notice", text: "上面的一句" };
+    const network = { ...withUploads(posts, []), [`GET ${URL}/api/feed`]: { body: { events: [above] } }, [`POST ${URL}/api/messages`]: (r: { body?: string | null }) => {
+      const m = JSON.parse(r.body!);
+      posts.push(m);
+      return { body: { id: "sent-1", ts: new Date().toISOString(), from: "owner", kind: "owner", text: m.text, client_id: m.client_id, attachments: m.attachments } };
+    } };
+    const app = await open("./App.tsx", { ...desk, platform, network });
+    await app.waitFor("text:上面的一句");
+    await app.paste("id:composer", { files: [here("icon.png")] });
+    await app.waitFor("id:attachment");
+    if (platform === "ios") await app.press("label:Send");
+    else await app.submit("id:composer");
+    await app.waitFor("id:recall-send");
+    const gap = () => app.layout("id:owner-images")!.y - app.layout("text:上面的一句")!.y;
+    await app.wait(400); // the bubble has settled
+    const held = gap();
+    await app.waitUntil(() => posts.length === 1, { timeout: 8000 });
+    await app.waitUntil(() => !app.shows("id:recall-send"));
+    expect(gap()).toBe(held);
   });
 
   test("in a project a pasted image sends there without leaving the reading place", async () => {

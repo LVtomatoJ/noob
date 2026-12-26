@@ -69,6 +69,33 @@ describe("channel", () => {
     expect(onScreen().filter((t) => !before.includes(t))).toEqual([]);
     await app.waitUntil(() => !app.shows("id:send-status"), { timeout: 4000 });
   });
+  for (const platform of ["ios", "macos"] as const) test(`a sent message is the last one at once, though the device's clock is behind the hub's (${platform})`, async () => {
+    const posts: { text: string }[] = [];
+    const ahead = Array.from({ length: 60 }, (_, i) => ({ id: `ahead-${i}`, ts: new Date(Date.now() + 90_000 - (60 - i) * 1000).toISOString(), from: "agent", kind: "notice", text: `Ahead message ${i}` }));
+    const app = await open("./App.tsx", { storage: STORAGE, width: 390, height: 800, platform, network: hub(posts, ahead) });
+    await app.waitFor("Ahead message 59");
+    await app.wait(300);
+    for (const text of ["马上出现", "紧接着也出现"]) {
+      await app.type("id:composer", text);
+      if (platform === "ios") await app.press("label:Send");
+      else await app.keyboard.press("mod+enter");
+      await app.waitFor(`id:timeline >> text:${text}`, { timeout: 1000 });
+      expect(posts.length).toBe(0); // before the hub has it
+    }
+  });
+  test("a task page's box puts what was said last, though the device's clock is behind the hub's", async () => {
+    const ahead = { id: "ahead", ts: new Date(Date.now() + 90_000).toISOString(), from: "dev@linux-box", kind: "notice", ref: "T-0007", thread: true, text: "Ahead of this clock" };
+    const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 800, platform: "macos", network: {
+      ...hub([], [ahead]),
+      [`POST ${URL}/api/messages`]: { body: {}, delay: 5000 },
+    } });
+    await app.press("text:截图检查 gallery");
+    await app.waitFor("text:Ahead of this clock");
+    await app.type("id:task-composer", "再看一眼");
+    await app.press("id:task-send");
+    await app.waitFor("text:再看一眼");
+    expect(app.layout("text:再看一眼")!.y).toBeGreaterThan(app.layout("text:Ahead of this clock")!.y);
+  });
   test("the channel shows the newest 200 messages; older ones load on request", async () => {
     const many = Array.from({ length: 250 }, (_, i) => ({ id: `page-${i}`, ts: ts(i / 5), from: "agent", kind: "notice", text: `Paged message ${i}` }));
     const app = await open("./App.tsx", { storage: STORAGE, width: 390, height: 800, platform: "ios", network: hub([], many) });

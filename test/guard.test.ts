@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DATA, P, writeDoc } from "../src/core";
-import { type Opened, acceptRule, editRule, holdUnapproved } from "../src/guard";
+import { type Opened, acceptNew, acceptRule, editRule, holdUnapproved } from "../src/guard";
 import { saveSettings } from "../src/server";
 import { syncBaseDir } from "../src/sync";
 
@@ -231,6 +231,30 @@ test("a command tried on another data folder leaves this machine's record of the
   const r = f.noob(["recall", "x"], { HOME: user, USERPROFILE: user, NOOB_HOME: undefined, NOOP_HOME: undefined, NODE_ENV: undefined, HUB_DATA: other });
   expect([r.code, r.out]).toEqual([0, ""]);
   expect(readFileSync(join(user, ".noob", "rules-seen", "config.toml"), "utf8")).toBe(CONFIG);
+});
+
+test("a policy that comes with an update while a run goes on is not taken for the run's", () => {
+  const f = fleet("update"), src = (m: string) => JSON.stringify(join(import.meta.dir, "..", "src", m));
+  const code = `const { seedTemplates } = await import(${src("setup")}); const { holdUnapproved } = await import(${src("guard")}); seedTemplates(); console.log(JSON.stringify(holdUnapproved("my-box", undefined)));`;
+  const r = Bun.spawnSync([process.execPath, "-e", code], { stdout: "pipe", stderr: "pipe", env: { ...process.env, NOOB_HOME: dirname(f.data), HUB_DATA: f.data, HUB_HOST: undefined, NOOB_TASK: "", NOOP_TASK: "" } });
+  expect(r.stdout.toString().trim() || r.stderr.toString()).toBe("[]");
+  expect(existsSync(join(f.data, "policies", "autonomy.md"))).toBe(true);
+});
+
+test("an update does not make the shipped policy the rule in place of the owner's that a run deleted", () => {
+  run("T-1");
+  rmSync(P("policies", "autonomy.md"));
+  writeFileSync(P("policies", "autonomy.md"), "as shipped\n"); acceptNew("policies/autonomy.md"); // what seedTemplates does
+  expect(holdUnapproved("h1", undefined).map((h) => h.file)).toEqual(["policies/autonomy.md"]);
+  expect(get("policies/autonomy.md")).toBe("Must ask: merge\n");
+});
+
+test("a rule accepted before there is a record does not make the others look like a run's", () => {
+  rmSync(join(STATE, "rules-seen"), { recursive: true, force: true });
+  run("T-1");
+  acceptRule("policies/autonomy.md");
+  expect(holdUnapproved("h1", undefined)).toEqual([]);
+  expect(get("config.toml")).toBe(CONFIG);
 });
 
 test("the owner's edit lands while a run goes on; one that cannot be read, or came second, is kept aside", async () => {
