@@ -1,6 +1,7 @@
 // Builds the prompt for an agent, runs Claude Code / Codex / Antigravity (`agy`) headless, parses the structured result.
 import { leaseHeld, registerAgent, unregisterAgent } from "./bench";
 import { scoped } from "./scope";
+import { usesTaskTmp } from "./tasktmp";
 import { stallCheck } from "./stall";
 import { FLAGS_PER_DAY } from "./briefing";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -228,6 +229,7 @@ export function cliCommand(cli: string, cfg: Cfg, gateOverride = false, mcpArgs:
     // The prompt is sent over stdin as an NDJSON user event (no temp file, no 128 KB arg limit, no read_file truncation).
     const cmd = ["agy", "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands"];
     for (const dir of codexWritableDirs(homedir(), [...(cfg.resources?.work_dirs ?? []), ...(cfg.resources?.workspace_dir ? [cfg.resources.workspace_dir] : [])])) cmd.push("--add-dir", dir);
+    if (extraEnv.TMPDIR) cmd.push("--add-dir", extraEnv.TMPDIR); // the task's own temp folder (src/tasktmp.ts); Codex allows $TMPDIR by itself
     cmd.push("--model", c.model ?? AGY_DEFAULT_MODEL);
     if (c.effort) cmd.push("--effort", String(c.effort));
     if (c.mode) cmd.push("--mode", String(c.mode));
@@ -293,13 +295,14 @@ export function startModel(cli: string, cmd: string[], codexHome?: string): stri
 
 /** Where the task runs and where scratch goes. Every Noob working copy lives under ~/.noob/work so the owner can
  *  delete them all at once; the owner's own checkouts (and the folders around them) are never written to. */
-export function workspaceNote(meta: Record<string, string | undefined>, root = ROOT): string {
+export function workspaceNote(meta: Record<string, string | undefined>, root = ROOT, platform: string = process.platform): string {
   const ws = meta.workspace || root, work = WORK_DIR.replace(homedir(), "~");
   const repoLine = !meta.repo || !meta.workspace ? ws
     : !statSync(join(ws, ".git"), { throwIfNoEntry: false })?.isFile() // a linked worktree has a .git file, a clone a folder
     ? `${ws} — a folder for this task; Noob made no git worktree of ${meta.repo} in it. If you need the code and it is not there yet, clone it into this folder.`
     : `${ws} — your own git worktree of ${meta.repo}, made by Noob for this task (detached at the remote's default branch: fetch and create your branch here). The owner has their own checkout of it: never switch its branch, write files in it, or create worktrees or folders inside it or next to it (no \`../<repo>-x\`).`;
-  return `${repoLine}   Scratch space (more checkouts, worktrees, logs, build targets): ${work} only — never the owner's source folders, never inside the hub folder ${root}, which syncs to the cloud. Name anything you add there after the task (e.g. ${work}/<repo>-${meta.id}, ${work}/${meta.id}-logs); if you need a second worktree, \`git worktree add ${work}/<repo>-${meta.id}-2\`. Remove extra worktrees (\`git worktree remove\`) once their branch is pushed and you return done; Noob removes the task's own workspace after the task closes.`;
+  return `${repoLine}   Scratch space (more checkouts, worktrees, logs, build targets): ${work} only — never the owner's source folders, never inside the hub folder ${root}, which syncs to the cloud. Name anything you add there after the task (e.g. ${work}/<repo>-${meta.id}, ${work}/${meta.id}-logs); if you need a second worktree, \`git worktree add ${work}/<repo>-${meta.id}-2\`. Remove extra worktrees (\`git worktree remove\`) once their branch is pushed and you return done; Noob removes the task's own workspace after the task closes.`
+    + (usesTaskTmp(platform) ? ` Temporary files go in $TMPDIR (this task's own folder, removed after the task closes; \`mktemp\` uses it), never in /tmp: it is a small memory disk shared by every agent here, and once it is full their commands lose all output. Tell sub-agents the same.` : "");
 }
 
 /** Running agent processes by task id (so the owner can cancel one). */
