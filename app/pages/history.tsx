@@ -1,17 +1,18 @@
-// 全部任务: every task, with live counts per status as filters, debounced search and infinite scroll.
-import { cleanup, computed, effect, signal, untracked, View } from "nsh";
+// 全部任务: what runs now, then every task by day. An automation's finished runs of a day are one row; filters by status,
+// debounced search and infinite scroll.
+import { cleanup, computed, effect, Scroll, signal, untracked, View, type ViewRef } from "nsh";
 import { Menu } from "nsh/base";
 import type { Desk, Waiting } from "../desk";
 import {
-  dayKey, dayRangeLabel, doing, groupByDay, needsWords, type TaskInfo, timeOf,
+  automationOf, automationTitle, dayKey, dayRangeLabel, doing, groupByDay, needsWords, type TaskInfo, timeOf,
 } from "../hub";
 import { L } from "../i18n";
-import { clock, since, stateText } from "../parts";
+import { askLine, shortGitHubRefs } from "../message";
+import { since, stateText } from "../parts";
 import { HISTORY_PAGE } from "../reads";
-import { firstLine } from "../rich";
 import {
-  Button, colors, dense, float, focusRing, Frame, Group, H, hovered, Icon, Live, menuBox, menuEnter, MenuLabel, MenuPanel,
-  MenuRow, Nothing, Ring, Row as ListItemRow, Screen, SearchField, T, thumb, touch, V, well,
+  Button, colors, dense, float, focusRing, Frame, Group, H, hovered, Icon, key, Live, menuBox, menuEnter, MenuLabel, MenuPanel,
+  MenuRow, Nothing, Ring, Row as ListItemRow, Screen, SearchField, soft, T, TaskMark, touch, V,
 } from "../ui";
 import { asks } from "./today";
 
@@ -30,14 +31,15 @@ const normalizeState = (s?: string): FilterId => {
   return FILTER_IDS.includes(v as FilterId) ? (v as FilterId) : "";
 };
 
-type FilterDef = { id: FilterId; label: string; a11y: string };
+/** `count`: how many there are says something. Of everything, and of what is done, it only ever grows. */
+type FilterDef = { id: FilterId; label: string; count?: boolean };
 const FILTERS = (): FilterDef[] => [
-  { id: "", label: L("All", "全部"), a11y: L("All tasks", "全部") },
-  { id: "active", label: L("Active", "在做"), a11y: L("Running", "在做") },
-  { id: "waiting", label: L("Queued", "排队"), a11y: L("Queued", "排队") },
-  { id: "blocked", label: L("For you", "等你"), a11y: L("Waiting for you", "等你") },
-  { id: "done", label: L("Done", "完成"), a11y: L("Done", "完成") },
-  { id: "failed", label: L("Failed", "失败"), a11y: L("Failed", "失败") },
+  { id: "", label: L("All", "全部") },
+  { id: "active", label: L("Running", "在做"), count: true },
+  { id: "waiting", label: L("Queued", "排队"), count: true },
+  { id: "blocked", label: L("For you", "等你"), count: true },
+  { id: "failed", label: L("Failed", "失败"), count: true },
+  { id: "done", label: L("Done", "完成") },
 ];
 
 const SORTS = (): [SortId, string][] => [
@@ -67,20 +69,41 @@ export function countTasksByFilter(list: readonly TaskInfo[], openTaskIds: Reado
   return out;
 }
 
-const headingFor = (state: FilterId, n: number | null): string => {
-  if (n === null) return L("All tasks", "全部任务");
+const headingFor = (state: FilterId, n: number): string => {
   switch (state) {
     case "active": return L(`${n} running`, `${n} 件在做`);
     case "waiting": return L(`${n} in line`, `${n} 件排队`);
     case "blocked": return L(`${n} waiting for you`, `${n} 件等你`);
-    case "done": return L(`${n} done`, `${n} 件完成`);
     case "failed": return L(`${n} failed`, `${n} 件失败`);
-    default: return L(`${n} ${n === 1 ? "task" : "tasks"}`, `${n} 件任务`);
+    default: return L("Done", "已完成");
   }
 };
 
 const stateWord = (t: TaskInfo): string =>
   t.state === "nohost" && t.needs ? L(`Waiting for ${needsWords(t.needs)}`, `等 ${needsWords(t.needs)}`) : stateText(t.state);
+
+/** What came of a task, in one line that can be read: no addresses, and nothing of what a run that broke off had printed. */
+export function resultLine(summary?: string): string {
+  if (!summary) return "";
+  if (/^agent returned no result block/.test(summary)) return L("Broke off without a result", "中途断了，没有交回结果");
+  return askLine(shortGitHubRefs(summary)).replace(/(#\d+)#[\w-]+/g, "$1")
+    .replace(/https?:\/\/[^\s，。；、）)]*/g, "").replace(/\s*[（(][\s、,，和]*(?:[）)]|$)/g, "").replace(/^[\s，。；：、,;:.]+/, "");
+}
+
+/** One row of a day: a task, or an automation's runs of that day that ended the same way, newest first. */
+export type Line = { key: string; runs: TaskInfo[] };
+/** Folds what an automation did in a day into one row, what failed apart from what is done. What `apart` picks stays a row of its own. */
+export function foldRuns(items: readonly TaskInfo[], apart: (t: TaskInfo) => boolean = () => false): Line[] {
+  const out: Line[] = [], by = new Map<string, Line>();
+  for (const t of items) {
+    const name = (t.state === "done" || t.state === "failed") && !apart(t) ? automationOf(t) : undefined, key = name ? `${t.state} ${name} ${t.title}` : t.id;
+    const line = by.get(key);
+    if (line) { line.runs.push(t); continue; }
+    out.push({ key, runs: [t] });
+    by.set(key, out.at(-1)!);
+  }
+  return out;
+}
 
 /** Sort order button in the page bar: keeps recently updated vs recently created without adding clutter. */
 function SortButton(props: { value: SortId; onPick: (v: SortId) => void; wide: boolean }) {
@@ -125,6 +148,44 @@ function SortButton(props: { value: SortId; onPick: (v: SortId) => void; wide: b
         </Each>
       </MenuPanel>
     </Menu>
+  );
+}
+
+/** The filters: capsules in a row that scrolls sideways, so neither a long word, a large number nor larger text has to fit. */
+function Filters(props: { value: FilterId; counts: Record<FilterId, number | null>; wide: boolean; onPick: (id: FilterId) => void }) {
+  const chips = new Map<FilterId, ViewRef>();
+  effect(() => { const id = props.value; const t = setTimeout(() => chips.get(id)?.reveal({ vertical: "nearest", horizontal: "center" }), 0); cleanup(() => clearTimeout(t)); });
+  return (
+    // to the edges of a phone's screen, where the capsules leave it
+    <Scroll horizontal scrollbar={false} keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, flexShrink: 0, marginHorizontal: props.wide ? -2 : -16 }}>
+      <View role="group" testID="task-filters" accessibilityLabel={L("Filter by status", "按状态看")} style={{ flexDirection: "row", gap: touch ? 8 : 6, paddingHorizontal: props.wide ? 2 : 16, paddingVertical: touch ? 4 : 2 }}>
+        <Each of={FILTERS()} key={(f) => f.id || "all"}>
+          {(f) => {
+            const on = () => props.value === f().id;
+            const n = () => (f().count ? props.counts[f().id] || 0 : 0);
+            return (
+              <View
+                ref={(r: ViewRef) => { chips.set(f().id, r); }}
+                role="button"
+                testID={`task-filter-${f().id || "all"}`}
+                accessibilityLabel={n() ? `${f().label} ${n()}` : f().label}
+                accessibilityState={{ selected: on() }}
+                onPress={() => props.onPick(f().id)}
+                hitSlop={touch ? { top: 4, bottom: 4 } : undefined}
+                hoverStyle={on() ? undefined : { opacity: 0.86 }}
+                activeStyle={{ opacity: 0.78 }}
+                focusStyle={focusRing()}
+                style={{ minHeight: touch ? 36 : 28, paddingHorizontal: touch ? 15 : 12, paddingVertical: 4, flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0,
+                  borderRadius: 18, borderCurve: "continuous", cursor: "default", ...(on() ? key() : soft()) }}
+              >
+                <T t="subh" w={on() ? 600 : 500} c={on() ? colors.onAccent : colors.text} lines={1}>{f().label}</T>
+                <If when={n()}><T t="subh" w={600} num lines={1} c={f().id === "blocked" && !on() ? colors.youText : on() ? colors.onAccent : colors.muted}>{String(n())}</T></If>
+              </View>
+            );
+          }}
+        </Each>
+      </View>
+    </Scroll>
   );
 }
 
@@ -293,11 +354,14 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
     for (const w of d.waiting()) if (w.task && !m.has(w.task)) m.set(w.task, w);
     return m;
   });
-  const liveById = computed(() => {
-    const m = new Map<string, TaskInfo>();
-    for (const t of d.hub.status()?.active ?? []) m.set(t.id, t);
-    return m;
-  });
+  const liveById = computed(() => new Map((d.hub.status()?.active ?? []).map((t) => [t.id, t])));
+  const recentById = computed(() => new Map((d.hub.status()?.recent ?? []).map((t) => [t.id, t])));
+  /** A task as the pushed status has it, which is newer than the list: it started or ended since the list was read. */
+  const asNow = (t: TaskInfo): TaskInfo => {
+    const a = liveById().get(t.id);
+    if (a) return { ...t, state: "active", activity: a.activity, started: a.started ?? t.started };
+    return t.state === "active" ? { ...t, ...recentById().get(t.id) } : t;
+  };
   const knownById = computed(() => {
     const m = new Map<string, TaskInfo>();
     for (const t of d.hub.status()?.recent ?? []) m.set(t.id, t);
@@ -325,14 +389,9 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
   });
 
   const shownTasks = computed((): TaskInfo[] => {
-    const live = liveById();
-    const enrich = (t: TaskInfo): TaskInfo => {
-      const a = live.get(t.id);
-      return a?.activity ? { ...t, activity: a.activity, started: t.started ?? a.started } : t;
-    };
-    const base = tasks().map(enrich);
+    const base = tasks().map(asNow);
     if (state() !== "blocked") return base;
-    const extras = extraWaiting().map(enrich);
+    const extras = extraWaiting().map(asNow);
     if (!extras.length) return base;
     const key = sort() === "created" ? "created" : "updated";
     return [...base, ...extras].sort((a, b) => String(b[key] ?? b.updated ?? "").localeCompare(String(a[key] ?? a.updated ?? "")));
@@ -345,7 +404,7 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
   });
 
   // Counts for each of the 6 status filters, always truthful (never stale across a search).
-  const counts = computed((): Record<FilterId, number | null> => {
+  const counted = computed((): Record<FilterId, number | null> => {
     const q = searched();
     const open = openByTask();
     const openIds = new Set(open.keys());
@@ -408,118 +467,109 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
     return out;
   });
 
-  const dateOf = (t: TaskInfo) => (sort() === "created" ? t.created ?? t.updated ?? "" : t.updated ?? "");
-  const groups = computed(() => groupByDay(shownTasks(), dateOf, 1));
+  /** What runs is known as it changes; the rest as of the last answer. */
+  const counts = () => {
+    const active = d.hub.status()?.active.length;
+    return active === undefined || searched() || state() === "active" ? counted() : { ...counted(), active };
+  };
 
-  const subLine = computed(() => {
-    const n = shownTotal();
-    if (n === null) return loading() ? L("Loading…", "读取中…") : "";
-    if (n === 0) return searched() || state() ? L("No matches", "没有匹配的") : L("No tasks yet", "还没有任务");
-    const list = shownTasks();
-    const now = new Date();
-    const todayKey = dayKey(now.toISOString());
-    const yestKey = dayKey(new Date(now.getTime() - 86_400_000).toISOString());
-    let today = 0, yesterday = 0;
-    for (const t of list) {
-      const k = dateOf(t) ? dayKey(dateOf(t)) : "";
-      if (k === todayKey) today++;
-      else if (k === yestKey) yesterday++;
-    }
-    const dayParts = [
-      today ? L(`${today} today`, `今天 ${today} 件`) : "",
-      yesterday ? L(`${yesterday} yesterday`, `昨天 ${yesterday} 件`) : "",
-    ].filter(Boolean);
-    if (searched()) {
-      return L(`${n} ${n === 1 ? "task matches" : "tasks match"} “${searched()}”`, `与「${searched()}」匹配`);
-    }
-    if (dayParts.length) return dayParts.join(L(", ", "，"));
-    const gs = groups();
-    return gs.length ? dayRangeLabel(gs[0].newest, gs[gs.length - 1].oldest, now) : "";
+  /** The whole list, neither filtered nor searched: what runs now stands on top of the days. */
+  const underWay = computed((): TaskInfo[] => {
+    if (state() || searched() || total() === null) return [];
+    const read = new Map(tasks().map((t) => [t.id, t]));
+    return (d.hub.status()?.active ?? []).map((a) => ({ ...read.get(a.id), ...a, state: "active" }));
   });
-
-  const heading = () => headingFor(state(), shownTotal() ?? counts()[state()]);
-  const kindLabel = (id: FilterId) => FILTERS().find((f) => f.id === id)?.label ?? "";
+  const dateOf = (t: TaskInfo) => (sort() === "created" ? t.created ?? t.updated ?? "" : t.updated ?? "");
+  const groups = computed(() => {
+    const above = new Set(underWay().map((t) => t.id));
+    return groupByDay(shownTasks().filter((t) => !above.has(t.id)), dateOf, 1)
+      .map((g) => ({ ...g, lines: searched() ? g.items.map((t): Line => ({ key: t.id, runs: [t] })) : foldRuns(g.items, (t) => openByTask().has(t.id)) }));
+  });
   const left = () => (total() !== null ? Math.max(0, total()! - rowsRead()) : 0);
+  /** The day the next page goes on with: what has been read of it is not all of it. */
+  const cutDay = () => { const last = left() ? tasks().at(-1) : undefined; return last && dateOf(last) ? dayKey(dateOf(last)) : ""; };
+  /** A day's number, "46+" while only a part of the day has been read. */
+  const ofDay = (n: number, day: string) => `${n}${day === cutDay() ? "+" : ""}`;
 
-  const taskLead = (t: TaskInfo) => {
-    const s = dense() ? 17 : 20;
-    switch (t.state) {
-      case "active": return <Ring size={s} />;
-      case "done": return <Icon name="check" size={s} weight={2.2} tint={colors.muted} />;
-      case "failed": return <Icon name="warning" size={dense() ? 18 : 21} weight={2} tint={colors.warn} />;
-      case "cancelled": return <Icon name="close" size={s} weight={2} tint={colors.faint} />;
-      case "blocked": return <Icon name="noob" size={s} tint={colors.youText} />;
-      default: return <Icon name="clock" size={dense() ? 17 : 21} weight={1.8} tint={colors.muted} />;
-    }
+  const heading = () => {
+    const s = state(), c = counts(), n = shownTotal() ?? c[s];
+    if (searched()) return n ? L(`${n} found`, `找到 ${n} 件`) : L("All tasks", "全部任务");
+    if (s) return n || s === "done" ? headingFor(s, n ?? 0) : L("All tasks", "全部任务");
+    return c.active ? headingFor("active", c.active) : c.waiting ? headingFor("waiting", c.waiting) : L("All tasks", "全部任务");
+  };
+  const subLine = () => {
+    const s = state(), c = counts();
+    if (searched() || (s && s !== "done")) return "";
+    const today = dayKey(new Date().toISOString());
+    const done = sort() ? 0 : tasks().filter((t) => t.state === "done" && dayKey(t.updated ?? "") === today).length;
+    return [
+      !s && c.active && c.waiting ? headingFor("waiting", c.waiting) : "",
+      done ? L(`${ofDay(done, today)} finished today`, `今天做完 ${ofDay(done, today)} 件`) : "",
+    ].filter(Boolean).join(" · ");
+  };
+  const kindLabel = (id: FilterId) => FILTERS().find((f) => f.id === id)?.label ?? "";
+
+  // The runs of an earlier version are called by their automation's id. Its name is in the settings.
+  const idOf = (t: TaskInfo) => { const id = automationOf(t); return id && (t.title === id || t.title.startsWith(`${id} ·`)) ? id : ""; };
+  effect(() => { if (shownTasks().some(idOf)) untracked(() => { if (!d.settings.view()) void d.settings.load(); }); });
+  const titleOf = (t: TaskInfo) => {
+    const id = idOf(t), a = id ? d.settings.view()?.effective?.routines?.find((r) => r.name === id) : undefined;
+    return a ? automationTitle(a) + t.title.slice(id.length) : shortGitHubRefs(t.title);
   };
 
-  const taskTrail = (t: TaskInfo, singleDay: boolean): string => {
-    if (t.state === "active" && t.started) return since(t.started);
-    if ((t.state === "inbox" || t.state === "proposed") && (t.summary || projectName(t.channels?.[0]))) return L("Queued", "排队");
-    const iso = dateOf(t);
-    if (!iso) return "";
-    return singleDay ? timeOf(iso) : clock(iso);
-  };
+  const mark = (t: TaskInfo) => (t.state === "active" ? <Ring size={dense() ? 17 : 20} /> : <TaskMark state={t.state} label={stateWord(t)} />);
+  const when = (t: TaskInfo) => (t.state === "active" && t.started ? since(t.started) : dateOf(t) ? timeOf(dateOf(t)) : "");
 
+  /** Under the title: what it waits for or does, or what came of it. The mark says that it is done, or failed. */
   const taskSub = (t: TaskInfo) => {
-    const open = openByTask().get(t.id);
-    if (open) {
-      return (
-        <H gap={6}>
-          <T t="subh" w={600} c={colors.youText} style={{ flexShrink: 0 }}>{L("Needs your decision", "等你决定")}</T>
-          <T t="subh" w={600} c={colors.youText} lines={1} style={{ flex: 1 }}>{`· ${asks(open).title}`}</T>
-        </H>
-      );
-    }
-    if (t.state === "active") {
-      const step = doing(t.activity);
-      if (step) {
-        return (
-          <H gap={6}>
-            <T t="subh" c={colors.muted} style={{ flexShrink: 0 }}>{stateWord(t)}</T>
-            <T t="subh" c={colors.faint} style={{ flexShrink: 0 }}>·</T>
-            <Live>{step}</Live>
-          </H>
-        );
-      }
-      return <T t="subh" c={colors.muted} lines={1}>{[stateWord(t), t.host].filter(Boolean).join(" · ")}</T>;
-    }
-    const summary = t.summary ? firstLine(t.summary) : "";
-    const proj = projectName(t.channels?.[0]);
-    if (t.state === "blocked") {
-      return (
-        <H gap={6}>
-          <T t="subh" w={600} c={colors.youText} style={{ flexShrink: 0 }}>{stateWord(t)}</T>
-          <If when={summary}><T t="subh" c={colors.muted} lines={1} style={{ flex: 1 }}>{`· ${summary}`}</T></If>
-        </H>
-      );
-    }
-    if (t.state === "failed") {
-      return (
-        <H gap={6}>
-          <T t="subh" w={500} c={colors.warn} style={{ flexShrink: 0 }}>{stateWord(t)}</T>
-          <If when={summary}><T t="subh" c={colors.muted} lines={1} style={{ flex: 1 }}>{`· ${summary}`}</T></If>
-        </H>
-      );
-    }
-    const detail = summary || proj;
-    if ((t.state === "inbox" || t.state === "proposed") && detail) {
-      return <T t="subh" c={colors.muted} lines={1}>{detail}</T>;
-    }
+    const open = openByTask().get(t.id), said = resultLine(t.summary);
+    if (open) return <T t="subh" w={600} c={colors.youText} lines={1}>{`${L("Needs your decision", "等你决定")} · ${asks(open).title}`}</T>;
+    if (t.state === "active") { const step = doing(t.activity); return step ? <Live>{step}</Live> : [stateWord(t), t.host].filter(Boolean).join(" · "); }
+    if (t.state === "done" || (t.state === "failed" && said)) return said;
+    const line = [stateWord(t), said || projectName(t.channels?.[0])].filter(Boolean).join(" · ");
+    return t.state === "blocked" ? <T t="subh" w={600} c={colors.youText} lines={1}>{line}</T> : line;
+  };
+  const row = (t: () => TaskInfo) => (
+    <ListItemRow testID="task-row" lead={mark(t())} title={titleOf(t())} lines={2} w={t().state === "active" ? 600 : undefined} sub={taskSub(t())} trail={when(t())} onPress={() => d.open({ name: "task", id: t().id })} />
+  );
+
+  /** The folded rows that are open. */
+  const opened = signal<ReadonlySet<string>>(new Set());
+  const toggle = (id: string) => opened.update((s) => { const n = new Set(s); if (!n.delete(id)) n.add(id); return n; });
+  /** An automation's runs of one day: how many and what came of the latest; open, each run by its own result, since their titles are the same. */
+  const Fold = (props: { day: string; line: Line }) => {
+    const id = () => `${props.day} ${props.line.key}`, last = () => props.line.runs[0], isOpen = () => opened().has(id());
+    const times = () => L(`${ofDay(props.line.runs.length, props.day)} runs`, `${ofDay(props.line.runs.length, props.day)} 次`);
     return (
-      <H gap={6}>
-        <T t="subh" c={colors.muted} style={{ flexShrink: 0 }}>{stateWord(t)}</T>
-        <If when={detail}><T t="subh" c={colors.muted} lines={1} style={{ flex: 1 }}>{`· ${detail}`}</T></If>
-      </H>
+      <>
+        <ListItemRow
+          testID="task-fold"
+          lead={mark(last())}
+          title={titleOf(last())}
+          lines={2}
+          sub={[times(), isOpen() ? "" : resultLine(last().summary)].filter(Boolean).join(" · ")}
+          trail={when(last())}
+          end={<Icon name={isOpen() ? "chevron-up" : "chevron-down"} size={dense() ? 14 : 16} weight={2.4} tint={colors.muted} />}
+          onPress={() => toggle(id())}
+        />
+        <If when={isOpen()}>
+          <Each of={props.line.runs} key={(t) => t.id}>
+            {(t) => (
+              <ListItemRow testID="task-row" lead={<View />} trail={when(t())} onPress={() => d.open({ name: "task", id: t().id })}
+                title={<T t="subh" c={t().quiet ? colors.muted : colors.text} lines={2}>{resultLine(t().summary) || stateWord(t())}</T>} />
+            )}
+          </Each>
+        </If>
+      </>
     );
   };
 
   const emptyText = () => {
     const k = state(), q = searched();
     const tasks = k === "blocked" ? "tasks waiting for you" : `${kindLabel(k).toLowerCase()} tasks`;
-    if (k && q) return L(`No ${tasks} match “${q}”.`, `「${kindLabel(k)}」里没有与「${q}」匹配的任务。`);
-    if (q) return L(`No tasks match “${q}”.`, `没有与「${q}」匹配的任务。`);
-    return L(`No ${tasks}.`, `没有${kindLabel(k)}的任务。`);
+    if (k && q) return L(`No ${tasks} match “${q}”`, `「${kindLabel(k)}」里没有与「${q}」匹配的任务`);
+    if (q) return L(`No tasks match “${q}”`, `没有与「${q}」匹配的任务`);
+    return L(`No ${tasks}`, `没有${kindLabel(k)}的任务`);
   };
 
   return (
@@ -528,7 +578,7 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
       head="huge"
       title={L("All tasks", "全部任务")}
       heading={heading()}
-      sub={d.wide() ? undefined : subLine()}
+      sub={d.wide() ? undefined : subLine() || undefined}
       actions={<SortButton value={sort()} onPick={pickSort} wide={d.wide()} />}
       onScroll={(y, e) => { if (e.contentSize.height - y - e.size.height < 240) loadMore(); }}
     >
@@ -551,44 +601,7 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
           loading={loading() && !loadingMore() && (!!query().trim() || !!searched())}
         />
 
-        <View
-          role="group"
-          testID="task-filters"
-          accessibilityLabel={L("Filter by status", "按状态看")}
-          style={{ flexDirection: "row", gap: 2, padding: 3, borderRadius: dense() ? 14 : 22, borderCurve: "continuous", ...well() }}
-        >
-          <Each of={FILTERS()} key={(f) => f.id || "all"}>
-            {(f) => {
-              const on = () => state() === f().id;
-              const n = () => counts()[f().id];
-              const you = () => f().id === "blocked" && (n() ?? 0) > 0;
-              const numColor = () => (you() ? colors.youText : n() === null ? colors.faint : colors.text);
-              const labelColor = () => (you() ? colors.youText : on() ? colors.text : colors.muted);
-              return (
-                <View
-                  role="button"
-                  testID={`task-filter-${f().id || "all"}`}
-                  accessibilityLabel={n() === null ? f().a11y : `${f().a11y} ${n()}`}
-                  accessibilityState={{ selected: on() }}
-                  onPress={() => pickState(f().id)}
-                  hoverStyle={on() ? undefined : { backgroundColor: colors.wash }}
-                  activeStyle={{ opacity: 0.78 }}
-                  focusStyle={focusRing(-2)}
-                  style={{
-                    flex: 1, minWidth: 0, height: dense() ? 52 : 62, borderRadius: dense() ? 11 : 19,
-                    borderCurve: "continuous", alignItems: "center", justifyContent: "center", gap: dense() ? 0 : 1,
-                    cursor: "default", ...(on() ? thumb() : {}),
-                  }}
-                >
-                  <T w={700} num c={numColor()} lines={1} style={{ fontSize: dense() ? 20 : 25, lineHeight: dense() ? 24 : 29, letterSpacing: -0.5 }}>
-                    {n() === null ? "–" : String(n())}
-                  </T>
-                  <T t="foot" w={on() ? 600 : 500} c={labelColor()} lines={1}>{f().label}</T>
-                </View>
-              );
-            }}
-          </Each>
-        </View>
+        <Filters value={state()} counts={counts()} wide={d.wide()} onPick={pickState} />
       </V>
 
       <If when={error()}>
@@ -607,38 +620,28 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
         <T t="subh" c={colors.muted} testID="task-loading">{L("Loading…", "读取中…")}</T>
       </If>
 
-      <If when={!error() && total() !== null && shownTasks().length === 0 && !loading()}>
+      <If when={!error() && total() !== null && !shownTasks().length && !underWay().length && !loading()}>
         <If
           when={!!searched() || !!state()}
           else={<Nothing testID="task-empty" icon="layers" title={L("No tasks yet", "还没有任务")} />}
         >
-          <Nothing testID="task-empty" title={L("Nothing found", "没有找到")} text={emptyText()}>
+          <Nothing testID="task-empty" title={emptyText()}>
             <Button testID="task-filter-clear" label={L("Show all", "显示全部")} onPress={clearAll} />
           </Nothing>
         </If>
       </If>
 
+      <If when={underWay().length}>
+        <Group title={L("Under way", "进行中")} testID="task-under-way"><Each of={underWay()} key={(t) => t.id}>{(t) => row(t)}</Each></Group>
+      </If>
       <Each of={groups()} key={(g) => g.key}>
-        {(g) => {
-          const singleDay = () => g().newest === g().oldest;
-          return (
-            <Group title={dayRangeLabel(g().newest, g().oldest)}>
-              <Each of={g().items} key={(t) => t.id}>
-                {(t) => (
-                  <ListItemRow
-                    testID="task-row"
-                    lead={taskLead(t())}
-                    title={t().title}
-                    w={t().state === "active" ? 600 : undefined}
-                    sub={taskSub(t())}
-                    trail={taskTrail(t(), singleDay())}
-                    onPress={() => d.open({ name: "task", id: t().id })}
-                  />
-                )}
-              </Each>
-            </Group>
-          );
-        }}
+        {(g) => (
+          <Group title={dayRangeLabel(g().newest, g().oldest)}>
+            <Each of={g().lines} key={(l) => l.key}>
+              {(l) => <If when={l().runs.length > 1} else={row(() => l().runs[0])}><Fold day={g().key} line={l()} /></If>}
+            </Each>
+          </Group>
+        )}
       </Each>
 
       <If when={!error() && left() > 0}>
@@ -646,7 +649,7 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
           <Button
             testID="task-more"
             size="sm"
-            label={loadingMore() ? L("Loading…", "读取中…") : L(`Load more (${left()} left)`, `加载更多（还有 ${left()} 件）`)}
+            label={loadingMore() ? L("Loading…", "读取中…") : L("Show earlier ones", "看更早的")}
             disabled={loading()}
             onPress={loadMore}
           />

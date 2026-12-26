@@ -11,7 +11,7 @@ import { hubFetch } from "./demo";
 import type { Desk } from "./desk";
 import { attachmentName, docTitle, isDoc } from "./files";
 import {
-  clock, type DataFile, dayKey, dayRangeLabel, dateTimeOf, groupByDay, type HubEvent, mediaUrl, stripFrontMatter, timeOf,
+  cardText, clock, type DataFile, dayKey, dayRangeLabel, dateTimeOf, groupByDay, type HubEvent, mediaUrl, stripFrontMatter, timeOf,
 } from "./hub";
 import { L } from "./i18n";
 import type { Hub } from "./look";
@@ -29,6 +29,10 @@ export type DocRef = {
   ts?: string;
   task?: string;
   title?: string;
+  /** What it came with: its task, else what the card asks, else the first words of the message. */
+  about?: string;
+  /** Its own name, where several came with one message. */
+  part?: string;
   /** When set, loaded via GET /api/files/read instead of a /media/ URL. */
   filePath?: string;
   /** A saved file: the attachment it stands for, the same report sent with its message. */
@@ -47,6 +51,9 @@ type DocBody = { text: string | null; error: string };
 const DOC_CACHE_MAX = 16;
 const docCache = new Map<string, Signal<DocBody>>();
 const docTitles = new Map<string, Signal<string | null>>();
+/** The reports whose file the server no longer had when it was asked for. */
+const gone = signal<ReadonlySet<string>>(new Set());
+const GONE = () => L("The file is gone", "文件已经不在了");
 
 /** The files under `reports/` as last listed, shared by the list and a report's own page over it. */
 const saved = signal<DataFile[]>([]);
@@ -54,6 +61,7 @@ const saved = signal<DataFile[]>([]);
 export function clearDocCache() {
   docCache.clear();
   docTitles.clear();
+  gone.set(new Set());
   saved.set([]);
   reading.set(null);
 }
@@ -68,14 +76,21 @@ function noteTitle(src: string, title: string | null) {
   else docTitles.set(src, signal<string | null>(title));
 }
 
+/** Notes that a report's file is gone, and says so. What is sent with a message is kept for the days the owner chose in Settings. */
+function missing(src: string, sent?: boolean): string {
+  gone.update((s) => new Set(s).add(src));
+  return sent ? L("The file is gone. Files sent with a message are deleted after a while.", "文件已经不在了。随消息发来的文件过一段时间会自动删除。") : L("The file is gone.", "文件已经不在了。");
+}
+
 function loadDoc(doc: DocRef, body: Signal<DocBody>, hub?: Hub) {
   body.set({ text: null, error: "" });
+  if (untracked(gone).has(doc.src)) gone.update((s) => new Set([...s].filter((x) => x !== doc.src)));
   if (doc.filePath && hub) {
     void hub.api("GET", `/api/files/read?path=${encodeURIComponent(doc.filePath)}`).then((r) => {
       if (!r.ok) {
         body.set({
           text: null,
-          error: r.status === 404 ? L("This file has expired.", "这个文件已过期。")
+          error: r.status === 404 ? missing(doc.src)
             : r.status ? L(`Couldn’t load (${r.status})`, `读取失败（${r.status}）`)
             : L("Can’t reach the server", "连不上服务器"),
         });
@@ -89,7 +104,7 @@ function loadDoc(doc: DocRef, body: Signal<DocBody>, hub?: Hub) {
   }
   void hubFetch(doc.src)
     .then(async (r) => {
-      if (!r.ok) return body.set({ text: null, error: r.status === 404 ? L("This file has expired.", "这个文件已过期。") : L(`Couldn’t load (${r.status})`, `读取失败（${r.status}）`) });
+      if (!r.ok) return body.set({ text: null, error: r.status === 404 ? missing(doc.src, true) : L(`Couldn’t load (${r.status})`, `读取失败（${r.status}）`) });
       const text = stripFrontMatter(await r.text());
       noteTitle(doc.src, docTitle(text));
       body.set({ text, error: "" });
@@ -99,25 +114,18 @@ function loadDoc(doc: DocRef, body: Signal<DocBody>, hub?: Hub) {
     });
 }
 
-/** A report's title, fetched once when it is first listed; null until known or when it has no heading. */
-export function titleOf(src: string, known?: string): string | null {
+/** A report's own title: its heading where it has been read, else what the list knows. A list never opens files to find out. */
+function titleOf(src: string, known?: string): string | null {
   let hit = docTitles.get(src);
-  if (!hit) {
-    hit = signal<string | null>(known ?? null);
-    docTitles.set(src, hit);
-    if (!known) {
-      const cached = docCache.get(src);
-      const text = cached && untracked(cached).text;
-      if (text != null) hit.set(docTitle(text));
-      else if (!cached && /^https?:\/\//i.test(src)) {
-        void hubFetch(src).then(async (r) => { if (r.ok) noteTitle(src, docTitle(stripFrontMatter(await r.text()))); }).catch(() => {});
-      }
-    }
-  } else if (known && !untracked(hit)) {
-    hit.set(known);
-  }
-  return hit();
+  if (!hit) docTitles.set(src, hit = signal<string | null>(null));
+  return hit() ?? known ?? null;
 }
+/** What a report is called in a list: its title without the task's id in front, else what it came with, and only then its file's name. */
+function nameOf(doc: DocRef): string {
+  return bare(shortLinks(titleOf(doc.src, doc.title) ?? "")) || doc.about || stem(doc.name);
+}
+/** The line under it: that its file is gone, or what tells it from its neighbours. */
+const underName = (doc: DocRef): string => (gone().has(doc.src) ? GONE() : doc.about && doc.about !== nameOf(doc) ? doc.about : doc.part ?? "");
 
 function docBody(doc: DocRef, hub?: Hub) {
   const key = cacheKey(doc), hit = docCache.get(key);
@@ -145,6 +153,17 @@ function retryDoc(doc: DocRef, body: Signal<DocBody>, hub?: Hub) {
 // ---------------------------------------------------------------- pure report parsing & helpers
 
 const stem = (name: string) => name.replace(/\.(md|markdown)$/i, "");
+/** Links as words: "[Fix it](…)" its text, a pull request or an issue "app#42". */
+const shortLinks = (text: string) => text.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/https:\/\/github\.com\/[\w.-]+\/([\w.-]+)\/(?:pull|issues)\/(\d+)\/?/g, "$1#$2");
+/** Without the id of the task or the card in front. */
+const bare = (text: string) => text.replace(/^[DLPT]-[A-Z]?\d{3,}\s*(?:[·:：—–-]\s*)?/, "") || text;
+/** What a message is about: its first line, or the one after it where that only holds the link of the pull request to merge. */
+function aboutOf(text: string): string {
+  const lines = cardText(text).split("\n").map((l) => l.trim()).filter(Boolean);
+  return bare(shortLinks(lines.find((l) => !/^https?:/.test(l)) ?? lines[0] ?? "").replace(/^#+\s+/, "").replace(/[*`]/g, "").trim());
+}
+/** Kept under `reports/`, but no report: what a task notes down for its own next run, and its copies of files it is about to change. */
+const isNote = (path: string) => /(?:^|\/)(?:(?:resume|next|readme)\.(?:md|markdown)$|before\/)/i.test(path);
 const TABLE_DELIM = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
 const FIGURE = /^[+-]?[$€£¥]?\d[\d,._]*\s*(?:\/\s*\d[\d,._]*|%|‰|x|×|ms|s|m|h|d|min|sec|B|KB|MB|GB|TB|k|M|G|次|张|个|件|条|秒|分|分钟|小时|天|页)?(?:\s*(?:→|->|–|-|~)\s*[+-]?[$€£¥]?\d[\d,._]*\s*(?:\/\s*\d[\d,._]*|%|‰|x|×|ms|s|m|h|d|min|sec|B|KB|MB|GB|TB|k|M|G|次|张|个|件|条|秒|分|分钟|小时|天|页)?)?$/i;
 
@@ -261,6 +280,7 @@ export function collectEventReports(events: readonly HubEvent[], base: string, t
     if (e.text) {
       for (const m of e.text.matchAll(/\]\((\/media\/[^)\s]+\.(?:md|markdown))\)/gi)) paths.push(m[1]);
     }
+    const about = paths.length ? aboutOf(e.text ?? "") : "";
     for (const path of paths) {
       const src = mediaUrl(base, token, path);
       if (!src) continue;
@@ -269,7 +289,7 @@ export function collectEventReports(events: readonly HubEvent[], base: string, t
       if (seen.has(key) || seenSrc.has(src)) continue;
       seen.add(key);
       seenSrc.add(src);
-      docs.push({ src, name, ts: e.ts, ...(task ? { task } : {}) });
+      docs.push({ src, name, ts: e.ts, ...(task ? { task } : {}), ...(about ? { about } : {}), ...(paths.length > 1 ? { part: stem(name) } : {}) });
     }
   }
   return { docs, taskByFile };
@@ -504,7 +524,7 @@ export function DocPane(props: DocPaneProps) {
   });
 
   const parsed = computed(() => (body().text !== null ? splitReport(body().text!) : { heading: null, chunks: [] as ReportChunk[] }));
-  const headingText = () => parsed().heading ?? titleOf(props.doc.src, props.doc.title) ?? stem(props.doc.name);
+  const headingText = () => parsed().heading ?? nameOf(props.doc);
   const metaLine = computed(() => {
     const text = body().text;
     const mins = text !== null ? readingMinutes(text) : null;
@@ -541,13 +561,6 @@ export function DocPane(props: DocPaneProps) {
 
   const renderMarkdown = (md: string) => (props.desk ? props.desk.rich(md, true, scale()) : <Rich text={md} scale={scale()} report />);
 
-  const taskLabelOf = (tid?: string) => {
-    if (!tid) return "";
-    const s = props.desk?.hub.status();
-    const found = [...(s?.active ?? []), ...(s?.recent ?? [])].find((x) => x.id === tid);
-    return found ? found.title : tid;
-  };
-
   const listGroups = computed(() => groupByDay(others(), (d) => d.ts, 1));
 
   const btn = (p: { id: string; icon: IconName; label: string; on?: boolean; disabled?: boolean; onPress: () => void }) => (
@@ -565,11 +578,12 @@ export function DocPane(props: DocPaneProps) {
       when={ready()}
       else={
         <V gap={12} style={{ alignItems: "flex-start", paddingVertical: 8 }}>
-          <H gap={8}>
+          <If when={gone().has(props.doc.src)}><T testID="doc-heading" t="title2" header>{nameOf(props.doc)}</T></If>
+          <H gap={8} style={{ alignItems: "flex-start", maxWidth: "100%" }}>
             <If when={!!body().error}><Icon name="warning" size={18} tint={colors.warn} /></If>
-            <T testID="doc-status" t="subh" c={body().error ? colors.warn : colors.muted}>{body().error || L("Loading…", "读取中…")}</T>
+            <T testID="doc-status" t="subh" c={body().error ? colors.warn : colors.muted} style={{ flexShrink: 1 }}>{body().error || L("Loading…", "读取中…")}</T>
           </H>
-          <If when={!!body().error}>
+          <If when={!!body().error && !gone().has(props.doc.src)}>
             <Button testID="doc-retry" size="sm" label={L("Try again", "重试")} onPress={() => retryDoc(props.doc, cell(), props.desk?.hub)} />
           </If>
         </V>
@@ -626,7 +640,7 @@ export function DocPane(props: DocPaneProps) {
             <Row
               testID="doc-adjacent"
               icon="document"
-              title={titleOf(a().doc.src, a().doc.title) ?? stem(a().doc.name)}
+              title={nameOf(a().doc)}
               sub={a().older ? L("Older report", "较早的报告") : L("Newer report", "较新的报告")}
               go
               onPress={() => props.onPick?.(a().doc)}
@@ -799,7 +813,7 @@ export function DocPane(props: DocPaneProps) {
               lines={1}
               style={{ flex: 1, minWidth: 0, marginLeft: 8, marginRight: 6 }}
             >
-              {props.mode === "page" && listed() ? L("Reports", "报告") : (titleOf(props.doc.src, props.doc.title) ?? stem(props.doc.name))}
+              {props.mode === "page" && listed() ? L("Reports", "报告") : nameOf(props.doc)}
             </T>
           }
         >
@@ -819,7 +833,7 @@ export function DocPane(props: DocPaneProps) {
                   style={{ flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4, height: 28, paddingHorizontal: 6, borderRadius: corner.icon, cursor: "default" }}
                 >
                   <T testID={props.mode === "page" ? "page-title" : "doc-title"} t="head" lines={1} style={{ flexShrink: 1 }}>
-                    {titleOf(props.doc.src, props.doc.title) ?? stem(props.doc.name)}
+                    {nameOf(props.doc)}
                   </T>
                   <Icon name="chevron-down" size={13} tint={colors.faint} />
                 </View>
@@ -828,10 +842,9 @@ export function DocPane(props: DocPaneProps) {
               <MenuPanel>
                 {others().map((r) => {
                   const d = () => r;
-                  const label = () => titleOf(d().src, d().title) ?? stem(d().name);
                   return (
                     <MenuRow testID="doc-switch-item" icon={d().src === props.doc.src ? "check" : "document"} onSelect={() => props.onPick?.(d())}>
-                      <T t="row" w={d().src === props.doc.src ? 600 : 400} lines={1} style={{ flex: 1 }}>{label()}</T>
+                      <T t="row" w={d().src === props.doc.src ? 600 : 400} lines={1} style={{ flex: 1 }}>{nameOf(r)}</T>
                       <T t="cap" c={colors.faint} num>{clock(d().ts)}</T>
                     </MenuRow>
                   );
@@ -874,8 +887,7 @@ export function DocPane(props: DocPaneProps) {
                       <Each of={g().items} key={(d) => d.src}>
                         {(d) => {
                           const on = () => d().src === props.doc.src;
-                          const label = () => titleOf(d().src, d().title) ?? stem(d().name);
-                          const taskText = () => taskLabelOf(d().task);
+                          const label = () => nameOf(d()), under = () => underName(d());
                           return (
                             <View
                               role="button"
@@ -891,9 +903,9 @@ export function DocPane(props: DocPaneProps) {
                                 backgroundColor: on() ? colors.selected : "transparent",
                               }}
                             >
-                              <T t="row" w={on() ? 600 : 400} lines={2}>{label()}</T>
+                              <T t="row" w={on() ? 600 : 400} c={gone().has(d().src) ? colors.muted : colors.text} lines={2}>{label()}</T>
                               <H gap={6}>
-                                <If when={taskText()}><T t="cap" w={400} c={colors.muted} lines={1} style={{ flex: 1 }}>{taskText()}</T></If>
+                                <If when={under()}><T t="cap" w={400} c={colors.muted} lines={1} style={{ flex: 1 }}>{under()}</T></If>
                                 <T t="cap" w={400} c={colors.faint} num style={{ flexShrink: 0 }}>{g().newest === g().oldest ? timeOf(d().ts) : clock(d().ts)}</T>
                               </H>
                             </View>
@@ -933,7 +945,7 @@ export function DocPane(props: DocPaneProps) {
 // ---------------------------------------------------------------- Reports page
 
 /**
- * The Reports page: every Markdown report from messages and `reports/`, grouped by day with title and task.
+ * The Reports page: every Markdown report from messages and `reports/`, grouped by day and called by what it is about.
  * In a window the list sits beside the open report; on a phone the list opens the report (`src`) as a page of its own.
  */
 export function ReportsPage(props: { desk: Desk; src?: string }) {
@@ -960,17 +972,18 @@ export function ReportsPage(props: { desk: Desk; src?: string }) {
 
   const docs = computed((): ReportEntry[] => {
     const { docs: sent, taskByFile } = collectEventReports(d.hub.events(), d.hub.cfg.url, d.hub.cfg.token);
-    const files = saved().map((f): ReportEntry => {
+    const files = saved().filter((f) => !isNote(f.path) || taskByFile.has(f.path)).map((f): ReportEntry => {
       const name = attachmentName(f.path), named = taskByFile.get(f.path), by = named ?? f.used?.[0];
       // The run that saved it also sent it: one report, in the file's text, which a later run brings up to date.
       const at = sent.findIndex((e) => e.name === name && ((!!by && e.task === by) || (!!f.updated && dayKey(e.ts) === dayKey(f.updated))));
       const twin = at < 0 ? undefined : sent.splice(at, 1)[0], task = named ?? twin?.task ?? by;
       return {
         src: `file:${f.path}`, name, ts: f.updated ?? twin?.ts ?? "", filePath: f.path,
-        ...(twin ? { sent: twin.src } : {}), ...(f.title ? { title: f.title } : {}), ...(task ? { task } : {}),
+        ...(twin ? { sent: twin.src, about: twin.about } : {}), ...(f.title ? { title: f.title } : {}), ...(task ? { task } : {}),
       };
     });
-    return [...sent, ...files].sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
+    const s = d.hub.status(), titles = new Map([...(s?.recent ?? []), ...(s?.active ?? [])].map((t) => [t.id, t.title]));
+    return [...sent, ...files].map((x) => (titles.has(x.task ?? "") ? { ...x, about: titles.get(x.task!) } : x)).sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
   });
 
   // It may have been picked as a message's attachment before the files were listed.
@@ -979,12 +992,6 @@ export function ReportsPage(props: { desk: Desk; src?: string }) {
   // A window opens with the newest one, and keeps it when another arrives.
   effect(() => { if (d.wide() && d.hub.loaded() && filesLoaded() && !picked() && docs().length) picked.set(docs()[0].src); });
   const dayGroups = computed(() => groupByDay(docs(), (x) => x.ts, 1));
-  const taskLabelOf = (tid?: string) => {
-    if (!tid) return "";
-    const s = d.hub.status();
-    const found = [...(s?.active ?? []), ...(s?.recent ?? [])].find((x) => x.id === tid);
-    return found ? found.title : tid;
-  };
 
   return (
     <If
@@ -1012,27 +1019,23 @@ export function ReportsPage(props: { desk: Desk; src?: string }) {
                 testID="reports"
                 title={L("Reports", "报告")}
                 head="large"
-                sub={L(`${docs().length} ${docs().length === 1 ? "report" : "reports"}`, `共 ${docs().length} 份`)}
               >
                 <Each of={dayGroups()} key={(g) => g.key}>
                   {(g) => (
                     <Group title={dayRangeLabel(g().newest, g().oldest)}>
                       <Each of={g().items} key={(r) => r.src}>
-                        {(r) => {
-                          const label = () => titleOf(r().src, r().title) ?? stem(r().name);
-                          return (
-                            <Row
-                              testID="reports-item"
-                              label={label()}
-                              icon="document"
-                              title={label()}
-                              sub={taskLabelOf(r().task) || undefined}
-                              trail={g().newest === g().oldest ? timeOf(r().ts) : clock(r().ts)}
-                              go
-                              onPress={() => d.open({ name: "reports", src: r().src })}
-                            />
-                          );
-                        }}
+                        {(r) => (
+                          <Row
+                            testID="reports-item"
+                            title={nameOf(r())}
+                            lines={2}
+                            c={gone().has(r().src) ? colors.muted : undefined}
+                            sub={underName(r())}
+                            trail={timeOf(r().ts)}
+                            go
+                            onPress={() => d.open({ name: "reports", src: r().src })}
+                          />
+                        )}
                       </Each>
                     </Group>
                   )}
