@@ -39,6 +39,8 @@ type Hit = {
   text?: string; event?: HubEvent; live?: string; facts?: [string, string | undefined][];
   /** One of several that say the same: a run of this automation, a report sent again. The others are under "more". */
   same?: string;
+  /** Takes it out of what was looked for and opened lately. */
+  forget?: () => void;
 };
 
 /** Two letters count at the start of a word: "ci" is no part of "principles". */
@@ -202,6 +204,9 @@ function model(d: Desk) {
   });
   effect(() => { if (open()) untracked(() => { d.skills.open(); if (!d.settings.view()) d.settings.load(); if (d.projects.error() !== "") d.projects.load(); }); });
 
+  /** Out of the kept lists: one, or without a name all of that list. */
+  const forget = (list: keyof Old, one?: string) => { const o = untracked(old); keep(list === "words" ? { words: one === undefined ? [] : o.words.filter((w) => w !== one) } : { opened: one === undefined ? [] : o.opened.filter((x) => x.id !== one) }); };
+
   /** What was found, by kind; before anything is typed, what was opened last. */
   const groups = computed(() => {
     const w = words(), f = far(), current = f.q === query().trim();
@@ -225,8 +230,8 @@ function model(d: Desk) {
   });
   const count = () => groups().reduce((n, g) => n + g.n, 0), cut = () => groups().some((g) => g.cut);
   const unfold = (g: { kind: Kind; n: number; hits: Hit[]; title: string }): Hit[] => (g.hits.length < g.n ? [{ id: `more:${g.kind}`, kind: g.kind, icon: "more", title: L(`${g.n - g.hits.length} more`, `还有 ${g.n - g.hits.length} 个`), run: () => more.update((m) => [...m, g.kind]), stay: true, verb: L("Show", "展开") }] : []);
-  const opened = computed((): Hit[] => { if (!open() || words().length) return []; const now = here(d, []); return old().opened.map((o) => now.find((h) => h.id === o.id) ?? { ...o, sub: KINDS().find((k) => k[0] === o.kind)?.[2] }); });
-  const again = (): Hit[] => old().words.map((w) => ({ id: `word:${w}`, kind: "app", icon: "clock", title: w, what: L("Searched", "找过"), verb: L("Search again", "再找一次"), run: () => query.set(w), stay: true }));
+  const opened = computed((): Hit[] => { if (!open() || words().length) return []; const now = here(d, []); return old().opened.map((o) => now.find((h) => h.id === o.id) ?? { ...o, sub: KINDS().find((k) => k[0] === o.kind)?.[2] }).map((h) => ({ ...h, forget: () => forget("opened", h.id) })); });
+  const again = (): Hit[] => old().words.map((w) => ({ id: `word:${w}`, kind: "app", icon: "clock", title: w, what: L("Searched", "找过"), verb: L("Search again", "再找一次"), run: () => query.set(w), stay: true, forget: () => forget("words", w) }));
   /** The rows in the order the keys go through them. */
   const rows = computed((): Hit[] => (!open() ? [] : words().length ? [...groups().flatMap((g) => [...g.hits, ...unfold(g)]), ...(isWide() ? [handOver(d)] : [])] : [...opened(), ...again(), ...(isWide() ? [...PAGES(), ...COMMANDS(d), handOver(d)] : [])]));
   const at = () => rows().find((h) => h.id === picked()) ?? rows()[0];
@@ -249,7 +254,7 @@ function model(d: Desk) {
     keep({ opened: [{ id, kind, icon: icon === "ring" ? "clock" as const : icon, title, to }, ...untracked(old).opened.filter((o) => o.id !== id)].slice(0, KEEP) });
     lead(d, to!, title);
   };
-  return { words, groups, count, cut, unfold, opened, again, rows, at, picked, lines, step, go, remember, busy: () => busy() > 0, failed, retry: () => ask(untracked(query).trim()) };
+  return { words, groups, count, cut, unfold, opened, again, forget, rows, at, picked, lines, step, go, remember, busy: () => busy() > 0, failed, retry: () => ask(untracked(query).trim()) };
 }
 type Model = ReturnType<typeof model>;
 
@@ -265,11 +270,11 @@ function lead(d: Desk, to: To, title: string) {
   d.openPlace(to.name as Place);
 }
 
-/** Words with what was searched marked in them: underlined in a window, on a grey fill on a phone. */
+/** Words with what was searched marked in them: bold, and underlined in a window. */
 function Marked(props: { text: string; words: string[]; t: TypeName; w?: number; c?: string; lines?: number; you?: boolean; under?: boolean }) {
   // split on a group: every second part is a match
   const parts = () => (props.words.length ? props.text.split(new RegExp(`(${props.words.map(pattern).join("|")})`, "gi")) : [props.text]);
-  const mark = () => (props.under ? { fontWeight: "700" as const, textDecorationLine: "underline" as const, textDecorationColor: alpha(colors.text, 0.42), textDecorationThickness: 2 } : { backgroundColor: props.you ? "rgba(255,255,255,0.24)" : colors.press });
+  const mark = () => (props.under ? { fontWeight: "700" as const, textDecorationLine: "underline" as const, textDecorationColor: alpha(colors.text, 0.42), textDecorationThickness: 2 } : { fontWeight: "700" as const, color: props.you ? colors.onYou : colors.text });
   return <T t={props.t} w={props.w} c={props.c} lines={props.lines ?? 1}><Each of={parts()}>{(p, i) => (i() % 2 ? <T t={props.t} w={props.w} c={props.c} style={mark()}>{p()}</T> : p())}</Each></T>;
 }
 const picture = (h: Hit, size: number) => (h.icon === "ring" ? <Ring size={size - 1} /> : <Icon name={h.icon} size={size} tint={h.icon === "warning" ? colors.warn : h.icon === "more" ? colors.muted : colors.text} />);
@@ -368,6 +373,7 @@ function Beside(props: { desk: Desk; h: Hit; words: string[]; onOpen: () => void
           <If when={h().event}>{(e) => <Blocks event={e()} ask={false} onTask={(id) => { props.close(); props.desk.open({ name: "task", id }); }} />}</If>
         </V>
       </Scroll>
+      <If when={h().forget}>{(forget) => <H><Button testID="search-forget" variant="ghost" size="sm" label={L("Take it off this list", "从最近记录里删掉")} onPress={() => forget()()} /></H>}</If>
       <View>
         <Each of={(h().facts ?? []).filter((f) => f[1])}>
           {(f) => <H gap={12} style={{ height: 28, justifyContent: "space-between", borderTopWidth: 1, borderTopColor: colors.line }}><T t="subh" c={colors.muted}>{f()[0]}</T><T t="subh" w={500} num lines={1} style={{ flexShrink: 1 }}>{f()[1]!}</T></H>}
@@ -384,27 +390,32 @@ function Small(props: { desk: Desk; m: Model; close: () => void }) {
   const d = props.desk, m = props.m;
   const typed = () => m.words().length > 0, zero = () => typed() && !m.count();
   /** With a keyboard (a narrow window) the row Return opens is marked. */
-  const row = (h: () => Hit, w?: boolean) => (
+  const row = (h: () => Hit) => (
     <View ref={(r) => { if (r) m.lines.set(h().id, r); }} style={{ backgroundColor: !touch && m.at()?.id === h().id ? colors.selected : "transparent" }}>
-      <Row testID={`hit-${h().id}`} label={[h().title, h().sub].filter(Boolean).join(L(", ", "，"))} lead={picture(h(), 21)} title={<Marked text={h().title} words={m.words()} t={w ? "title3" : "row"} lines={2} c={h().icon === "more" ? colors.muted : undefined} />} minHeight={w ? 56 : undefined}
-        sub={h().sub ? <Marked text={h().sub!} words={m.words()} t="subh" c={colors.muted} /> : undefined} trail={typed() ? h().when : undefined} go={!typed() && !w} onPress={() => m.go(h())} />
+      <Row testID={`hit-${h().id}`} label={[h().title, h().sub].filter(Boolean).join(L(", ", "，"))} lead={picture(h(), 21)} title={<Marked text={h().title} words={m.words()} t="row" lines={2} c={h().icon === "more" ? colors.muted : undefined} />}
+        sub={h().sub ? <Marked text={h().sub!} words={m.words()} t="subh" c={colors.muted} /> : undefined} trail={typed() ? h().when : undefined} onPress={() => m.go(h())}
+        {...(h().forget ? { beside: <View style={{ marginRight: -10 }}><IconButton testID={`forget-${h().id}`} icon="close" size="sm" tint={colors.faint} label={L(`Remove “${h().title}”`, `删掉「${h().title}」`)} onPress={() => h().forget?.()} /></View> } : {})} />
     </View>
+  );
+  /** Empties one of the two lists, at the end of its heading. */
+  const clear = (list: "words" | "opened") => (
+    <View role="button" testID={`clear-${list}`} accessibilityLabel={list === "words" ? L("Clear what was searched", "清空最近找过") : L("Clear what was opened", "清空最近打开")} onPress={() => m.forget(list)} hitSlop={12} activeStyle={{ opacity: 0.6 }} focusStyle={focusRing()} style={{ borderRadius: 10 }}><T t="subh" c={colors.muted}>{L("Clear", "清空")}</T></View>
   );
   return (
     <View style={{ flex: 1, ...ground() }}>
-      <H gap={4} style={{ paddingTop: safeArea().top + 6, paddingLeft: 16, paddingRight: 8, flexShrink: 0 }}>
+      <H gap={10} style={{ paddingTop: safeArea().top + 6, paddingHorizontal: 16, flexShrink: 0 }}>
         <SearchField testID="search-field" value={query()} onChange={query.set} onClear={() => query.set("")} onSubmit={() => (touch ? m.remember() : m.go(untracked(m.at)))} autoFocus loading={m.busy()} style={{ flex: 1 }}
           placeholder={L("Search", "搜索")} clearLabel={L("Clear search", "清除搜索")} />
-        <View role="button" testID="search-close" accessibilityLabel={L("Cancel", "取消")} onPress={props.close} activeStyle={{ opacity: 0.6 }} focusStyle={focusRing()} style={{ height: 44, minWidth: 44, paddingHorizontal: 8, alignItems: "center", justifyContent: "center", borderRadius: 22 }}><T w={500}>{L("Cancel", "取消")}</T></View>
+        <IconButton testID="search-close" icon="close" variant="float" label={uiWords.close()} onPress={props.close} />
       </H>
       <Scroll testID="search-results" style={{ flex: 1 }} contentStyle={{ overflow: "hidden" }} keyboardShouldPersistTaps="handled">
-        <View style={{ paddingTop: 16, paddingHorizontal: 16, paddingBottom: Math.max(safeArea().bottom, keyboardFrame().height) + 24, gap: typed() ? 18 : 22 }}>
+        <View style={{ paddingTop: 26, paddingHorizontal: 16, paddingBottom: Math.max(safeArea().bottom, keyboardFrame().height) + 24, gap: typed() ? 18 : 22 }}>
           <If when={typed()} else={
             <>
               <T t="large" header>{L("What are you looking for?", "找什么？")}</T>
               <If when={!m.opened().length && !m.again().length}><T c={colors.muted}>{L("Tasks, projects, skills, knowledge, automations, reports, what was said, and Noob’s own pages and commands.", "任务、项目、Skills、知识库、自动化、报告、说过的话，还有 Noob 自己的页面和指令。")}</T></If>
-              <If when={m.again().length}><Group testID="searched" title={L("Searched lately", "最近找过")}><Each of={m.again()} key={(h) => h.id}>{(h) => row(h, true)}</Each></Group></If>
-              <If when={m.opened().length}><Group testID="opened" title={L("Opened lately", "最近打开")}><Each of={m.opened()} key={(h) => h.id}>{(h) => row(h)}</Each></Group></If>
+              <If when={m.again().length}><Group testID="searched" title={L("Searched lately", "最近找过")} trailing={clear("words")}><Each of={m.again()} key={(h) => h.id}>{(h) => row(h)}</Each></Group></If>
+              <If when={m.opened().length}><Group testID="opened" title={L("Opened lately", "最近打开")} trailing={clear("opened")}><Each of={m.opened()} key={(h) => h.id}>{(h) => row(h)}</Each></Group></If>
             </>
           }>
             <If when={!zero()} else={
