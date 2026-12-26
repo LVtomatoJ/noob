@@ -1,8 +1,11 @@
 import { describe, expect, open, test } from "nsh/test";
+import { go, hub, status, STORAGE, ts, URL } from "./testing";
 
-const demo = (width = 1280, height = 820) => open("./App.tsx", { storage: { "hub.url": "http://demo", "hub.token": "demo", "hub.notifyAsked": "1", "hub.lang": "zh" }, width, height, colorScheme: "light" });
+const phone = { width: 390, height: 844, platform: "ios" as const, storage: STORAGE };
+const wide = { width: 1280, height: 860, platform: "macos" as const, storage: STORAGE };
 
-const URL = "http://hub.test:8787";
+const demo = (width = 1280, height = 820) => open("./App.tsx", { storage: { "hub.url": "http://demo", "hub.token": "demo", "hub.notifyAsked": "1", "hub.lang": "zh" }, width, height, platform: width < 700 ? "ios" : "macos", colorScheme: "light" });
+
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 const machine = (host: string, extra: object = {}) => ({
   host, caps: ["os:linux", `host:${host}`, "cli:gh", "docker"], seen: ago(0), busy: 0, stats: { loadRatio: 0.2, memFreePct: 60, diskFreeGB: 200 }, clis: ["claude"],
@@ -24,16 +27,14 @@ const view = { current: {}, effective: { agents: [], autonomy: "assisted", clis:
 /** The page on a made-up server; `net` answers in place of the usual replies. */
 async function page(net: object = {}, status: object = {}, size: { width: number; height: number; platform?: "ios" } = { width: 1200, height: 1500 }, storage: object = {}) {
   const app = await open("./App.tsx", {
-    storage: { "hub.url": URL, "hub.token": "tok", "hub.notifyAsked": "1", ...storage }, ...size, colorScheme: "light",
+    storage: { "hub.url": URL, "hub.token": "tok", "hub.notifyAsked": "1", ...storage }, platform: "macos", ...size, colorScheme: "light",
     network: {
       [`GET ${URL}/api/feed`]: { body: { events: [] } }, [`GET ${URL}/api/feed?*`]: { body: { events: [] } },
       [`GET ${URL}/api/status`]: { body: { tasks: {}, active: [], recent: [], decisions: [], hosts, ...status } },
       [`GET ${URL}/api/settings`]: { body: view }, ...net,
     },
   });
-  await app.waitFor("id:workbench");
-  if (size.width < 700) await app.press("label:Menu");
-  await app.press("id:nav-machines");
+  await go(app, "machines");
   await app.waitFor("id:machine-box");
   return app;
 }
@@ -41,14 +42,16 @@ async function page(net: object = {}, status: object = {}, size: { width: number
 describe("machines", () => {
   test("the demo's machines open their page and their task, the offline one stays quiet", async () => {
     const app = await demo();
-    await app.waitFor("id:workbench");
-    await app.press("id:nav-machines");
+    await go(app, "machines");
     await app.waitFor("id:machine-offline-win-pc");
     expect(app.count("id:primary-studio")).toBe(1);
-    await app.waitFor("text:/备用 额度用完，.* 恢复/");
+    await app.waitFor("text:/额度用完，.* 恢复/");
+    expect(app.shows("备用")).toBe(false);
+    expect(app.shows("text:/还能再接 4 件，新任务先给 linux-box/")).toBe(true);
+    expect(app.layout("id:slots-studio")!.y).toBe(app.layout("id:slots-linux-box")!.y);
     expect(app.shows("text:/1 个账号可用 · 1 个额度用完/")).toBe(true);
     await app.press("id:machine-task-T-0117");
-    await app.waitFor("id:task-page");
+    await app.waitFor("id:page-task");
     await app.press("id:nav-machines");
     await app.press("id:machine-open-linux-box");
     await app.waitFor("id:auth-codex");
@@ -57,7 +60,9 @@ describe("machines", () => {
   test("says what is not as it should be, and counts each account once", async () => {
     const app = await page();
     // a cooldown that is over by the clock is usable again, though the heartbeat still says otherwise
-    expect(app.shows("text:/Work usable/")).toBe(true);
+    expect(app.shows("Work")).toBe(false);
+    expect(app.shows("me@example.com")).toBe(false);
+    expect(app.shows("id:machine-claude-box >> text:Usable")).toBe(true);
     expect(app.shows("4 GB disk free")).toBe(true);
     expect(app.shows("Schedules and judges only, takes no tasks")).toBe(true);
     expect(app.shows("id:machine-version-tower")).toBe(true);
@@ -68,7 +73,11 @@ describe("machines", () => {
     expect(app.shows("Not on any machine that is online")).toBe(true);
     await app.waitFor("id:machine-offline-attic");
     await app.press("id:manage-accounts");
+    await app.waitFor("id:page-setting");
     await app.waitFor("id:account-codex.default");
+    const shown = await page({}, {}, undefined, { "hub.showPrivate": "1" });
+    await shown.waitFor("id:quota >> text:Work");
+    expect(shown.shows("id:quota >> text:Usable")).toBe(true);
     const spent = (name: string, min: number) => ({ cli: "claude", name, state: "cooldown", until: ago(-min) });
     const out = await page({}, { hosts: [machine("box", { accounts: [spent("default", 90), spent("work", 45)] })] });
     expect(out.shows("text:/^2 out of quota, the first back at /")).toBe(true);
@@ -78,6 +87,10 @@ describe("machines", () => {
     let updates = 0;
     const at = ago(1);
     const app = await page({ [`POST ${URL}/api/fleet/update`]: () => { updates++; return { body: { ok: true } }; } });
+    app.onDialog((d) => (d.title === "Update all machines?" ? "Cancel" : null));
+    await app.press("id:machines-update");
+    await app.waitUntil(() => app.dialogs().length === 1);
+    expect(updates).toBe(0);
     app.onDialog((d) => (d.title === "Update all machines?" ? "Update" : null));
     await app.press("id:machines-update");
     await app.waitFor("Asking every machine to update…");
@@ -176,6 +189,248 @@ describe("machines", () => {
     await app.waitFor("id:spread-error");
     fail = false;
     await app.press("Try again");
+    await app.press("id:assign");
     await app.waitFor("id:parallel");
+  });
+
+  async function toMachine(app: Awaited<ReturnType<typeof open>>) {
+    await go(app, "machines");
+    await app.waitFor("id:machine-open-linux-box");
+    await app.press("id:machine-open-linux-box");
+    await app.waitFor("id:page-host");
+  }
+
+  test("a machine opens its page, and its tasks open theirs", async () => {
+    const app = await open("./App.tsx", { storage: STORAGE, network: hub([]), width: 1200, height: 800, platform: "macos" });
+    await toMachine(app);
+    expect(app.shows("id:page-host >> text:linux-box")).toBe(true);
+    await app.waitFor("id:machine-running >> text:截图检查 gallery");
+    await app.waitFor("id:resources >> text:/60/");
+    await app.press("id:page-host >> label:T-0005 修复登录页");
+    await app.waitFor("id:page-task");
+  });
+
+  test("a machine page on a phone keeps a long latest step inside the screen", async () => {
+    const step = "Bash · Capture phone screenshots and compare every page with the desktop layout";
+    const host = { ...status.hosts[0], running: [{ ...status.hosts[0].running[0], activity: { at: new Date().toISOString(), step, model: "claude-opus-5-6" } }] };
+    const app = await open("./App.tsx", {
+      storage: STORAGE, width: 390, height: 844, platform: "ios",
+      network: { ...hub([]), [`GET ${URL}/api/status`]: { body: { ...status, hosts: [host] } } },
+    });
+    await toMachine(app);
+    await app.waitFor("id:machine-step-T-0007");
+    const box = app.layout("id:machine-step-T-0007")!;
+    expect(box.width).toBeGreaterThan(0);
+    expect(box.x + box.width).toBeLessThan(390);
+    expect(app.shows("id:page-host >> text:截图检查 gallery")).toBe(true);
+  });
+
+  test("machines show the code they run, and only reveal their LAN IP on request", async () => {
+    const app = await open("./App.tsx", {
+      storage: STORAGE, width: 1200, height: 800, platform: "macos",
+      network: { ...hub([]), [`GET ${URL}/api/settings`]: { status: 500 } },
+    });
+    await toMachine(app);
+    await app.waitFor("id:rev-linux-box");
+    expect(app.shows("c1cc085")).toBe(true);
+    await app.waitFor("id:lan-linux-box");
+    expect(app.shows("text:****")).toBe(true);
+    expect(app.shows("192.168.1.20")).toBe(false);
+    expect(app.count("id:page-host >> id:primary-linux-box")).toBe(1);
+    expect(app.shows("id:copy-lan")).toBe(false);
+    const shown = await open("./App.tsx", { ...phone, storage: { ...STORAGE, "hub.showPrivate": "1" }, network: hub([]) });
+    await toMachine(shown);
+    await shown.waitFor("192.168.1.20");
+    await shown.press("id:copy-lan");
+    await shown.waitUntil(() => shown.clipboard() === "192.168.1.20");
+  });
+
+  test("pinning an account shows the pin at once and holds the other Use until the machine takes it", async () => {
+    const pins: unknown[] = [];
+    const withAccounts = (mode: string) => ({ ...status, hosts: [{ ...status.hosts[0], accounts: [
+      { cli: "claude", name: "default", auth: "oauth", mode, identity: "setup-token (shared)", state: "login" },
+      { cli: "claude", name: "api", auth: "api", mode, identity: "gateway · shared key", state: "cooldown", until: ts(90) },
+    ] }] });
+    const app = await open("./App.tsx", {
+      storage: STORAGE, width: 1200, height: 800, platform: "macos",
+      network: { ...hub([]), [`GET ${URL}/api/status`]: { body: withAccounts("auto") },
+        [`POST ${URL}/api/fleet/auth`]: (r: { body?: string | null }) => { pins.push(JSON.parse(r.body!)); return { body: { ok: true } }; } },
+    });
+    await toMachine(app);
+    await app.waitFor("id:auth-use-claude-default");
+    expect(app.shows("id:auth-stuck-claude")).toBe(false);
+    await app.press("id:auth-use-claude-default");
+    await app.waitUntil(() => pins.length === 1);
+    expect(pins[0]).toEqual({ host: "linux-box", cli: "claude", mode: "oauth" });
+    // the click shows at once: the subscription reads Pinned, the other Use waits for the machine
+    await app.waitFor("id:auth-badge-claude-default");
+    expect(app.shows("Pinned")).toBe(true);
+    expect(app.shows("Switching… the machine picks it up with its next sync.")).toBe(true);
+    const again = await app.press("id:auth-use-claude-api").then(() => "pressed", (e: Error) => e.message);
+    expect(again).toContain("is disabled");
+    // Until the machine takes the pin it is too early to say it is stuck.
+    expect(app.shows("id:auth-stuck-claude")).toBe(false);
+  });
+
+  test("a machine pinned to an account that cannot run says it is stuck", async () => {
+    const withAccounts = (mode: string) => ({ ...status, hosts: [{ ...status.hosts[0], accounts: [
+      { cli: "claude", name: "default", auth: "oauth", mode, identity: "setup-token (shared)", state: "login" },
+      { cli: "claude", name: "api", auth: "api", mode, identity: "gateway · shared key", state: "cooldown", until: ts(90) },
+    ] }] });
+    const taken = await open("./App.tsx", {
+      storage: STORAGE, width: 1200, height: 800, platform: "macos",
+      network: { ...hub([]), [`GET ${URL}/api/status`]: { body: withAccounts("oauth") } },
+    });
+    await toMachine(taken);
+    await taken.waitFor("id:auth-stuck-claude");
+    expect(taken.shows("id:auth-badge-claude-default")).toBe(true);
+    expect(taken.shows("id:auth-use-claude-api")).toBe(true);
+    expect(taken.shows("Switching… the machine picks it up with its next sync.")).toBe(false);
+  });
+
+  test("while an update runs, each machine shows its progress and the button waits", async () => {
+    const at = new Date(Date.now() - 60_000).toISOString();
+    const mk = (state: string, detail?: string) => ({ at, ts: new Date().toISOString(), state, detail });
+    const hosts = [
+      { ...status.hosts[0], update: mk("waiting", "等 1 个任务跑完后重启") },
+      { ...status.hosts[0], host: "studio", update: mk("done", "abc1234") },
+      { ...status.hosts[0], host: "old-box", update: undefined },
+      { ...status.hosts[0], host: "win-pc", update: mk("failed", "有本地改动或测试没通过，仍在运行旧代码") },
+    ];
+    const app = await open("./App.tsx", {
+      storage: STORAGE, width: 1200, height: 800, platform: "macos",
+      network: { ...hub([]), [`GET ${URL}/api/settings`]: { status: 500 }, [`GET ${URL}/api/status`]: { body: { ...status, hosts, update: { at } } } },
+    });
+    await go(app, "machines");
+    await app.waitFor("等 1 个任务跑完后重启…");
+    expect(app.shows("Updated to abc1234")).toBe(true);
+    expect(app.shows("Waiting for a reply…")).toBe(true);
+    expect(app.shows("Update failed: 有本地改动或测试没通过，仍在运行旧代码")).toBe(true);
+    expect(app.shows("Updating · 1/4 done · 1 with problems")).toBe(true);
+    expect(app.shows("Updating…")).toBe(true);
+  });
+
+  test("AI accounts show what the machines report, and a machine lists its accounts by the same names when revealed", async () => {
+    const st = { ...status, hosts: [{ ...status.hosts[0], accounts: [
+      { cli: "claude", name: "gw", label: "Gateway", auth: "api", mode: "auto", identity: "gw.example.com", state: "cooldown", until: ts(90) },
+      { cli: "codex", name: "default", auth: "oauth", mode: "auto", state: "ok", active: true },
+    ] }] };
+    for (const show of ["0", "1"]) {
+      const app = await open("./App.tsx", { ...wide, storage: { ...STORAGE, "hub.showPrivate": show }, network: { ...hub([]), [`GET ${URL}/api/status`]: { body: st } } });
+      await toMachine(app);
+      await app.waitFor("id:auth-row-claude-gw");
+      expect(app.shows("text:Gateway")).toBe(show === "1");
+      expect(app.shows("text:API Key · gw.example.com")).toBe(show === "1");
+      expect(app.shows("text:Available")).toBe(false);
+    }
+  });
+
+  test("only workers with room take new tasks, and no one wins a tie", async () => {
+    const workers = (free: number) => [
+      machine("mini", { worker_disabled: true, slots: 10, free: 10 }),
+      machine("box", { slots: 2, free: 1 }), machine("tower", { slots: 2, free }),
+    ];
+    const one = await page({}, { hosts: workers(0) });
+    await one.waitFor("room for 1 more, box takes new tasks first");
+    const tie = await page({}, { hosts: workers(1) });
+    await tie.waitFor("room for 2 more");
+    expect(tie.shows("text:/takes new tasks first/")).toBe(false);
+    const old = await page({}, { hosts: [...workers(0), machine("older")] });
+    expect(old.shows("text:/room for/")).toBe(false);
+  });
+
+  test("joining shows both installers and the command for an existing install", async () => {
+    const app = await page({}, {}, phone);
+    await app.press("id:join-machine");
+    await app.waitFor("id:join-close");
+    expect(app.shows("noob init")).toBe(true);
+    expect(app.shows("text:/install.sh/")).toBe(true);
+    expect(app.shows("text:/install.ps1/")).toBe(true);
+  });
+
+  test("a rejected pin can be tried again and a missing endpoint hides the buttons", async () => {
+    let n = 0;
+    const box = machine("box", { accounts: [
+      { cli: "claude", name: "default", state: "ok", active: true },
+      { cli: "claude", name: "work", state: "ok" },
+    ] });
+    const app = await page({ [`POST ${URL}/api/fleet/auth`]: () => ({ status: ++n === 1 ? 503 : 404, body: {} }) }, { hosts: [box] });
+    await app.press("id:machine-open-box");
+    await app.press("id:auth-use-claude-work");
+    await app.waitFor("id:auth-error-claude");
+    expect(app.shows("id:auth-badge-claude-default")).toBe(true);
+    await app.press("id:auth-use-claude-work");
+    await app.waitUntil(() => n === 2 && !app.shows("id:auth-use-claude-work") && !app.shows("id:auth-badge-claude-work"));
+    expect(app.shows("id:auth-error-claude")).toBe(false);
+  });
+});
+
+describe("Noob tab", () => {
+  test("the demo links the pending change, skills, latest lesson, machines, chat and settings", async () => {
+    const app = await demo(390, 844);
+    await app.waitFor("id:tab-noob");
+    await app.press("id:tab-noob");
+    await app.waitFor("text:/4 个 Skill，6 篇知识/");
+    await app.waitFor("id:nav-knowledge >> text:/来自 T-0116/");
+    expect(app.shows("2 台机器在干活")).toBe(true);
+    expect(app.shows("id:nav-knowledge >> text:/session cookie/")).toBe(true);
+    expect(app.shows("id:nav-skills >> text:31")).toBe(true);
+    expect(app.shows("id:nav-chat >> text:/未读/")).toBe(true);
+    expect(app.shows("id:nav-machines >> text:/Claude 有账号额度用完/")).toBe(true);
+    await app.waitFor("id:noob-change >> text:/先确认主分支/");
+    await app.press("id:noob-change");
+    await app.waitFor("id:page-change");
+    for (const place of ["skills", "knowledge", "machines", "settings", "chat"] as const) await go(app, place);
+  });
+
+  test("open a machine directly, pin a named account, then return to automatic switching", async () => {
+    const app = await demo(390, 844);
+    await app.waitFor("id:tab-noob");
+    await app.press("id:tab-noob");
+    await app.press("id:noob-machine-studio");
+    await app.waitFor("id:auth-use-claude-backup");
+    await app.press("id:auth-use-claude-backup");
+    await app.waitFor("id:auth-stuck-claude");
+    expect(app.shows("id:auth-badge-claude-backup")).toBe(true);
+    await app.press("id:auth-auto-claude");
+    await app.waitFor("id:auth-badge-claude-default");
+    expect(app.shows("id:auth-stuck-claude")).toBe(false);
+  });
+
+  test("a lesson names the task that wrote it, skips old lines and never polls", async () => {
+    let lists = 0, histories = 0;
+    const app = await open("./App.tsx", { ...phone, clock: {}, network: { ...hub([]),
+      [`GET ${URL}/api/skills`]: { status: 404 },
+      [`GET ${URL}/api/files/list?*`]: (r: { url: string }) => {
+        lists++;
+        return { body: { files: r.url.includes("memory") ? [{ path: "memory/lessons.md", used: ["T-0010"] }] : [] } };
+      },
+      [`GET ${URL}/api/files/history?*`]: () => {
+        histories++;
+        return { body: { history: [{ content: btoa("# Lessons\n- Wait for login _(T-0123, 2026-11-18)_\n- Old line") }, { content: btoa("- Old line") }] } };
+      },
+    } });
+    await app.waitFor("id:tab-noob");
+    expect(lists).toBe(0);
+    await app.press("id:tab-noob");
+    await app.waitFor("From T-0123");
+    expect(app.shows("Wait for login")).toBe(true);
+    expect(app.shows("From T-0010")).toBe(false);
+    await app.clock!.runFor(30_000);
+    expect([lists, histories]).toEqual([4, 1]);
+  });
+
+  test("an older server still opens machines without invented counts or errors", async () => {
+    const app = await open("./App.tsx", { ...phone, network: { ...hub([]),
+      [`GET ${URL}/api/skills`]: { status: 404 }, [`GET ${URL}/api/files/list?*`]: { status: 404 },
+      [`GET ${URL}/api/settings`]: { status: 404 },
+    } });
+    await app.waitFor("id:tab-noob");
+    await app.press("id:tab-noob");
+    await app.waitFor("1 machine at work");
+    expect(app.shows("text:/0 skills|0 pages|404/")).toBe(false);
+    await app.press("id:nav-machines");
+    await app.waitFor("id:machine-linux-box");
+    expect(app.shows("id:spread-error")).toBe(false);
   });
 });
