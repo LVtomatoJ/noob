@@ -293,7 +293,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
     </If>
   );
   /** A phone's way back is the page below; in a window what was picked in the list needs none. */
-  const backOf = (r: Page) => () => (nav.routes().indexOf(r) > (wide() ? 1 : 0) ? desk.back : undefined);
+  const backOf = (r: Page) => () => (nav.routes().indexOf(r) > (wide() && PLACE[place()].List ? 1 : 0) ? desk.back : undefined);
   const list = () => PLACE[place()].List;
 
   /** What the note at the foot says: the last thing sent that could not leave, or can still be taken back; not where it is in sight. */
