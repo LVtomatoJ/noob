@@ -18,7 +18,7 @@ const lastOf = (a: Automation) => a.last ? (a.on_change ? L(`Last looked ${ago(a
 const whenOf = (a: Automation) => {
   const plan = planOf(a.every);
   if (plan.kind === "other") return L(`Never runs: the schedule “${a.every}” is unknown`, `不会运行：看不懂「${a.every}」这个时间`);
-  return everyLabel(everyOf(plan)) + (a.on_change ? L(" on change", "，有变化才运行") : "") + (a.only_if === "discord" ? L(", needs Discord turned on", "，需要开启 Discord") : "");
+  return everyLabel(everyOf(plan)) + (a.on_change ? L(" on change", "，有变化才跑") : "") + (a.only_if === "discord" ? L(", needs Discord turned on", "，需要开启 Discord") : "");
 };
 
 // names the primary, its statistics and the settings already give a meaning to
@@ -119,7 +119,17 @@ function board(d: Desk) {
   return { d, now, clock, save, enabled, off, own, first, active, headline, sub, sources };
 }
 type Board = ReturnType<typeof board>;
-const NewButton = (props: { desk: Desk }) => <BarButton testID="new-automation" label={newTitle()} icon="plus" onPress={() => props.desk.open(route(""))} />;
+function NewButton(props: { desk: Desk }) {
+  const d = props.desk, making = signal(false);
+  // A window keeps the selected automation in view behind the dialog.
+  const open = () => { if (d.wide()) making.set(true); else d.open(route("")); };
+  return (
+    <>
+      <BarButton testID="new-automation" label={newTitle()} icon="plus" onPress={open} />
+      <If when={making()}><NewAutomation desk={d} close={() => making.set(false)} /></If>
+    </>
+  );
+}
 const OnOff = (props: { a: Automation; save: Save; detail?: boolean }) => (
   <Switch testID={`${props.detail ? "detail-" : ""}switch-${props.a.name}`} label={L(`Run “${automationTitle(props.a)}”`, `运行「${automationTitle(props.a)}」`)}
     checked={props.a.enabled} onChange={(enabled) => { if (enabled !== props.a.enabled) void props.save(patches.routine(props.a.name, { enabled })); }} />
@@ -328,7 +338,7 @@ function UndoNote(props: { desk: Desk; id?: string }) {
   return <If when={here() ? undo() : null}>{(u) => <Note testID="automation-undo" text={u().text} action={{ label: L("Undo", "撤回"), onPress: () => void takeBack() }} />}</If>;
 }
 
-function NewAutomation(props: { desk: Desk }) {
+function NewAutomation(props: { desk: Desk; close?: () => void }) {
   const d = props.desk, save = useSettings(d), c = useClock(d);
   const draft = { desc: written("", "desc"), prompt: written("", "prompt"), plan: written("", "plan"), project: written("", "project") }, busy = signal(false);
   const desc = () => draft.desc() ?? "", prompt = () => draft.prompt() ?? "", plan = () => draft.plan() ?? planOf("daily 09:00"), project = () => draft.project() ?? "";
@@ -341,7 +351,8 @@ function NewAutomation(props: { desk: Desk }) {
   };
   const sub = () => [when() ? L(`First run ${when()}`, `第一次：${when()}`) : "", d.wide() && first() ? until(first()! - c.now()) : "", zoneNote(c.clock()) || (!d.settings.view()?.effective.tz ? byPrimary() : ""),
     project() ? L(`Results go to ${projectName(d, project())}`, `结果出现在「${projectName(d, project())}」里`) : ""].filter(Boolean).join(" · ");
-  const here = () => { const r = d.top(); return r.name === "automation" && r.id === ""; };
+  const close = props.close ?? d.back;
+  const here = () => { const r = d.top(); return !!props.close || (r.name === "automation" && r.id === ""); };
   const create = async () => {
     if (!ready()) return;
     c.now.set(Date.now());
@@ -357,19 +368,19 @@ function NewAutomation(props: { desk: Desk }) {
     if (!saved) return;
     if (drafts()[""] === created) drop("");
     offer(d, { id, created, text, first: slot });
-    if (here()) { d.back(); d.pick(route(id)); }
+    if (here()) { close(); d.pick(route(id)); }
   };
   const cancel = async () => {
     if (busy() || ((desc().trim() || prompt().trim()) && !(await giveUp()))) return;
     drop("");
-    if (here()) d.back();
+    if (here()) close();
   };
   const submit = () => <Button testID="automation-create" variant="primary" label={L("Create", "新建")} disabled={!ready()} loading={busy()} onPress={() => void create()} />;
   const hint = () => L("What to check, what to do and when to ask you.", "像在对话里交代一样写：看什么、做什么、什么情况要来问你。");
   const placeholder = () => L("Leave blank to use the instructions", "不填就由 Noob 起");
   const projectField = () => <ProjectPick hideLabel desk={d} slug={project()} onPick={draft.project.set} />;
   return (
-    <Panel testID="automation-new" title={newTitle()} open={here()} fields tall width={640} gap={18} onClose={() => { if (!busy() && here()) d.back(); }}
+    <Panel testID="automation-new" title={newTitle()} open={here()} fields tall width={640} gap={18} onClose={() => { if (!busy() && here()) close(); }}
       action={<If when={!d.wide()}>{submit()}</If>}
       foot={d.wide() ? <H gap={8}>
         <T t="subh" c={colors.muted} style={{ flex: 1 }}>{L("Noob will tell you when there’s news.", "有值得知道的结果会告诉你")}</T>
@@ -528,7 +539,8 @@ function OneAutomation(props: { desk: Desk; id: string }) {
           <T t="large" testID="automation-next" num style={dense() ? { fontSize: 40, lineHeight: 50, letterSpacing: -1 } : undefined}>{upcoming()}</T>
           <If when={d.wide() && slot() && slot()! > c.now()}><T t="body" c={colors.muted} num>{until(slot()! - c.now())}</T></If>
         </V>
-        <If when={d.wide()} else={<OnOff detail a={x()} save={save} />}><RunButton desk={d} a={x()} /></If>
+        <If when={!d.wide() || !d.selected(route(id))}><OnOff detail a={x()} save={save} /></If>
+        <If when={d.wide()}><RunButton desk={d} a={x()} /></If>
       </H>
       <If when={c.clock().known && planOf(x().every).kind !== "other"}><Days clock={c.clock()} every={x().every} next={slot()} now={c.now()} running={!!current()} /></If>
       <If when={!d.wide()}>
@@ -560,7 +572,7 @@ function OneAutomation(props: { desk: Desk; id: string }) {
         </If>}>
           <BarButton icon="compose" label={ask()} text={ask()} primary onPress={() => d.ask()} />
         </If>}>
-        <Problem desk={d} />
+        <If when={!a() || !(edited() || (planned() && (d.wide() || timing())))}><Problem desk={d} /></If>
         <If when={a()} else={<If when={!d.settings.error()}><Nothing title={!d.settings.view() || busy() ? loading() : undo()?.id === id ? L("Automation deleted", "已删除自动化") : L("There is no such automation. It may have been deleted.", "没有这个自动化，可能已经删除了。")} /></If>}>
           {(x) => (
             <>
@@ -570,6 +582,7 @@ function OneAutomation(props: { desk: Desk; id: string }) {
                 <Group testID="schedule" title={scheduleTitle()}>
                   <V gap={10} style={{ padding: 14 }}>
                     {scheduleEditor()}
+                    <If when={planned()}><Problem desk={d} /></If>
                     <If when={planned()}><H gap={8} style={{ flexWrap: "wrap" }}><T t="subh" style={{ flex: 1 }}>{reads(planNow())}</T>{draft(true)}</H></If>
                   </V>
                 </Group>
@@ -583,6 +596,7 @@ function OneAutomation(props: { desk: Desk; id: string }) {
                     <V gap={10} style={{ padding: 14 }}>
                       <TextArea testID="automation-prompt" name={PROMPT_LABEL()} minHeight={dense() ? 42 : 132} value={prompt() ?? x().prompt!} onChange={prompt.set} />
                       <If when={!x().builtin}><Field testID="automation-desc" label={NAME_LABEL()} value={desc() ?? named(x())} onChange={desc.set} maxLength={200} /></If>
+                      <If when={edited()}><Problem desk={d} /></If>
                       <If when={edited() || editing()}>{draft(false)}</If>
                     </V>
                   </If>

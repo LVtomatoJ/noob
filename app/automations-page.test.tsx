@@ -15,7 +15,7 @@ const routine = (a: Partial<Automation> & { name: string }): Automation => ({ ev
 
 /** The Worker and a primary that has not reported back: a save changes `current` only, a run waits for `runs` or `said`. */
 function server(o: { routines?: Automation[]; current?: Record<string, unknown>; tasks?: Row[]; active?: Row[]; recent?: Row[]; effective?: Record<string, unknown> } = {}) {
-  const s = { puts: [] as any[], asked: [] as string[], limits: [] as number[], tasks: o.tasks ?? [], said: [] as unknown[], fail: false, runFails: 0, historyFails: 0, cancelled: [] as string[], queued: false };
+  const s = { puts: [] as any[], asked: [] as string[], limits: [] as number[], tasks: o.tasks ?? [], said: [] as unknown[], fail: false, runFails: 0, loadFails: false, historyFails: 0, cancelled: [] as string[], queued: false };
   let view = { current: o.current ?? {}, effective: { autonomy: "assisted", clis: ["claude"], max_parallel: 2, routines: o.routines ?? [], ...o.effective }, options: { clis: [["claude"], ["codex"]], autonomy: ["onboarding", "assisted", "autonomous"] } };
   const deep = (a: any, b: any): any => { const n = { ...a }; for (const [k, v] of Object.entries(b)) n[k] = v && typeof v === "object" && !Array.isArray(v) ? deep(n[k] ?? {}, v) : v; return n; };
   const network = {
@@ -24,7 +24,7 @@ function server(o: { routines?: Automation[]; current?: Record<string, unknown>;
     [`GET ${URL}/api/feed?*`]: () => ({ body: { events: s.said } }),
     [`GET ${URL}/api/status`]: { body: { tasks: {}, active: o.active ?? [], recent: o.recent ?? [], decisions: [], hosts: [], hub: { online: true } } },
     [`GET ${URL}/api/channels`]: { body: { channels: [{ slug: "website", name: "Website", goal: "Launch", status: "active", created: iso(9), last_activity: iso(9), stale: false, count: 0, items: [] }] } },
-    [`GET ${URL}/api/settings`]: () => ({ body: view }),
+    [`GET ${URL}/api/settings`]: () => s.loadFails ? { status: 503, body: { error: "temporarily unavailable" } } : { body: view },
     [`PUT ${URL}/api/settings`]: (r: Req) => {
       if (s.fail) return { status: 503, body: { error: "try again" } };
       const patch = JSON.parse(r.body!);
@@ -40,7 +40,7 @@ function server(o: { routines?: Automation[]; current?: Record<string, unknown>;
       return { body: { tasks: all.slice(0, limit), total: all.length } };
     },
     [`POST ${URL}/api/tasks/cancel`]: (r: Req) => { s.cancelled.push(JSON.parse(r.body!).id); return { body: { ok: true } }; },
-    [`GET ${URL}/api/tasks/get?*`]: (r: Req) => ({ body: { ...[...s.tasks, ...o.active ?? [], ...o.recent ?? []].find((t) => r.url.includes(t.id)), runs: [] } }),
+    [`GET ${URL}/api/tasks/get?*`]: (r: Req) => ({ body: { ...[...s.tasks, ...(o.active ?? []), ...(o.recent ?? [])].find((t) => r.url.includes(t.id)), runs: [] } }),
     [`POST ${URL}/api/routines/run`]: (r: Req) => { if (s.runFails) return { status: s.runFails, body: {} }; s.asked.push(JSON.parse(r.body!).name); return { body: { ok: true, queued: s.queued } }; },
   };
   return { s, network };
@@ -116,14 +116,14 @@ describe("one automation", () => {
     const app = await visit(wide, network, "id:new-automation");
     await app.waitFor("id:automation-create");
     expect(app.enabled("id:automation-create")).toBe(false);
-    await app.type("id:automation-desc", "Links");
-    await app.type("id:automation-prompt", "Check every page.");
+    await app.type("id:automation-new >> id:automation-desc", "Links");
+    await app.type("id:automation-new >> id:automation-prompt", "Check every page.");
     await app.press("id:kind-weekly");
     await app.press("id:day-FRI");
-    await app.clear("id:schedule-time");
+    await app.clear("id:automation-new >> id:schedule-time");
     expect(app.enabled("id:automation-create")).toBe(false);
-    await app.type("id:schedule-time", "1730");
-    await app.press("id:automation-project"); await app.press("id:project-website");
+    await app.type("id:automation-new >> id:schedule-time", "1730");
+    await app.press("id:automation-new >> id:automation-project"); await app.press("id:project-website");
     await app.press("id:automation-create");
     await app.waitUntil(() => s.puts.length === 1);
     expect(s.puts[0]).toEqual({ routines: { "links-3": { desc: "Links", prompt: "Check every page.", every: "weekly FRI 17:30", enabled: true, project: "website" } } });
@@ -171,16 +171,16 @@ describe("one automation", () => {
     await app.press("id:discard-content");
     await app.waitUntil(() => app.value("id:automation-prompt") === "Do links");
     await app.press("id:new-automation");
-    await app.type("id:automation-desc", "Prices");
-    await app.type("id:automation-prompt", "Compare them.");
+    await app.type("id:automation-new >> id:automation-desc", "Prices");
+    await app.type("id:automation-new >> id:automation-prompt", "Compare them.");
     await app.press("id:automation-new-close");
     await app.press("id:new-automation");
-    expect([app.value("id:automation-desc"), app.value("id:automation-prompt")]).toEqual(["Prices", "Compare them."]);
+    expect([app.value("id:automation-new >> id:automation-desc"), app.value("id:automation-new >> id:automation-prompt")]).toEqual(["Prices", "Compare them."]);
     app.onDialog((d) => (d.title === "Discard what you typed?" ? "Discard" : null));
     await app.press("id:automation-discard");
     await app.waitFor("id:automations-on");
     await app.press("id:new-automation");
-    expect(app.value("id:automation-desc")).toBe("");
+    expect(app.value("id:automation-new >> id:automation-desc")).toBe("");
     expect(s.puts).toEqual([]);
   });
 
@@ -218,7 +218,6 @@ describe("one automation", () => {
       await app.press(`id:automation-${name}`);
       await app.waitFor("id:limits");
       waits[name] = app.shows("text:/waits for your approval/");
-
     }
     expect(waits).toEqual({ links: true, site: false, own: false, looks: false, evolve: false, "workflow-coach": false, "learn-me": false });
   });
@@ -266,7 +265,7 @@ describe("one automation", () => {
     const { s, network } = server({ routines: [routine({ name: "triage", builtin: true, enabled: false, prompt: "My words" }), routine({ name: "mine", custom: true })], current: { routines: { triage: { prompt: "My words", enabled: false } } } });
     const app = await visit(wide, network, "id:automation-triage");
     await app.waitFor("id:reset");
-    expect(app.count("id:remove")).toBe(0);
+    expect([app.count("id:remove"), app.count("id:automation-desc")]).toEqual([0, 0]);
     app.onDialog((d) => (d.title === "Go back to the original?" ? "Go back" : null));
     await app.press("id:reset");
     await app.waitUntil(() => s.puts.length === 2);
@@ -445,6 +444,41 @@ describe("changes and undo", () => {
     await app.waitFor("id:problem");
     await app.waitFor("id:remove");
     expect([app.shows("id:automation-undo"), s.puts.length]).toEqual([false, 1]);
+  });
+
+  test("settings and history can each be retried, with a bad schedule left untouched", async () => {
+    const { s, network } = server({ routines: [routine({ name: "before", every: "0 9 * * *" })], tasks: [run("T-1000", "before", 3)] });
+    s.loadFails = true;
+    s.historyFails = 503;
+    const app = await visit(phone, network);
+    await app.waitFor("id:problem");
+    s.loadFails = false;
+    await app.press("Try again");
+    await app.waitFor("text:/Never runs/");
+    await app.press("id:automation-before");
+    await app.waitFor("id:runs >> id:problem");
+    s.historyFails = 0;
+    await app.press("Try again");
+    await app.waitFor("Result of T-1000");
+    await app.press("id:schedule");
+    await app.press("id:kind-daily");
+    await app.press("id:discard-schedule");
+    await app.waitFor("text:/Never runs/");
+    expect(s.puts).toEqual([]);
+  });
+
+  test("a queued run keeps both controls disabled, while quiet upkeep cannot be run by hand", async () => {
+    const { s, network } = server({ routines: [routine({ name: "audit" }), routine({ name: "learn", each: true, prompt: undefined }), routine({ name: "usage", task: false })],
+      recent: [run("T-0003", "audit", 1, { state: "inbox", source: "approved:routine:audit" })] });
+    const app = await visit(wide, network);
+    await app.waitFor("id:cancel-T-0003");
+    expect([app.enabled("id:run-now"), app.enabled("id:run-audit")]).toEqual([false, false]);
+    expect([app.shows("id:run-usage"), app.shows("id:run-learn")]).toEqual([false, false]);
+    await app.press("id:automation-learn");
+    await app.waitFor("text:/Every machine, on schedule only/");
+    await app.press("id:automation-usage");
+    await app.waitFor("id:content");
+    expect([app.shows("id:run-now"), app.shows("id:runs"), s.asked.length]).toEqual([false, false, 0]);
   });
 
   test("the project, runner and level each send only their own change", async () => {
