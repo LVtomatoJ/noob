@@ -3,9 +3,10 @@
  * App code passes `menuPopup()` as `popupStyle` and fills it with `MenuRow` / `MenuSep`; it does not restyle them.
  */
 import type { JSX, ViewStyle } from "nsh";
-import { Text, View } from "nsh";
+import { cleanup, Text, View } from "nsh";
 import { MenuItem, MenuSeparator } from "nsh/base";
 import { Icon, type IconName } from "./icons";
+import { menus } from "./layers";
 import type { PopupSide } from "./popup";
 import { alpha, colors, float } from "./theme";
 import { corner, duration, fill, font, leading, space, touch } from "./tokens";
@@ -36,8 +37,10 @@ export const menuEnter = (side: PopupSide = "bottom"): ViewStyle => {
   return { opacity: 0, transform: [{ scale: 0.96 }, slide] };
 };
 
-/** A menu's contents; the surface is the popup box's (`menuBox`). */
+/** A menu's contents, made on each opening; the surface is the popup box's (`menuBox`). */
 export function MenuPanel(props: { style?: ViewStyle; children: JSX.Element }) {
+  menus.update((n) => n + 1);
+  cleanup(() => menus.update((n) => n - 1));
   return <View style={props.style}>{props.children}</View>;
 }
 

@@ -50,10 +50,14 @@ export function AccountSettings(props: { desk: Desk }) {
     leaving.set(true);
     try { await d.signOut(); } finally { leaving.set(false); }
   };
+  const demoed = async () => {
+    leaving.set(true);
+    try { if (await d.leave()) await toggleDemo(d.hub.cfg); } finally { leaving.set(false); }
+  };
   const host = () => hostText(d.hub.cfg.url);
   const said = (text: string, testID?: string) => <T testID={testID} t="subh" c={colors.muted} lines={1} style={{ flexShrink: 1, maxWidth: "76%" }}>{text}</T>;
   const shown = () => <Row title={L("Show addresses and emails", "显示地址和邮箱")} end={<PrivateSwitch />} sub={d.wide() ? L("Off, they show as ****, so a screenshot or a shared screen gives nothing away", "关着时显示为 ****，截图和共享屏幕时不会泄露") : undefined} />;
-  const demo = () => <Row testID="switch-demo" title={demoLabel(d.hub.cfg)} go={d.wide()} onPress={() => void toggleDemo(d.hub.cfg)} />;
+  const demo = () => <Row testID="switch-demo" title={demoLabel(d.hub.cfg)} go={d.wide()} disabled={leaving()} onPress={() => void demoed()} />;
   return (
     <If when={d.wide()} else={
       <>

@@ -5,7 +5,7 @@ import { Blocks } from "../blocks-view";
 import { Composer } from "../composer";
 import type { Desk } from "../desk";
 import { isDoc, recentDocs } from "../files";
-import { answerOf, cardText, choicesOf, type HubEvent, mediaUrl, recommended, TAGS, type TaskInfo } from "../hub";
+import { answerOf, cardText, choicesOf, type HubEvent, mediaUrl, offered, recommended, TAGS, type TaskInfo } from "../hub";
 import { L } from "../i18n";
 import { MediaRow } from "../media";
 import { answerText, askLine, optionText } from "../message";
@@ -153,9 +153,8 @@ function Question(props: { d: Desk; e: HubEvent }) {
     cleanup(() => clearTimeout(timer));
   });
   const choose = (c: string) => { if (open()) d.sender.answer(id, c); };
-  const undo = () => { const o = pending(); if (o && d.sender.undo(o.id) && o.ref) d.replying.set(id); };
-  const choices = choicesOf(e), rec = recommended(e);
-  const ordered = [...choices].sort((a, b) => Number(b === rec) - Number(a === rec));
+  const undo = () => { const o = pending(); if (o) d.sender.undo(o.id); };
+  const rec = recommended(e), ordered = offered(e);
   const long = () => ordered.length > 3 || ordered.some((c) => option(e, c).length > (d.wide() ? 48 : 30));
   const button = (c: string, grow = false) => <Button testID={`opt-${id}-${c}`} label={option(e, c)} variant={c === rec ? "you" : "secondary"}
     size="lg" grow={grow} disabled={d.hub.offline()} accessibilityLabel={c === rec ? L(`${option(e, c)}, recommended`, `${option(e, c)}，推荐`) : option(e, c)} onPress={() => choose(c)} />;

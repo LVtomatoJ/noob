@@ -11,7 +11,7 @@ import { BarButton, Button, colors, corner, float, focusRing, Group, H, Icon, is
 /** What is shown is old, and the page should say so. */
 export const isStopped = (d: Desk) => d.hub.asOf() !== null;
 /** "Stopped at 09:27". */
-const until = (d: Desk) => { const at = d.hub.asOf(); return at ? L(`As of ${clock(at)}`, `停在 ${clock(at)}`) : L("No connection", "连不上"); };
+export const until = (d: Desk) => { const at = d.hub.asOf(); return at ? L(`As of ${clock(at)}`, `停在 ${clock(at)}`) : L("No connection", "连不上"); };
 const why = (d: Desk) => {
   const c = d.hub.conn();
   return c === "blocked" ? L("The server turns this device away", "服务器不让这台设备连接")

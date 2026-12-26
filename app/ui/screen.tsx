@@ -77,7 +77,7 @@ export function ListColumn(props: { title: string; sub?: string; big?: string; b
 }
 
 /** What the shell tells the page inside: the way back, where there is one, and whether the page is the one on top. */
-export const Frame = context<{ back: () => (() => void) | undefined; top: () => boolean }>({ back: () => undefined, top: () => true });
+export const Frame = context<{ back: () => (() => void) | undefined; top: () => boolean; /** It is a `Panel`, over the pages. */ over?: boolean }>({ back: () => undefined, top: () => true });
 
 /** How much of a phone's root page its tab bar covers; set by the shell, 0 where there is none. */
 export const tabRoom = signal(0);

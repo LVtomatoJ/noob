@@ -210,6 +210,15 @@ describe("what belongs to no page", () => {
       expect(app.count("id:attachment")).toBe(1);
       expect(app.shows("id:ask")).toBe(place === "machines");
     }
+    // a dialog without a message box takes none, nor does the chat it covers
+    const app = await open("./App.tsx", { ...desk, platform: "linux", network: server() });
+    await go(app, "chat");
+    await app.keyboard.press("mod+k");
+    await app.waitFor("id:search-panel");
+    await app.dropFiles("id:drop-window", [png]);
+    await app.wait(200);
+    expect(app.shows("id:attachment")).toBe(false);
+    expect(app.shows("id:ask")).toBe(false);
   });
 });
 

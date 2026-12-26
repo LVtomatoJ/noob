@@ -18,6 +18,7 @@ import { asks } from "./today";
 const open = signal(false), query = signal("");
 /** Opens it, empty; the same key again closes it. */
 export const openSearch = () => { if (!untracked(open)) query.set(""); open.update((o) => !o); };
+export const closeSearch = () => open.set(false);
 
 type Kind = "wait" | "task" | "report" | "project" | "automation" | "skill" | "doc" | "talk" | "app";
 /** The groups in their order: the heading, and what one of them is. */

@@ -6,6 +6,7 @@ import { cleanup, effect, platform, signal, openUrl, Storage, untracked, View, m
 import { Scrollbar } from "nsh/base";
 import { isAvailable as hasWindow, currentWindow } from "nsh/desktop";
 import { type MenuChat, setupAppMenu } from "./app-menu";
+import { type Boxes, createBoxes } from "./composer";
 import { type Config, createHub, forgetKept, hostCall, loadConfig, KEYS, REAL, setSwitchHub } from "./connect";
 import { signedInTo } from "./desk";
 import { lang, L } from "./i18n";
@@ -20,7 +21,7 @@ import { watchUpdates, promptForUpdate, askForUpdate, updates } from "./updates-
 
 // ---------------------------------------------------------------- app
 
-function Connected(props: { config: Config; openRef: string | null; onExpired: () => void; onLogout: () => void; onTray: (chat: TrayChat | null) => void; onMenu: (chat: MenuChat | null) => void }) {
+function Connected(props: { config: Config; boxes: Boxes; openRef: string | null; onOpened: () => void; onExpired: () => void; onLogout: () => void; onTray: (chat: TrayChat | null) => void; onMenu: (chat: MenuChat | null) => void }) {
   signedInTo(props.config.url);
   const hub = createHub(props.config);
   cleanup(hub.dispose);
@@ -33,7 +34,9 @@ function Connected(props: { config: Config; openRef: string | null; onExpired: (
   return (
     <Shell
       hub={hub}
+      boxes={props.boxes}
       openRef={props.openRef}
+      onOpened={props.onOpened}
       onExpired={props.onExpired}
       onTray={props.onTray}
       onMenu={props.onMenu}
@@ -80,6 +83,13 @@ function App() {
   const email = signal("");
   const notice = signal("");
   let openRef: string | null = null;
+  /** What is being written, by server and account: it outlives a session that ran out and a look at the demo, not a sign-out. */
+  const written = new Map<string, Boxes>();
+  const boxesOf = (c: Config) => {
+    const key = `${c.url} ${untracked(email).toLowerCase()}`, boxes = written.get(key) ?? createBoxes();
+    written.set(key, boxes);
+    return boxes;
+  };
   loadConfig().then((r) => {
     openRef = r.ref;
     config.set(r.config);
@@ -89,6 +99,7 @@ function App() {
     ready.set(true);
   });
   setSwitchHub((c) => {
+    openRef = null;
     // Unmount the old hub first so its socket closes, then mount the new one.
     ready.set(false);
     config.set(null);
@@ -119,7 +130,8 @@ function App() {
               served={served()}
               email={email()}
               notice={notice()}
-              onLogin={(c) => {
+              onLogin={async (c) => {
+                email.set((await Storage.getItem(KEYS.email)) ?? "");
                 notice.set("");
                 url.set(c.url);
                 config.set(c);
@@ -127,7 +139,7 @@ function App() {
             />
           }
         >
-          {(c) => <Connected config={c()} openRef={openRef} onExpired={() => forget(L("Your session expired. Please sign in again.", "登录已过期，请重新登录"))} onLogout={() => forget("")} onTray={(chat) => trayChat.set(chat)} onMenu={(chat) => menuChat.set(chat)} />}
+          {(c) => <Connected config={c()} boxes={boxesOf(c())} openRef={openRef} onOpened={() => { openRef = null; }} onExpired={() => forget(L("Your session expired. Please sign in again.", "登录已过期，请重新登录"))} onLogout={() => { written.clear(); void forget(""); }} onTray={(chat) => trayChat.set(chat)} onMenu={(chat) => menuChat.set(chat)} />}
         </If>
       </If>
     </View>

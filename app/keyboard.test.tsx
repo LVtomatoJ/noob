@@ -43,6 +43,55 @@ describe("keys", () => {
     expect(posts[0]).toMatchObject({ text: "D-0002 A" });
   });
 
+  test("in the chat they act on the newest card that still waits, and a second press at once is not meant for the next one", async () => {
+    // D-0003 was settled elsewhere: its ask stays in the feed, the hub lists it no longer
+    const posts: { text: string }[] = [], app = await open("./App.tsx", { ...desk, network: two(posts, [{ ...second, id: "e9", ts: ts(9), ref: "D-0003" }]), clock: {} });
+    await go(app, "chat");
+    await app.keyboard.press("1");
+    await app.keyboard.press("1");
+    await app.clock!.runFor(8000);
+    expect(posts.map((p) => p.text)).toEqual(["D-0002 A"]);
+    await app.keyboard.press("2");
+    await app.clock!.runFor(8000);
+    expect(posts.map((p) => p.text)).toEqual(["D-0002 A", "D-0001 B"]);
+  });
+
+  test("mod+enter sends only what is in sight, and a number under an open menu answers nothing", async () => {
+    const posts: { text: string }[] = [], app = await open("./App.tsx", { ...desk, network: two(posts), clock: {} });
+    await go(app, "chat");
+    await app.rightClick("id:nav-chat");
+    await app.waitFor("Mark all as read");
+    await app.keyboard.press("1");
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.shows("Mark all as read"));
+    await app.type("id:composer", "half a thought");
+    for (const [key, id] of [["mod+k", "search-panel"], ["mod+n", "ask"]]) {
+      await app.keyboard.press(key);
+      await app.waitFor(`id:${id}`);
+      if (id === "ask") await app.type("id:ask >> id:composer", "a job");
+      await app.keyboard.press("mod+enter");
+      await app.keyboard.press("mod+enter");
+      await app.keyboard.press("escape");
+      await app.waitUntil(() => !app.shows(`id:${id}`));
+    }
+    await app.clock!.runFor(8000);
+    expect(posts.map((p) => p.text)).toEqual(["a job"]);
+    expect(app.value("id:composer")).toBe("half a thought");
+  });
+
+  test("settings asked for by their key open in sight, not under a dialog", async () => {
+    const app = await open("./App.tsx", { ...desk, network: two() });
+    await app.waitFor("id:card-D-0001");
+    for (const key of ["mod+n", "mod+k"]) {
+      await app.keyboard.press(key);
+      await app.waitFor(key === "mod+n" ? "id:ask" : "id:search-panel");
+      await app.keyboard.press("mod+,");
+      await app.waitUntil(() => !app.shows("id:ask") && !app.shows("id:search-panel"));
+      expect(app.accessibility("id:nav-settings")?.selected).toBe(true);
+      await go(app, "today");
+    }
+  });
+
   test("/ goes to the message box, and to a new job where there is none; mod+n and mod+k open theirs from a text field too", async () => {
     const app = await open("./App.tsx", { ...desk, network: two() });
     await go(app, "chat");
@@ -86,6 +135,25 @@ describe("keys", () => {
     await app.clear("id:composer");
     await app.keyboard.press("mod+z");
     await app.waitUntil(() => app.value("id:composer") === "发错了");
+    await app.clock!.runFor(8000);
+    expect(posts).toEqual([]);
+  });
+
+  test("mod+z in another field takes nothing back; outside one it does, whatever else is half written", async () => {
+    const posts: { text: string }[] = [], app = await open("./App.tsx", { ...desk, network: two(posts), clock: {} });
+    await go(app, "chat");
+    await app.type("id:composer", "half a thought");
+    await go(app, "today");
+    await app.press("id:waits-D-0001");
+    await app.press("id:opt-D-0001-B");
+    await app.keyboard.press("mod+k");
+    await app.type("id:search-field", "x");
+    await app.keyboard.press("mod+z");
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.shows("id:search-panel"));
+    expect(app.shows("id:undo-answer")).toBe(true);
+    await app.keyboard.press("mod+z");
+    await app.waitFor("id:opt-D-0001-B");
     await app.clock!.runFor(8000);
     expect(posts).toEqual([]);
   });

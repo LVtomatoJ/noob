@@ -128,6 +128,11 @@ test("Other instructions replies to the item from the composer, undo restores it
   await app.waitFor("id:composer");
   expect(app.value("id:composer")).toBe("先等一周");
   await app.press("id:send");
+  await go(app, "machines"); // from elsewhere the note brings the card back with it
+  await app.press("id:sent-note >> text:Undo");
+  await app.waitFor("id:card-D-0001 >> id:composer");
+  expect(app.value("id:composer")).toBe("先等一周");
+  await app.press("id:send");
   await app.clock!.runFor(8000);
   await app.waitUntil(() => posts.length === 1);
   expect(posts[0]).toMatchObject({ text: "先等一周", reply_to: "D-0001" });
@@ -140,7 +145,7 @@ test("macOS decision and proposal tags remain visible message text", async () =>
   expect(app.shows("text:/P-H0001/")).toBe(true);
 });
 
-for (const alt of [false, true]) test(alt ? "Alt+number answers while the cursor is in the composer" : "number keys answer the pending decision; r replies to it", async () => {
+for (const alt of [false, true]) test(alt ? "Alt+number answers while the cursor is in the composer" : "number keys answer the pending decision with the button in that place; r replies to it", async () => {
   const posts: Posts = [];
   const app = await open("./App.tsx", { ...wide, network: hub(posts) });
   await app.waitFor("id:opt-D-0001-B");
@@ -148,10 +153,21 @@ for (const alt of [false, true]) test(alt ? "Alt+number answers while the cursor
   await app.waitFor("id:composer");
   if (alt) await app.type("id:composer", "");
   else await app.keyboard.press("escape");
-  await app.keyboard.press(alt ? "alt+2" : "2");
+  await app.keyboard.press(alt ? "alt+1" : "1"); // B, the recommended one, stands first
   await app.clock!.runFor(8000);
   await app.waitUntil(() => posts.length === 1);
   expect(posts[0].text).toBe("D-0001 B");
+});
+
+test("a number does not answer a list, whose picks it would drop", async () => {
+  const posts: Posts = [];
+  const app = await open("./App.tsx", { ...wide, network: one(posts, { ref: "P-0900", kind: "proposals", text: "请选择\n1. 写测试\n2. 修文档", options: ["1 写测试", "2 修文档", "all", "none"] }) });
+  await app.waitFor("Approve selected (2)");
+  await app.keyboard.press("1");
+  await go(app, "chat");
+  await app.keyboard.press("1");
+  await app.clock!.runFor(8000);
+  expect(posts).toEqual([]);
 });
 
 test("the phone shows the answer, Undo and its sources without leaving the page", async () => {

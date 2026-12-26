@@ -93,6 +93,8 @@ export type Desk = {
   answer: (id: string, choice: string) => unknown;
   /** Bringing every machine to the latest code: how it is going, and asking for it (confirmed first). */
   fleetUpdate: { line: () => { text: string; busy: boolean; tone?: "ok" | "bad" | "muted" | (string & {}) } | null; run: () => void };
+  /** Before another session takes the place of this one: what is on its way leaves. False when something could not and the owner stays. */
+  leave: () => Promise<boolean>;
   /** Restarts the app into its new version, after what is on its way has left. */
   restart: () => unknown;
   signIn: () => void;

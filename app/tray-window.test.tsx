@@ -64,6 +64,31 @@ describe("the small window at the tray icon", () => {
     expect(said(posts)).toEqual(["查 1 下日志"]);
   });
 
+  test("says that there is no connection, where an answer would do nothing; and an answer can be taken back though an earlier message failed", async () => {
+    let up = true;
+    const posts: Post[] = [], ok = hub(posts, [branch]), say = `POST ${URL}/api/messages`, when = (key: string, body: unknown) => ({ [key]: () => (up ? { body } : { error: "offline" }) });
+    const app = await start(posts, { network: { ...ok, ...when(`GET ${URL}/api/feed?*`, { events: [] }), ...when(`GET ${URL}/api/status`, now), [say]: (r: { body?: string | null }) => (JSON.parse(r.body!).text === "查日志" ? { status: 500, body: {} } : (ok as any)[say](r)) } });
+    await app.keyboard.press("f12");
+    await app.type("id:tray-field", "查日志");
+    await app.submit("id:tray-field");
+    await app.clock!.runFor(5100);
+    expect(app.count("text:Not sent: 查日志")).toBeGreaterThan(0);
+    await app.press("id:tray-answer-A");
+    await app.press("id:tray-undo");
+    expect(app.shows("id:tray-first-D-0001")).toBe(true);
+    expect(app.shows("id:tray-offline")).toBe(false);
+    up = false;
+    await app.clock!.runFor(70_000);
+    await app.waitFor("id:tray-offline >> text:No connection: answers can’t leave now");
+    expect(app.enabled("id:tray-answer-A")).toBe(false);
+    await app.keyboard.press("1");
+    up = true;
+    await app.press("id:tray-reconnect");
+    await app.waitUntil(() => app.enabled("id:tray-answer-A"));
+    expect(app.shows("id:tray-first-D-0001")).toBe(true);
+    expect(posts).toEqual([]);
+  });
+
   test("a row opens in the main window, a second press on the icon closes it, and so does the end of the session", async () => {
     const app = await start([], { network: { ...hub([], [branch]), [`GET ${URL}/api/status`]: { body: now }, [`POST ${URL}/api/messages`]: { status: 401, body: {} } } });
     await app.keyboard.press("f12");

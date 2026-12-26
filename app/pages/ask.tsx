@@ -1,10 +1,11 @@
 // 交代一件事: the panel a job is handed over in, from anywhere; then what became of it.
-import { cleanup, computed, effect, Image, type JSX, signal, untracked, View } from "nsh";
+import { cleanup, computed, effect, Image, type JSX, keymap, signal, untracked, View } from "nsh";
 import { Menu } from "nsh/base";
-import { Composer, composerNow } from "../composer";
+import { Composer, composerNow, written } from "../composer";
 import type { Desk } from "../desk";
 import { type Attachment, isQueued, notifyPrefsOf, type TaskInfo, updateLine } from "../hub";
 import { L } from "../i18n";
+import { under } from "../message";
 import { ago, since, STATE_OF } from "../parts";
 import { PastedDoc } from "../reader";
 import { Button, colors, corner, dense, focusRing, Group, H, hovered, Icon, type IconName, Live, MenuPanel, menuBox, menuEnter, MenuRow, MenuSep, Panel, Para, Ring, Row, soft, T, TaskMark, V } from "../ui";
@@ -17,13 +18,16 @@ type Sent = { id: string; text: string; files: Attachment[]; project?: string };
 const sent = signal<Sent | null>(null);
 /** "Update all machines" was picked here: what its line said before, so a "no" to the question changes nothing. */
 const asked = signal<{ before?: string } | null>(null);
+/** What is half written stays, with its project; new words go on a line of their own. */
 export function openAsk(d: Desk, start?: { text?: string; project?: string }) {
+  const box = d.boxes.of("ask");
   sent.set(null);
   asked.set(null);
-  if (start?.project !== undefined) project.set(start.project);
-  if (start?.text) d.boxes.of("ask").text.update((now) => (now.trim() ? now : start.text!));
+  if (start?.project !== undefined || !untracked(() => written(box))) project.set(start?.project ?? "");
+  if (start?.text) box.text.update((now) => (now.trim() === start.text!.trim() ? now : under(now, start.text!)));
   open.set(true);
 }
+export const closeAsk = () => open.set(false);
 
 /** The jobs handed over last, each once: one press writes it again. */
 const RECENT = 3;
@@ -50,18 +54,15 @@ export function AskPanel(props: { desk: Desk }) {
     const e = event(), all = d.hub.events();
     return e && !tasks().length ? all.slice(all.indexOf(e) + 1).find((x) => x.kind === "notice" && !x.ref && x.channel === e.channel) : undefined;
   };
-  // taken back by a key or from the note, its words stand in the box again
-  const taken = () => !!sent() && !out() && !event() && (!!box.text() || box.files.list().length > 0);
 
   const now = signal(Date.now());
   const line = () => (now(), d.fleetUpdate.line());
   const updating = () => { const a = asked(); return !!a && (!!line()?.busy || line()?.text !== a.before); };
-  const at = (): "write" | "update" | "sent" => (updating() ? "update" : sent() && !taken() ? "sent" : "write");
+  const at = (): "write" | "update" | "sent" => (updating() ? "update" : sent() ? "sent" : "write");
   // its machines fall silent by the clock alone
   effect(() => { if (!open() || at() !== "update") return; const t = setInterval(() => now.set(Date.now()), 5000); cleanup(() => clearInterval(t)); });
 
-  const shut = () => open.set(false);
-  const show = (go: () => void) => { shut(); go(); };
+  const show = (go: () => void) => { closeAsk(); go(); };
   // a window has room for it beside the list: the task opens by itself as soon as there is one
   effect(() => { const t = tasks()[0]; if (t && open() && d.wide() && at() === "sent") untracked(() => show(() => d.pick({ name: "task", id: t.id }))); });
   const again = () => { sent.set(null); asked.set(null); };
@@ -70,9 +71,10 @@ export function AskPanel(props: { desk: Desk }) {
   let filled = "";
   /** Words of the owner's own are never replaced. */
   const fill = (text: string, slug?: string) => {
-    box.text.update((v) => (v.trim() && v !== filled ? `${v}\n${text}` : text));
+    const own = untracked(() => !!box.text().trim() && box.text() !== filled), to = untracked(projects).find((c) => c.slug === slug)?.slug;
+    box.text.update((v) => (own ? `${v}\n${text}` : text));
     filled = text;
-    if (slug && untracked(projects).some((c) => c.slug === slug)) project.set(slug);
+    if (to || (slug !== undefined && !own)) project.set(to ?? "");
     composerNow()?.focus();
   };
   const recent = computed(() => {
@@ -87,7 +89,7 @@ export function AskPanel(props: { desk: Desk }) {
       </Column>
       <If when={recent().length}>
         <Column testID="ask-recent" title={L("Handed over lately", "最近交代过")}>
-          <Each of={recent()} key={(e) => e.id}>{(e) => <Idea icon="history" text={first(e().text)} trail={ago(e().ts)} onPress={() => fill(e().text.trim(), e().channel)} />}</Each>
+          <Each of={recent()} key={(e) => e.id}>{(e) => <Idea icon="history" text={first(e().text)} trail={ago(e().ts)} onPress={() => fill(e().text.trim(), e().channel ?? "")} />}</Each>
         </Column>
       </If>
     </H>
@@ -123,7 +125,7 @@ export function AskPanel(props: { desk: Desk }) {
           </Group>
         }>
           <Group testID="ask-recent" title={L("Handed over lately", "最近交代过")}>
-            <Each of={recent()} key={(e) => e.id}>{(e) => <Row title={first(e().text)} trail={ago(e().ts)} minHeight={54} onPress={() => fill(e().text.trim(), e().channel)} />}</Each>
+            <Each of={recent()} key={(e) => e.id}>{(e) => <Row title={first(e().text)} trail={ago(e().ts)} minHeight={54} onPress={() => fill(e().text.trim(), e().channel ?? "")} />}</Each>
           </Group>
         </If>
       </If>
@@ -182,6 +184,7 @@ export function AskPanel(props: { desk: Desk }) {
     </>
   );
   const held = () => out()?.state === "held";
+  effect(() => { if (open() && at() === "sent" && held()) cleanup(keymap.bind("mod+z", back)); });
   const size = () => (dense() ? "md" : "lg");
   const toChat = () => show(() => { const e = event()!; e.channel ? d.openProject(e.channel) : d.openChat(e.id); });
   const SentFoot = () => (
@@ -228,7 +231,7 @@ export function AskPanel(props: { desk: Desk }) {
   );
 
   return (
-    <Panel testID="ask" open={open()} title={L("Hand over a job", "交代一件事")} fields tall bare={dense() && at() === "write"} width={680} gap={dense() ? 18 : at() === "write" ? 22 : 24} onClose={shut}
+    <Panel testID="ask" open={open()} title={L("Hand over a job", "交代一件事")} fields tall bare={dense() && at() === "write"} width={680} gap={dense() ? 18 : at() === "write" ? 22 : 24} onClose={closeAsk}
       foot={at() === "sent" ? SentFoot() : at() === "update" ? <H style={dense() ? { justifyContent: "flex-end" } : undefined}><Button testID="ask-again" size={size()} grow={!dense()} label={L("Another job", "再交代一件")} onPress={again} /></H> : undefined}>
       <If when={at() === "write"} else={<View style={{ gap: 24, paddingTop: dense() ? 0 : 14 }}><If when={at() === "update"} else={Sent()}>{Update()}</If></View>}>{Write()}</If>
     </Panel>

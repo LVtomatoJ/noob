@@ -258,6 +258,14 @@ describe("a card in the chat", () => {
     expect(app.value("id:composer")).toBe("");
   });
 
+  test("is answered by its letter alone, typed in the box; other words are a message", async () => {
+    const posts: Posts = [];
+    const app = await chat({ ...WINDOW, network: hub(posts), clock: {} });
+    for (const text of ["好", "b"]) { await app.type("id:composer", text); await app.submit("id:composer"); }
+    await app.clock!.runFor(8000);
+    expect(posts.map((p) => [p.text, p.reply_to])).toEqual([["好", undefined], ["b", "D-0001"]]);
+  });
+
   test("a list keeps what was picked while its row is recycled", async () => {
     const proposal = { id: "proposal-long", ts: ts(8), from: "hub", kind: "proposals", ref: "P-0900", text: "请选择\n1. 保存选择" };
     const app = await chat({ ...PHONE, network: waits([], [proposal, ...many(90, "Recycled")], "P-0900") });

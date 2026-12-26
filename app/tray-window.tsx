@@ -6,6 +6,7 @@ import type { Desk, Route, Waiting } from "./desk";
 import { choicesOf, isQueued, recommended } from "./hub";
 import { L } from "./i18n";
 import type { Outgoing } from "./message";
+import { isStopped, until } from "./offline";
 import { answerLabel, asks, change, type Compare, figure, skillLine, step } from "./pages/today";
 import { since } from "./parts";
 import { headline, problems } from "./today";
@@ -55,10 +56,17 @@ export function TrayPanel(props: { desk: Desk; frame: TrayFrame; says: (o: Outgo
         <Scroll style={{ height: listHeight(), flexShrink: 0 }}>
           <View onLayout={({ bounds }) => { list.set(bounds.size.height); f.onHeight(untracked(listHeight) + FOOT); }} style={{ width: "100%", paddingTop: 14, paddingHorizontal: 10, paddingBottom: 10, gap: 10 }}>
             <T header lines={2} style={{ paddingHorizontal: 14, fontSize: 34, lineHeight: 40, fontWeight: 700, letterSpacing: -0.4 }}>{s() ? headline(d.waits(), problems(s()).length) : L("Loading…", "读取中…")}</T>
+            <If when={isStopped(d)}>
+              <H gap={10} testID="tray-offline" style={{ minHeight: 30, paddingLeft: 14, paddingRight: 6 }}>
+                <Icon name="offline" size={17} weight={2} tint={colors.warn} />
+                <T t="row" lines={2} num style={{ flex: 1 }}>{d.hub.offline() ? L("No connection: answers can’t leave now", "没有连接，现在发不出答复") : until(d)}</T>
+                <Key small testID="tray-reconnect" label={d.hub.trying() ? L("Connecting…", "正在重连…") : L("Connect now", "现在重连")} onPress={d.hub.reconnect} />
+              </H>
+            </If>
             <If when={d.waits()}>
               <View testID="tray-waits" style={{ ...slab(), borderRadius: 22, borderCurve: "continuous" }}>
                 <View style={{ borderRadius: 22, borderCurve: "continuous", overflow: "hidden" }}>
-                  <If when={lead()}>{(w) => <Each of={[w()]} key={(x) => x.id}>{(x) => <Lead w={x()} onOpen={() => go({ name: "card", id: x().id })} onAnswer={give} />}</Each>}</If>
+                  <If when={lead()}>{(w) => <Each of={[w()]} key={(x) => x.id}>{(x) => <Lead w={x()} off={d.hub.offline()} onOpen={() => go({ name: "card", id: x().id })} onAnswer={give} />}</Each>}</If>
                   <Each of={rest().slice(0, ROWS)} key={(w) => w.id}>{(w) => <YouRow testID={`tray-${w().id}`} icon={asks(w()).icon} title={asks(w()).title} sub={asks(w()).sub} onPress={() => go({ name: "card", id: w().id })} />}</Each>
                   <If when={rest().length > ROWS}><YouRow testID="tray-more" icon="today" title={L(`${rest().length - ROWS} more`, `还有 ${rest().length - ROWS} 件`)} onPress={() => go({ name: "today" })} /></If>
                   <If when={d.skills.pending()}><YouRow testID="tray-skills" icon="skill" title={skillLine(d.skills.pending())} sub={change(d)?.sub} onPress={() => go(change(d)?.route ?? { name: "skills" })} /></If>
@@ -109,7 +117,7 @@ export function TrayPanel(props: { desk: Desk; frame: TrayFrame; says: (o: Outgo
 }
 
 /** The first card, opened up: the question, its figure, and its answers with the number that picks each. */
-function Lead(props: { w: Waiting; onOpen: () => void; onAnswer: (n: number) => void }) {
+function Lead(props: { w: Waiting; /** No connection: an answer would not leave. */ off: boolean; onOpen: () => void; onAnswer: (n: number) => void }) {
   const a = () => asks(props.w);
   const proof = () => { const b = readBlocks(props.w.event?.blocks).blocks.find((b): b is Compare => b.type === "compare"); return b && { now: figure(b.rows[0].to, b.rows[0].unit), before: `${b.from} ${figure(b.rows[0].from).n}` }; };
   return (
@@ -134,8 +142,8 @@ function Lead(props: { w: Waiting; onOpen: () => void; onAnswer: (n: number) => 
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 7 }}>
         <Each of={answersOf(props.w)} key={(x) => x.id}>
           {(x, i) => (
-            <View role="button" testID={`tray-answer-${x().id}`} accessibilityLabel={x().label} onPress={() => props.onAnswer(i())} hoverStyle={{ opacity: 0.9 }} activeStyle={{ opacity: 0.78 }} focusStyle={focusRing(2)}
-              style={{ flexGrow: 1, flexShrink: 1, maxWidth: "100%", minHeight: 36, borderRadius: 18, borderCurve: "continuous", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: 12, paddingVertical: 7, cursor: "default",
+            <View role="button" testID={`tray-answer-${x().id}`} accessibilityLabel={x().label} accessibilityState={props.off ? { disabled: true } : undefined} onPress={() => { if (!props.off) props.onAnswer(i()); }} hoverStyle={props.off ? undefined : { opacity: 0.9 }} activeStyle={props.off ? undefined : { opacity: 0.78 }} focusStyle={focusRing(2)}
+              style={{ opacity: props.off ? 0.5 : 1, flexGrow: 1, flexShrink: 1, maxWidth: "100%", minHeight: 36, borderRadius: 18, borderCurve: "continuous", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: 12, paddingVertical: 7, cursor: "default",
                 ...(x().best ? { backgroundColor: "rgba(255,255,255,0.95)", boxShadow: "inset 0 1px 0 #ffffff, 0 1px 2px rgba(80,10,0,0.35)" } : { backgroundColor: colors.youFill, boxShadow: "inset 0 0 0 0.75px rgba(255,255,255,0.26)" }) }}>
               <T c={x().best ? "#a92a10" : colors.onYou} style={{ fontSize: 14, lineHeight: 21, fontWeight: 600, flexShrink: 1 }}>{x().label}</T>
               <View style={{ minWidth: 17, height: 17, borderRadius: 5, alignItems: "center", justifyContent: "center", flexShrink: 0, backgroundColor: x().best ? "rgba(169,42,16,0.12)" : "rgba(255,255,255,0.18)" }}>

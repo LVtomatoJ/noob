@@ -95,7 +95,8 @@ export type Box = {
   note: Signal<string | null>;
   files: ReturnType<typeof createAttachments>;
 };
-/** The boxes of a session, by key (`Desk.boxes`). */
+export const written = (b: Box) => !!b.text().trim() || b.files.list().length > 0;
+/** The boxes of an account, by key (`Desk.boxes`). They outlive its session. */
 export function createBoxes() {
   const all = new Map<string, Box>();
   const of = (key: string): Box => {
@@ -111,27 +112,29 @@ export function createBoxes() {
   void Storage.getItem(KEYS.drafts).then((v) => {
     if (!v) return;
     // before 1.2.1607 a project's words were kept under its bare slug
-    for (const [key, text] of JSON.parse(v) as [string, string][]) { const b = of(key && !key.includes(":") && key !== "ask" ? `project:${key}` : key); if (!untracked(b.text)) b.text.set(text); }
+    for (const [key, text, ref, note] of JSON.parse(v) as [string, string, (string | null)?, (string | null)?][]) {
+      const b = of(key && !key.includes(":") && !["ask", "today", "tray"].includes(key) ? `project:${key}` : key);
+      if (untracked(b.text)) continue;
+      b.text.set(text); b.ref.set(ref ?? null); b.note.set(note ?? null);
+    }
     void Storage.removeItem(KEYS.drafts);
   });
   return {
     of,
-    /** Something is written in one of them. */
-    writing: () => [...all.values()].some((b) => !!b.text()),
+    /** What had not left when the last session ended, the last of it: its words stand in its box again, and the next session shows it. */
+    unsent: null as Outgoing | null,
     /** Empties one: it was sent. */
     clear(b: Box) { b.text.set(""); b.ref.set(null); b.note.set(null); b.files.list.set([]); b.files.note.set(null); },
-    /** A message taken back returns to where it was written. */
+    /** A message taken back returns to where it was written. What is being written there goes on answering what it answers. */
     putBack(o: Outgoing) {
       const b = of(o.box ?? "");
       b.text.update((now) => [o.text, now].filter(Boolean).join("\n"));
-      if (!o.box || o.box.startsWith("project:")) b.ref.set(o.ref);
-      if (o.box?.startsWith("task:")) b.ref.set(o.box === `task:${o.ref}` ? null : o.ref);
-      b.note.set(null);
+      if (!b.ref() && !o.box?.endsWith(`:${o.ref}`)) { b.ref.set(o.ref); b.note.set(null); }
       b.files.list.update((a) => [...o.files, ...a]);
     },
-    /** Keeps the words over a restart; the result forgets them again, if the restart did not come. */
+    /** Keeps the words, and what they answer, over a restart; the result forgets them again, if the restart did not come. */
     async keep() {
-      const kept = [...all.values()].map((b) => [b.key, untracked(b.text)] as const).filter(([, text]) => text);
+      const kept = untracked(() => [...all.values()].filter((b) => b.text()).map((b) => [b.key, b.text(), ...(b.ref() ? [b.ref(), b.note()] : [])]));
       if (kept.length) await Storage.setItem(KEYS.drafts, JSON.stringify(kept));
       return () => Storage.removeItem(KEYS.drafts);
     },
@@ -139,9 +142,9 @@ export function createBoxes() {
 }
 export type Boxes = ReturnType<typeof createBoxes>;
 
-type Mounted = { focus: () => void; blur: () => void; send: () => void; drop: (uris: string[]) => void; shown: () => boolean };
+type Mounted = { box: string; focus: () => void; blur: () => void; send: () => void; drop: (uris: string[]) => void; shown: () => boolean };
 const mounted: Mounted[] = [];
-/** The message box on screen, for the keys and for files dropped on the window. */
+/** The message box in reach, for the keys and for files dropped on the window: under a dialog only that dialog's own. */
 export const composerNow = () => mounted.findLast((c) => c.shown());
 
 // ---------------------------------------------------------------- dictation
@@ -253,7 +256,7 @@ export function Composer(props: {
   const least = () => (props.large ? (dense() ? 148 : Math.max(line() * 2, room())) : line() + 4);
   const most = () => (props.large ? (dense() ? 260 : least()) : 220);
   const speech = createDictation(box, () => caret, (at) => input?.setSelection(at, at));
-  const canSend = () => !!box.text().trim() || files.list().length > 0;
+  const canSend = () => written(box);
 
   // Commands: "/<query>" lists the built-in and the saved ones; Return runs the picked one.
   /** The "/" button was pressed over words already written: all of them are listed, and the words stay. */
@@ -296,9 +299,12 @@ export function Composer(props: {
     grown.set(0);
   }
 
-  const me: Mounted = { focus: () => input?.focus(), blur: () => input?.blur(), send: submit, drop: (uris) => void files.attachUris(uris), shown: frame.top };
+  const me: Mounted = { box: props.box, focus: () => input?.focus(), blur: () => input?.blur(), send: submit, drop: (uris) => void files.attachUris(uris), shown: () => frame.top() && (!!frame.over || !layers().length) };
   mounted.push(me);
   cleanup(() => mounted.splice(mounted.indexOf(me), 1));
+  // With nothing written in it, the field's own Mod+Z has nothing to undo: there the key takes back what was just sent.
+  const focused = signal(false);
+  effect(() => { if (focused() && !canSend() && d.sender.outbox().some((o) => o.state === "held")) cleanup(keymap.bind("mod+z", () => { d.sender.undo(); }, { when: "always" })); });
 
   async function pickImages() {
     try {
@@ -367,7 +373,7 @@ export function Composer(props: {
         </Dialog>
         <Input
           testID="composer" ref={(r) => (input = r)} multiline autoComplete="off" autoFocus={props.autoFocus} accessibilityLabel={props.placeholder.replace("\n", "")}
-          submitBehavior={touch ? "newline" : "submit"} onSubmit={submit}
+          submitBehavior={touch ? "newline" : "submit"} onSubmit={submit} onFocus={() => focused.set(true)} onBlur={() => focused.set(false)}
           value={box.text()}
           onChange={({ value }) => { if (value !== untracked(box.text)) asked.set(false); box.text.set(value); speech.typed(value); }}
           onSelectionChange={({ start, end }) => (caret = { start, end })}
