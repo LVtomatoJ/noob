@@ -112,7 +112,7 @@ export function Row(props: RowProps) {
       <If when={props.lead || props.icon}><View style={{ width: dense() ? 20 : 28, alignItems: "center", flexShrink: 0 }}>{lead()}</View></If>
       <View style={{ flex: 1, minWidth: 0, gap: dense() ? 0 : 1 }}>
         {typeof props.title === "string" ? <T t="row" w={props.w} c={props.c ?? (props.you ? colors.onYou : colors.text)} lines={props.lines ?? 1}>{props.title}</T> : props.title}
-        {typeof props.sub === "string" ? <T t="subh" c={second()} lines={props.subLines ?? 1}>{props.sub}</T> : props.sub}
+        {typeof props.sub === "string" ? <If when={props.sub}><T t="subh" c={second()} lines={props.subLines ?? 1}>{props.sub}</T></If> : props.sub}
         {props.below}
       </View>
       <If when={props.trail}><T t="subh" c={second()} num style={{ flexShrink: 0 }}>{props.trail}</T></If>

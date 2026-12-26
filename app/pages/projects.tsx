@@ -164,15 +164,10 @@ function ProjectCard(props: { desk: Desk; project: Channel }) {
           <If when={c().goal}><T t="subh" c={colors.muted} lines={2}>{c().goal}</T></If>
           <H gap={6} style={{ flexWrap: "wrap", marginTop: 6 }}>
             <If when={first()}><Ring size={14} /></If>
-            <T t="cap">{m().counts[0]}</T><Icon name="clock" size={14} tint={colors.muted} /><T t="cap">{m().counts[1]}</T>
-            <T t="cap">{m().counts[2]}</T>
+            <T t="cap">{m().counts[0]}</T>
+            <View style={{ width: 6 }} /><Icon name="clock" size={14} tint={colors.muted} /><T t="cap">{m().counts[1]}</T>
+            <If when={m().end}>{(e) => <T t="cap" w={600} num align="right" style={{ flex: 1 }}>{e().text}</T>}</If>
           </H>
-          <If when={first()}>{(t) => <>
-            <T t="cap" lines={1}>{[t().title, since(t().started)].filter(Boolean).join(" · ")}</T>
-            <If when={step(t())}>{(s) => <Live t="cap" mono={s() === t().activity?.command}>{s().slice(0, 240)}</Live>}</If>
-          </>}</If>
-          <If when={last()}>{(t) => <T t="cap" lines={1} c={colors.muted}>{L(`Last done · ${t().title}`, `刚做完 · ${t().title}`)}</T>}</If>
-          <If when={m().end}>{(e) => <T t="subh" w={600}>{e().text}</T>}</If>
         </V>} />
     </Card>
   );
@@ -337,7 +332,7 @@ function Project(props: { desk: Desk; project: Channel }) {
         <Screen testID="channel-page" title={d.wide() || scrolled() ? c().name : ""} head="small"
           actions={<If when={d.wide()} else={<BarButton testID="project-details" text={L("About", "资料")} label={L("About", "资料")} onPress={() => d.open({ name: "about", slug })} />}>{tabs()}</If>}
           foot={composer()} fill={(under) => <>
-            <If when={d.wide()}>{column(<Summary project={c()} work={m()} />)}</If>
+            <If when={d.wide()}><View style={{ paddingBottom: 14, borderBottomWidth: 1, borderBottomColor: colors.line }}>{column(<Summary project={c()} work={m()} />)}</View></If>
             <Conversation desk={d} slug={slug} under={under} header={d.wide() ? undefined : phone} scrolled={d.wide() ? undefined : scrolled} footer={d.wide() ? current : undefined} />
           </>} />
       }>

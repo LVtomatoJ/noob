@@ -91,7 +91,7 @@ describe("projects", () => {
     await visit(app, "projects");
     await app.waitFor("id:channel-page >> text:1 day left");
     expect(app.shows("id:due-week")).toBe(true);
-    expect(app.shows("id:project-shop >> text:1+ done")).toBe(true);
+    expect(app.shows("id:channel-page >> text:1 running, 1 in line, 1+ done")).toBe(true);
     expect(app.shows("id:project-other >> text:Due today")).toBe(true);
     expect(app.shows("id:project-old >> text:1 day overdue")).toBe(true);
     expect(app.shows("id:channel-page >> text:Task T-0301")).toBe(true);
