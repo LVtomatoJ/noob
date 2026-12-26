@@ -7,7 +7,7 @@ import { ReportsPage } from "../reader";
 import { PhoneSettings, PhoneSettingsSection, PhoneNotify, type PhoneSection, phoneSectionTitle } from "../settings/phone";
 import { TeamSettings } from "../settings";
 import { Screen } from "../ui";
-import { AutomationPage, AutomationsPage } from "./automations";
+import { AutomationPage, AutomationsList, AutomationsPage, firstAutomation, NoAutomation } from "./automations";
 import { CardPage } from "./card";
 import { ChatPage } from "./chat";
 import { TaskHistory } from "./history";
@@ -34,7 +34,7 @@ const old = (title: string, page: JSX.Element, root = false) => <Screen title={t
 export const PLACE: Record<Place, PlaceView> = {
   today: { page: (d) => <TodayPage desk={d} />, List: (d) => <TodayList desk={d} />, first: firstToday },
   projects: { page: (d) => old(L("Projects", "项目"), <ProjectsPage desk={d} />, true) },
-  automations: { page: (d) => old(L("Automations", "自动化"), <AutomationsPage desk={d} />, true) },
+  automations: { page: (d) => <AutomationsPage desk={d} />, List: (d) => <AutomationsList desk={d} />, first: firstAutomation, none: (d) => <NoAutomation desk={d} /> },
   skills: { page: (d) => old("Skills", <SkillsPage desk={d} />) },
   knowledge: { page: (d) => old(L("Knowledge", "知识库"), <KnowledgePage desk={d} />) },
   machines: { page: (d) => old(L("Machines", "执行节点"), <MachinesPage desk={d} />) },
