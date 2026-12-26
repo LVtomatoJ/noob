@@ -314,7 +314,8 @@ export async function routeDecision(id: string, cfg: Cfg, host: string, verdict?
     journal(host, `👤 shadow-judge on ${id}: would ${v.verdict} "${v.answer ?? v.reason}"`);
     v = { verdict: "hold", reason: L(`Onboarding period, the judge thinks: ${v.verdict === "decided" ? v.answer : "send back: " + v.reason}`, `学习期，judge 认为：${v.verdict === "decided" ? v.answer : "应退回: " + v.reason}`) };
   }
-  const merges = v?.verdict === "decided" && mergesPr(`${v.answer}\n${chosenOptions(meta.options, v.answer ?? "")}`);
+  const picked = chosenOptions(meta.options, v?.answer ?? "").split("\n").slice(1).join("\n"); // without our own first line, which says "merge"
+  const merges = v?.verdict === "decided" && mergesPr(`${v.answer}\n${picked}`, meta.question);
   if (v && v.verdict !== "hold" && (merges || isMergeCard(meta))) { // the judge's answer cannot click merge: hold for the owner
     journal(host, L(`👤 ${id} is a merge card, the judge does not answer it (the judge thinks: ${v.answer ?? v.reason})`, `👤 ${id} 是合并卡，judge 不代答（judge 认为：${v.answer ?? v.reason}）`));
     v = { verdict: "hold", reason: "merge card" };

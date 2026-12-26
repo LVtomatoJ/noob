@@ -31,8 +31,9 @@ test("D: merge cards are recognised and lead with the PR link", () => {
 
 test("D: an option that merges a PR is told from one that does not", () => {
   const pr = "https://github.com/o/r/pull/7";
-  for (const o of [`A: 现在合并 ${pr} — x`, `A: 同意由我合并 ${pr} 并发布`, `A: 合并 [r#7](${pr})`, `A: Merge ${pr} now`, "A: 接受，等 CI 通过后合并 #2359", "A: 合并 https://github.com/native-shell/publisher/pull/21 并发布"]) expect(mergesPr(o)).toBe(true);
-  for (const o of [`B: 先不合并 ${pr}`, `B: 不要合并 ${pr}`, `A: 把 main 合并进 ${pr}`, `A: 已合并 ${pr}`, `B: Do not merge ${pr}`, `A: Merge main into ${pr}`, "A: 合并两个设置项", "A: 关闭 #4505 — 修复 #4510 已合并"]) expect(mergesPr(o)).toBe(false);
+  for (const o of [`A: 现在合并 ${pr} — x`, `A: 同意由我合并 ${pr} 并发布`, `A: 合并 [r#7](${pr})`, `A: Merge ${pr} now`, "A: 接受，等 CI 通过后合并 #2359", "A: 合并 https://github.com/native-shell/publisher/pull/21 并发布", `A: ${pr} 合并`, `A: 合并到 main（${pr}）`]) expect(mergesPr(o)).toBe(true);
+  for (const o of [`B: 先不合并 ${pr}`, `B: 不要合并 ${pr}`, `A: 把 main 合并进 ${pr}`, `A: 已合并 ${pr}`, `B: Do not merge ${pr}`, `A: Merge main into ${pr}`, "A: 合并两个设置项", "A: 关闭 #4505 — 修复 #4510 已合并", "A: 解决 #12 的合并冲突", "A: Fix the merge conflict in #12"]) expect(mergesPr(o)).toBe(false);
+  expect([mergesPr("A: 合并", "#75 怎么处理？"), mergesPr("B: 关闭", "#75 怎么处理？"), mergesPr("A: 合并")]).toEqual([true, false, false]); // the question names the PR
 });
 
 test("routine runs without changes stay out of the owner channel", () => {
