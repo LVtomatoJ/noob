@@ -5,7 +5,7 @@ import { L } from "../i18n";
 import { clock, Field, RunnerPick } from "../parts";
 import { BarButton, Big, Button, colors, dense, Group, H, key, Meter, Row, Segmented, showAlert, Switch, T, touch, V, well } from "../ui";
 import { Editor } from "./editor";
-import { maskSecret, CredentialRow, priv } from "./parts";
+import { maskSecret, CredentialRow, priv, privName } from "./parts";
 import type { Settings } from "./store";
 
 export const ACCOUNT_STATE = (): Record<string, [string, "neutral" | "warn" | "danger"]> => ({ ok: [L("Available", "可用"), "neutral"], cooldown: [L("Cooling down", "冷却中"), "warn"], login: [L("Sign-in needed", "需要登录"), "danger"], off: [L("Paused", "已暂停"), "neutral"] });
@@ -50,7 +50,6 @@ const prefKey = (a: Report) => a.cli === "claude" ? a.name : `${a.cli}.${a.name}
 const names = (r: AccountRow) => r.prefix ? { token: r.prefix + "TOKEN", key: r.prefix + "API_KEY", base: r.prefix + "BASE_URL" }
   : { token: "CLAUDE_CODE_OAUTH_TOKEN", key: "ANTHROPIC_API_KEY", base: "ANTHROPIC_BASE_URL" };
 const keyOf = (r: AccountRow) => r.kind === "oauth" ? names(r).token : r.kind === "api" ? numberedNames(r.keys.map((name) => ({ name })), names(r).key)[0]?.name : undefined;
-const maskedName = (v: string) => /@|:\/\//.test(v) ? priv(v) : v;
 
 /** An account may live only on a machine. Do not infer a shared credential from a sign-in report. */
 function accounts(st: Settings) {
@@ -105,7 +104,7 @@ function accounts(st: Settings) {
   const other = computed(() => list().filter((r) => !inOrder(r)));
   const ready = (r: AccountRow) => hosts(r).filter((a) => state(a) === "ok");
   const available = () => list().filter((r) => on(r) && ready(r).length).length;
-  const title = (r: AccountRow) => maskedName(pref(r.pref).label || hosts(r)[0]?.label || r.fallback);
+  const title = (r: AccountRow) => privName(pref(r.pref).label || hosts(r)[0]?.label || r.fallback);
   const kind = (r: AccountRow) => {
     if (r.kind === "api") return r.host ? "API Key · Host" : "API Key";
     if (r.kind === "oauth" || (r.cli === "claude" && hosts(r)[0]?.auth === "oauth")) return L("Subscription token", "订阅令牌");
@@ -218,7 +217,7 @@ export function AccountRows(props: { settings: Settings & { addAccount?: Signal<
         </Group>
       </If>
       <If when={st.view() && options().length && (!two() || options().length > 2)}>
-        <H><RunnerPick view={st.view()!} area="general" own={a.order()} save={pick} testID="account-runners" /></H>
+        <Group><Row title={L("Another order", "换一种顺序")} end={<View style={{ maxWidth: "66%" }}><RunnerPick hideLabel view={st.view()!} area="general" own={a.order()} save={pick} testID="account-runners" /></View>} /></Group>
       </If>
       <If when={editing() || adding()}>
         <AccountEditor st={st} accounts={a} account={editing()} close={() => { editing.set(null); adding.set(false); }} />
@@ -352,7 +351,7 @@ function AccountEditor(props: { st: Settings; accounts: Accounts; account: Accou
   };
   const existing = (r: AccountRow) => (
     <>
-      <Field label={L("Display name", "显示名称")} value={label()} onChange={label.set} placeholder={maskedName(r.fallback)} testID="account-label" maxLength={40} />
+      <Field label={L("Display name", "显示名称")} value={label()} onChange={label.set} placeholder={privName(r.fallback)} testID="account-label" maxLength={40} />
       <MachineReports st={st} a={a} r={r} busy={busy} note={note} />
       <If when={r.kind === "oauth"}>
         {credential(names(r).token, L("Token", "令牌"), true)}

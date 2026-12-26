@@ -46,7 +46,7 @@ describe("machines", () => {
     await app.waitFor("id:machine-offline-win-pc");
     expect(app.count("id:primary-studio")).toBe(1);
     await app.waitFor("text:/额度用完，.* 恢复/");
-    expect(app.shows("备用")).toBe(false);
+    expect(app.shows("备用")).toBe(true);
     expect(app.shows("text:/还能再接 4 件，新任务先给 linux-box/")).toBe(true);
     expect(app.layout("id:slots-studio")!.y).toBe(app.layout("id:slots-linux-box")!.y);
     expect(app.shows("text:/1 个账号可用 · 1 个额度用完/")).toBe(true);
@@ -60,7 +60,7 @@ describe("machines", () => {
   test("says what is not as it should be, and counts each account once", async () => {
     const app = await page();
     // a cooldown that is over by the clock is usable again, though the heartbeat still says otherwise
-    expect(app.shows("Work")).toBe(false);
+    expect(app.shows("Work")).toBe(true);
     expect(app.shows("me@example.com")).toBe(false);
     expect(app.shows("id:machine-claude-box >> text:Usable")).toBe(true);
     expect(app.shows("4 GB disk free")).toBe(true);
@@ -310,7 +310,7 @@ describe("machines", () => {
     expect(app.shows("Updating…")).toBe(true);
   });
 
-  test("AI accounts show what the machines report, and a machine lists its accounts by the same names when revealed", async () => {
+  test("AI accounts show what the machines report, and a machine lists its accounts by the same names, their emails hidden until asked for", async () => {
     const st = { ...status, hosts: [{ ...status.hosts[0], accounts: [
       { cli: "claude", name: "gw", label: "Gateway", auth: "api", mode: "auto", identity: "gw.example.com", state: "cooldown", until: ts(90) },
       { cli: "codex", name: "default", auth: "oauth", mode: "auto", state: "ok", active: true },
@@ -319,7 +319,7 @@ describe("machines", () => {
       const app = await open("./App.tsx", { ...wide, storage: { ...STORAGE, "hub.showPrivate": show }, network: { ...hub([]), [`GET ${URL}/api/status`]: { body: st } } });
       await toMachine(app);
       await app.waitFor("id:auth-row-claude-gw");
-      expect(app.shows("text:Gateway")).toBe(show === "1");
+      expect(app.shows("text:Gateway")).toBe(true);
       expect(app.shows("text:API Key · gw.example.com")).toBe(show === "1");
       expect(app.shows("text:Available")).toBe(false);
     }

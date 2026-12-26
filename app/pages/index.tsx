@@ -50,7 +50,7 @@ export const PLACE: Record<Place, PlaceView> = {
 export function pageOf(d: Desk, r: Route): JSX.Element {
   switch (r.name) {
     case "card": return <CardPage desk={d} id={r.id} />;
-    case "change": return old(r.id, <SkillPage desk={d} id={r.id} />);
+    case "change": return <SkillPage desk={d} id={r.id} />;
     case "task": return old(r.id, <TaskDetail hub={d.hub} id={r.id} wide={d.wide()} onSkill={(id) => d.open({ name: "skill", id })} />);
     case "tasks": return <TaskHistory desk={d} state={r.state} />;
     case "reports": return <ReportsPage desk={d} />;

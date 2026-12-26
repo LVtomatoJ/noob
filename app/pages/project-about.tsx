@@ -6,7 +6,7 @@ import { areaAutonomy, areaClis, automationTitle, everyLabel } from "../hub";
 import { L } from "../i18n";
 import { ago, AutonomyPick, failure, Field, FormDialog, giveUp, Problem, RunnerPick, showAlert, TextArea } from "../parts";
 import { skillSummary } from "../skills";
-import { BarButton, Button, colors, dense, Frame, Group, H, Icon, IconButton, Para, Row, RowLine, Screen, T, V } from "../ui";
+import { BarButton, Button, colors, dense, Frame, Group, H, Icon, IconButton, Para, Row, Screen, T, V } from "../ui";
 
 export const validDate = (s: string) => /^[1-9]\d{3}-\d{2}-\d{2}$/.test(s) && Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s;
 export const newProject = (): Form => ({ slug: null, name: "", goal: "", repos: "", due: "" });
@@ -265,14 +265,8 @@ export function Details(props: { desk: Desk; project: Channel; actions?: import(
         <If when={c().due}><Row icon="calendar" title={L("Due date", "目标日期")} trail={c().due} onPress={edit} /></If>
         <If when={d.settings.view()} else={<If when={!d.settings.error()}><Row title={L("Loading…", "读取中…")} c={colors.muted} /></If>}>
           {(v) => <>
-            <H gap={10} style={{ paddingHorizontal: 16, paddingVertical: 6 }}>
-              <Icon name="terminal" tint={colors.text} />
-              <V style={{ flex: 1, alignItems: "flex-start" }}><RunnerPick view={v()} area={slug} own={areaClis(v(), slug)} save={d.settings.save} /></V>
-            </H>
-            <H gap={10} style={{ paddingHorizontal: 16, paddingVertical: 6 }}>
-              <RowLine inset={46} /><Icon name="gauge" tint={colors.text} />
-              <V style={{ flex: 1, alignItems: "flex-start" }}><AutonomyPick view={v()} area={slug} own={areaAutonomy(v(), slug)} save={d.settings.save} /></V>
-            </H>
+            <Row icon="terminal" title={L("Runners", "运行器")} end={<View style={{ maxWidth: "66%" }}><RunnerPick hideLabel view={v()} area={slug} own={areaClis(v(), slug)} save={d.settings.save} /></View>} />
+            <Row icon="gauge" title={L("Autonomy", "自主程度")} end={<View style={{ maxWidth: "66%" }}><AutonomyPick hideLabel view={v()} area={slug} own={areaAutonomy(v(), slug)} save={d.settings.save} /></View>} />
           </>}
         </If>
         <If when={d.settings.error()}><Para><Problem testID="project-running-error" text={d.settings.error()} again={d.settings.view() ? undefined : d.settings.load} /></Para></If>

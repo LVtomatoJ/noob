@@ -6,7 +6,7 @@ import { activityLine, cliName, type HostInfo, loadOf, patches, type SettingsVie
 import { L } from "../i18n";
 import { ago, clock, fieldLook, PrimaryBadge, RunnerPick, since } from "../parts";
 import { accountTitle } from "../settings/accounts";
-import { priv } from "../settings/parts";
+import { privName } from "../settings/parts";
 import { BarButton, Button, Card, Code, colors, controlFont, corner, dense, duration, fieldFocus, focusRing, Group, H, hovered, Icon, Live, Meter, NumberField, Panel, Ring, Row, RowLine, Screen, T, V, well } from "../ui";
 
 export const RUNNERS = ["claude", "codex", "agy"];
@@ -222,9 +222,7 @@ function Defaults(props: { desk: Desk }) {
       {(v) => (
         <Group testID="spread" title={props.desk.wide() ? spreadTitle() : undefined} foot={props.desk.wide() ? priorityHint() : L("Projects and automations can have their own order.", "项目和自动化可以另设自己的顺序。")}>
           <If when={v().options.clis.length}>
-            <H style={{ justifyContent: "flex-end", paddingHorizontal: 14, paddingVertical: 7 }}>
-              <RunnerPick view={v()} area="general" own={v().effective.clis ?? null} save={st.save} />
-            </H>
+            <Row title={L("Runners", "运行器")} end={<View style={{ maxWidth: "72%" }}><RunnerPick hideLabel view={v()} area="general" own={v().effective.clis ?? null} save={st.save} /></View>} />
           </If>
           <Row title={L("Tasks per machine", "每台同时做几件")} lines={0} subLines={0}
             sub={v().effective.max_parallel == null ? L("Not set: each machine goes by its processor cores.", "还没设置，各机器按自己的 CPU 核数决定。") : undefined}
@@ -444,7 +442,7 @@ function Accounts(props: { desk: Desk; hosts: Machine[]; now: number }) {
       if (a.cli !== cli) continue;
       const state = stateOf(a, props.now);
       const key = JSON.stringify([cli, a.name, a.identity, a.label, state, a.until, !!a.active]);
-      const row = result.get(key) ?? { cli, hosts: [], account: a.name === "default" && !a.label ? cli === "claude" ? L("Default", "默认") : L("Local login", "各机器自己的登录") : priv(accountTitle(a)),
+      const row = result.get(key) ?? { cli, hosts: [], account: a.name === "default" && !a.label ? cli === "claude" ? L("Default", "默认") : L("Local login", "各机器自己的登录") : privName(accountTitle(a)),
         state: a.active && state === "ok" ? L("In use", "使用中") : accountState(a, props.now), warn: state === "cooldown" || state === "login" };
       row.hosts.push(h.host);
       result.set(key, row);

@@ -5,7 +5,7 @@ import { activityLine, cliName, updateLine } from "../hub";
 import { L } from "../i18n";
 import { ago, PrimaryBadge, STATE_OF } from "../parts";
 import { accountTitle } from "../settings/accounts";
-import { priv, revealed } from "../settings/parts";
+import { priv, privName, revealed } from "../settings/parts";
 import { RevLink } from "../settings/version";
 import { Badge, Button, Card, Code, colors, dense, Group, H, IconButton, Row, Screen, T, V } from "../ui";
 import { abilities, type Account, accountState, Assignment, busy, fleet, load, localClock, type Machine, offlineSince, Quota, ResourceBar, runners, Running, SettingsError, Slots, stateOf, system, used } from "./machines";
@@ -64,7 +64,7 @@ function Login(props: { desk: Desk; h: Machine; cli: string; now: number }) {
       </If>}>
       <If when={!list().length}><Row title={L("Installed", "已安装")} /></If>
       <Each of={list()} key={(a) => a.name}>{(a) => (
-        <Row testID={`auth-row-${cli()}-${a().name}`} title={priv(accountTitle(a()))} c={a().state === "off" ? colors.muted : colors.text}
+        <Row testID={`auth-row-${cli()}-${a().name}`} title={privName(accountTitle(a()))} c={a().state === "off" ? colors.muted : colors.text}
           sub={details(a())} subLines={2}
           below={<If when={stateOf(a(), props.now) !== "ok"}><T t="foot" c={a().state === "off" ? colors.muted : colors.warn}>{accountState(a(), props.now)}</T></If>}
           end={<If when={pinned(a()) || (a().active && !wanted())} else={<If when={!old() && list().length > 1 && a().state !== "off"}>

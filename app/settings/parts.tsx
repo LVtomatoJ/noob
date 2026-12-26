@@ -54,6 +54,8 @@ const MASK = "****";
 const setRevealed = (on: boolean) => { revealed.set(on); void Storage.setItem(PRIVATE_KEY, on ? "1" : "0"); };
 /** `value` as it is while private info is shown, else `****`. */
 export const priv = (value: string) => revealed() ? value : MASK;
+/** An account by its name: only one that is an email or an address is private, a name the owner chose is not. */
+export const privName = (value: string) => /@|:\/\//.test(value) ? priv(value) : value;
 /** The server as a title: its host without the scheme, `****` while hidden (the public demo hub stays readable). */
 export const hostText = (url: string) => revealed() || isDemo(url) ? url.replace(/^https?:\/\//, "") : MASK;
 /** The one switch that shows or hides every private value in the app. */

@@ -6,8 +6,8 @@ import { Input, Menu } from "nsh/base";
 import { L } from "./i18n";
 import { autonomyLabel, cliKey, cliLabel, cliName, patches, type SettingsView, type TaskInfo } from "./hub";
 import {
-  alpha, Badge, Button, colors, controlFont, corner, dense, edge, fieldBox, fieldFocus, font, Group, H, hovered, Icon, type IndicatorStatus,
-  menuBox, menuEnter, MenuPanel, MenuRow, pageContent, Panel, Row, showAlert, size, statusColor, T, TaskMark, touch,
+  Badge, Button, colors, controlFont, corner, dense, edge, fieldBox, fieldFocus, focusRing, font, Group, H, hovered, Icon, type IndicatorStatus,
+  menuBox, menuEnter, MenuPanel, MenuRow, pageContent, Panel, Row, showAlert, size, soft, statusColor, T, TaskMark, touch,
 } from "./ui";
 export { dialogLayer, layers, Meter, showAlert } from "./ui";
 
@@ -66,7 +66,7 @@ export const cliDetail = (c: string[]) => {
 export type DropdownOption = { id: string; label: string; detail?: string; testID?: string };
 
 /** A labelled value that opens a menu of its choices (each with a line saying what it means). */
-export function Dropdown(props: { label: string; value: string; options: DropdownOption[]; selected: string; onPick: (id: string) => void; testID?: string }) {
+export function Dropdown(props: { hideLabel?: boolean; label: string; value: string; options: DropdownOption[]; selected: string; onPick: (id: string) => void; testID?: string }) {
   return (
     <Menu
       align="end"
@@ -78,13 +78,14 @@ export function Dropdown(props: { label: string; value: string; options: Dropdow
           role="button"
           testID={props.testID}
           accessibilityLabel={`${props.label}${L(": ", "：")}${props.value}`}
-          // The look of a secondary `Button`: the field's fill and a hairline edge, at a control's height
-          hoverStyle={{ backgroundColor: colors.field, borderColor: alpha(colors.text, edge.hover) }}
-          style={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%", height: size.control, paddingLeft: 12, paddingRight: 10, borderRadius: corner.control, borderCurve: "continuous", borderWidth: 1, borderColor: alpha(colors.text, edge.rest), backgroundColor: colors.field, cursor: "default" }}
+          hoverStyle={{ opacity: 0.86 }} activeStyle={{ opacity: 0.78 }} focusStyle={focusRing()}
+          // in a row that names it, a phone shows the bare value; everywhere else it is a small raised field
+          style={{ flexDirection: "row", alignItems: "center", gap: 8, maxWidth: "100%", cursor: "default",
+            ...(props.hideLabel && !dense() ? { minHeight: 44, marginVertical: -9 } : { height: dense() ? 32 : 44, paddingLeft: 12, paddingRight: 10, borderRadius: dense() ? corner.field : 22, borderCurve: "continuous", ...soft() }) }}
         >
-          <Text style={{ fontSize: font.xs, color: colors.muted }}>{props.label}</Text>
-          <Text style={{ flexShrink: 1, minWidth: 0, fontSize: font.sm, fontWeight: "500", color: colors.text, numberOfLines: 1 }}>{props.value}</Text>
-          <Icon name="chevron-down" size={12} tint={colors.muted} />
+          <If when={!props.hideLabel}><T t="subh" c={colors.muted}>{props.label}</T></If>
+          <T t={props.hideLabel && !dense() ? "subh" : "row"} w={props.hideLabel && !dense() ? undefined : 500} c={props.hideLabel && !dense() ? colors.muted : colors.text} lines={1} style={{ flexShrink: 1, minWidth: 0 }}>{props.value}</T>
+          <Icon name="updown" size={dense() ? 13 : 15} weight={2.4} tint={colors.muted} />
         </View>
       }
     >
@@ -102,12 +103,12 @@ export function Dropdown(props: { label: string; value: string; options: Dropdow
 
 const FOLLOW = "default";
 /** The runners of one area of work, in the order they are tried. Without its own it follows all other work's. */
-export function RunnerPick(props: { view: SettingsView; area: string; own: string[] | null; save: (patch: Record<string, unknown>) => unknown; testID?: string }) {
+export function RunnerPick(props: { hideLabel?: boolean; view: SettingsView; area: string; own: string[] | null; save: (patch: Record<string, unknown>) => unknown; testID?: string }) {
   const general = () => props.view.effective.clis ?? ["claude", "codex"];
   const top = () => props.area === "general"; // the default itself has nothing to follow
   const id = () => props.testID ?? `runners-${props.area}`;
   return (
-    <Dropdown testID={id()} label={L("Runners", "运行器")} value={props.own ? cliLabel(props.own) : top() ? cliLabel(general()) : L(`Default (${cliLabel(general())})`, `默认（${cliLabel(general())}）`)}
+    <Dropdown hideLabel={props.hideLabel} testID={id()} label={L("Runners", "运行器")} value={props.own ? cliLabel(props.own) : top() ? cliLabel(general()) : L(`Default (${cliLabel(general())})`, `默认（${cliLabel(general())}）`)}
       options={[...(top() ? [] : [{ id: FOLLOW, label: L("Same as other work", "跟随默认"), detail: cliDetail(general()), testID: `${id()}-default` }]),
         ...props.view.options.clis.map((c) => ({ id: cliKey(c), label: cliLabel(c), detail: cliDetail(c), testID: `${id()}-${cliKey(c)}` }))]}
       selected={props.own ? cliKey(props.own) : top() ? cliKey(general()) : FOLLOW}
@@ -115,11 +116,11 @@ export function RunnerPick(props: { view: SettingsView; area: string; own: strin
   );
 }
 /** How far Noob goes by itself in one area of work. */
-export function AutonomyPick(props: { view: SettingsView; area: string; own: string | null; save: (patch: Record<string, unknown>) => unknown; testID?: string }) {
+export function AutonomyPick(props: { hideLabel?: boolean; view: SettingsView; area: string; own: string | null; save: (patch: Record<string, unknown>) => unknown; testID?: string }) {
   const level = () => props.view.effective.autonomy;
   const id = () => props.testID ?? `level-${props.area}`;
   return (
-    <Dropdown testID={id()} label={L("Autonomy", "自主程度")} value={props.own ? autonomyLabel(props.own) : L(`Default (${autonomyLabel(level())})`, `默认（${autonomyLabel(level())}）`)}
+    <Dropdown hideLabel={props.hideLabel} testID={id()} label={L("Autonomy", "自主程度")} value={props.own ? autonomyLabel(props.own) : L(`Default (${autonomyLabel(level())})`, `默认（${autonomyLabel(level())}）`)}
       options={[{ id: FOLLOW, label: L("Same as other work", "跟随默认"), detail: AUTONOMY_DETAIL()[level()], testID: `${id()}-default` },
         ...props.view.options.autonomy.map((l) => ({ id: l, label: autonomyLabel(l), detail: AUTONOMY_DETAIL()[l], testID: `${id()}-${l}` }))]}
       selected={props.own ?? FOLLOW}

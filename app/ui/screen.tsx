@@ -7,7 +7,7 @@ import { IconButton } from "./controls";
 import type { IconName } from "./icons";
 import { Icon } from "./icons";
 import { T } from "./list";
-import { alpha, colors, float, focusRing, ground, hovered, isDark, key } from "./theme";
+import { alpha, colors, float, focusRing, ground, isDark, key, soft } from "./theme";
 import { duration, isWide, press, size, touch } from "./tokens";
 
 /** The words of the frame itself, in the app's language (`i18n` is above this layer). */
@@ -24,9 +24,9 @@ export function BarButton(props: { icon?: IconName; text?: string; label: string
   const h = () => (isWide() && !touch ? 28 : 44), fg = () => (props.primary ? colors.onAccent : colors.text);
   return (
     <View role="button" testID={props.testID} accessibilityLabel={props.label} accessibilityState={props.disabled ? { disabled: true } : undefined} onPress={() => !props.disabled && props.onPress()}
-      hoverStyle={props.disabled ? undefined : props.primary ? { opacity: 0.86 } : hovered()} activeStyle={{ opacity: 0.78, transform: [{ scale: press.control }] }} focusStyle={focusRing()}
+      hoverStyle={props.disabled ? undefined : { opacity: 0.86 }} activeStyle={{ opacity: 0.78, transform: [{ scale: press.control }] }} focusStyle={focusRing()}
       style={{ height: h(), flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: h() / 2 - 6 + 4, borderRadius: h() / 2, borderCurve: "continuous", flexShrink: 0, opacity: props.disabled ? 0.4 : 1, cursor: "default",
-        ...(props.primary ? key() : isWide() ? {} : float()) }}>
+        ...(props.primary ? key() : isWide() ? soft() : float()) }}>
       <If when={props.icon}><Icon name={props.icon!} size={h() === 28 ? 15 : 19} weight={2} tint={fg()} /></If>
       <T t={h() === 28 ? "row" : "head"} w={600} c={fg()} lines={1}>{props.text}</T>
     </View>
