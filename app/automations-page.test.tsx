@@ -85,6 +85,20 @@ describe("schedules and names", () => {
     // another machine starts it, or nobody does
     expect([starts("2h", { next: report }), starts("1h", { each: true, last: ago(90), next: report }), starts("daily 04:00", { next: ago(-60) }, false), starts("1hr", { next: report })]).toEqual(["", "", "", ""]);
   });
+  test("one the primary is about to start is due now, also for a time it slept through or was switched off over", () => {
+    const c = fleetClock("Asia/Shanghai"), now = Date.parse("2026-12-26T14:00:00+08:00"), ago = (min: number) => new Date(now - min * 60_000).toISOString(), long = 16 * 1440 + 20;
+    const starts = (every: string, a: Partial<Automation>, seen?: string) => { const ms = c.starts({ every, ...a }, now, true, seen); return ms === undefined ? "" : ms <= now ? "due" : c.at(ms, now).label; };
+    const every = ["daily 09:00", "weekly THU 09:00", "1d", "12h", "1h"];
+    expect(every.map((e) => starts(e, { last: ago(long), next: ago(0.5) }))).toEqual(every.map(() => "due"));
+    expect(every.map((e) => starts(e, { last: ago(long) }))).toEqual(every.map(() => "due")); // switched on, and the primary has not answered yet
+    expect(["daily 09:00", "1h"].map((e) => starts(e, { last: ago(20) }))).toEqual(["Tomorrow 09:00", "Today 14:40"]);
+    // never started: the primary's own if it was made in the app or came with Noob
+    expect([starts("2h", { custom: true, next: ago(0.5) }), starts("daily 10:00", { builtin: true, next: ago(0.5) }), starts("daily 10:00", { next: ago(0.5) })]).toEqual(["due", "due", "Tomorrow 10:00"]);
+    // it said so a while ago: that start is over
+    expect(["daily 09:00", "1h"].map((e) => starts(e, { last: ago(long), next: ago(10) }))).toEqual(["Tomorrow 09:00", "Today 14:40"]);
+    // another machine starts it: the primary has no last start of it, only its runs are seen
+    expect(["daily 09:00", "1h"].map((e) => starts(e, { next: ago(0.5) }, ago(20)))).toEqual(["Tomorrow 09:00", "Today 14:40"]);
+  });
   test("whose clock it is stands there only where the two differ, not where a zone has another name", () => {
     const minutes = -new Date().getTimezoneOffset(), offset = (min: number) => `${min < 0 ? "-" : "+"}${String(Math.floor(Math.abs(min) / 60)).padStart(2, "0")}:${String(Math.abs(min) % 60).padStart(2, "0")}`;
     const other = minutes > 0 ? -180 : 180, far = fleetClock(offset(minutes + other));
@@ -509,6 +523,27 @@ describe("a fleet with many automations", () => {
     await app.press("id:automation-pinned");
     await app.waitFor("Within 2 hours");
     expect(s.reads).toBe(1);
+  });
+  test("switched on after a missed start it is due now, at once and once the primary says so; one another machine starts is not", async () => {
+    const time = Date.parse("2026-12-26T06:00:00Z"), at = (min: number) => new Date(time - min * 60_000).toISOString();
+    const weekly = routine({ name: "stock", desc: "Count the stock", every: "weekly THU 09:00", enabled: false, last: at(16 * 1440) }), pinned = routine({ name: "pinned", desc: "Restock the shop", next: at(0) });
+    const { network } = server({ effective: { tz: "Asia/Shanghai", routines: [weekly, pinned] }, recent: [run("T-0009", "pinned", 0, { created: at(300), started: at(300) })] });
+    let said = {};
+    const app = await open("./App.tsx", { ...wide, storage: STORAGE, clock: { time }, network: { ...network, [`GET ${URL}/api/settings`]: () => {
+      const v = (network[`GET ${URL}/api/settings`] as () => { body: SettingsView })().body;
+      return { body: { ...v, effective: { ...v.effective, routines: [{ ...weekly, ...said }, pinned] } } };
+    } } });
+    await go(app, "automations");
+    await app.waitFor("id:automation-stock");
+    expect(app.shows("id:automation-stock >> text:/^Off/")).toBe(true);
+    await app.press("id:switch-stock");
+    await app.waitFor("id:automation-stock >> text:/^Soon/");
+    said = { enabled: true, next: at(-0.5) };
+    await app.clock!.runFor(45_000);
+    await app.press("id:nav-today");
+    await app.press("id:nav-automations"); // read again
+    await app.waitFor("id:automation-stock >> text:/^Soon/");
+    expect(app.shows("id:automation-pinned >> text:/^Tomorrow 09:00/")).toBe(true);
   });
   test("one that every machine starts does not keep an open page asking the primary", async () => {
     const { s, network } = server({ routines: [routine({ name: "learn", every: "daily 04:00", each: true, prompt: undefined, next: iso(28) }), routine({ name: "pinned", every: "2h", next: iso(28) })] });

@@ -85,6 +85,24 @@ describe("projects", () => {
     await app.waitUntil(() => app.count("text:Shop") === 1 && !app.shows("id:to-top"));
   });
 
+  test("a phone shows every unread message of a project, however many, under the line where they start", async () => {
+    const events = Array.from({ length: 60 }, (_, i) => ({ id: `shop-${i}-`, ts: ts(i - 5), from: "noob@studio", kind: "notice", channel: "shop", text: `Update ${i}.` }));
+    const app = await open("./App.tsx", { ...phone, storage: { ...STORAGE, "hub.lastSeen": ts(9.5) }, clock: {}, network: {
+      ...network([], events), [`GET ${URL}/api/channels`]: { body: { channels: [shop] } }, [`GET ${URL}/api/status`]: { body: status },
+      [`GET ${URL}/api/channels/feed?*`]: (r: Req) => ({ body: { events: events.slice(-Number(r.url.match(/limit=(\d+)/)![1])), more: true } }),
+    } });
+    await visit(app, "projects");
+    await app.waitFor("id:project-shop");
+    await app.press("id:project-shop");
+    await app.waitFor("id:project-open");
+    await app.clock!.runFor(1000);
+    for (let i = 0; i < 20 && !app.shows("text:Update 15."); i++) { await app.scroll("id:timeline", 200); await app.clock!.runFor(400); }
+    expect([app.shows("id:unread"), app.shows("text:Update 14.")]).toEqual([true, false]); // the 45 unread, and none before them
+    await app.scroll("id:timeline", 20000);
+    await app.clock!.runFor(1000);
+    await app.waitUntil(() => ["shop-15-", "shop-59-"].every((id) => app.storage()[`hub.read:${URL}`]?.includes(id)));
+  });
+
   test("the busiest active project opens first, with calendar days, and counts nothing the server listed only in part", async () => {
     const app = await open("./App.tsx", { ...desk, clock: { time: new Date(2026, 11, 31, 12) }, network: {
       ...network([]), [`GET ${URL}/api/status`]: { body: status }, [`GET ${URL}/api/channels/feed?*`]: { body: { events: [] } },
@@ -731,9 +749,9 @@ describe("a project's conversation", () => {
     await app.waitFor("text:Message 0");
   });
 
-  test("under its tasks a phone shows the latest thirty messages, and the rest on request", async () => {
+  test("under its tasks a phone shows the latest thirty messages of those read, and the rest on request", async () => {
     const old = Array.from({ length: 45 }, (_, i) => ({ id: `m${i}`, ts: ago(2000 - i), from: "noob@studio", kind: "notice", text: `Message ${i}.`, channel: "shop" }));
-    const app = await open("./App.tsx", { ...phone, network: { ...network([], old.slice(-40)), [`GET ${URL}/api/status`]: { body: status }, [`GET ${URL}/api/channels`]: { body: { channels: [shop] } },
+    const app = await open("./App.tsx", { ...phone, storage: { ...STORAGE, "hub.lastSeen": ago(1900) }, network: { ...network([], old.slice(-40)), [`GET ${URL}/api/status`]: { body: status }, [`GET ${URL}/api/channels`]: { body: { channels: [shop] } },
       [`GET ${URL}/api/channels/feed?*`]: (r: Req) => { const n = Number(r.url.match(/limit=(\d+)/)![1]); return { body: { events: old.slice(-n), more: old.length > n } }; } } });
     await visit(app, "projects");
     await app.waitFor("id:project-shop");
