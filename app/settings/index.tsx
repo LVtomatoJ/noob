@@ -1,9 +1,10 @@
 // The settings of a wide window: its list of pages, and the pages with nothing but plain choices.
+import type { Route } from "../desk";
 import { signal, View, Scroll, Text, type JSX } from "nsh";
 import { demoLabel, toggleDemo } from "../connect";
 import { autonomyLabel, patches, automationTitle } from "../hub";
 import { L } from "../i18n";
-import { type Hub, type Route, surfaceEdge, Mark, LangChoices } from "../look";
+import { type Hub, surfaceEdge, Mark, LangChoices } from "../look";
 import { fadeTop, EDGE_FADE, AUTONOMY_DETAIL, SetRow } from "../parts";
 import { type Push, NotifySettings } from "../push";
 import { SECRETS_HINT, ALLOW_HINT, AllowIpRows } from "./access";
@@ -23,7 +24,7 @@ export const SETTINGS_TABS = () => [
   ["notify", L("Notifications", "通知"), "bell"],
   ["permissions", L("Permissions", "权限"), "shield"],
   ["commands", L("Commands", "常用指令"), "terminal"],
-  ["mcp", "MCP", "components"],
+  ["mcp", "MCP", "plug"],
   ["claude", L("AI accounts", "AI 账号"), "lock"],
   ["slack", "Slack", "reply"],
   ["discord", "Discord", "chat"],

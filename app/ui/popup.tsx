@@ -2,17 +2,9 @@
 import type { JSX, MotionSpec, ViewStyle } from "nsh";
 import { createMotion, Easing, View } from "nsh";
 import { Icon } from "./icons";
-import { finish } from "./theme";
 
 /** The side of its trigger a popup is on. */
 export type PopupSide = "top" | "bottom" | "left" | "right";
-
-/**
- * The surface every anchored popup shares (menus, popovers, a select's
- * list): the floating tier, one edge, a soft shadow, 10-point corners and
- * 4 points around its rows (Design Guides, "Surfaces and elevation").
- */
-export const popupSurface = (): ViewStyle => ({ borderRadius: 10, borderWidth: 1, padding: 4, ...finish.menu });
 
 /** Where a popup grows from: the edge that faces its trigger. */
 const origins: Record<PopupSide, string> = { bottom: "top", top: "bottom", left: "right", right: "left" };

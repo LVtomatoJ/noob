@@ -68,7 +68,7 @@ export function SecretEditor(props: { settings: Settings }) {
       footer={
         <>
           <If when={!isNew() && stored()}>
-            <Button label={L("Delete", "删除")} variant="ghost" tone="danger" onPress={() => void remove()} testID="secret-delete" />
+            <Button label={L("Delete", "删除")} variant="ghost" onPress={() => void remove()} testID="secret-delete" />
           </If>
           <View style={{ flex: 1 }} />
           <Button label={L("Cancel", "取消")} variant="ghost" onPress={close} testID="secret-cancel" />

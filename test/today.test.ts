@@ -6,7 +6,7 @@ import type { Status } from "../app/hub";
 mock.module("nsh", () => ({ signal: <T>(v: T) => Object.assign(() => v, { set: (n: T) => { v = n; } }) }));
 const { groupRules } = await import("../app/hub");
 const { lang } = await import("../app/i18n");
-const { headline, problems, results } = await import("../app/workbench");
+const { headline, problems, results } = await import("../app/today");
 
 const NOW = Date.parse("2026-12-25T12:00:00Z");
 const at = (h: number) => new Date(NOW - h * 3_600_000).toISOString();
@@ -35,9 +35,13 @@ test("problems: only what needs a look now, worst first", () => {
   expect(problems(status({ hosts: [{ host: "a", caps: [], accounts: [account("cooldown"), account("ok", { name: "two" })] }] }), NOW)).toEqual([]);
 });
 
-test("the headline says what the owner has to do before what goes on", () => {
+test("the headline says what waits for the owner before what is wrong", () => {
   lang.set("en");
-  const busy = status({ active: [task("T-1", "active")], recent: [task("T-2", "inbox")], hosts: [{ host: "a", caps: [] }] });
+  expect(headline(2, 1)).toBe("2 waiting for you");
+  expect(headline(0, 1)).toBe("1 went wrong");
+  expect(headline(0, 0)).toBe("Nothing waits for you");
+  expect(results(status({ recent: [task("T-1", "done", { quiet: true }), task("T-2", "done"), task("T-3", "failed")] })).map((t) => t.id)).toEqual(["T-2"]);
+});
   expect(headline(busy, 2, 1)).toEqual({ title: "2 things need you", detail: "1 running · 1 waiting · 1 machine online" });
   // the primary sends the list, so it stays in it after it went away
   expect(headline({ ...busy, hub: { online: false }, hosts: [{ host: "a", caps: [], primary: true }, { host: "b", caps: [] }] }, 0, 1)!.detail).toContain("1 machine online");

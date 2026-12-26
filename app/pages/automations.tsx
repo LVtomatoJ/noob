@@ -413,7 +413,7 @@ function OneAutomation(props: { desk: Desk; id: string }) {
               </Block>
             </If>
 
-            <If when={x().custom}><View style={{ flexDirection: "row" }}><Button testID="remove" tone="danger" label={L("Delete automation", "删除自动化")} onPress={() => void remove()} /></View></If>
+            <If when={x().custom}><View style={{ flexDirection: "row" }}><Button testID="remove" label={L("Delete automation", "删除自动化")} onPress={() => void remove()} /></View></If>
           </>
         )}
       </If>

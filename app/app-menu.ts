@@ -21,7 +21,9 @@ export type MenuChat = {
   previous: () => void;
   reply: () => void;
   bottom: () => void;
+  /** Hand over a job. */
   compose: () => void;
+  search: () => void;
   shortcuts: () => void;
 };
 
@@ -118,7 +120,8 @@ export function appMenu(chat: MenuChat | null, app: MenuApp): MenuItem[] {
         { label: L("Reply to Decision", "回复当前决策"), shortcut: "alt+r", disabled: noDecision, onSelect: () => chat?.reply() },
         sep,
         { label: L("Back to Bottom", "回到底部"), shortcut: "alt+g", disabled: off, onSelect: () => chat?.bottom() },
-        { label: L("Focus Message Box", "聚焦输入框"), shortcut: "mod+k", disabled: off, onSelect: () => chat?.compose() },
+        { label: L("Hand Over a Job…", "交代一件事…"), shortcut: "mod+n", disabled: off, onSelect: () => chat?.compose() },
+        { label: L("Search…", "搜索…"), shortcut: "mod+k", disabled: off, onSelect: () => chat?.search() },
       ],
     },
     {

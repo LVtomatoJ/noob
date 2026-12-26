@@ -1,0 +1,361 @@
+// The signed-in app: the places, the pages that open in them, and what belongs to no page (keys, notifications, the note
+// about what was just sent). In a window: the sidebar, the list of a place, and what is picked in it. On a phone: tabs.
+import {
+  cleanup, computed, effect, host, type JSX, Keyboard, keymap, LayoutAnimation, lifecycle, Notifications, reduceMotion, safeArea, signal, untracked, View, windowSize,
+} from "nsh";
+import { createNavStack, Dialog, NavPage, NavStack, Sheet } from "nsh/base";
+import type { MenuChat } from "./app-menu";
+import { badgeCount, isWaiting } from "./badge";
+import { composerNow, createBoxes } from "./composer";
+import { conversationNow } from "./conversation";
+import { hostCall } from "./connect";
+import { type Desk, type Place, type Route, sameRoute, type Tab, tabOf } from "./desk";
+import { DropTarget } from "./drop";
+import { HelpSheet } from "./help";
+import { asksOf, choicesOf, choiceLabel } from "./hub";
+import { L, lang } from "./i18n";
+import { type Hub, READER_WIDTH, toggleTheme } from "./look";
+import { answerText, optionText, type Outgoing } from "./message";
+import { type NotifyRules, notificationFor } from "./notify";
+import { AskPanel, openAsk } from "./pages/ask";
+import { PLACE, pageOf } from "./pages";
+import { NoobPage } from "./pages/noob";
+import { openSearch, SearchPanel } from "./pages/search";
+import { asks } from "./pages/today";
+import { clearNotification, closeNotification, createPush, setBadge, showing, systemNotifications } from "./push";
+import { clearDocCache, DocPane, reading, readerAt, releaseKeyboard } from "./reader";
+import { createChannels, createMessageReads } from "./reads";
+import { reposIn, Rich, setKnownRepos, setTaskLink, setTaskState } from "./rich";
+import { createSender, isAnswer } from "./sender";
+import { createSettings } from "./settings/store";
+import { SettingsToast } from "./settings-toast";
+import { fleetLine, updateAllMachines } from "./settings/version";
+import { Sidebar } from "./sidebar";
+import { createSkills } from "./skills";
+import type { TrayChat } from "./tray";
+import { colors, corner, dialogLayer, Frame, isWide, layers, Note, sheet, TabBar, tabRoom, touch } from "./ui";
+import { updates } from "./updates-view";
+
+const ROOT = { name: "root" } as const;
+type Page = typeof ROOT | Route;
+
+export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () => void; onSignOut: () => void; onTray?: (chat: TrayChat | null) => void; onMenu?: (chat: MenuChat | null) => void }) {
+  const hub = props.hub, wide = isWide;
+  const settings = createSettings(hub);
+  const push = createPush(hub, settings.toast.show);
+  const reads = createMessageReads(hub);
+  const channels = createChannels(hub, reads);
+  const skills = createSkills(hub);
+  const boxes = createBoxes();
+  const sender = createSender(hub, (o) => { boxes.putBack(o); setTimeout(() => composerNow()?.focus(), 50); });
+  cleanup(clearDocCache); // a different hub or a sign-out starts with no reports kept from the last one
+
+  // ---- where the owner is: a place, and the pages open in it
+  const place = signal<Place>("today");
+  const nav = createNavStack<Page>([ROOT]);
+  const topPage = () => nav.routes().at(-1)!;
+  /** On a phone the places under the Noob tab are pages over it. */
+  const sub = (p: Place): Route[] => (tabOf(p) === "noob" ? [{ name: p }] : []);
+  const keep = (next: Route[]) => { // pages that stay keep their state: the stack tells them apart by identity
+    const now = untracked(nav.routes);
+    nav.setRoutes([ROOT, ...next.map((r) => now.find((x) => x !== ROOT && sameRoute(x as Route, r)) ?? r)]);
+  };
+  // In a window a place opens with its first item in the last column. Set once: when that item goes, the page stays.
+  let opened: Place | null = null, auto: Route | null = null;
+  const enter = (p: Place, ...routes: Route[]) => {
+    if (untracked(place) !== p) place.set(p);
+    auto = null;
+    if (!untracked(wide)) return keep([...(routes[0]?.name === p ? [] : sub(p)), ...routes]);
+    const first = routes.length ? null : untracked(() => PLACE[p].first?.(desk) ?? null);
+    opened = routes.length || first ? p : null;
+    auto = first;
+    keep(first ? [first] : routes);
+  };
+  effect(() => {
+    const p = place();
+    if (!wide() || opened === p) return;
+    const first = PLACE[p].first?.(desk);
+    if (!first) return;
+    opened = p;
+    if (untracked(nav.routes).length === 1) { auto = first; nav.setRoutes([ROOT, first]); }
+  });
+  // A window made narrow or wide keeps what is open; only the pages that are a list beside it come and go.
+  let was = untracked(wide);
+  effect(() => {
+    const now = wide();
+    if (now === was) return;
+    was = now;
+    untracked(() => {
+      const pages = nav.routes().slice(1) as Route[], own = sub(place());
+      if (now) { keep(own.length && sameRoute(pages[0], own[0]) ? pages.slice(1) : pages); opened = nav.routes().length > 1 ? place() : null; }
+      else keep([...own, ...pages.filter((r) => r !== auto)]);
+    });
+  });
+  // Any page change takes the keyboard down with the field it served.
+  let last: Page | undefined;
+  effect(() => { const t = topPage(); if (last !== undefined && t !== last) Keyboard.dismiss(); last = t; });
+  const top = (): Route => { const t = topPage(); return t === ROOT ? { name: !wide() && tabOf(place()) === "noob" ? "noob" : place() } : (t as Route); };
+  const open = (r: Route) => { if (!sameRoute(untracked(top), r)) nav.push(r); };
+  const pick = (r: Route) => { if (untracked(wide)) { auto = null; keep([r]); } else open(r); };
+
+  // ---- what waits
+  const pending = computed(() => asksOf(hub.events()).filter((e) => !sender.answered().has(e.ref!)));
+  const waiting = computed(() => {
+    const s = hub.status(), done = sender.answered(), open = pending();
+    if (!s) return open.map((event) => ({ id: event.ref!, kind: event.kind as string, event }));
+    return s.decisions.filter((d) => isWaiting(d) && !done.has(d.id)).map((d) => ({ id: d.id, question: d.question, task: d.task, kind: d.kind, event: open.find((e) => e.ref === d.id) }));
+  });
+  /** The badge and the tray count the hub's open cards (see badge.ts). */
+  const count = computed(() => badgeCount(hub.status(), sender.answered(), pending().length));
+  const card = (id: string) => asksOf(hub.events()).find((e) => e.ref === id);
+  /** The card the keys act on: the one on screen, in the conversation the newest. */
+  const target = () => { const t = top(); return t.name === "card" ? (sender.answered().has(t.id) ? null : t.id) : t.name === "chat" ? pending().at(-1)?.ref ?? null : null; };
+
+  const helping = signal(false), replying = signal<string | null>(null);
+  effect(() => { const id = replying(), t = top(); if (id && !(t.name === "card" && t.id === id)) replying.set(null); });
+  const goto = (ref: string) => {
+    clearNotification(ref);
+    enter("today", /^T-/.test(ref) ? { name: "task", id: ref } : { name: "card", id: ref });
+  };
+  const desk: Desk = {
+    hub, wide, settings, push, skills, reads, sender, boxes,
+    projects: { list: channels.list, error: channels.error, load: channels.load, unread: channels.unread, save: channels.save },
+    open, pick, top,
+    selected: (r) => wide() && sameRoute(nav.routes()[1] as Route | undefined, r),
+    back: () => { nav.pop(); },
+    openPlace: (p) => enter(p),
+    openProject: (slug) => enter("projects", { name: "project", slug }),
+    openChat: (at) => (at ? enter("chat", { name: "chat", at }) : enter("chat")),
+    openSettings: (section) => enter("settings", ...(section ? [{ name: "setting", section } as const] : [])),
+    ask: (start) => openAsk(desk, start),
+    search: () => openSearch(),
+    help: () => helping.set(true),
+    read: (d) => reading.set({ ...d, at: untracked(readerAt) }),
+    rich: (text, report) => <Rich text={text} report={report} />,
+    waiting, card,
+    waits: () => waiting().length + skills.pending(),
+    answered: sender.answered,
+    replying,
+    answer: (id, choice) => { const t = untracked(top); sender.answer(id, choice); if (!untracked(wide) && t.name === "card" && t.id === id) nav.pop(); },
+    fleetUpdate: { line: () => fleetLine(hub), run: () => void updateAllMachines(hub) },
+    restart: async () => {
+      await sender.flush();
+      const forget = await boxes.keep();
+      await updates.install();
+      await forget(); // the install failed: this run still holds the words
+    },
+    signIn: props.onExpired,
+    signOut: props.onSignOut,
+  };
+  setTaskLink((id) => open({ name: "task", id }));
+  setKnownRepos(computed(() => { const m = new Map<string, string>(); for (const e of hub.events()) reposIn(`${e.text}\n${(e.options ?? []).join("\n")}`, m); return m; }));
+  setTaskState((id) => { const s = hub.status(); return [...(s?.active ?? []), ...(s?.recent ?? [])].find((t) => t.id === id)?.state ?? (s?.active?.some((t) => t.id === id) ? "active" : undefined); });
+  // what was said about a task is read once its page is open
+  effect(() => { const t = top(); if (t.name !== "task" && t.name !== "card") return; hub.events(); if (reads.loaded() && lifecycle() === "active") reads.ref(t.id); });
+
+  // ---- notifications, the badge, the tray and the menu
+  let wanted = props.openRef ?? null; // opened from a notification (`?ref=`), or one pressed before the feed is here
+  effect(() => { if (wanted && hub.loaded()) { const ref = wanted; wanted = null; setTimeout(() => goto(ref), 50); } });
+  if (host.available()) host.on("open", (p) => { const ref = (p as { ref?: string | null } | null)?.ref; if (ref) setTimeout(() => goto(ref), 50); });
+  effect(() => { const n = count(); push.info(); if (hub.loaded()) setBadge(n); }); // iOS needs the permission, so it follows that too
+  if (systemNotifications()) {
+    cleanup(Notifications.on("press", ({ id }) => {
+      if (id.startsWith("noob:")) return;
+      if (untracked(hub.loaded)) setTimeout(() => goto(id), 50);
+      else wanted = id;
+    }));
+    effect(() => { if (lifecycle() === "active") void push.refresh(); }); // the owner may have changed the permission in the system's settings
+    // While the app is not in front, what would reach a browser as Web Push shows as a system notification.
+    let latest: string | null = null;
+    effect(() => {
+      const evs = hub.events();
+      if (!hub.loaded()) return;
+      const newest = evs[evs.length - 1]?.ts ?? "";
+      if (latest === null) { latest = newest; return; }
+      const since: string = latest, fresh = evs.filter((e) => e.ts > since);
+      if (!fresh.length) return;
+      latest = newest;
+      if (untracked(lifecycle) === "active" || !untracked(push.info)?.subscribed) return;
+      void hub.api("GET", "/api/settings").then((r) => {
+        const prefs = (r.data.current as { notify_prefs?: NotifyRules } | undefined)?.notify_prefs ?? {};
+        // Waking from sleep can bring many: the latest few say enough, the badge counts the rest.
+        for (const e of fresh.slice(-5)) {
+          const note = notificationFor(e, { ...prefs, lang: lang() });
+          if (!note) continue;
+          const id = e.ref ?? `noob:${e.kind}`;
+          showing.add(id);
+          void Notifications.show({ id, ...note, silent: true }); // Noob is quiet: the notification alone, no sound
+        }
+      });
+    });
+    effect(() => { const done = sender.answered(); for (const id of [...showing]) if (done.has(id)) closeNotification(id); }); // answered, here or elsewhere
+  }
+  // A new card while the app is open and today's list is out of sight: a short note, and a short vibration.
+  const fresh = signal<{ id: string; text: string } | null>(null);
+  let known: Set<string> | null = null, timer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => clearTimeout(timer));
+  effect(() => {
+    const now = waiting();
+    if (!hub.loaded()) return;
+    if (!known) { known = new Set(now.map((w) => w.id)); return; }
+    const w = now.filter((x) => !known!.has(x.id)).at(-1);
+    for (const x of now) known.add(x.id);
+    if (!w) return;
+    hostCall("vibrate");
+    if (untracked(place) === "today" && (untracked(wide) || untracked(topPage) === ROOT)) return;
+    fresh.set({ id: w.id, text: asks(w).title });
+    clearTimeout(timer);
+    timer = setTimeout(() => fresh.set(null), 6000);
+  });
+  const review = () => { const w = untracked(waiting)[0]; if (w) goto(w.id); else enter("today"); };
+  effect(() => props.onTray?.({ pending: count(), review, settings: () => desk.openSettings() }));
+  cleanup(() => props.onTray?.(null));
+
+  // ---- keys
+  const folded = signal<boolean | null>(null); // the owner's word; without one a narrow window folds the sidebar by itself
+  const rail = () => folded() ?? windowSize().width < 1024;
+  const fold = () => { if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(180, "easeInEaseOut")); folded.set(!untracked(rail)); };
+  /** J / K: the next or the previous thing that waits. */
+  const step = (by: number) => {
+    const list = untracked(waiting);
+    if (!list.length) return;
+    const t = untracked(top), at = t.name === "card" ? list.findIndex((w) => w.id === t.id) : -1;
+    const next = list[at < 0 ? (by > 0 ? 0 : list.length - 1) : Math.max(0, Math.min(list.length - 1, at + by))];
+    if (untracked(place) === "today" && untracked(wide)) pick({ name: "card", id: next.id });
+    else goto(next.id);
+  };
+  const choose = (n: number) => { const id = untracked(target), e = id ? card(id) : undefined, c = e && choicesOf(e)[n]; if (e && c) sender.answer(e.ref!, c); };
+  const compose = () => { const c = composerNow(); if (c) c.focus(); else desk.ask(); };
+  const reply = () => { const id = untracked(target); if (id) { replying.set(id); setTimeout(() => composerNow()?.focus(), 30); } };
+  effect(() => props.onMenu?.({
+    sidebar: !rail(), pending: count(), settings: () => desk.openSettings(), toggleSidebar: fold,
+    go: desk.openPlace, tasks: () => open({ name: "tasks" }), next: () => step(1), previous: () => step(-1), reply,
+    bottom: () => conversationNow()?.toEnd(), compose: () => desk.ask(), search: desk.search, shortcuts: desk.help,
+  }));
+  cleanup(() => props.onMenu?.(null));
+  const digits = (mod: string) => Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`${mod}${i + 1}`, () => choose(i)]));
+  keymap.bind({ "mod+enter": () => composerNow()?.send(), "mod+k": desk.search, "mod+n": () => desk.ask(), "mod+,": () => desk.openSettings(), "mod+b": fold, "mod+shift+l": toggleTheme,
+    // the same moves with Alt work while typing, so the cursor never has to leave the field
+    "alt+j": () => step(1), "alt+k": () => step(-1), "alt+r": reply, "alt+g": () => conversationNow()?.toEnd(), ...digits("alt+") }, { when: "always" });
+  keymap.bind({ "/": compose, "shift+/": () => helping.set(!untracked(helping)), j: () => step(1), k: () => step(-1), r: reply, g: () => conversationNow()?.toEnd(), "shift+g": () => conversationNow()?.toEnd(), ...digits("") }, { when: "notEditing" });
+  // Mod+Z takes a held message back only while nothing is being written; otherwise the key is the field's own undo.
+  effect(() => {
+    if (boxes.writing() || !sender.outbox().some((o) => o.state === "held")) return;
+    cleanup(keymap.bind("mod+z", () => { sender.undo(); }, { when: "always" }));
+  });
+  // Escape is NSH's: it closes the newest menu, alert or dialog, else leaves the focused field, else goes back a page. A
+  // binding takes the key from all of them, so there is one only for what NSH does not do by itself.
+  effect(() => {
+    const bind = (run: () => void, when: "always" | "notEditing" = "always") => cleanup(keymap.bind("escape", run, { when }));
+    const layer = layers().at(-1);
+    if (layer) { if (layer.appCloses && layer.close) bind(layer.close); return; }
+    if (top().name === "chat" && boxes.of("").ref()) return bind(() => boxes.of("").ref.set(null));
+    if (replying()) return bind(() => replying.set(null));
+    if (touch) { // with a hardware keyboard, which leaves neither a field nor a page by itself
+      bind(() => Keyboard.dismiss());
+      if (nav.routes().length > 1) bind(() => nav.pop(), "notEditing");
+    }
+  });
+
+  // ---- a report opened from a message: a dialog over the window, a sheet over a phone's page
+  effect(() => { readerAt.set(JSON.stringify(top())); });
+  const doc = () => { const d = reading(); return d && d.at === readerAt() ? d : null; };
+  const large = signal(false);
+  const enlarge = () => { if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(180, "easeInEaseOut")); large.set(!untracked(large)); };
+  dialogLayer(() => !!doc(), () => reading.set(null));
+  keymap.bind("shift+escape", () => { if (!touch && untracked(doc)) enlarge(); }, { when: "always" });
+  const pane = () => <If when={doc()}>{(d) => <DocPane mode="dialog" doc={d()} wide={!touch} expanded={large()} onExpand={enlarge} onClose={() => reading.set(null)} />}</If>;
+
+  // ---- the pages
+  const Root = () => (
+    <If when={wide()} else={<Phone desk={desk} place={place} onPick={(t) => { place.set(t === "noob" ? "skills" : t); keep([]); }} />}>
+      <Each of={[place()]} key={(p) => p}>{(p) => (PLACE[p()].List ? PLACE[p()].none?.(desk) ?? <Blank /> : PLACE[p()].page(desk))}</Each>
+    </If>
+  );
+  /** A phone's way back is the page below; in a window what was picked in the list needs none. */
+  const backOf = (r: Page) => () => (nav.routes().indexOf(r) > (wide() ? 1 : 0) ? desk.back : undefined);
+  const list = () => PLACE[place()].List;
+
+  /** What the note at the foot says: the last thing sent that could not leave, or can still be taken back; not where it is in sight. */
+  const sent = () => {
+    const o = sender.last(), t = top();
+    if (!o || layers().length) return null;
+    if (o.state === "held" && ((t.name === "card" && o.text.startsWith(t.id)) || (t.name === "card" && o.ref === t.id))) return null;
+    const c = conversationNow();
+    return c?.atEnd() && c.shows(o.id) ? null : o;
+  };
+  const says = (o: Outgoing) => {
+    if (o.state === "failed") return L(`Not sent: ${o.text}`, `没有发出去：${o.text}`);
+    if (!isAnswer(o)) return o.ref ? L("Sent", "已发出") : L("Handed over", "已交代");
+    const [, id, a] = o.text.match(/^(\S+) (\S+)$/)!, e = card(id);
+    return L("Answered: ", "已答复：") + (e && e.kind === "decision" ? optionText(e, a).replace(/^\s*[A-Z]\s*[:：.、)]\s*/, "") : /^(all|none)$/.test(a) ? choiceLabel(a) : answerText(o.text));
+  };
+
+  const dropping = signal<string[] | null>(null); // a file drag over the window: the offered files (empty until the system reports them)
+  return (
+    <View
+      testID="drop-window"
+      onFileDragEnter={(e?: { uris?: string[] }) => dropping.set(e?.uris ?? [])}
+      onFileDragLeave={() => dropping.set(null)}
+      onFileDrop={({ uris }) => { dropping.set(null); if (!composerNow()) desk.ask(); setTimeout(() => composerNow()?.drop(uris), 50); }}
+      style={{ flex: 1, flexDirection: "row", backgroundColor: colors.window, overflow: "hidden" }}
+    >
+      <If when={wide()}>
+        <View onTouchStartCapture={releaseKeyboard} style={{ flexDirection: "row", flexShrink: 0 }}><Sidebar desk={desk} place={place} project={() => { const r = nav.routes()[1] as Route | undefined; return place() === "projects" && r?.name === "project" ? r.slug : null; }} rail={rail()} onFold={fold} /></View>
+      </If>
+      <If when={wide() && list()}><View onTouchStartCapture={releaseKeyboard} style={{ flexDirection: "row", flexShrink: 0 }}><Each of={[place()]} key={(p) => p}>{(p) => PLACE[p()].List!(desk)}</Each></View></If>
+      <View testID="pane" style={{ flex: 1, minWidth: 0 }}>
+        <NavStack state={nav} testID="pages" style={{ flex: 1, minWidth: 0 }}>
+          {(page, index) => (
+            <NavPage testID={`page-${page.name}`} headerVisible={false} animation={wide() && index() <= 1 ? "none" : "default"} style={{ backgroundColor: colors.window }}>
+              <Frame.Provider value={{ back: backOf(page), top: () => topPage() === page }}>{page.name === "root" ? <Root /> : pageOf(desk, page as Route)}</Frame.Provider>
+            </NavPage>
+          )}
+        </NavStack>
+      </View>
+
+      <If when={!touch}>
+        <Dialog testID="doc-dialog" open={!!doc()} animation="fade" onOpenChange={({ open }) => { if (!open) reading.set(null); }} backdropClass="bg-scrim" style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: large() ? 0 : 32, pointerEvents: "box-none" }}>
+          <View testID="doc-side" style={{ width: large() ? "100%" : Math.min(windowSize().width - 64, READER_WIDTH + 120), height: "100%", maxHeight: large() ? "100%" : 1000, overflow: "hidden", borderCurve: "continuous", ...sheet(), borderRadius: large() ? 0 : corner.dialog }}>{pane()}</View>
+        </Dialog>
+      </If>
+      <If when={touch}>
+        <Sheet side="bottom" open={!!doc()} onOpenChange={({ open }) => { if (!open) reading.set(null); }} closeOnSwipe backdropClass="bg-scrim"
+          popupStyle={{ height: windowSize().height - safeArea().top - 8, paddingBottom: safeArea().bottom, overflow: "hidden", borderTopLeftRadius: corner.sheet, borderTopRightRadius: corner.sheet, borderCurve: "continuous", ...sheet() }}>
+          <View testID="doc-sheet" style={{ flex: 1 }}>{pane()}</View>
+        </Sheet>
+      </If>
+      <AskPanel desk={desk} />
+      <SearchPanel desk={desk} />
+      <HelpSheet open={helping()} onClose={() => helping.set(false)} />
+      <SettingsToast state={settings.toast} />
+      <If when={sent()} else={<If when={fresh()}>{(f) => <Note testID="decision-notification" icon="noob" text={f().text} action={{ label: L("Look", "看看"), onPress: () => { const id = f().id; fresh.set(null); goto(id); } }} />}</If>}>
+        {(o) => <Note testID="sent-note" icon={o().state === "failed" ? "warning" : "check"} text={says(o())} action={o().state === "failed" ? { label: L("Try again", "重试"), onPress: () => sender.resend(o().id) } : { label: L("Undo", "撤回"), onPress: () => sender.undo(o().id) }} />}
+      </If>
+      <If when={dropping()}>{(files) => <DropTarget files={files()} />}</If>
+    </View>
+  );
+}
+/** A window's last column before anything is picked. */
+const Blank = () => <View testID="nothing-picked" style={{ flex: 1, backgroundColor: colors.window }} />;
+
+/** A phone's root: the page of a tab, and the tabs. */
+function Phone(props: { desk: Desk; place: () => Place; onPick: (tab: Tab) => void }) {
+  const d = props.desk;
+  const tab = () => tabOf(props.place());
+  cleanup(() => tabRoom.set(0));
+  const page: Record<Tab, () => JSX.Element> = { today: () => PLACE.today.page(d), projects: () => PLACE.projects.page(d), automations: () => PLACE.automations.page(d), noob: () => <NoobPage desk={d} /> };
+  return (
+    <View style={{ flex: 1 }}>
+      <Each of={[tab()]} key={(t) => t}>{(t) => <View style={{ flex: 1 }}>{page[t()]()}</View>}</Each>
+      <TabBar<Tab> on={tab()} onPick={props.onPick}
+        items={[
+          { id: "today", label: L("Today", "今天"), icon: "today", count: d.waits(), countLabel: d.waits() ? L(`Today, ${d.waits()} waiting for you`, `今天，${d.waits()} 件等你`) : undefined },
+          { id: "projects", label: L("Projects", "项目"), icon: "project" },
+          { id: "automations", label: L("Automations", "自动化"), icon: "automation" },
+          { id: "noob", label: "Noob", icon: "noob", dot: d.reads.main().length > 0 },
+        ]}
+        action={{ icon: "compose", label: L("Hand over a job", "交代一件事"), onPress: () => d.ask() }} />
+    </View>
+  );
+}

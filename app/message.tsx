@@ -9,13 +9,14 @@ import { Popover } from "nsh/base";
 import { Blocks } from "./blocks-view";
 import { type Attachment, type HubEvent, choiceLabel, isHub, asksOf, timeOf, isAsk, TAGS, cardText, answerOf, recommended, choicesOf } from "./hub";
 import { L } from "./i18n";
-import { type Hub, surfaceEdge, isWide } from "./look";
+import { type Hub, surfaceEdge } from "./look";
 import { MediaRow } from "./media";
 import { MONO, ago, STATE_OF } from "./parts";
 import { firstLine, chipText, Rich, taskState, taskLink } from "./rich";
 import {
   Icon, colors, glass, alpha, Spinner, seeThrough, isDark, size, font, leading, Button, touch, IconButton, hovered,
-  PopIn, popupSurface, tints, radius, Badge, type IconName,
+  PopIn, float, corner, tints, radius, Badge, type IconName,
+  isWide,
 } from "./ui";
 
 /** Who a message is from. Everything the fleet says is Noob's, whatever role an old record names; only a machine
@@ -118,7 +119,7 @@ export function SendStatusPill(props: { state: SendState }) {
 }
 
 /** A message the owner sent that the hub has not confirmed yet: it reads as sent unless delivery fails. */
-export type Outgoing = { id: string; ts: string; text: string; ref: string | null; files: Attachment[]; state: "held" | "sending" | "failed"; channel?: string };
+export type Outgoing = { id: string; ts: string; text: string; ref: string | null; files: Attachment[]; state: "held" | "sending" | "failed"; channel?: string; box?: string };
 
 /** The sender's mark: Noob's, on every message. */
 function Avatar(props: { from: string; small?: boolean; testID?: string }) {
@@ -357,7 +358,7 @@ export function OwnerBubble(props: { hub: Hub; event: HubEvent; out?: Outgoing; 
             }
           >
             {/* No padding on the card: the body scrolls edge to edge, so its scroll bar sits on the card's edge. */}
-            <PopIn style={{ ...popupSurface(), width: 400, maxWidth: "100%", padding: 0, overflow: "hidden" }}>
+            <PopIn style={{ borderRadius: corner.popup, borderCurve: "continuous", ...float(true), width: 400, maxWidth: "100%", padding: 0, overflow: "hidden" }}>
               <View testID={`reply-preview-${ref}`} style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 14, paddingRight: 6, paddingVertical: 6, minHeight: 44, borderBottomWidth: 0.5, borderBottomColor: surfaceEdge() }}>
                 <If when={original()}>
                   <Avatar from={original()!.from} small />

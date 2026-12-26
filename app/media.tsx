@@ -10,7 +10,8 @@ import { Dialog, ContextMenu, Carousel, CarouselContent, CarouselItem, CarouselP
 import { isImage, isDoc, attachmentName } from "./files";
 import { mediaUrl, isVideo, isAudio } from "./hub";
 import { L } from "./i18n";
-import { type Hub, desktopChrome } from "./look";
+import type { Hub } from "./look";
+import { isAvailable as hasWindow } from "nsh/desktop";
 import { showAlert, dialogLayer } from "./parts";
 import { DocAttachment } from "./reader";
 import { radius, colors, alpha, Icon, menuBox, menuEnter, MenuPanel, MenuRow, hovered,  } from "./ui";
@@ -130,7 +131,7 @@ function Media(props: { hub: Hub; path: string; /** Every attachment of its mess
       >
         <MenuPanel>
           <MenuRow testID="copy-image" icon="copy" label={L("Copy", "复制")} onSelect={() => void copyImage(src)} />
-          <If when={desktopChrome}>
+          <If when={hasWindow}>
             <MenuRow testID="save-image" icon="download" label={L("Save as…", "另存为…")} onSelect={() => void saveImage(src, attachmentName(props.path))} />
           </If>
           <MenuRow testID="zoom-image" icon="zoom-in" label={L("Zoom", "查看大图")} onSelect={() => zoomed.set(true)} />

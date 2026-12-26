@@ -1,37 +1,22 @@
-/** Settings: a titled group of items, each item a row that answers the pointer. */
+// Settings: a titled group of items, and a set of choices as rows.
 import type { JSX, ViewStyle } from "nsh";
-import { Text, View } from "nsh";
+import { View } from "nsh";
 import { Radio, RadioGroup } from "nsh/base";
 import { Icon, type IconName } from "./icons";
-import { alpha, colors } from "./theme";
-import { corner, duration, fill, font, touch } from "./tokens";
+import { Group, RowLine, T } from "./list";
+import { colors, focusRing } from "./theme";
+import { dense, duration } from "./tokens";
 
-/** The settings card's edge and dividers: lighter than `colors.line`, which read too heavy on a large card. */
-export const cardEdge = () => alpha(colors.text, 0.08);
+/** The line between two rows of a card. */
+export const cardEdge = () => colors.line;
 
 /**
- * A titled group of settings items on one card, as the system's Settings: a bold title above, the rows on one filled
- * surface with no edge, and the `hint` as a footnote under it. `aside` sits at the title's end (a count, a quiet action);
- * an empty `title` leaves the card under the page's own heading.
+ * A titled group of settings items on one card. `hint` is the note under it, `aside` sits at the title's end (a count, a
+ * quiet action); an empty `title` leaves the card under the page's own heading.
  */
 export function SettingsGroup(props: { title: string; hint?: string; aside?: JSX.Element; testID?: string; children: JSX.Element }) {
-  const title = () => <Text style={{ paddingHorizontal: 4, fontSize: 14.5, fontWeight: "600", color: colors.text }}>{props.title}</Text>;
-  return (
-    <View testID={props.testID} style={{ gap: 8 }}>
-      {props.aside ? (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <View style={{ flex: 1 }}>{title()}</View>
-          {props.aside}
-        </View>
-      ) : props.title ? title() : null}
-      <View style={{ borderRadius: corner.group, borderCurve: "continuous", backgroundColor: cardFill(), overflow: "hidden" }}>{props.children}</View>
-      {props.hint ? <Text style={{ paddingHorizontal: 4, fontSize: 12.5, lineHeight: 18, color: colors.muted }}>{props.hint}</Text> : null}
-    </View>
-  );
+  return <Group testID={props.testID} title={props.title} trailing={props.aside} foot={props.hint}>{props.children}</Group>;
 }
-
-/** The filled surface of a settings card: a shade off the page, in light and dark. */
-export const cardFill = () => alpha(colors.text, 0.04);
 
 /** The colors of the settings sections' icon tiles (the system's Settings palette). */
 export const tileColors = {
@@ -60,25 +45,24 @@ export function SettingsTile(props: { icon: IconName; color: TileColor; size?: n
   );
 }
 
-/** One item of a `SettingsGroup`: a hairline above all but the `first`, and a ghost hover fill under the pointer. */
+/** One item of a `SettingsGroup`. */
 export function SettingsItem(props: { first?: boolean; testID?: string; style?: ViewStyle; onPress?: () => void; children: JSX.Element }) {
   return (
     <View
       testID={props.testID}
       onPress={props.onPress}
       role={props.onPress ? "button" : undefined}
-      hoverStyle={{ backgroundColor: alpha(colors.text, fill.ghostHover / 2) }}
+      hoverStyle={props.onPress ? { backgroundColor: colors.codeFill } : undefined}
       style={{
         gap: 12,
-        paddingHorizontal: 14,
-        paddingVertical: 11,
-        borderTopWidth: props.first ? 0 : 0.5,
-        borderTopColor: cardEdge(),
+        paddingHorizontal: dense() ? 14 : 16,
+        paddingVertical: dense() ? 11 : 13,
         transitionProperty: "background-color",
         transitionDuration: duration.quick,
         ...props.style,
       }}
     >
+      <RowLine />
       {props.children}
     </View>
   );
@@ -95,29 +79,28 @@ export function SettingsChoices(props: { label: string; choices: SettingsChoice[
   return (
     <RadioGroup>
       <Each of={props.choices} key={(c) => c.id}>
-        {(c, i) => (
+        {(c) => (
           <Radio
             testID={c().testID}
             checked={c().id === props.selected}
             onChange={() => props.onPick(c().id)}
             accessibilityLabel={c().label}
-            hoverStyle={{ backgroundColor: alpha(colors.text, fill.ghostHover / 2) }}
-            activeStyle={{ backgroundColor: alpha(colors.text, fill.ghostPress / 2) }}
+            hoverStyle={{ backgroundColor: colors.codeFill }}
+            activeStyle={{ backgroundColor: colors.wash }}
+            focusStyle={focusRing(-3)}
             style={{
-              minHeight: touch ? 44 : 38, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 8,
-              borderTopWidth: i() === 0 ? 0 : 0.5, borderTopColor: cardEdge(),
+              minHeight: c().detail ? (dense() ? 54 : 60) : dense() ? 42 : 50, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: dense() ? 14 : 16, paddingVertical: 8,
               transitionProperty: "background-color", transitionDuration: duration.quick,
             }}
           >
-            <View style={{ flex: 1, gap: 2 }}>
-              <Text style={{ fontSize: font.sm, color: colors.text }}>{c().label}</Text>
-              <If when={c().detail}>
-                <Text style={{ fontSize: font.xs, color: colors.muted }}>{c().detail}</Text>
-              </If>
+            <RowLine />
+            <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+              <T t="row">{c().label}</T>
+              <If when={c().detail}><T t="subh" c={colors.muted}>{c().detail!}</T></If>
             </View>
             <View style={{ width: 20, alignItems: "center" }}>
               <If when={c().id === props.selected}>
-                <View testID={`choice-check-${c().testID}`}><Icon name="check" size={14} tint={colors.info} /></View>
+                <View testID={`choice-check-${c().testID}`}><Icon name="check" size={dense() ? 15 : 19} weight={2.2} tint={colors.text} /></View>
               </If>
             </View>
           </Radio>

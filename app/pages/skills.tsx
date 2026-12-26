@@ -259,7 +259,7 @@ function Change(props: { desk: Desk; skill: Skill; version: number; read: Read; 
             <Button testID="refuse" disabled={!seen() || !!busy()} label={L("Turn down", "不采纳")} onPress={() => refusing.set(true)} />
             <If when={!props.here}><Button variant="ghost" label={L("Close", "收起")} onPress={() => open.set(false)} /></If>
           </>}>
-            <Button testID="refuse-confirm" tone="danger" variant="outline" loading={busy() === "reject"} label={L("Turn it down", "确定不采纳")} onPress={() => void act("reject")} />
+            <Button testID="refuse-confirm" variant="outline" loading={busy() === "reject"} label={L("Turn it down", "确定不采纳")} onPress={() => void act("reject")} />
             <Button variant="ghost" label={L("Back", "返回")} onPress={() => refusing.set(false)} />
           </If>
         </If>
@@ -474,7 +474,7 @@ function EditSkill(props: { desk: Desk; skill: SkillDetail; done: () => void }) 
     let raw: { path: string; content: string }[] = [];
     if (from.files.some(opaque)) {
       const r = await d.hub.api("POST", "/api/skills/fetch", { want: [{ id: from.id, version: from.version }] });
-      raw = r.data?.skills?.[0]?.files ?? [];
+      raw = (r.data?.skills as { files?: typeof raw }[] | undefined)?.[0]?.files ?? [];
       if (!r.ok || from.files.some((f) => opaque(f) && !raw.some((x) => x.path === f.path))) { busy.set(false); return void error.set(`${L("Not saved: the skill’s other files could not be read.", "没有保存：读不到这个 Skill 的其他文件。")} ${r.ok ? "" : failure(r)}`.trim()); }
     }
     const files = from.files.map((f) => ({ path: f.path, ...(f.exec ? { exec: true } : {}),

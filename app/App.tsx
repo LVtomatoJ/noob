@@ -1,21 +1,21 @@
-// noob chat client: one TSX app for the web (served by the hub), macOS, Linux and phones.
-// Design: the NSH gallery's (~/work/nsh/examples/gallery): its theme tokens (theme.json is the
-// gallery's), its shared UI layer (nsh-gallery-ui: palette, icons, tooltips, scroll bars), its
-// sidebar + toolbar layout; sized up for reading a chat all day (16 pt text, 40 pt controls).
+// Noob's app: one TSX app for the web (served by the hub), macOS, Windows, Linux and phones. Its look is in ui/README.md.
+import "./fonts/NoobSans-Regular.woff2";
+import "./fonts/NoobSans-Medium.woff2";
+import "./fonts/NoobSans-Bold.woff2";
 import { cleanup, effect, platform, signal, openUrl, Storage, untracked, View, safeArea, mount } from "nsh";
 import { Scrollbar } from "nsh/base";
 import { isAvailable as hasWindow, currentWindow } from "nsh/desktop";
 import { type MenuChat, setupAppMenu } from "./app-menu";
-import { Chat } from "./chat";
-import { type Config, createHub, hostCall, loadConfig, KEYS, REAL, systemHeader, setSwitchHub } from "./connect";
+import { type Config, createHub, hostCall, loadConfig, KEYS, REAL, setSwitchHub } from "./connect";
 import { signedInTo } from "./desk";
 import { lang, L } from "./i18n";
-import { windowMaterial, themePref, setTheme, toggleTheme, pickLang } from "./look";
+import { themePref, setTheme, toggleTheme, pickLang } from "./look";
 import { showing, closeNotification, setBadge } from "./push";
 import { clearDocCache } from "./reader";
+import { Shell } from "./shell";
 import { Login } from "./sign-in";
 import { type TrayChat, keepMainWindow, setupTray } from "./tray";
-import { size, scrollbarTheme, colors, touch } from "./ui";
+import { size, scrollbarTheme, colors, touch, words } from "./ui";
 import { watchUpdates, promptForUpdate, askForUpdate, updates } from "./updates-view";
 
 // ---------------------------------------------------------------- app
@@ -31,13 +31,13 @@ function Connected(props: { config: Config; openRef: string | null; onExpired: (
     if (hub.conn() === "unauthorized") props.onExpired();
   });
   return (
-    <Chat
+    <Shell
       hub={hub}
       openRef={props.openRef}
-      onConnection={props.onExpired}
+      onExpired={props.onExpired}
       onTray={props.onTray}
       onMenu={props.onMenu}
-      onDisconnect={async () => {
+      onSignOut={async () => {
         const off = await hostCall<{ endpoint: string | null }>("pushDisable");
         if (off?.endpoint) await hub.api("POST", "/api/push/unsubscribe", { endpoint: off.endpoint });
         await hostCall("setSession", { session: null });
@@ -53,17 +53,13 @@ function Connected(props: { config: Config; openRef: string | null; onExpired: (
 
 function App() {
   if (hasWindow) {
-    // macOS: the traffic lights in line with the sidebar rows' icons (a row's 10 pt margin and 10 pt padding), shown or
-    // folded sidebar alike, so they also sit inside the chat card's corner when it is folded; centred on the header
-    // row (26 pt down).
-    currentWindow().set({ title: "Noob", titleBar: { style: "hidden", height: size.bar, ...(platform.os === "macos" ? { controlsOffset: { x: 20, y: 19 } } : {}) } });
-    // The window's background is the system's material (`nsh.json` `window.backdrop`, which Windows needs when the
-    // window is made): macOS's sidebar material and Windows 11's Acrylic, what is behind the window blurred through it
-    // (Mica only tints the window with the wallpaper).
-    if (windowMaterial) currentWindow().set({ backdrop: platform.os === "windows" ? "popover" : "sidebar" });
+    // macOS: the traffic lights in line with the sidebar's icons, centred on the bar
+    currentWindow().set({ title: "Noob", titleBar: { style: "hidden", height: size.bar, ...(platform.os === "macos" ? { controlsOffset: { x: 18, y: (size.bar - 14) / 2 } } : {}) } });
     keepMainWindow();
   }
   Scrollbar.setTheme(scrollbarTheme);
+  words.back = () => L("Back", "返回");
+  words.close = () => L("Close", "关闭");
   watchUpdates();
   const trayChat = signal<TrayChat | null>(null);
   setupTray(trayChat);
@@ -112,8 +108,7 @@ function App() {
     config.set(null);
   }
   return (
-    // Windows, signed in: the chat's own tint lies over the window's Acrylic, which an opaque fill here would hide.
-    <View style={{ flex: 1, backgroundColor: platform.os === "windows" && windowMaterial && config() ? "transparent" : colors.background, paddingTop: touch && !(systemHeader && config()) ? safeArea().top : 0 }}>
+    <View style={{ flex: 1, backgroundColor: colors.window, paddingTop: touch && !config() ? safeArea().top : 0 }}>
       <If when={ready()}>
         <If
           when={config()}

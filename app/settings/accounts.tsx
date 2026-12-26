@@ -262,7 +262,7 @@ export function AccountRows(props: { settings: Settings }) {
         footer={
           <>
             <If when={cur()?.keys.length}>
-              <Button label={L("Delete", "删除")} variant="ghost" tone="danger" onPress={() => { const r = cur(); if (r) void remove(r); }} testID="account-delete" />
+              <Button label={L("Delete", "删除")} variant="ghost" onPress={() => { const r = cur(); if (r) void remove(r); }} testID="account-delete" />
             </If>
             <View style={{ flex: 1 }} />
             <Button label={L("Cancel", "取消")} variant="ghost" onPress={() => open.set(false)} testID="account-cancel" />

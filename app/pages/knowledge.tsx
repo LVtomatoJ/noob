@@ -212,7 +212,7 @@ export function DocPage(props: { desk: Desk; path: string }) {
 
   const read = async (): Promise<Doc | string> => {
     const r = await d.hub.api("GET", `/api/files/read?path=${encodeURIComponent(props.path)}`);
-    if (r.ok && typeof r.data.content === "string") return { content: r.data.content, version: Number(r.data.version) || 0, updated: r.data.updated };
+    if (r.ok && typeof r.data.content === "string") return { content: r.data.content, version: Number(r.data.version) || 0, updated: r.data.updated as string | undefined };
     return r.status !== 404 ? why(r) : editable() ? { content: "", version: 0 } : L("This file no longer exists.", "这个文件已经不在了。");
   };
   const edit = () => setDraft(props.path, { text: doc()!.content, base: doc()!.content, from: doc()! });
@@ -248,7 +248,7 @@ export function DocPage(props: { desk: Desk; path: string }) {
     problem.set("");
     const r = await d.hub.api("POST", "/api/files/write", { path: props.path, content: x.text, version: x.from.version });
     saving.set(false);
-    if (r.ok) settle({ content: x.text, version: Number(r.data.version), updated: r.data.updated });
+    if (r.ok) settle({ content: x.text, version: Number(r.data.version), updated: r.data.updated as string | undefined });
     else if (r.status === 409) stale.set(true);
     else problem.set(why(r));
   };

@@ -1,26 +1,9 @@
-// What the workbench's overview says, worked out from the pushed status: no UI and no I/O, so the repository's bun tests run it.
+// What the Today page says, worked out from the pushed status: no UI and no I/O, so the repository's bun tests run it.
 import { L } from "./i18n";
+import type { Route } from "./route";
 import { cliName, isQueued, needsLabel, type Status, type TaskInfo } from "./hub";
 
-/** The pages the navigation and the pages themselves open. App.tsx adds the ones only it knows (settings). */
-export type PageRoute =
-  | { name: "projects" }
-  | { name: "automations" }
-  /** One automation; "" makes a new one. */
-  | { name: "automation"; id: string }
-  | { name: "skills" }
-  /** One skill; "" makes a new one. */
-  | { name: "skill"; id: string }
-  | { name: "machines" }
-  | { name: "host"; host: string }
-  | { name: "knowledge" }
-  | { name: "doc"; path: string }
-  /** `state`: the status it opens filtered by (HISTORY_FILTER in App.tsx). */
-  | { name: "tasks"; state?: string }
-  | { name: "reports" }
-  | { name: "task"; id: string };
-
-export type Problem = { id: string; tone: "danger" | "warn"; title: string; detail?: string; /** Where it is dealt with. */ route?: PageRoute; settings?: string };
+export type Problem = { id: string; tone: "danger" | "warn"; title: string; detail?: string; /** Where it is dealt with. */ route?: Route };
 
 const DAY = 86_400_000;
 const LOW_DISK_GB = 10;
@@ -51,7 +34,7 @@ export function problems(s: Status | null, now = Date.now()): Problem[] {
     if (!mine.length || mine.some((a) => a.state !== "cooldown")) continue;
     const until = mine.map((a) => a.until ?? "").filter(Boolean).sort()[0];
     out.push({ id: `quota:${cli}`, tone: "warn", title: L(`${cliName(cli)} is out of quota on every account`, `${cliName(cli)} 所有账号的额度都用完了`),
-      detail: until ? L(`Back ${when(until)}. Work goes to the next runner in its order, or waits.`, `${when(until)} 恢复。期间任务换用顺序里的下一个运行器，没有就等着。`) : undefined, settings: "claude" });
+      detail: until ? L(`Back ${when(until)}. Work goes to the next runner in its order, or waits.`, `${when(until)} 恢复。期间任务换用顺序里的下一个运行器，没有就等着。`) : undefined, route: { name: "setting", section: "claude" } });
   }
   for (const h of s.hosts) {
     const free = h.stats?.diskFreeGB;
@@ -69,18 +52,6 @@ const when = (iso: string) => { const d = new Date(iso), p = (n: number) => Stri
 /** Finished work worth reading: newest first, without runs that found nothing to do. */
 export const results = (s: Status | null, max = 8): TaskInfo[] => (s?.recent ?? []).filter((t) => t.state === "done" && !t.quiet).slice(0, max);
 
-/** The state of everything in one sentence: what the owner has to do comes first, then what is wrong, then what goes on. */
-export function headline(s: Status | null, waiting: number, wrong: number): { title: string; detail: string } {
-  const running = s?.active.length ?? 0, queued = (s?.recent ?? []).filter((t) => isQueued(t.state)).length;
-  // the primary sends the list of machines, so once it is gone the list still has it (as on the Machines page)
-  const online = s?.hosts.filter((h) => !(s.hub?.online === false && h.primary)).length ?? 0;
-  const going = [
-    running ? L(`${running} running`, `${running} 个任务进行中`) : "",
-    queued ? L(`${queued} waiting`, `${queued} 个在排队或等待`) : "",
-    s ? L(`${online} ${online === 1 ? "machine" : "machines"} online`, `${online} 台机器在线`) : "",
-  ].filter(Boolean).join(L(" · ", " · "));
-  const title = waiting ? L(`${waiting} ${waiting === 1 ? "thing needs" : "things need"} you`, `有 ${waiting} 件事等你决定`)
-    : wrong ? L(`${wrong} ${wrong === 1 ? "problem" : "problems"} to look at`, `有 ${wrong} 处异常要看一下`)
-    : running ? L("Work is under way, nothing needs you", "工作正在进行，没有事需要你处理") : L("All quiet, nothing needs you", "一切正常，没有事需要你处理");
-  return { title, detail: going };
-}
+/** The state of everything in a few words: what waits for the owner comes first, then what is wrong. */
+export const headline = (waiting: number, wrong: number): string =>
+  waiting ? L(`${waiting} waiting for you`, `${waiting} 件等你`) : wrong ? L(`${wrong} went wrong`, `${wrong} 件出了问题`) : L("Nothing waits for you", "没有事等你");

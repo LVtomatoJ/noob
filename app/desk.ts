@@ -1,25 +1,29 @@
-// What a page of the workbench gets from the app: the hub's data, the shared stores, and the way to other pages.
-import type { JSX } from "nsh";
-import { L } from "./i18n";
+// What a page gets from the app: the hub's data, the shared stores, and the way to other pages.
+import type { JSX, Signal } from "nsh";
 import type { Channel } from "./channels";
-import type { HubEvent, SettingsView, Status } from "./hub";
-import type { Api } from "./parts";
+import type { Boxes } from "./composer";
+import type { HubEvent } from "./hub";
+import { L } from "./i18n";
+import type { Hub } from "./look";
+import type { Push } from "./push";
+import type { MessageReads } from "./reads";
+import type { Place, Route } from "./route";
+import type { Sender } from "./sender";
+import type { Settings } from "./settings/store";
 import type { Skills } from "./skills";
-import type { PageRoute } from "./workbench";
 import type { IconName } from "./ui";
+export * from "./route";
 
-export type { PageRoute };
-
-/** The pages of the navigation, in order. The workbench is the root of the stack; the others open over it. */
-export type Place = "workbench" | "projects" | "automations" | "skills" | "machines" | "knowledge";
 export const PLACES = (): [Place, string, IconName][] => [
-  ["workbench", L("Workbench", "工作台"), "workbench"],
+  ["today", L("Today", "今天"), "today"],
   ["projects", L("Projects", "项目"), "project"],
   ["automations", L("Automations", "自动化"), "automation"],
   ["skills", "Skills", "skill"],
-  ["machines", L("Machines", "执行节点"), "machine"],
   ["knowledge", L("Knowledge", "知识库"), "knowledge"],
+  ["machines", L("Machines", "执行节点"), "machine"],
+  ["chat", L("Chat", "对话"), "chat"],
 ];
+export const placeName = (p: Place) => PLACES().find((x) => x[0] === p)?.[1] ?? L("Settings", "设置");
 
 const clears: (() => void)[] = [];
 let server = "";
@@ -30,37 +34,66 @@ export const signedInTo = (url: string) => {
   server = url;
 };
 
-export type ProjectTab = "chat" | "tasks" | "about";
-export type ProjectPatch = { name?: string; goal?: string; notes?: string; repos?: string[]; archived?: boolean };
+export type ProjectPatch = { name?: string; goal?: string; notes?: string; repos?: string[]; archived?: boolean; due?: string };
 
 export type Desk = {
-  hub: { api: Api; status: () => Status | null; events: () => HubEvent[] };
+  hub: Hub;
+  /** The window has columns: the sidebar, a list, and what is picked in it. */
   wide: () => boolean;
-  settings: { view: () => SettingsView | null; error: () => string; load: () => unknown; save: (patch: Record<string, unknown>) => unknown };
+  settings: Settings;
+  push: Push;
   /** `error` says why the list could not be read; null until the first answer. */
   projects: { list: () => Channel[]; error: () => string | null; load: () => unknown; unread: (c: Channel) => number; save: (slug: string | null, patch: ProjectPatch) => Promise<string | null> };
   skills: Skills;
+  reads: MessageReads;
+  /** What the owner sends: messages and answers on their way. */
+  sender: Sender;
+  /** What is being written, one box per conversation: "" the main chat, "ask", "task:<id>", "card:<ref>", "project:<slug>". */
+  boxes: Boxes;
+
   /** Opens a page on top of this one; back returns here. */
-  open: (route: PageRoute) => void;
+  open: (route: Route) => void;
+  /** From a place's list: shows it in the last column in place of what is there; on a phone it opens on top. */
+  pick: (route: Route) => void;
+  /** It is what the last column shows, picked in the list. Never on a phone. */
+  selected: (route: Route) => boolean;
   back: () => void;
-  /** The page on top ("channel" is the root page): a page below reads again what was changed over it. */
-  top: () => string;
-  openProject: (slug: string, tab?: ProjectTab) => void;
-  openChat: () => void;
+  /** The page on top: a page below reads again what was changed over it. */
+  top: () => Route;
+  openPlace: (place: Place) => void;
+  /** A project, in its place. */
+  openProject: (slug: string) => void;
+  /** The conversation, at a message. */
+  openChat: (at?: string) => void;
   /** Settings, at one of its sections. */
   openSettings: (section?: string) => void;
+  /** Hand over a job: the panel, with the words and the project already in it. */
+  ask: (start?: { text?: string; project?: string }) => void;
+  search: () => void;
+  /** The keyboard shortcuts. */
+  help: () => void;
+  /** Reads a report, over the page. */
+  read: (doc: { src: string; name: string }) => void;
   /** Markdown, as messages show it; `report`: as a document does, where a single line break is only a wrapped line. */
   rich: (text: string, report?: boolean) => JSX.Element;
-  /** An open card, answerable in place. */
-  card: (event: HubEvent) => JSX.Element;
+
   /** Cards that wait for the owner, oldest first; `id` alone while its event has not arrived. */
-  waiting: () => { id: string; question?: string; task?: string; event?: HubEvent }[];
+  waiting: () => Waiting[];
+  /** How many things wait for the owner: cards, and changes to skills. */
+  waits: () => number;
+  /** The card's event as it stands now, answered or not. */
+  card: (id: string) => HubEvent | undefined;
+  /** The ids already answered, those on their way included. */
+  answered: () => Set<string>;
+  /** The card whose own message box is open ("other instructions"); R opens it. */
+  replying: Signal<string | null>;
   /** Answers a card by its id, as pressing one of its options does. */
   answer: (id: string, choice: string) => unknown;
-  /** Answers on their way: `undo` takes one back while it is held (a few seconds), `resend` tries a failed one again. */
-  sending: () => { id: string; text: string; failed: boolean }[];
-  undo: (id: string) => unknown;
-  resend: (id: string) => unknown;
   /** Bringing every machine to the latest code: how it is going, and asking for it (confirmed first). */
   fleetUpdate: { line: () => { text: string; busy: boolean; tone?: "ok" | "bad" | "muted" | (string & {}) } | null; run: () => void };
+  /** Restarts the app into its new version, after what is on its way has left. */
+  restart: () => unknown;
+  signIn: () => void;
+  signOut: () => void;
 };
+export type Waiting = { id: string; question?: string; task?: string; kind?: string; event?: HubEvent };

@@ -1,14 +1,15 @@
 // The app's own building blocks, shared by App.tsx and the pages in app/pages/: rows, sections, dialogs and fields over
 // the gallery's UI layer (./ui), and what a page of the workbench is made of (Page, Head, Block, TaskLine).
-import { effect, cleanup, platform, safeArea, Scroll, signal, Text, token, untracked, View } from "nsh";
+import { safeArea, Scroll, Text, token, View } from "nsh";
 import type { InputStyle, JSX, ViewStyle } from "nsh";
-import { AlertDialog, Dialog, Input, Menu } from "nsh/base";
+import { Input, Menu } from "nsh/base";
 import { L } from "./i18n";
 import { autonomyLabel, cliKey, cliLabel, cliName, patches, type SettingsView, type TaskInfo } from "./hub";
 import {
-  alpha, Badge, Button, colors, controlFont, corner, edge, fieldFocus, font, hovered, Icon, IconButton, type IndicatorStatus, isDark,
-  leading, menuBox, menuEnter, MenuPanel, MenuRow, pageContent, radius, Separator, size, statusColor, TaskMark, touch,
+  alpha, Badge, Button, colors, controlFont, corner, dense, edge, fieldBox, fieldFocus, font, Group, H, hovered, Icon, type IndicatorStatus,
+  menuBox, menuEnter, MenuPanel, MenuRow, pageContent, Panel, Row, showAlert, size, statusColor, T, TaskMark, touch,
 } from "./ui";
+export { dialogLayer, layers, Meter, showAlert } from "./ui";
 
 export const MONO = "monospace";
 
@@ -47,16 +48,6 @@ export function since(iso?: string, end?: string): string {
   if (!iso) return "";
   const m = Math.max(0, Math.round(((end ? Date.parse(end) : Date.now()) - Date.parse(iso)) / 60000));
   return m < 1 ? L("just now", "刚刚") : m < 60 ? L(`${m} min`, `${m} 分钟`) : m < 1440 ? L(`${Math.floor(m / 60)} h`, `${Math.floor(m / 60)} 小时`) : L(`${Math.floor(m / 1440)} d`, `${Math.floor(m / 1440)} 天`);
-}
-
-/** A short horizontal meter: how full something is, 0..100. */
-export function Meter(props: { pct: number; tone?: "up" | "warn" | "danger" }) {
-  const fill = () => ({ up: colors.up, warn: colors.warn, danger: colors.danger })[props.tone ?? "up"];
-  return (
-    <View style={{ height: 6, borderRadius: 3, backgroundColor: colors.raised, overflow: "hidden" }}>
-      <View style={{ width: `${Math.max(0, Math.min(100, props.pct))}%`, height: 6, borderRadius: 3, backgroundColor: fill() }} />
-    </View>
-  );
 }
 
 export const ago = (iso?: string) => { const s = since(iso); return s === L("just now", "刚刚") || !s ? s : L(`${s} ago`, `${s}前`); };
@@ -136,24 +127,9 @@ export function AutonomyPick(props: { view: SettingsView; area: string; own: str
   );
 }
 
-/** A grouped, inset section: a muted title above, rows on one rounded surface, a hint below. */
-/** `glass`: on a glass sheet, a card that keeps the material's tint and its rows readable over what is behind. */
-export function Section(props: { title?: string; hint?: string; testID?: string; glass?: boolean; children: JSX.Element }) {
-  return (
-    <View testID={props.testID} style={{ gap: 7 }}>
-      <If when={props.title}>
-        <Text style={{ paddingHorizontal: 32, fontSize: 13, fontWeight: "500", color: colors.muted }}>{props.title}</Text>
-      </If>
-      {/* iOS draws a grouped card with no edge, as the system's Settings; elsewhere a hairline, as the composer's. */}
-      <View style={{ marginHorizontal: 16, borderRadius: radius.card, borderCurve: "continuous", overflow: "hidden",
-        ...(props.glass ? { backgroundColor: alpha(colors.surface, 0.75) }
-          : platform.os === "ios" ? { backgroundColor: colors.surface }
-          : { borderWidth: 0.5, borderColor: alpha(colors.text, 0.12), backgroundColor: colors.surface }) }}>{props.children}</View>
-      <If when={props.hint}>
-        <Text style={{ paddingHorizontal: 32, fontSize: 13, lineHeight: 18, color: colors.faint }}>{props.hint}</Text>
-      </If>
-    </View>
-  );
+/** A group of rows on its card, with the page's gutter. */
+export function Section(props: { title?: string; hint?: string; testID?: string; children: JSX.Element }) {
+  return <Group testID={props.testID} title={props.title} foot={props.hint} style={{ paddingHorizontal: 16 }}>{props.children}</Group>;
 }
 
 export function SetRow(props: {
@@ -162,6 +138,7 @@ export function SetRow(props: {
   badge?: JSX.Element;
   detail?: string;
   value?: string;
+  /** Unused: a row draws its own line, which its card cuts off at the top. */
   first?: boolean;
   chevron?: boolean;
   tone?: "danger" | "accent";
@@ -174,181 +151,33 @@ export function SetRow(props: {
   onPress?: () => void;
   testID?: string;
 }) {
-  const press = () => (props.disabled ? undefined : props.onPress);
   return (
-    <View
-      role={props.onPress ? "button" : undefined}
-      testID={props.testID}
-      accessibilityLabel={props.onPress ? [props.label, props.value].filter(Boolean).join("，") : undefined}
-      accessibilityState={props.onPress ? { disabled: !!props.disabled } : undefined}
-      onPress={press()}
-      class={props.onPress && !props.disabled ? "active:bg-raised" : undefined}
-      style={{ minHeight: 46, flexDirection: "row", alignItems: "center", gap: 12, paddingLeft: 16, paddingRight: 14, paddingVertical: 9 }}
-    >
-      <If when={!props.first}>
-        <Separator top inset={props.inset} />
-      </If>
-      {props.leading}
-      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 }}>
-        <Text
-          style={{
-            flexShrink: 1,
-            flexGrow: props.badge ? 0 : 1,
-            fontSize: 16,
-            textAlign: props.tone === "danger" && !props.trailing && !props.chevron ? "center" : "left",
-            color: props.disabled ? colors.faint : props.tone === "danger" ? colors.danger : props.tone === "accent" ? colors.info : colors.text,
-            numberOfLines: 1,
-          }}
-        >
-          {props.label}
-        </Text>
-        {props.badge}
-        </View>
-        <If when={props.detail}>
-          <Text style={{ fontSize: 13, lineHeight: 18, color: colors.muted }}>{props.detail}</Text>
-        </If>
-        {props.below}
-      </View>
-      <If when={props.value}>
-        <Text style={{ flexShrink: 1, fontSize: 15, color: colors.faint, numberOfLines: 1 }}>{props.value}</Text>
-      </If>
-      {props.trailing}
-      <If when={props.chevron}>
-        <Icon name="chevron" size={12} tint={colors.faint} />
-      </If>
-    </View>
+    <Row testID={props.testID} label={[props.label, props.value].filter(Boolean).join("，")} lead={props.leading} trail={props.value} end={props.trailing} go={props.chevron} below={props.below} disabled={props.disabled} onPress={props.onPress}
+      title={props.badge ? <H gap={8}><T t="row" lines={1} style={{ flexShrink: 1 }}>{props.label}</T>{props.badge}</H> : props.label} sub={props.detail} subLines={4} />
   );
 }
 
-/** The dialogs and system alerts on screen, newest last. Escape is the top one's: what is under it (a pending reply, the sidebar, the page) stands back. */
-type Layer = {
-  /** Closes it where NSH does not (`appCloses`); a system alert has none. */
-  close?: () => void;
-  appCloses: boolean;
-};
-export const layers = signal<Layer[]>([]);
-/** Puts a layer on top; the result takes it away. */
-function addLayer(layer: Layer) {
-  layers.set([...untracked(layers), layer]);
-  return () => layers.set(untracked(layers).filter((l) => l !== layer));
-}
-/**
- * Tells Escape about a `Dialog` or `Sheet`. NSH closes the newest one itself (with `closeOnEscape={false}` it asks, by
- * `onCancel`), but not on a hardware keyboard on Android, nor, before NSH 0.11, on Windows while one of its fields has the
- * focus (`fields`): there the app does.
- */
-export function dialogLayer(open: () => boolean, close: () => void, fields = false) {
-  effect(() => {
-    if (!open()) return;
-    cleanup(addLayer({ close: () => untracked(close), appCloses: touch || (fields && platform.os === "windows") }));
-  });
-}
-/** `AlertDialog.show`, on top of the layers while it shows. */
-export const showAlert: typeof AlertDialog.show = async (options) => {
-  const done = addLayer({ appCloses: false });
-  try {
-    return await AlertDialog.show(options);
-  } finally {
-    done();
-  }
-};
-
-/**
- * The settings editors' dialog (keys, MCP servers, commands): one frame for all of them. A floating card with a soft
- * drop instead of a hard edge, the title (and what it edits, `subtitle`) in the header without a rule under it, and
- * the footer's actions: a destructive one (`danger`) on the leading side, as quiet text, Cancel and the main action
- * on the trailing side.
- */
-export function FormDialog(props: {
-  testID: string;
-  open: boolean;
-  title: string;
-  subtitle?: string;
-  /** The subtitle is an identifier (a key's name): monospace. */
-  mono?: boolean;
-  width?: number;
-  onClose: () => void;
-  footer: JSX.Element;
-  /** The body scrolls when it outgrows the window (the MCP server form). */
-  scroll?: boolean;
-  children: JSX.Element;
-}) {
-  dialogLayer(() => props.open, () => props.onClose(), true);
-  const body = <View style={{ gap: 18, paddingHorizontal: 24, paddingTop: 18, paddingBottom: 4 }}>{props.children}</View>;
+/** An editor over a page (a key, a server, a command): its fields, then a destructive action (`danger`) at the start and Cancel and the main action at the end. */
+export function FormDialog(props: { testID: string; open: boolean; title: string; subtitle?: string; /** The subtitle is an identifier (a key's name). */ mono?: boolean; width?: number; onClose: () => void; footer: JSX.Element; /** Unused: every panel scrolls when it outgrows the window. */ scroll?: boolean; children: JSX.Element }) {
   return (
-    <Dialog
-      testID={props.testID}
-      open={props.open}
-      animation="fade"
-      // it would close itself, whatever onClose decides, and a press on what opened it would then do nothing
-      closeOnBackdropPress={false}
-      closeOnEscape={false}
-      onCancel={() => props.onClose()}
-      backdropClass="bg-scrim"
-      style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 16, pointerEvents: "box-none" }}
-    >
-      <View
-        style={{
-          width: "100%",
-          maxWidth: props.width ?? 460,
-          maxHeight: "100%",
-          borderRadius: corner.dialog,
-          borderCurve: "continuous",
-          borderWidth: 0.5,
-          borderColor: alpha(colors.text, isDark() ? 0.14 : 0.08),
-          backgroundColor: colors.surface,
-          boxShadow: isDark() ? "0 24px 56px -12px rgba(0,0,0,0.6), 0 2px 8px rgba(0,0,0,0.3)" : "0 24px 56px -16px rgba(0,0,0,0.22), 0 2px 8px rgba(0,0,0,0.06)",
-          overflow: "hidden",
-        }}
-      >
-        <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, paddingLeft: 24, paddingRight: 14, paddingTop: 18 }}>
-          <View style={{ flex: 1, minWidth: 0, gap: 4, paddingTop: 2 }}>
-            <Text style={{ fontSize: font.lg, lineHeight: leading.lg, fontWeight: "600", color: colors.text }}>{props.title}</Text>
-            <If when={props.subtitle}>
-              <Text testID={`${props.testID}-subtitle`} style={{ fontSize: props.mono ? 12.5 : font.xs + 1, lineHeight: leading.xs + 2, color: colors.muted, numberOfLines: 2, ...(props.mono ? { fontFamily: MONO } : {}) }}>{props.subtitle}</Text>
-            </If>
-          </View>
-          <IconButton icon="close" size="sm" label={L("Close", "关闭")} shortcut="Esc" onPress={props.onClose} />
-        </View>
-        <If when={props.scroll} else={body}>
-          {/* The body fades out under the title and over the actions, which no hairline parts from it. */}
-          <View style={{ flexShrink: 1, minHeight: 0, maskImage: fadeTop() }}>
-            <Scroll style={{ flexShrink: 1, maskImage: fadeBottom() }}><View style={{ paddingBottom: EDGE_FADE }}>{body}</View></Scroll>
-          </View>
-        </If>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 24, paddingTop: 22, paddingBottom: 20 }}>{props.footer}</View>
-      </View>
-    </Dialog>
+    <Panel testID={props.testID} open={props.open} title={props.title} sub={props.subtitle} width={props.width ?? 480} fields onClose={props.onClose}
+      foot={<View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>{props.footer}</View>}>{props.children}</Panel>
   );
 }
 
 /** A form field's label: quieter than the dialog's title, so the fields read as one group under it. */
 export function FieldLabel(props: { label: string }) {
-  return <Text style={{ fontSize: font.xs + 1, lineHeight: leading.xs, fontWeight: "500", color: colors.muted }}>{props.label}</Text>;
+  return <T t="foot" w={500} c={colors.muted}>{props.label}</T>;
 }
 
 /** A field's hint under it. */
 export function FieldHint(props: { text: string }) {
-  return <Text style={{ fontSize: font.xs, lineHeight: leading.xs + 1, color: colors.faint }}>{props.text}</Text>;
+  return <T t="foot" c={colors.muted}>{props.text}</T>;
 }
 
-/**
- * The look every text field of a form shares (`Field`, a multi-line field): the field fill and hairline, a firmer edge
- * under the pointer, and on focus a stronger edge (`fieldFocus`) with no ring around it.
- */
-export const fieldLook = (): InputStyle => ({
-  paddingHorizontal: 12,
-  borderRadius: corner.field,
-  borderCurve: "continuous",
-  borderWidth: 1,
-  borderColor: colors.fieldBorder,
-  backgroundColor: colors.field,
-  color: colors.text,
-  transitionProperty: "border-color, outline-color",
-  transitionDuration: 120,
-});
-export const fieldHover = (): ViewStyle => ({ borderColor: alpha(colors.text, 0.24) });
+/** The look every text field of a form shares (`Field`, `TextArea`). */
+export const fieldLook = (): InputStyle => ({ ...fieldBox(), paddingHorizontal: touch ? 18 : 12, color: colors.text, transitionProperty: "outline-color", transitionDuration: 120 });
+export const fieldHover = (): ViewStyle => ({});
 
 export function Field(props: {
   label: string;
@@ -387,7 +216,7 @@ export function Field(props: {
         focusStyle={fieldFocus()}
         style={{
           ...fieldLook(),
-          height: props.big ? 56 : touch ? 44 : 36,
+          height: props.big ? 56 : size.field,
           fontSize: controlFont,
           ...(props.big ? { fontSize: 26, letterSpacing: 10, textAlign: "center", fontVariant: ["tabular-nums"] } : {}),
         }}

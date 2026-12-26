@@ -2,7 +2,7 @@
 // A project is a "channel" in files and code.
 import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
 import { type Channel, slugify } from "../channels";
-import { type Desk, keepsWriting } from "../desk";
+import { type Desk, keepsWriting, sameRoute } from "../desk";
 import { activityLine, areaAutonomy, areaClis, automationTitle, dayKey, dayLabel, everyLabel, needsLabel, type TaskInfo } from "../hub";
 import { L } from "../i18n";
 import { ago, AutonomyPick, Block, Empty, failure, Field, FieldHint, FormDialog, giveUp, Head, Line, MONO, Page, Problem, RunnerPick, showAlert, TaskLine, TextArea } from "../parts";
@@ -106,7 +106,7 @@ function ProjectLine(props: { desk: Desk; project: Channel }) {
     <Line testID={`project-${c().slug}`} title={c().name} end={ago(c().last_activity)} dim={archived()}
       detail={[going(), c().goal].filter(Boolean).join("\n")} label={[c().name, going(), c().goal].filter(Boolean).join(L(", ", "，"))}
       mark={<Indicator status={waiting() ? "waiting" : running() ? "running" : "idle"} />}
-      onPress={() => d.openProject(c().slug, archived() ? "about" : undefined)} />
+      onPress={() => d.pick({ name: archived() ? "about" : "project", slug: c().slug })} />
   );
 }
 
@@ -140,7 +140,7 @@ export function ProjectsPage(props: { desk: Desk }) {
           <If when={showArchived() || asked()}><View><Each of={archived()} key={(c) => c.slug}>{(c) => <ProjectLine desk={d} project={c()} />}</Each></View></If>
         </Block>
       </If>
-      <ProjectForm desk={d} form={form()} onChange={form.set} onSaved={(slug) => d.openProject(slug, "about")} />
+      <ProjectForm desk={d} form={form()} onChange={form.set} onSaved={(slug) => d.pick({ name: "about", slug })} />
     </Page>
   );
 }
@@ -284,7 +284,7 @@ function Details(props: { desk: Desk; project: Channel }) {
     files.set(((r.data.files ?? []) as File[]).filter((f) => ["/", "."].some((end) => f.path.startsWith(`knowledge/${slug}${end}`))));
   };
   // again on every return to this page: a file may have been written on the one that covered it
-  const onTop = computed(() => d.top() === "channel");
+  const onTop = computed(() => sameRoute(d.top(), { name: "about", slug }));
   effect(() => { if (onTop()) untracked(() => void readFiles()); });
   const main = `knowledge/${slug}.md`;
 

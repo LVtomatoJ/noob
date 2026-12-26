@@ -139,7 +139,7 @@ function McpEditor(props: { settings: Settings }) {
       footer={
         <>
           <If when={!isNew()}>
-            <Button label={L("Delete", "删除")} variant="ghost" tone="danger" onPress={() => void remove()} testID="mcp-delete" />
+            <Button label={L("Delete", "删除")} variant="ghost" onPress={() => void remove()} testID="mcp-delete" />
           </If>
           <View style={{ flex: 1 }} />
           <Button label={L("Cancel", "取消")} variant="ghost" onPress={close} testID="mcp-cancel" />

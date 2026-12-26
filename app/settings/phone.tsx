@@ -1,9 +1,10 @@
 // The settings on a phone: one page per part.
+import type { Route } from "../desk";
 import { platform, View, Text,  } from "nsh";
 import { demoLabel, toggleDemo } from "../connect";
 import { autonomyLabel, mediaDaysOf, NOTIFY_KINDS, QUIET_PRESETS, quietKey } from "../hub";
 import { L, LANGS, lang } from "../i18n";
-import { type Hub, type Route, Mark, SegmentedControl, THEME_PREFS, themeTitle, themePref, setTheme, type ThemePref, LangChoices } from "../look";
+import { type Hub, Mark, SegmentedControl, THEME_PREFS, themeTitle, themePref, setTheme, type ThemePref, LangChoices } from "../look";
 import { SetRow, Section, showAlert } from "../parts";
 import { type Push, notifyModel, Steps } from "../push";
 import { SECRETS_HINT, ALLOW_HINT, AllowIpRows } from "./access";
@@ -41,7 +42,7 @@ export function PhoneSettings(props: { hub: Hub; push: Push; settings: Settings;
       label={phoneSectionTitle(s)}
       value={value?.()}
       chevron
-      onPress={() => props.onOpen(s === "notify" ? { name: "notify" } : { name: "settings", section: s })}
+      onPress={() => props.onOpen({ name: "setting", section: s })}
       testID={s === "notify" ? "settings-notify" : `settings-section-${s}`}
     />
   );
@@ -53,7 +54,7 @@ export function PhoneSettings(props: { hub: Hub; push: Push; settings: Settings;
           role="button"
           testID="settings-section-account"
           accessibilityLabel={`${phoneSectionTitle("account")}，${hostText(props.hub.cfg.url)}，${connLabel(props.hub.conn())}`}
-          onPress={() => props.onOpen({ name: "settings", section: "account" })}
+          onPress={() => props.onOpen({ name: "setting", section: "account" })}
           class="active:bg-raised"
           style={{ flexDirection: "row", alignItems: "center", gap: 14, paddingLeft: 16, paddingRight: 14, paddingVertical: 12 }}
         >

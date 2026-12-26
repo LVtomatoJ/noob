@@ -18,9 +18,6 @@
     }
   },
   "appearance": "system",
-  "window": {
-    "backdrop": "sidebar"
-  },
   "theme": "app/theme.json",
   "web": {
     "host": "./app/host.js"
