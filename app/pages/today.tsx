@@ -7,7 +7,7 @@ import { Composer, composerNow } from "../composer";
 import type { Desk, Route, Waiting } from "../desk";
 import { activityLine, automationTitle, cardText, choicesOf, cliName, dateTimeOf, dayKey, everyLabel, type HubEvent, isQueued, recommended, type TaskInfo, timeOf } from "../hub";
 import { L, lang } from "../i18n";
-import { askLine, optionText, optionWords, shortGitHubRefs } from "../message";
+import { askLine, optionWords, shortGitHubRefs } from "../message";
 import { ago, since } from "../parts";
 import { pendingCardBody } from "./skills-common";
 import { headline, type Problem, problems, results } from "../today";
@@ -55,8 +55,6 @@ const mark = (name: IconName) => <Icon name={name} size={dense() ? 17 : 20} weig
 // ---------------------------------------------------------------- a phone
 
 export type Compare = Extract<Block, { type: "compare" }>;
-/** An option in words, without its letter. */
-export const answerLabel = (e: HubEvent, c: string) => optionText(e, c).replace(/^\s*[A-Z]\s*[:：.、)]\s*/, "");
 /** The first thing that waits, opened up: the question large, the proof as figures, the answer under the thumb. `settled`: it has stood there long enough for a press to be meant for it. */
 function First(props: { desk: Desk; w: Waiting; settled: () => boolean }) {
   const d = props.desk, a = () => asks(props.w);

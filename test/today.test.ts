@@ -57,12 +57,12 @@ test("knowledge: archives and former roles are history, the owner's files come f
 test("a sign-in waits for 30 minutes, or until its machine says that no account needs one", () => {
   const card = { id: "1", ts: at(0.2), from: "hub@a", kind: "login", ref: "L-0003", text: "" } as const; // 12 minutes ago
   const host = (seen: string, state: string) => status({ hosts: [{ host: "a", caps: [], seen, accounts: [{ cli: "codex", name: "default", state }] as any }] });
-  expect(loginOpen(card, null, NOW)).toBe(true);
-  expect(loginOpen(card, host(at(0), "login"), NOW)).toBe(true);
-  expect(loginOpen(card, host(at(0.3), "ok"), NOW)).toBe(true); // it said so before it asked
-  expect(loginOpen(card, host(at(0), "ok"), NOW)).toBe(false);
-  expect(loginOpen({ ...card, from: "hub@b" }, host(at(0), "ok"), NOW)).toBe(true);
-  expect(loginOpen({ ...card, ts: at(0.51) }, null, NOW)).toBe(false);
+  expect(loginOpen(card, null, [], NOW)).toBe(true);
+  expect(loginOpen(card, host(at(0), "login"), [], NOW)).toBe(true);
+  expect(loginOpen(card, host(at(0.3), "ok"), [], NOW)).toBe(true); // it said so before it asked
+  expect(loginOpen(card, host(at(0), "ok"), [], NOW)).toBe(false);
+  expect(loginOpen({ ...card, from: "hub@b" }, host(at(0), "ok"), [], NOW)).toBe(true);
+  expect(loginOpen({ ...card, ts: at(0.51) }, null, [], NOW)).toBe(false);
 });
 
 test("bare words answer a card only where it offers them", () => {

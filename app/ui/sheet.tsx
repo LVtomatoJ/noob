@@ -8,7 +8,7 @@ import { IconButton } from "./controls";
 import { Icon, type IconName } from "./icons";
 import { dialogLayer } from "./layers";
 import { T } from "./list";
-import { BarButton, footRoom, tabRoom, words } from "./screen";
+import { BarButton, footRoom, Frame, tabRoom, words } from "./screen";
 import { colors, float, focusRing, hovered, sheet } from "./theme";
 import { corner, isWide } from "./tokens";
 
@@ -37,8 +37,8 @@ export type PanelProps = {
 
 /** One thing to read or fill in, over the page it belongs to. */
 export function Panel(props: PanelProps) {
-  dialogLayer(() => props.open, () => props.onClose(), props.fields);
-  return <If when={isWide()} else={<Below {...props} />}><Middle {...props} /></If>;
+  const top = dialogLayer(() => props.open, () => props.onClose(), props.fields);
+  return <Frame.Provider value={{ back: () => undefined, top, over: true }}><If when={isWide()} else={<Below {...props} />}><Middle {...props} /></If></Frame.Provider>;
 }
 
 function Middle(props: PanelProps) {

@@ -35,7 +35,7 @@ test("a waiting card is answered in place, and the answer can be taken back whil
   await app.waitFor("id:opt-D-0001-B");
   expect(app.layout("id:opt-D-0001-B")!.x).toBeLessThan(app.layout("id:opt-D-0001-A")!.x);
   await app.press("id:opt-D-0001-B");
-  await app.waitFor("id:answer-sent >> text:Answered: 升级");
+  await app.waitFor("id:answer-sent >> text:Answered: B: 升级");
   expect(app.shows("id:needs-you")).toBe(false);
   await app.press("id:undo-answer");
   await app.waitFor("id:needs-you");
@@ -128,6 +128,11 @@ test("Other instructions replies to the item from the composer, undo restores it
   await app.waitFor("id:composer");
   expect(app.value("id:composer")).toBe("先等一周");
   await app.press("id:send");
+  await go(app, "machines"); // from elsewhere the note brings the card back with it
+  await app.press("id:sent-note >> text:Undo");
+  await app.waitFor("id:card-D-0001 >> id:composer");
+  expect(app.value("id:composer")).toBe("先等一周");
+  await app.press("id:send");
   await app.clock!.runFor(8000);
   await app.waitUntil(() => posts.length === 1);
   expect(posts[0]).toMatchObject({ text: "先等一周", reply_to: "D-0001" });
@@ -140,7 +145,7 @@ test("macOS decision and proposal tags remain visible message text", async () =>
   expect(app.shows("text:/P-H0001/")).toBe(true);
 });
 
-for (const alt of [false, true]) test(alt ? "Alt+number answers while the cursor is in the composer" : "number keys answer the pending decision; r replies to it", async () => {
+for (const alt of [false, true]) test(alt ? "Alt+number answers while the cursor is in the composer" : "number keys answer the pending decision with the button in that place; r replies to it", async () => {
   const posts: Posts = [];
   const app = await open("./App.tsx", { ...wide, network: hub(posts) });
   await app.waitFor("id:opt-D-0001-B");
@@ -148,7 +153,7 @@ for (const alt of [false, true]) test(alt ? "Alt+number answers while the cursor
   await app.waitFor("id:composer");
   if (alt) await app.type("id:composer", "");
   else await app.keyboard.press("escape");
-  await app.keyboard.press(alt ? "alt+2" : "2");
+  await app.keyboard.press(alt ? "alt+1" : "1"); // B, the recommended one, stands first
   await app.clock!.runFor(8000);
   await app.waitUntil(() => posts.length === 1);
   expect(posts[0].text).toBe("D-0001 B");
@@ -493,13 +498,13 @@ test("a new skill reads more evidence only on demand, and an older server can la
   expect(app.shows("id:publish")).toBe(false);
 });
 
-test("each option shows the number key that picks it, whatever its place; a phone shows none", async () => {
+test("each option shows the number that picks it: its place, the recommended one first; a phone shows none", async () => {
   const app = await open("./App.tsx", { ...wide, network: hub([]) });
-  for (const [c, key] of [["A", "1"], ["B", "2"], ["C", "3"]]) await app.waitFor(`id:opt-D-0001-${c} >> text:${key}`);
+  for (const [c, key] of [["B", "1"], ["A", "2"], ["C", "3"]]) await app.waitFor(`id:opt-D-0001-${c} >> text:${key}`);
   const small = await open("./App.tsx", { ...phone, network: hub([]) });
   await small.press("id:first-open");
   await small.waitFor("id:opt-D-0001-A");
-  expect(small.shows("id:opt-D-0001-A >> text:1")).toBe(false);
+  expect(small.shows("id:opt-D-0001-A >> text:2")).toBe(false);
 });
 
 test("options keep their letters where the question speaks of them by letter", async () => {

@@ -84,6 +84,19 @@ describe("a message on its way", () => {
     await app.waitUntil(() => !app.shows("id:sent-check"));
   });
 
+  test("taken back while a reply is being written, its words join the reply", async () => {
+    const posts: Posts = [], app = await chat({ ...WINDOW, network: hub(posts), clock: {} });
+    await app.type("id:composer", "看一下日志");
+    await app.submit("id:composer");
+    await app.press("id:other-D-0001");
+    await app.type("id:composer", "先等一周");
+    await app.press("id:recall-send");
+    expect(app.value("id:composer")).toBe("看一下日志\n先等一周");
+    await app.submit("id:composer");
+    await app.clock!.runFor(8000);
+    expect(posts).toMatchObject([{ text: "看一下日志\n先等一周", reply_to: "D-0001" }]);
+  });
+
   test("nothing moves when the hub has it and the way to take it back goes", async () => {
     const posts: Posts = [];
     const app = await chat({ ...WINDOW, network: hub(posts, [{ id: "above", ts: ts(1), from: "agent", kind: "notice", text: "上面的一句" }]) });
@@ -250,6 +263,38 @@ describe("handing over a job", () => {
     expect(app.value("id:composer")).toBe("");
     await app.waitUntil(() => posts.length === 1, { timeout: 8000 });
     expect(posts[0]).toMatchObject({ text: "发错了" });
+  });
+
+  test("taken back after the panel was closed, it opens again with the words and the project; the next job starts without one", async () => {
+    const posts: Posts = [], chans = [{ slug: "site", name: "Site", status: "active", created: ts(-900), last_activity: ts(5), stale: false, count: 0, refs: [], items: [] }];
+    const app = await ask({ ...WINDOW, network: { ...hub(posts), [`GET ${URL}/api/channels`]: { body: { channels: chans } } }, clock: {} });
+    await app.waitFor("text:Site");
+    await app.press("id:ask-project");
+    await app.press("id:ask-project-site");
+    await app.type("id:composer", "发错了");
+    await app.keyboard.press("mod+enter");
+    await app.waitFor("id:ask-sent");
+    await app.press("id:ask-close");
+    await app.press("id:sent-note >> text:Undo");
+    await app.waitFor("id:ask-project >> text:Site");
+    expect(app.value("id:ask >> id:composer")).toBe("发错了");
+    await app.press("id:ask >> id:send");
+    await app.press("id:ask-close");
+    await app.clock!.runFor(8000);
+    expect(posts).toMatchObject([{ text: "发错了", channel: "site" }]);
+    await app.keyboard.press("mod+n");
+    await app.waitFor("id:ask-project >> text:No project");
+  });
+
+  test("words found by the search go on a line of their own under what is half written", async () => {
+    const app = await ask({ ...WINDOW, network: server([]) });
+    await app.type("id:composer", "先说一句");
+    await app.press("id:ask-close");
+    await app.keyboard.press("mod+k");
+    await app.type("id:search-field", "死链");
+    await app.press("text:Hand over a job");
+    await app.waitFor("id:ask");
+    expect(app.value("id:ask >> id:composer")).toBe("先说一句\n死链");
   });
 
   test("one that could not be sent says so, keeps the words and is tried again", async () => {

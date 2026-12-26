@@ -7,24 +7,24 @@ import { createNavStack, Dialog, NavPage, NavStack, Sheet } from "nsh/base";
 import { focusedWindow, isAvailable as hasWindow, Window } from "nsh/desktop";
 import type { MenuChat } from "./app-menu";
 import { badgeCount, isWaiting } from "./badge";
-import { composerNow, createBoxes } from "./composer";
+import { type Boxes, composerNow, written } from "./composer";
 import { conversationNow } from "./conversation";
 import { hostCall } from "./connect";
 import { type Desk, type Place, type Route, sameRoute, type Tab, tabOf, type Waiting } from "./desk";
 import { DropTarget } from "./drop";
 import { HelpSheet } from "./help";
-import { asksOf, choicesOf, choiceLabel, type HubEvent, loginOpen, slashQuery } from "./hub";
+import { asksOf, choicesOf, choiceLabel, type HubEvent, loginOpen, offered, slashQuery } from "./hub";
 import { L, lang } from "./i18n";
 import { type Hub, READER_WIDTH, toggleTheme } from "./look";
-import { answerText, type Outgoing } from "./message";
+import { answerText, optionWords, type Outgoing } from "./message";
 import { Push as phonePush } from "./native-push";
 import { type NotifyRules, notificationFor } from "./notify";
 import { OfflineBar } from "./offline";
-import { AskPanel, openAsk } from "./pages/ask";
+import { AskPanel, closeAsk, openAsk } from "./pages/ask";
 import { PLACE, pageOf } from "./pages";
 import { NoobPage } from "./pages/noob";
-import { openSearch, SearchPanel } from "./pages/search";
-import { answerLabel, asks, change } from "./pages/today";
+import { closeSearch, openSearch, SearchPanel } from "./pages/search";
+import { asks, change } from "./pages/today";
 import { clearNotification, closeNotification, createPush, setBadge, showing, systemNotifications } from "./push";
 import { clearDocCache, DocPane, reading, readerAt, releaseKeyboard } from "./reader";
 import { createChannels, createMessageReads } from "./reads";
@@ -36,8 +36,8 @@ import { fleetLine, updateAllMachines } from "./settings/version";
 import { Sidebar } from "./sidebar";
 import { createSkills } from "./skills";
 import { TRAY, type TrayChat } from "./tray";
-import { answersOf, TrayPanel } from "./tray-window";
-import { colors, corner, dialogLayer, Frame, isWide, layers, Note, sheet, size, TabBar, tabRoom, touch } from "./ui";
+import { answersOf, TRAY_BOX, TrayPanel } from "./tray-window";
+import { colors, corner, dialogLayer, Frame, isWide, layers, menus, Note, sheet, showAlert, size, TabBar, tabRoom, touch } from "./ui";
 import { updates } from "./updates-view";
 
 const ROOT = { name: "root" } as const;
@@ -49,21 +49,43 @@ const elsewhere = () => untracked(focusedWindow)?.id === TRAY;
 /** Brings the window to the front, where closing it only hid it. */
 const front = () => { if (hasWindow) untracked(() => Window.get("main"))?.focus(); };
 
-export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () => void; onSignOut: () => void; onTray?: (chat: TrayChat | null) => void; onMenu?: (chat: MenuChat | null) => void }) {
+export function Shell(props: { hub: Hub; boxes: Boxes; openRef?: string | null; /** What a notification asked for is on screen. */ onOpened?: () => void; onExpired: () => void; onSignOut: () => void; onTray?: (chat: TrayChat | null) => void; onMenu?: (chat: MenuChat | null) => void }) {
   const hub = props.hub, wide = isWide;
   const settings = createSettings(hub);
   const push = createPush(hub, settings.toast.show);
   const reads = createMessageReads(hub);
   const channels = createChannels(hub, reads);
   const skills = createSkills(hub);
-  const boxes = createBoxes();
-  const sender = createSender(hub, (o) => {
-    boxes.putBack(o);
-    if (o.ref && sameRoute(top(), { name: "card", id: o.ref })) replying.set(o.ref);
-    if (o.channel && o.box === `project:${o.channel}` && !sameRoute(top(), { name: "project", slug: o.channel })) desk.openProject(o.channel);
+  const boxes = props.boxes;
+  const inReach = (box: string) => (box === TRAY_BOX ? elsewhere() : composerNow()?.box === box);
+  /** Today's field and the tray's are there only at times: what was written in one of them returns to the panel for jobs. */
+  const passing = (o: Outgoing) => o.box === "today" || o.box === TRAY_BOX;
+  /** Opens the place of the field that got a message back, unless it is in reach. `own`: something else was written there, so its project stays. */
+  const reopen = (o: Outgoing, own = false) => {
+    const box = o.box ?? "", [at, id] = box.split(":");
+    if (box === "ask" || !inReach(box)) {
+      if (elsewhere()) front();
+      uncover(box === "ask");
+      if (box === "ask") desk.ask(own ? undefined : { project: o.channel ?? "" });
+      else if (at === "project") desk.openProject(id);
+      else if (at === "task" || at === "card") { open({ name: at, id }); if (at === "card") replying.set(id); }
+      else desk.openChat();
+    }
     setTimeout(() => { if (!elsewhere()) composerNow()?.focus(); }, 50);
-  });
-  cleanup(clearDocCache); // a different hub or a sign-out starts with no reports kept from the last one
+  };
+  const sender = createSender(hub, (o) => untracked(() => {
+    const back = passing(o) && !inReach(o.box!) ? { ...o, box: "ask" } : o, own = written(boxes.of(back.box ?? ""));
+    boxes.putBack(back);
+    reopen(back, own);
+  }));
+  /** This session ends: what has not left goes back to its field. The result is the last of it. */
+  const giveBack = () => {
+    const left = sender.rest().map((o) => (passing(o) ? { ...o, box: "ask" } : o));
+    left.forEach(boxes.putBack);
+    return left.at(-1) ?? null;
+  };
+  cleanup(() => { uncover(); clearDocCache(); boxes.unsent = giveBack() ?? boxes.unsent; }); // the next to sign in starts without this one's dialogs and reports
+  effect(() => { const o = boxes.unsent; if (!o || !hub.loaded()) return; boxes.unsent = null; setTimeout(() => reopen(o), 50); });
 
   // ---- where the owner is: a place, and the pages open in it
   const place = signal<Place>("today");
@@ -137,7 +159,9 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
 
   const helping = signal(false), replying = signal<string | null>(null);
   effect(() => { const id = replying(), t = top(); if (id && !(t.name === "card" && t.id === id)) replying.set(null); });
-  const show = (r: Route) => (r.name in PLACE ? enter(r.name as Place) : enter("today", r));
+  /** A page asked for from outside the pages is not to open under what lies over them. */
+  const uncover = (keepAsk = false) => { if (!keepAsk) closeAsk(); closeSearch(); helping.set(false); unfolded.set(false); };
+  const show = (r: Route) => { uncover(); if (r.name in PLACE) enter(r.name as Place); else enter("today", r); };
   const goto = (ref: string) => {
     clearNotification(ref);
     show(/^T-/.test(ref) ? { name: "task", id: ref } : { name: "card", id: ref });
@@ -154,7 +178,19 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
     return true;
   };
   /** A notification was pressed. */
-  const called = (ref: string) => { front(); goto(ref); };
+  const called = (ref: string) => { front(); goto(ref); props.onOpened?.(); };
+  /** What was sent leaves before this session ends. True once it did, or when the owner goes all the same: `then` says what becomes of the rest. */
+  const leave = async (then: string) => {
+    await Promise.race([sender.flush(), new Promise((r) => setTimeout(r, 8000))]);
+    const left = untracked(sender.outbox);
+    if (!left.length) return true;
+    const lines = left.slice(-3).map((o) => (isAnswer(o) ? `${o.text.split(" ")[0]} ${answerText(o.text)}` : o.text.split("\n")[0] || L("An image", "图片")));
+    const r = await showAlert({
+      title: L(`${left.length} not sent yet`, `还有 ${left.length} 条没发出去`), description: [...lines, "", then].join("\n"),
+      actions: [{ id: "stay", label: L("Stay", "先不走"), role: "cancel" }, { id: "leave", label: L("Go on anyway", "仍然继续"), role: "destructive" }],
+    });
+    return r.action === "leave";
+  };
   const desk: Desk = {
     hub, wide, settings, push, skills, reads, sender, boxes,
     projects: { list: channels.list, error: channels.error, load: channels.load, unread: channels.unread, save: channels.save },
@@ -164,7 +200,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
     openPlace: (p) => enter(p),
     openProject: (slug) => enter("projects", { name: "project", slug }),
     openChat: (at) => (at ? enter("chat", { name: "chat", at }) : enter("chat")),
-    openSettings: (section) => enter("settings", ...(section ? [{ name: "setting", section } as const] : [])),
+    openSettings: (section) => { uncover(); enter("settings", ...(section ? [{ name: "setting", section } as const] : [])); },
     ask: (start) => openAsk(desk, start),
     search: () => openSearch(),
     help: () => helping.set(true),
@@ -176,17 +212,20 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
     replying,
     answer: (id, choice) => { if (unsent()) return; const t = untracked(top); sender.answer(id, choice); if (!untracked(wide) && t.name === "card" && t.id === id) nav.pop(); },
     fleetUpdate: { line: () => fleetLine(hub), run: () => void updateAllMachines(hub) },
+    leave: () => leave(L("The words return to the fields they were written in.", "写的字会回到原来的输入框。")),
     restart: async () => {
-      await sender.flush();
+      if (!(await leave(L("The words return to the fields they were written in. Images have to be added again.", "写的字会回到原来的输入框，图片要重新添加。")))) return;
+      const left = giveBack();
       const forget = await boxes.keep();
       await updates.install();
       await forget(); // the install failed: this run still holds the words
+      if (left) reopen(left);
     },
     signIn: props.onExpired,
-    signOut: props.onSignOut,
+    signOut: async () => { if (await leave(L("Signing out discards them.", "退出登录后就没有了。"))) await props.onSignOut(); },
   };
-  setTaskLink((id) => open({ name: "task", id }));
-  setCardLink((id) => open({ name: "card", id }));
+  setTaskLink((id) => { uncover(); open({ name: "task", id }); });
+  setCardLink((id) => { uncover(); open({ name: "card", id }); });
   setKnownRepos(computed(() => { const m = new Map<string, string>(); for (const e of hub.events()) reposIn(`${e.text}\n${(e.options ?? []).join("\n")}`, m); return m; }));
   setTaskState((id) => { const s = hub.status(); return [...(s?.active ?? []), ...(s?.recent ?? [])].find((t) => t.id === id)?.state ?? (s?.active?.some((t) => t.id === id) ? "active" : undefined); });
   // what was said about a task is read once its page is open
@@ -267,11 +306,11 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
   });
   // answered meanwhile, here or elsewhere: there is nothing to look at any more
   const news = () => { const f = fresh(); return f && waiting().some((w) => w.id === f.id) ? f : null; };
-  const review = () => untracked(() => { const w = waiting()[0], c = change(desk); if (w) goto(w.id); else if (c) show(c.route); else enter("today"); });
+  const review = () => untracked(() => { const w = waiting()[0], c = change(desk); if (w) goto(w.id); else show(c ? c.route : { name: "today" }); });
   const panel: TrayChat["panel"] = (frame) => <TrayPanel desk={desk} frame={frame} says={says} />;
   effect(() => props.onTray?.({
     waits: desk.waits(), review, settings: () => desk.openSettings(), panel,
-    cards: waiting().map((w) => ({ title: asks(w).title, open: () => goto(w.id), answers: answersOf(w).map((a) => ({ label: a.label, give: () => sender.answer(w.id, a.id) })) })),
+    cards: waiting().map((w) => ({ title: asks(w).title, open: () => goto(w.id), answers: hub.offline() ? [] : answersOf(w).map((a) => ({ label: a.label, give: () => desk.answer(w.id, a.id) })) })),
   }));
   cleanup(() => props.onTray?.(null));
 
@@ -287,8 +326,8 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
     if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(180, "easeInEaseOut"));
     folded.update((f) => !f);
   };
-  /** A dialog or a sheet is over the page: what the keys would act on is out of sight. */
-  const covered = () => untracked(layers).length > 0;
+  /** A dialog, a sheet or a menu is over the page: what the keys would act on is out of sight, or not meant. */
+  const covered = () => untracked(layers).length > 0 || untracked(menus) > 0;
   /** J / K: the next or the previous thing that waits. */
   const step = (by: number) => {
     const list = untracked(waiting);
@@ -298,8 +337,17 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
     if (untracked(place) === "today" && untracked(wide)) pick({ name: "card", id: next.id });
     else goto(next.id);
   };
-  /** 1 to 9: an option of a decision. On a list a number would approve that item and turn the others down, whatever is ticked. */
-  const choose = (n: number) => { if (covered()) return; const e = untracked(() => target((x) => !!choicesOf(x).length)), c = e?.kind === "decision" && choicesOf(e)[n]; if (e && c && !unsent()) sender.answer(e.ref!, c); };
+  /** 1 to 9 on a decision: the option in that place, as the page or the conversation lists them. On a list one number would
+   *  approve that item and turn the others down, whatever is ticked: there they do nothing. */
+  let given = "", givenAt = 0;
+  const choose = (n: number) => untracked(() => {
+    if (covered()) return;
+    const e = target((x) => !!choicesOf(x).length), c = e?.kind === "decision" ? (top().name === "card" ? offered(e) : choicesOf(e))[n] : undefined;
+    // the next card takes the place of the one just answered: the second press of two is not meant for it
+    if (!e || !c || (given !== e.ref && Date.now() - givenAt < 500) || unsent()) return;
+    given = e.ref!; givenAt = Date.now();
+    sender.answer(given, c);
+  });
   const compose = () => { if (covered()) return; const c = composerNow(); if (c) c.focus(); else desk.ask(); };
   const reply = () => {
     const id = untracked(() => target()?.ref);
@@ -309,7 +357,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
   };
   effect(() => props.onMenu?.({
     sidebar: !rail(), pending: waiting().length, settings: () => desk.openSettings(), toggleSidebar: fold,
-    go: desk.openPlace, tasks: () => open({ name: "tasks" }), next: () => step(1), previous: () => step(-1), reply,
+    go: (p) => show({ name: p }), tasks: () => { uncover(); open({ name: "tasks" }); }, next: () => step(1), previous: () => step(-1), reply,
     bottom: () => conversationNow()?.toEnd(), compose: () => desk.ask(), search: desk.search, shortcuts: desk.help,
   }));
   cleanup(() => props.onMenu?.(null));
@@ -319,11 +367,8 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
     // the same moves with Alt work while typing, so the cursor never has to leave the field
     "alt+j": () => step(1), "alt+k": () => step(-1), "alt+r": reply, "alt+g": () => conversationNow()?.toEnd(), ...digits("alt+") }), { when: "always" });
   keymap.bind(here({ "/": compose, "shift+/": () => helping.set(!untracked(helping)), j: () => step(1), k: () => step(-1), r: reply, g: () => conversationNow()?.toEnd(), "shift+g": () => conversationNow()?.toEnd(), ...digits("") }), { when: "notEditing" });
-  // Mod+Z takes a held message back only while nothing is being written; otherwise the key is the field's own undo.
-  effect(() => {
-    if (boxes.writing() || !sender.outbox().some((o) => o.state === "held")) return;
-    cleanup(keymap.bind("mod+z", () => { sender.undo(); }, { when: "always" }));
-  });
+  // Mod+Z takes back what the note offers to; in a field it is that field's own undo (an empty message box: see `Composer`).
+  effect(() => { if (!layers().length && sender.outbox().some((o) => o.state === "held")) cleanup(keymap.bind("mod+z", () => { sender.undo(); })); });
   // Escape is NSH's: it closes the newest menu, alert or dialog, else leaves the focused field, else goes back a page. A
   // binding takes the key from all of them, so there is one only for what NSH does not do by itself.
   effect(() => {
@@ -376,19 +421,21 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
     if (o.state === "failed") return L(`Not sent: ${o.text}`, `没有发出去：${o.text}`);
     if (!isAnswer(o)) return o.ref ? L("Sent", "已发出") : L("Handed over", "已交代");
     const [, id, a] = o.text.match(/^(\S+) (\S+)$/)!, e = card(id);
-    return L("Answered: ", "已答复：") + (e && e.kind === "decision" ? answerLabel(e, a) : /^(all|none)$/.test(a) ? choiceLabel(a) : answerText(o.text));
+    return L("Answered: ", "已答复：") + (e && e.kind === "decision" ? optionWords(e, a) : /^(all|none)$/.test(a) ? choiceLabel(a) : answerText(o.text));
   };
 
   /** The project in the last column. */
   /** The project the sidebar marks: one that was picked. The first one, which opens with the place, leaves the mark at the place. */
   const project = () => { const r = pages()[0]; return place() === "projects" && r !== auto && r?.name === "project" ? r.slug : null; };
   const dropping = signal<string[] | null>(null); // a file drag over the window: the offered files (empty until the system reports them)
+  /** A dialog without a message box takes no file, and neither does the page under it. */
+  const drops = () => !covered() || !!composerNow();
   return (
     <View
       testID="drop-window"
-      onFileDragEnter={(e?: { uris?: string[] }) => dropping.set(e?.uris ?? [])}
+      onFileDragEnter={(e?: { uris?: string[] }) => { if (drops()) dropping.set(e?.uris ?? []); }}
       onFileDragLeave={() => dropping.set(null)}
-      onFileDrop={({ uris }) => { dropping.set(null); if (!composerNow()) desk.ask(); setTimeout(() => composerNow()?.drop(uris), 50); }}
+      onFileDrop={({ uris }) => { dropping.set(null); if (!drops()) return; if (!composerNow()) desk.ask(); setTimeout(() => composerNow()?.drop(uris), 50); }}
       style={{ flex: 1, flexDirection: "row", backgroundColor: colors.window, overflow: "hidden" }}
     >
       <If when={wide()}>

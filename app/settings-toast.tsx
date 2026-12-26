@@ -29,9 +29,9 @@ export function createSettingsToast() {
   cleanup(() => { disposed = true; clearInterval(timer); manager.dispose(); });
   return {
     entries, expanded, dismiss,
-    show(message: string, timeout = 2000) {
+    show(message: string) {
       if (disposed) return;
-      manager.push("settings-saved", message, { timeout });
+      manager.push("settings-saved", message, { timeout: 2000 });
       run();
     },
   };

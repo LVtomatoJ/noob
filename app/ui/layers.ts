@@ -9,6 +9,8 @@ type Layer = {
   appCloses: boolean;
 };
 export const layers = signal<Layer[]>([]);
+/** Menus open now (`MenuPanel` counts itself): NSH closes them, but a key of the page would act on what is behind one. */
+export const menus = signal(0);
 /** Puts a layer on top; the result takes it away. */
 function addLayer(layer: Layer) {
   layers.set([...untracked(layers), layer]);
@@ -17,13 +19,12 @@ function addLayer(layer: Layer) {
 /**
  * Tells Escape about a `Dialog` or `Sheet`. NSH closes the newest one itself (with `closeOnEscape={false}` it asks, by
  * `onCancel`), but not on a hardware keyboard on Android, nor, before NSH 0.11, on Windows while one of its fields has the
- * focus (`fields`): there the app does.
+ * focus (`fields`): there the app does. The result says whether it is the one on top.
  */
-export function dialogLayer(open: () => boolean, close: () => void, fields = false) {
-  effect(() => {
-    if (!open()) return;
-    cleanup(addLayer({ close: () => untracked(close), appCloses: touch || (fields && platform.os === "windows") }));
-  });
+export function dialogLayer(open: () => boolean, close: () => void, fields = false): () => boolean {
+  const layer: Layer = { close: () => untracked(close), appCloses: touch || (fields && platform.os === "windows") };
+  effect(() => { if (open()) cleanup(addLayer(layer)); });
+  return () => layers().at(-1) === layer;
 }
 /** `AlertDialog.show`, on top of the layers while it shows. */
 export const showAlert: typeof AlertDialog.show = async (options) => {

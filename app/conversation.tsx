@@ -141,7 +141,7 @@ export function Conversation(props: {
   const toEnd = () => { unseen.set(0); go(untracked(timeline).length - 1, true); };
   // opened, and again when a project's history arrives: at the end, unless the reader has scrolled up meanwhile
   effect(() => { feed(); if (untracked(atEnd)) settle(); });
-  /** A message asked for (a search result): shown once it is here, in a longer page where it is old. The search goes further back than the feed. */
+  /** A message asked for (a search result): shown once it is here, in a longer page where it is old. */
   let wanted = props.at;
   effect(() => {
     const all = shown(), at = wanted ? all.findIndex((e) => e.id === wanted) : -1;
@@ -149,7 +149,7 @@ export function Conversation(props: {
     if (at < 0) {
       wanted = undefined;
       atEnd.set(true);
-      return d.settings.toast.show(L("That message is older than what Chat holds", "那条消息太早了，对话里已经没有"), 6000);
+      return;
     }
     const id = wanted;
     wanted = undefined;

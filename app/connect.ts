@@ -106,6 +106,9 @@ export const ipBlocked = (status: number, data: unknown): string | null =>
 
 /** Failed reconnects in a row before the owner hears about it; anything shorter recovers silently. */
 const OFFLINE_AFTER = 5;
+/** Between two tries, in ms: short breaks end in one of the first; after those each waits twice as long, up to the pace of the
+ * status poll. An address that is turned away, or a network without WebSockets, costs the Worker some 2,200 requests a day, not 57,000. */
+const RETRY_EVERY = 3000, RETRY_MOST = 120_000;
 /** Heartbeat: a socket can die silently (sleep, network switch, idle NAT timeout) and never fire `close`, leaving the
  * chat "live" but frozen. Ping on this interval; no frame back within STALE_AFTER means the socket is dead. */
 const PING_EVERY = 25_000;
@@ -254,7 +257,7 @@ export function createHub(cfg: Config) {
       retry = setTimeout(async () => {
         await loadFeed();
         stream();
-      }, 3000);
+      }, Math.min(RETRY_MOST, RETRY_EVERY * 2 ** Math.max(0, failures - OFFLINE_AFTER)));
     };
   }
 
@@ -316,10 +319,11 @@ export function createHub(cfg: Config) {
     }
   }
 
-  /** Drops a silently dead socket and reconnects at once, catching up on what was missed. */
+  /** Drops a silently dead socket and reconnects at once, catching up on what was missed. The next tries are quick again. */
   function revive() {
     const dead = socket;
     socket = null;
+    failures = 0;
     try { dead?.close(); } catch { /* already gone */ }
     clearTimeout(retry);
     void loadFeed().then(stream);
@@ -347,6 +351,7 @@ export function createHub(cfg: Config) {
     if (lifecycle() !== "active") return untracked(keep); // the system may end the app from here on
     untracked(() => {
       if (disposed) return;
+      if (failures && !socket) return revive(); // the next try may be two minutes away
       void loadFeed();
       if (socket?.readyState !== 1 || Date.now() - lastFrame < PING_EVERY) return;
       const sent = Date.now();

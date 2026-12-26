@@ -229,6 +229,9 @@ export function recommended(e: HubEvent): string | null {
   return m?.[1].trim().match(/^(?:all|none|[A-Za-z]|\d+)(?=$|[\s:：.)、,，(（])/i)?.[0] ?? null;
 }
 
+/** Its choices in the order its page shows them: the recommended one first. */
+export const offered = (e: HubEvent) => { const rec = recommended(e); return choicesOf(e).sort((a, b) => Number(b === rec) - Number(a === rec)); };
+
 /** A card's text without the line that names the recommended option, which carries a mark instead. A line that says more than which one stays. */
 export function cardText(text: string): string {
   const m = recommendLine(text);

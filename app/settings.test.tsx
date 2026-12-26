@@ -409,7 +409,7 @@ describe("account and connection", () => {
     expect(posts.length).toBe(0); // held: it can still be taken back
     return app;
   }
-  for (const [name, button] of [["signing out", "logout"], ["switching to the demo", "switch-demo"]] as const) test(`${name} first sends what already reads as sent; when that fails it stays and says so`, async () => {
+  for (const [name, button] of [["signing out", "logout"], ["switching to the demo", "switch-demo"]] as const) test(`${name} first sends what already reads as sent; when that fails it asks`, async () => {
     const order: string[] = [], posts: { text: string }[] = [], end = { [`POST ${URL}/api/auth/logout`]: () => (order.push(`logout after ${posts.length}`), { body: { ok: true } }) };
     const app = await said(posts, end);
     await app.press(`id:${button}`);
@@ -418,9 +418,12 @@ describe("account and connection", () => {
     await app.waitUntil(() => (button === "logout" ? app.shows("id:sign-in") : app.storage()["hub.url"] === "http://demo"));
     expect(order).toEqual(button === "logout" ? ["logout after 1"] : []);
     const off = await said([], { ...end, [`POST ${URL}/api/messages`]: { status: 500 } });
+    let say = "Stay";
+    off.onDialog((d) => (d.title === "1 not sent yet" ? say : "Sign out"));
     await off.press(`id:${button}`);
     await off.waitFor("text:Not sent: please do X");
     expect(off.shows("id:settings-account")).toBe(true);
+    say = "Go on anyway";
     await off.press(`id:${button}`);
     await off.waitUntil(() => !off.shows("id:settings-account"));
   });

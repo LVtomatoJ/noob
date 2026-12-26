@@ -5,16 +5,15 @@ import { Blocks } from "../blocks-view";
 import { Composer } from "../composer";
 import type { Desk } from "../desk";
 import { isDoc, recentDocs } from "../files";
-import { answerOf, asksOf, automationOf, cardText, choicesOf, type HubEvent, mediaUrl, merge, recommended, TAGS, type TaskInfo } from "../hub";
+import { answerOf, asksOf, automationOf, cardText, choicesOf, type HubEvent, mediaUrl, merge, offered, recommended, TAGS, type TaskInfo } from "../hub";
 import { L } from "../i18n";
 import { MediaRow } from "../media";
-import { answerText, askLine, optionText, optionWords, shortGitHubRefs } from "../message";
+import { answerText, askLine, optionWords, shortGitHubRefs } from "../message";
 import { ago } from "../parts";
 import { BarButton, Button, colors, dense, Group, H, Icon, Para, Row, Screen, Story, T, touch, V } from "../ui";
 import { Approved, Offers, offersOf } from "./offers";
 import { asks, firstWords, nextToday, WaitingGroup } from "./today";
 
-const option = (e: HubEvent, c: string) => optionText(e, c).replace(/^\s*[A-Z]\s*[:：.、)]\s*/, "") || c;
 const skip = "忽略";
 const other = () => L("Something else…", "其他指示…");
 const later = () => L("Later", "以后再说");
@@ -157,7 +156,7 @@ function Question(props: { d: Desk; e: HubEvent }) {
     if (!a) return L("Already answered", "已经答复");
     if (approved().length) return L(`Approve ${approved().length}`, `批准 ${approved().length} 件`);
     if (items.length && /^(none|都不要)$/i.test(a)) return L("None", "都不要");
-    return choicesOf(e).includes(a) ? option(e, a) : a === skip ? answerText(`${id} ${a}`) : a;
+    return choicesOf(e).includes(a) ? optionWords(e, a) : a === skip ? answerText(`${id} ${a}`) : a;
   };
   // Keep the answer under the pointer while Undo is available. Only a local, delivered answer moves a window on.
   let sent = false;
@@ -170,12 +169,11 @@ function Question(props: { d: Desk; e: HubEvent }) {
     cleanup(() => clearTimeout(timer));
   });
   const choose = (c: string) => { if (open()) d.sender.answer(id, c); };
-  const undo = () => { const o = pending(); if (o && d.sender.undo(o.id) && o.ref) d.replying.set(id); };
-  const choices = choicesOf(e), rec = recommended(e);
-  const ordered = [...choices].sort((a, b) => Number(b === rec) - Number(a === rec));
+  const undo = () => { const o = pending(); if (o) d.sender.undo(o.id); };
+  const rec = recommended(e), ordered = offered(e);
   const long = () => ordered.length > 3 || ordered.some((c) => optionWords(e, c).length > (d.wide() ? 48 : 30));
-  // The recommended one stands first, but the number keys keep the order of the hub, as in the tray's window: each says its own.
-  const digit = (c: string) => { const n = choices.indexOf(c) + 1; return touch || n > 9 ? undefined : String(n); };
+  // the number that picks it is its place here, the recommended one first
+  const digit = (c: string) => { const n = ordered.indexOf(c) + 1; return touch || n > 9 ? undefined : String(n); };
   const button = (c: string, grow = false) => <Button testID={`opt-${id}-${c}`} label={optionWords(e, c)} kbd={digit(c)} variant={c === rec ? "you" : "secondary"}
     size="lg" grow={grow} disabled={d.hub.offline()} accessibilityLabel={c === rec ? L(`${optionWords(e, c)}, recommended`, `${optionWords(e, c)}，推荐`) : optionWords(e, c)} onPress={() => choose(c)} />;
   const no = () => <Button testID={`opt-${id}-none`} size="lg" grow={!d.wide()} disabled={d.hub.offline()} label={L("None", "都不要")} onPress={() => choose(e.kind === "menu" ? "都不要" : "none")} />;
