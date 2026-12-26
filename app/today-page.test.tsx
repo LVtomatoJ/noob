@@ -41,6 +41,19 @@ describe("today", () => {
     await app.waitFor("id:page-task");
   });
 
+  test("a screen reader hears what a sighted reader sees: the words of a row, and beside a note its way back", async () => {
+    const app = await open("./App.tsx", { ...phone, storage: { "hub.url": "http://demo", "hub.token": "demo", "hub.notifyAsked": "1", "hub.lang": "en" } });
+    await app.waitFor("id:problem-T-0112");
+    const name = (what: string) => app.accessibility(what)!.name;
+    expect(name("id:problem-T-0112")).toMatch(/^Dependency audit: .*Failed · The new major version/);
+    expect(name("id:running-T-0118")).toMatch(/npm outdated.*min$/);
+    expect(name("id:first-D-0041 >> role:button >> nth=0")).toMatch(/45 \/ 50 Before.*50 \/ 50 After/);
+    // VoiceOver does not enter a named status or a button, so nothing to press may be inside one
+    await app.press("id:first-yes");
+    await app.waitFor("id:note-action");
+    expect(app.accessibility("role:status")!.children).toEqual([]);
+  });
+
   for (const size of [phone, wide]) test(`${size.platform}: every place opens and leads back`, async () => {
     const app = await open("./App.tsx", { ...size, network: hub([]) });
     for (const place of ["projects", "skills", "knowledge", "machines", "chat", "settings", "automations", "today"] as const) await go(app, place);

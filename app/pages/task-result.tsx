@@ -101,7 +101,7 @@ export function Products(props: { m: TaskModel }) {
         </If>
         <Each of={m.pulls()} key={(p) => p.url}>{(p) =>
           <Row testID="task-pull" icon="merge" title={`PR #${p().number} · ${p().title.slice(0, 120)}`} lines={2} sub={p().repo} trail={pullLabel(p().state)} go
-            end={<If when={p().question}>{(w) => <View testID="task-waiting">
+            beside={<If when={p().question}>{(w) => <View testID="task-waiting">
               <View role="button" testID="task-decision" accessibilityLabel={w().question} style={{ minHeight: dense() ? 32 : 44, justifyContent: "center" }}
                 onPress={() => d.open({ name: "card", id: w().id })}><Badge variant="you" label={L("Your decision", "等你决定")} /></View>
             </View>}</If>}

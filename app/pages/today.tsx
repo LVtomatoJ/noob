@@ -64,7 +64,7 @@ function First(props: { desk: Desk; w: Waiting }) {
   const label = (c: string) => answerLabel(e()!, c);
   return (
     <View testID={`first-${props.w.id}`} style={{ gap: 14, paddingTop: 18, paddingHorizontal: 16, paddingBottom: 16 }}>
-      <View role="button" accessibilityLabel={a().title} onPress={() => d.pick(route())} activeStyle={{ opacity: 0.8 }} focusStyle={focusRing()} style={{ gap: 12 }}>
+      <View role="button" onPress={() => d.pick(route())} activeStyle={{ opacity: 0.8 }} focusStyle={focusRing()} style={{ gap: 12 }}>
         <T t="title2" c={colors.onYou} lines={4}>{a().title}</T>
         <If when={figures()} else={<If when={a().sub}><T t="subh" c={colors.onYou} lines={3}>{a().sub}</T></If>}>{(f) => <Figures of={f()} />}</If>
       </View>

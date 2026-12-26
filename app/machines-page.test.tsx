@@ -206,7 +206,7 @@ describe("machines", () => {
     expect(app.shows("id:page-host >> text:linux-box")).toBe(true);
     await app.waitFor("id:machine-running >> text:截图检查 gallery");
     await app.waitFor("id:resources >> text:/60/");
-    await app.press("id:page-host >> label:T-0005 修复登录页");
+    await app.press("id:recent-T-0005");
     await app.waitFor("id:page-task");
   });
 

@@ -132,7 +132,7 @@ export function Steps(props: { st: Settings; steps: Step[]; next: number }) {
             <Row testID={s().id} onPress={toggle} label={expanded() ? s().title + " " + s().hint : s().title} lines={0}
               lead={<Icon name={expanded() ? "chevron-up" : "chevron-down"} size={16} tint={colors.muted} />}
               title={`${i() + 1}. ${s().title}`} sub={expanded() ? s().hint : stored(s()) ? L("Saved", "已保存") : undefined} subLines={0}
-              end={<Button testID={stored(s()) ? `${s().actionID}-edit` : s().actionID}
+              beside={<Button testID={stored(s()) ? `${s().actionID}-edit` : s().actionID}
                 label={s().label ?? (stored(s()) ? L("Edit", "编辑") : L("Paste", "粘贴"))}
                 size={touch ? "md" : "sm"} disabled={opening() || !!st.saving() || (s().key ? !st.secrets() : !s().url)}
                 onPress={() => void run(s(), i())} />} />

@@ -315,7 +315,7 @@ export function Running(props: { desk: Desk; h: Machine; detail?: boolean; rows?
         const step = () => (line()?.quiet ? line()?.text : a()?.command || a()?.step || line()?.text || a()?.model)?.slice(0, 320);
         const time = () => since(t().started, new Date(props.now).toISOString());
         return (
-          <Row testID={`machine-task-${t().id}`} label={`${t().id} ${t().title}`} minHeight={large() ? 80 : wide() ? 48 : 62} onPress={() => props.desk.open({ name: "task", id: t().id })}
+          <Row testID={`machine-task-${t().id}`} minHeight={large() ? 80 : wide() ? 48 : 62} onPress={() => props.desk.open({ name: "task", id: t().id })}
             lead={<Ring size={large() ? 26 : dense() ? 16 : 20} />}
             title={<T t={large() ? "title3" : "row"} w={props.detail || wide() ? 600 : 500} lines={props.detail ? 2 : 1}>{t().title}</T>}
             sub={(!wide() || props.detail) && step() ? <Live testID={`machine-step-${t().id}`} mono={!!a()?.command && !line()?.quiet} lines={props.detail ? 2 : 1} c={line()?.quiet ? colors.warn : colors.muted}>{step()!}</Live> : undefined}

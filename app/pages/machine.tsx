@@ -135,7 +135,7 @@ export function MachineDetail(props: { desk: Desk; host: string }) {
           <Group title={L("Recent", "最近")}>
             <If when={!tasks().length}><Row title={L("No finished tasks yet", "还没有完成的任务")} c={colors.muted} /></If>
             <Each of={tasks()} key={(t) => t.id}>{(t) => (
-              <Row testID={`recent-${t().id}`} label={`${t().id} ${t().title}`} title={t().title} trail={ago(t().finished)}
+              <Row testID={`recent-${t().id}`} title={t().title} trail={ago(t().finished)}
                 sub={t().state && t().state !== "done" ? STATE_OF()[t().state!]?.[0] ?? t().state : undefined}
                 onPress={() => d.open({ name: "task", id: t().id })} />
             )}</Each>

@@ -367,7 +367,7 @@ describe("what starts next", () => {
     await app.waitUntil(() => s.cancelled.length === 1);
     expect(s.cancelled).toEqual(["T-0236"]);
     expect(s.limits).toEqual([5]);
-    await app.press("label:T-0236 macos-check · 2026-11-04 10:00");
+    await app.press("id:task-row >> text:Waiting on external result");
     await app.waitFor("id:page-task");
   });
 });

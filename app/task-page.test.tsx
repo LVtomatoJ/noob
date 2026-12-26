@@ -302,7 +302,7 @@ test("a finished task pairs the comparison and open question with its changed fi
   expect(app.shows("id:task-compare >> text:50")).toBe(true);
   expect(app.shows("id:task-changes >> text:+11")).toBe(true);
   expect(app.shows("id:task-pull >> text:待合并")).toBe(true);
-  expect(app.shows("id:task-pull >> text:等你决定")).toBe(true);
+  expect(app.shows("id:task-waiting >> text:等你决定")).toBe(true);
   await app.press("id:task-pull");
   expect(app.openedUrls()).toEqual(["https://github.com/acme/website/pull/42"]);
   await app.press("id:task-waiting >> id:task-decision");

@@ -175,7 +175,7 @@ function Due(props: { board: Board; a: Automation; list?: boolean }) {
         <ListRow testID={`automation-${id}`} label={label()} title={automationTitle(a())} lines={2} selected={d.selected(r)} onPress={() => d.pick(r)}
           sub={<V><T t="subh" c={bad() ? colors.warn : colors.muted} num lines={2}>{[when()?.label ?? day(), when() ? cadence() : whenOf(a())].filter(Boolean).join(" · ")}</T>
             <If when={live()}>{(task) => <H gap={5}><Ring size={13} /><Live mono={!!task().activity?.command}>{step(task()) || L("Running", "正在运行")}</Live></H>}</If>
-            <RunMessage desk={d} id={id} /></V>} end={controls()} />
+            <RunMessage desk={d} id={id} /></V>} beside={controls()} />
       </If>
     </>
   );

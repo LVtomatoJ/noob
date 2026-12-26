@@ -405,7 +405,7 @@ export function PhoneVersions(props: { desk: Desk; skill: SkillDetail; read: Ver
                 sub={versionByLine(v())}
                 minHeight={64}
                 onPress={isRemoval(v()) ? undefined : () => toggle(v().version)}
-                end={
+                beside={
                   !isRemoval(v()) ? (
                     <If when={rollback()} else={
                       <Button testID={`compare-${v().version}`} size="sm" label={isOpen() ? L("Hide", "收起") : L("Changes", "看改动")} onPress={() => toggle(v().version)} />

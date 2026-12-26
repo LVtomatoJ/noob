@@ -59,7 +59,7 @@ export const RowLine = (props: { inset?: number; you?: boolean }) => (
 
 type RowProps = {
   title: JSX.Element;
-  /** The accessible name when the title is not a string, or says too little. */
+  /** The accessible name, where the row's own words, which are its name otherwise, are not the right ones. */
   label?: string;
   sub?: JSX.Element;
   icon?: IconName;
@@ -68,8 +68,10 @@ type RowProps = {
   lead?: JSX.Element;
   /** Grey words at the end. */
   trail?: string;
-  /** A control at the end. */
+  /** At the end: more words, a mark; a control only in a row that is not pressed itself. */
   end?: JSX.Element;
+  /** A control at the end of a row that is pressed. It stands beside the part that is: VoiceOver does not enter a button. */
+  beside?: JSX.Element;
   /** It opens something: a chevron at the end. */
   go?: boolean;
   you?: boolean;
@@ -93,22 +95,24 @@ type RowProps = {
 export function Row(props: RowProps) {
   const lead = () => props.lead ?? (props.icon ? <Icon name={props.icon} size={dense() ? 18 : 23} tint={props.you ? colors.onYou : props.iconTint ?? colors.text} /> : null);
   const pad = () => (dense() ? 14 : 16);
-  const inset = () => (props.lead || props.icon ? pad() + (dense() ? 20 + 11 : 28 + 12) : pad());
+  const gap = () => (dense() ? 11 : 12);
+  const inset = () => (props.lead || props.icon ? pad() + (dense() ? 20 : 28) + gap() : pad());
   const second = () => (props.you ? colors.onYou : colors.muted);
-  return withMenu(props.menu, (open) => (
+  const split = "beside" in props;
+  const row = (open: () => boolean) => (
     <View
       testID={props.testID}
       role={props.onPress ? "button" : undefined}
-      accessibilityLabel={props.onPress ? props.label ?? (typeof props.title === "string" ? props.title : undefined) : undefined}
+      accessibilityLabel={props.onPress ? props.label : undefined}
       accessibilityState={props.onPress && props.disabled ? { disabled: true } : undefined}
       onPress={props.onPress && (() => { if (!props.disabled) props.onPress!(); })}
       hoverStyle={props.onPress && !props.disabled ? { backgroundColor: props.you ? "rgba(74,10,0,0.14)" : colors.codeFill } : undefined}
       activeStyle={props.onPress && !props.disabled ? { backgroundColor: props.you ? colors.youFill : colors.wash } : undefined}
       focusStyle={props.onPress ? focusRing(-3) : undefined}
-      style={{ minHeight: props.minHeight ?? (props.sub ? (dense() ? 54 : 60) : dense() ? 42 : 50), flexDirection: "row", alignItems: "center", gap: dense() ? 11 : 12, paddingLeft: pad(), paddingRight: 14, paddingVertical: dense() ? 8 : 9, borderRadius: 0,
+      style={{ minHeight: props.minHeight ?? (props.sub ? (dense() ? 54 : 60) : dense() ? 42 : 50), flexDirection: "row", alignItems: "center", gap: gap(), paddingLeft: pad(), paddingRight: split ? 0 : 14, paddingVertical: dense() ? 8 : 9, borderRadius: 0, ...(split ? { flex: 1, minWidth: 0 } : {}),
         backgroundColor: open() ? colors.wash : "transparent", opacity: props.disabled ? 0.45 : 1, transitionProperty: "background-color", transitionDuration: duration.quick }}
     >
-      <RowLine inset={inset()} you={props.you} />
+      <If when={!split}><RowLine inset={inset()} you={props.you} /></If>
       <If when={props.lead || props.icon}><View style={{ width: dense() ? 20 : 28, alignItems: "center", flexShrink: 0 }}>{lead()}</View></If>
       <View style={{ flex: 1, minWidth: 0, gap: dense() ? 0 : 1 }}>
         {typeof props.title === "string" ? <T t="row" w={props.w} c={props.c ?? (props.you ? colors.onYou : colors.text)} lines={props.lines ?? 1}>{props.title}</T> : props.title}
@@ -119,7 +123,8 @@ export function Row(props: RowProps) {
       {props.end}
       <If when={props.go}><View style={{ marginRight: -4, opacity: 0.7 }}><Icon name="chevron" size={dense() ? 14 : 16} weight={2.4} tint={second()} /></View></If>
     </View>
-  ));
+  );
+  return withMenu(props.menu, (open) => (split ? <H gap={gap()} style={{ paddingRight: 14 }}><RowLine inset={inset()} you={props.you} />{row(open)}{props.beside}</H> : row(open)));
 }
 
 /** Plain words inside a card. */
@@ -152,18 +157,22 @@ export function ListGroup(props: { title?: string; trailing?: string; you?: bool
 export function ListRow(props: RowProps & { selected?: boolean }) {
   const lead = () => props.lead ?? (props.icon ? <Icon name={props.icon} size={dense() ? 18 : 21} tint={props.you ? colors.onYou : props.iconTint ?? colors.text} /> : null);
   const second = () => (props.you ? colors.onYou : colors.muted);
-  return withMenu(props.menu, (open) => (
+  const split = "beside" in props;
+  const hover = () => (props.selected || !props.onPress ? undefined : { backgroundColor: props.you ? "rgba(74,10,0,0.14)" : colors.codeFill });
+  const shape = (open: () => boolean): ViewStyle => ({ borderRadius: props.you ? 12 : corner.item, borderCurve: "continuous",
+    backgroundColor: props.selected ? (props.you ? colors.youFill : colors.selected) : open() ? colors.codeFill : "transparent", boxShadow: props.selected && props.you ? "inset 0 1px 2px rgba(60,6,0,0.45)" : undefined });
+  const row = (open: () => boolean) => (
     <View
       testID={props.testID}
       role={props.onPress ? "button" : undefined}
-      accessibilityLabel={props.label ?? (typeof props.title === "string" ? props.title : undefined)}
+      accessibilityLabel={props.label}
       accessibilityState={{ selected: !!props.selected }}
       onPress={props.onPress}
-      hoverStyle={props.selected || !props.onPress ? undefined : { backgroundColor: props.you ? "rgba(74,10,0,0.14)" : colors.codeFill }}
+      hoverStyle={split ? undefined : hover()}
       activeStyle={props.onPress ? { backgroundColor: props.you ? colors.youFill : colors.selected } : undefined}
       focusStyle={focusRing(-2)}
-      style={{ minHeight: props.sub ? (dense() ? 50 : 58) : dense() ? 34 : 46, paddingVertical: 6, paddingHorizontal: 10, borderRadius: props.you ? 12 : corner.item, borderCurve: "continuous", flexDirection: "row", alignItems: "center", gap: 10, cursor: "default",
-        backgroundColor: props.selected ? (props.you ? colors.youFill : colors.selected) : open() ? colors.codeFill : "transparent", boxShadow: props.selected && props.you ? "inset 0 1px 2px rgba(60,6,0,0.45)" : undefined,
+      style={{ minHeight: props.sub ? (dense() ? 50 : 58) : dense() ? 34 : 46, paddingVertical: 6, paddingLeft: 10, paddingRight: split ? 0 : 10, flexDirection: "row", alignItems: "center", gap: 10, cursor: "default",
+        ...shape(open), ...(split ? { flex: 1, minWidth: 0, backgroundColor: "transparent", boxShadow: undefined } : {}),
         opacity: props.disabled ? 0.45 : 1, transitionProperty: "background-color", transitionDuration: duration.quick }}
     >
       <If when={props.lead || props.icon}><View style={{ width: dense() ? 20 : 24, alignItems: "center", flexShrink: 0 }}>{lead()}</View></If>
@@ -174,7 +183,8 @@ export function ListRow(props: RowProps & { selected?: boolean }) {
       <If when={props.trail}><T t="subh" c={second()} num style={{ flexShrink: 0 }}>{props.trail}</T></If>
       {props.end}
     </View>
-  ));
+  );
+  return withMenu(props.menu, (open) => (split ? <View hoverStyle={hover()} style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingRight: 10, ...shape(open), transitionProperty: "background-color", transitionDuration: duration.quick }}>{row(open)}{props.beside}</View> : row(open)));
 }
 
 /** `row` with a context menu around it; the row keeps a light fill while the menu is open. */
