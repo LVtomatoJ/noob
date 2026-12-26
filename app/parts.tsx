@@ -1,6 +1,6 @@
 // The app's own building blocks, shared by App.tsx and the pages in app/pages/: rows, sections, dialogs and fields over
 // the gallery's UI layer (./ui), and what a page of the workbench is made of (Page, Head, Block, TaskLine).
-import { effect, cleanup, platform, safeArea, Scroll, Text, token, untracked, View } from "nsh";
+import { effect, cleanup, platform, safeArea, Scroll, signal, Text, token, untracked, View } from "nsh";
 import type { InputStyle, JSX, ViewStyle } from "nsh";
 import { AlertDialog, Dialog, Input, Menu } from "nsh/base";
 import { L } from "./i18n";
@@ -221,8 +221,38 @@ export function SetRow(props: {
   );
 }
 
-/** Close callbacks of the open FormDialogs, newest last: the page-level Escape closes the top one first. */
-export const dialogStack: (() => void)[] = [];
+/** The dialogs and system alerts on screen, newest last. Escape is the top one's: what is under it (a pending reply, the sidebar, the page) stands back. */
+type Layer = {
+  /** Closes it where NSH does not (`appCloses`); a system alert has none. */
+  close?: () => void;
+  appCloses: boolean;
+};
+export const layers = signal<Layer[]>([]);
+/** Puts a layer on top; the result takes it away. */
+function addLayer(layer: Layer) {
+  layers.set([...untracked(layers), layer]);
+  return () => layers.set(untracked(layers).filter((l) => l !== layer));
+}
+/**
+ * Tells Escape about a `Dialog` or `Sheet`. NSH closes the newest one itself (with `closeOnEscape={false}` it asks, by
+ * `onCancel`), but not on a hardware keyboard on Android, nor, before NSH 0.11, on Windows while one of its fields has the
+ * focus (`fields`): there the app does.
+ */
+export function dialogLayer(open: () => boolean, close: () => void, fields = false) {
+  effect(() => {
+    if (!open()) return;
+    cleanup(addLayer({ close: () => untracked(close), appCloses: touch || (fields && platform.os === "windows") }));
+  });
+}
+/** `AlertDialog.show`, on top of the layers while it shows. */
+export const showAlert: typeof AlertDialog.show = async (options) => {
+  const done = addLayer({ appCloses: false });
+  try {
+    return await AlertDialog.show(options);
+  } finally {
+    done();
+  }
+};
 
 /**
  * The settings editors' dialog (keys, MCP servers, commands): one frame for all of them. A floating card with a soft
@@ -244,12 +274,7 @@ export function FormDialog(props: {
   scroll?: boolean;
   children: JSX.Element;
 }) {
-  effect(() => {
-    if (!props.open) return;
-    const close = () => untracked(() => props.onClose());
-    dialogStack.push(close);
-    cleanup(() => { const i = dialogStack.indexOf(close); if (i >= 0) dialogStack.splice(i, 1); });
-  });
+  dialogLayer(() => props.open, () => props.onClose(), true);
   const body = <View style={{ gap: 18, paddingHorizontal: 24, paddingTop: 18, paddingBottom: 4 }}>{props.children}</View>;
   return (
     <Dialog
@@ -453,7 +478,7 @@ export function Problem(props: { text: string; again?: () => unknown; busy?: boo
 }
 
 /** Asked before a cancel throws away what was typed. */
-export const giveUp = async () => (await AlertDialog.show({
+export const giveUp = async () => (await showAlert({
   title: L("Discard what you typed?", "放弃你写的内容？"), description: L("Nothing of it is saved.", "这些内容都还没有保存。"),
   actions: [{ id: "keep", label: L("Keep editing", "继续编辑"), role: "cancel" }, { id: "discard", label: L("Discard", "放弃"), role: "destructive" }],
 })).action === "discard";

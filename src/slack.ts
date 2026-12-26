@@ -90,6 +90,8 @@ export type SlackState = {
   /** display names learned from Slack, by user ID and by channel ID, so tasks and reports name people, not IDs */
   people?: Record<string, string>;
   rooms?: Record<string, string>;
+  /** cards whose approved reply went out: one card sends one reply */
+  cards?: string[];
 };
 
 /** Whether the owner spoke in this thread (or, in a DM, in this conversation) after the message: then the owner
@@ -170,7 +172,7 @@ export function flush(cfg: Cfg, host: string): string | null {
     } else {
       // done, failed or waiting: back to the queue under the same id, with only the new messages as its request. It is new
       // work, so the skills of earlier runs go too: kept, the store would count those runs as sent back by the owner
-      writeDoc(P("tasks", "inbox", `${id}.md`), { ...meta, title: title(events.length), cli, claimed_by: undefined, status: undefined, finished: undefined, wake_at: undefined, decision: undefined, attempt: undefined, skills_used: undefined, resumed: "yes" },
+      writeDoc(P("tasks", "inbox", `${id}.md`), { ...meta, title: title(events.length), cli, claimed_by: undefined, status: undefined, finished: undefined, wake_at: undefined, decision: undefined, attempt: undefined, killed_runs: undefined, skills_used: undefined, resumed: "yes" },
         `${batchBody(events, cfg)}\n\nThis is the standing Slack task: its earlier runs handled earlier messages. Handle only the messages above.\n`);
       unlinkSync(f);
     }
@@ -252,22 +254,37 @@ export function ownerAnswered(k: string, s: SlackState): boolean {
   return !said || !t.asked || Number(said) > Number(t.asked);
 }
 
+export type Answered = { answer?: string; task?: string; by?: string };
+/** The owner's answer on a card, read from decisions/closed (undefined without an id, {} when still open or unknown). */
+export function answeredCard(id?: string): Answered | undefined {
+  if (!id) return undefined;
+  const f = /^D-[A-Z]?\d+$/.test(id) ? P("decisions", "closed", `${id}.md`) : "";
+  if (!f || !existsSync(f)) return {};
+  const { meta } = readDoc(f);
+  return { answer: meta.answer, task: meta.task, by: meta.answered_by };
+}
+/** Why a card does not allow sending the reply it asked about, or null when the owner chose to send one. */
+export function cardRefusal(id: string, d: Answered | undefined, task: string | undefined, used: string[] = []): string | null {
+  if (!d?.answer) return `${id} has no owner answer yet`;
+  // replies post under the owner's name: a judge or system answer never sends one (T-13840)
+  if (!/^owner/.test(d.by ?? "")) return `${id} was answered by ${d.by || "nobody"}, not the owner; only the owner picks a Slack reply`;
+  if (d.task && task && d.task !== task) return `${id} belongs to another task`;
+  // "忽略" sets the card aside, it does not approve the draft
+  if (/^(C\b|忽略|ignore\b)/i.test(d.answer.trim())) return "the owner chose not to reply";
+  // closing or cancelling the card's task closes the card with one of these words
+  if (/^(已完成|已取消|Done|Cancelled)$/i.test(d.answer.trim())) return `${id} was closed without choosing a reply`;
+  if (used.includes(id)) return `${id} already sent its reply; one card covers one reply`;
+  return null;
+}
+
 /** Returns why the reply may not be sent, or null when it may. Pure, so the rules are tested directly. */
-export function checkReply(r: ReplyReq, s: SlackState, cfg: Cfg, today: string, decision?: { answer?: string; task?: string; by?: string }): string | null {
+export function checkReply(r: ReplyReq, s: SlackState, cfg: Cfg, today: string, decision?: Answered): string | null {
   const t = s.threads[`${r.channel}:${r.thread}`];
   if (!t) return "this thread did not come in through the Slack listener; Noob only replies where it was asked";
   if (t.replied) return `Noob already replied in this thread (${t.replied}); one reply per thread`;
   if (ownerAnswered(`${r.channel}:${r.thread}`, s)) return "the owner already replied in this thread after the latest message";
   if (!r.text.trim()) return "empty reply";
-  if (r.decision) {
-    // the owner chose this reply on a card: only the card's own task may send it
-    if (!decision?.answer) return `${r.decision} has no owner answer yet`;
-    // replies post under the owner's name: a judge or system answer never sends one (T-13840)
-    if (!/^owner/.test(decision.by ?? "")) return `${r.decision} was answered by ${decision.by || "nobody"}, not the owner; only the owner picks a Slack reply`;
-    if (decision.task && t.task && decision.task !== t.task) return `${r.decision} belongs to another task`;
-    if (/^C\b/i.test(decision.answer.trim())) return "the owner chose not to reply";
-    return null;
-  }
+  if (r.decision) return cardRefusal(r.decision, decision, t.task, s.cards); // the owner chose this reply on a card: only the card's own task may send it
   if (r.kind !== "fact" && r.kind !== "precedent") return "only facts and decided precedents are answered automatically; put this on a card";
   if (!/https?:\/\/|\b[DT]-[A-Z]?\d+\b|#\d+/.test(r.evidence ?? "")) return "--evidence must name what you checked (a link, a D-/T- id or #number)";
   const allowed: string[] = cfg.slack?.channels ?? [];
@@ -363,11 +380,7 @@ export async function replyCmd(cfg: Cfg, r: ReplyReq, host: string): Promise<str
   await sharedSecrets(cfg);
   const s = readState();
   const today = new Date().toISOString().slice(0, 10);
-  let decision: { answer?: string; task?: string; by?: string } | undefined;
-  if (r.decision) {
-    const f = P("decisions", "closed", `${r.decision}.md`);
-    decision = existsSync(f) ? (({ meta }) => ({ answer: meta.answer, task: meta.task, by: meta.answered_by }))(readDoc(f)) : {};
-  }
+  const decision = answeredCard(r.decision);
   const t = s.threads[`${r.channel}:${r.thread}`];
   // re-read the thread right before sending: if the owner answered meanwhile, Noob stays quiet
   const c = client(cfg);
@@ -381,13 +394,24 @@ export async function replyCmd(cfg: Cfg, r: ReplyReq, host: string): Promise<str
   }
   const why = checkReply(r, s, cfg, today, decision);
   if (why) { journal(host, `🚫 Slack reply refused in ${r.channel}:${r.thread}: ${why}`); throw new Error(`refused: ${why}`); }
+  // The card is used up before the message goes out, so a second command at the same time cannot send it too. The listener
+  // writes this file as well: every change goes on a copy read just before.
+  const mark = (change: (now: SlackState) => void) => { const now = readState(); change(now); writeState(now); };
+  if (r.decision) {
+    if (readState().cards?.includes(r.decision)) throw new Error(`refused: ${r.decision} already sent its reply; one card covers one reply`);
+    mark((n) => { n.cards = [...(n.cards ?? []), r.decision!].slice(-500); });
+  }
   // the run that calls this is told its agent and model (runAgent), so the signature names them as on GitHub
-  const ts = await c.send(r.channel, replyBlocks(r.text, signature(cfg, self, process.env.NOOB_MODEL)), r.thread);
-  s.ours = [...(s.ours ?? []), ts].slice(-500);
-  s.threads[`${r.channel}:${r.thread}`] = { ...s.threads[`${r.channel}:${r.thread}`], replied: ts };
-  if (!r.decision) s.sent[today] = (s.sent[today] ?? 0) + 1;
-  s.replies = { [today]: (s.replies?.[today] ?? 0) + 1 };
-  writeState(s);
+  const ts = await c.send(r.channel, replyBlocks(r.text, signature(cfg, self, process.env.NOOB_MODEL)), r.thread).catch((e) => {
+    if (r.decision) mark((n) => { n.cards = n.cards?.filter((id) => id !== r.decision); });
+    throw e;
+  });
+  mark((n) => {
+    n.ours = [...(n.ours ?? []), ts].slice(-500);
+    n.threads[`${r.channel}:${r.thread}`] = { ...n.threads[`${r.channel}:${r.thread}`], replied: ts };
+    if (!r.decision) n.sent[today] = (n.sent[today] ?? 0) + 1;
+    n.replies = { [today]: (n.replies?.[today] ?? 0) + 1 };
+  });
   journal(host, `💬 Slack reply sent in ${r.channel}:${r.thread}${r.decision ? ` (${r.decision})` : ` (${r.kind})`}`);
   return ts;
 }

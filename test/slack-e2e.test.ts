@@ -15,7 +15,7 @@ let acks: string[] = [];
 let server: ReturnType<typeof Bun.serve>;
 let stop: () => void;
 const realFetch = globalThis.fetch;
-let n = 100;
+let n = 100, failSend = false;
 
 const until = async (cond: () => boolean, ms = 10_000) => {
   for (let t = 0; t < ms; t += 20) { if (cond()) return; await Bun.sleep(20); }
@@ -52,6 +52,7 @@ beforeAll(async () => {
     if (method === "apps.connections.open") return auth === "Bearer xapp-test" ? ok({ url: `ws://127.0.0.1:${server.port}/` }) : Response.json({ ok: false, error: "not_allowed_token_type" });
     if (method === "conversations.replies") return ok({ messages: threads[`${p.channel}:${p.ts}`] ?? [] });
     if (method === "chat.postMessage") {
+      if (failSend) return Response.json({ ok: false, error: "ratelimited" });
       const ts = `${++n}.0`;
       posted.push({ channel: p.channel, thread: p.thread_ts, text: p.text, ts, unfurl_links: p.unfurl_links, unfurl_media: p.unfurl_media });
       (threads[`${p.channel}:${p.thread_ts}`] ??= []).push({ ts, user: OWNER, text: p.text });
@@ -122,6 +123,25 @@ test("the owner answering after the watch saw the thread is caught right before 
   threads[`C1:${at}`]!.push({ ts: `${++n}.0`, user: OWNER, text: "yes" }); // only visible to conversations.replies
   await expect(replyCmd({ slack: { channels: ["C1"], daily_limit: 5 } }, { channel: "C1", thread: at, kind: "fact", evidence: "#13", text: "CI on #13 is green." }, "test-host")).rejects.toThrow("owner already replied");
   expect(posted).toHaveLength(1);
+});
+
+test("a card sends the reply the owner approved once, and nothing for an id that is no card", async () => {
+  const [a, b] = ["Can you ship on Friday?", "And on Monday?"].map((text) => push({ channel: "D9", channel_type: "im", user: PEER, text }));
+  await until(() => !!readState().threads[`D9:${b}`]?.task);
+  mkdirSync(P("decisions", "closed"), { recursive: true });
+  const card = P("decisions", "closed", "D-901.md"), before = posted.length;
+  writeFileSync(card, `---\nid: D-901\ntask: ${readState().task}\nanswer: A\nanswered_by: owner(chat)\n---\n`);
+  const reply = (thread: string, decision: string) => replyCmd({ slack: { channels: [] } }, { channel: "D9", thread, decision, text: "Yes, on Friday." }, "test-host");
+  try {
+    await expect(reply(a!, "../closed/D-901")).rejects.toThrow("no owner answer");
+    failSend = true;
+    await expect(reply(a!, "D-901")).rejects.toThrow("ratelimited");
+    failSend = false; // nothing went out: the card still covers its reply
+    const both = await Promise.allSettled([reply(a!, "D-901"), reply(b!, "D-901")]); // two commands at the same time
+    expect(both.map((x) => x.status).sort()).toEqual(["fulfilled", "rejected"]);
+    for (const thread of [a!, b!]) await expect(reply(thread, "D-901")).rejects.toThrow("already");
+    expect(posted).toHaveLength(before + 1);
+  } finally { rmSync(card, { force: true }); }
 });
 
 test("later messages go to the same Slack task instead of a new one each time", async () => {

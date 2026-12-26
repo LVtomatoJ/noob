@@ -1,12 +1,11 @@
 // 项目: topics of work, each kept apart. The list of them, one project's tasks, and everything the owner sets for it.
 // A project is a "channel" in files and code.
 import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
-import { AlertDialog } from "nsh/base";
 import { type Channel, slugify } from "../channels";
 import { type Desk, keepsWriting } from "../desk";
 import { activityLine, areaAutonomy, areaClis, automationTitle, dayKey, dayLabel, everyLabel, needsLabel, type TaskInfo } from "../hub";
 import { L } from "../i18n";
-import { ago, AutonomyPick, Block, Empty, failure, Field, FieldHint, FormDialog, giveUp, Head, Line, MONO, Page, Problem, RunnerPick, TaskLine, TextArea } from "../parts";
+import { ago, AutonomyPick, Block, Empty, failure, Field, FieldHint, FormDialog, giveUp, Head, Line, MONO, Page, Problem, RunnerPick, showAlert, TaskLine, TextArea } from "../parts";
 import { skillSummary } from "../skills";
 import { Badge, Button, colors, Indicator, SearchField } from "../ui";
 
@@ -265,7 +264,7 @@ function Details(props: { desk: Desk; project: Channel }) {
   const archiveFailed = signal(false);
   const archive = async (on: boolean) => {
     if (on) {
-      const r = await AlertDialog.show({
+      const r = await showAlert({
         title: L(`Archive “${untracked(c).name}”?`, `归档「${untracked(c).name}」？`),
         description: L("It leaves the sidebar, and runs no longer get its goal and notes. Its tasks, files and skills stay, its automations go on until you turn them off, and you can restore it here.", "它会从侧栏收起，之后的运行不再带上它的目标和说明。任务、文件和 Skill 都保留；它的自动化照常运行，要停请单独关掉。随时可以在这里恢复。"),
         actions: [{ id: "cancel", label: L("Cancel", "取消"), role: "cancel" }, { id: "archive", label: L("Archive", "归档") }],

@@ -10,16 +10,18 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import {
   type Cfg, type HostBeat, P, ROOT, _commitPush, _pull, agentName, asText, chooseCli, claim, commitPush, guardMemory, heartbeat, hostCaps, hostName, journal,
-  list, loadConfig, locked, lastSeen, matches, newTask, now, onlineHosts, onlineWorkers, optText, pickTask, exclusiveRunning, benchRunning, isBench, pull, readDoc, workerDisabled, writeDoc,
+  list, loadConfig, locked, lastSeen, matches, newTask, now, onlineHosts, onlineWorkers, optText, pickTask, exclusiveRunning, isExclusive, benchRunning, isBench, pull, readDoc, workerDisabled, writeDoc,
 } from "./core";
 import { amendDecision, closeDecision, IGNORE, ignoreDecision, judge, openDecision, overrideJudge, ownerPickedMenu, recentJudgeIds, routeDecision } from "./decisions";
 import { notify, openDecisionIds, pollReplies } from "./notify";
 import { type Brief, briefFor } from "./briefing";
-import { RUN_LIMIT, STALLED, type Result, agentProcs, ask, atFollowupLimit, buildPrompt, parseResult, quickAsk, runAgent, runLimits } from "./runner";
+import { startScopes, stopScopes } from "./scope";
+import { reapTaskTmp, taskTmpEnv } from "./tasktmp";
+import { KILLED, RUN_LIMIT, STALLED, type Result, agentProcs, ask, atFollowupLimit, buildPrompt, parseResult, quickAsk, runAgent, runLimits } from "./runner";
 import { maybeCompactMemory, writeRules } from "./rules";
 import { backoffMinutes, CHECKED_FALLBACK_MIN, isLocalCheck, isNoChangeRoutine, LOCAL_CHECK_MS, MAX_WAKES, sameWaitAgain, tooManyWakes, VERIFY_CAP, waitMeta } from "./waits";
 import { benchCmd, leaseHeld, recoverLease, resetAgents } from "./bench";
-import { allowedParallel, budget, canRunHeavy, ensureDisk, pressureOf, sample } from "./resources";
+import { allowedParallel, budget, canRunHeavy, ensureDisk, openTaskIds, pressureOf, sample } from "./resources";
 import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
 import { init, install, selfUpdate, serviceState, startService, stopService } from "./setup";
@@ -39,7 +41,7 @@ import { isWrite, runTool } from "../cloud/src/tools";
 import { cloudDeploy, startCloudBridge } from "./cloud";
 import { adoptCloudUrl, clockSkewMs, readHubToml } from "./sync";
 import { judgeAccuracy, level, needsApproval, newerParkedCopy, newestParkedCopies, noteStuckRoutine, proposeBatch, resolveProposals, retireParkedCopy, retireUnrunnableCopy, retireUnrunnableProposed, routineParkedOnDecision, routineQueued, routinesAwaitingApproval, supersedeProposed } from "./autonomy";
-import { AGENT_CLIS, CODE, L, UPDATE_REQUEST, type UpdateState, setUpdateState, updateState, allowedClis, failoverAllowed, cliHintPatch, fleetClis, idTagFor, isAgentCli, isPrimary, isCloudDeployHost, knownHostCaps, unrunnableReason, runningRev, setApprovalGate, setBeforeSync, setIdTag, normalizeRequires, TAG_GLOSSARY } from "./core";
+import { AGENT_CLIS, CODE, L, UPDATE_REQUEST, type UpdateState, setUpdateState, updateState, allowedClis, failoverAllowed, cliHintPatch, fleetClis, idTagFor, isAgentCli, isPrimary, isCloudDeployHost, knownHostCaps, knownWorkers, whyUnservable, unrunnableReason, runningRev, setApprovalGate, setBeforeSync, setIdTag, normalizeRequires, TAG_GLOSSARY } from "./core";
 import { AGY_DEFAULT_MODEL, agyEligibilityEOF } from "./agy-output";
 import { accountEnv, accountsStatus, classify, failoverAccount, networkBlocked, pendingLoginIds, pickAccount, reportFailure, reportNetworkBlock, retryLogins, submitLoginCode, taskAccount } from "./accounts";
 import { channelPrompt, channels, plannedChannels, resolveChannels, taskChannels, updateChannel } from "./channels";
@@ -194,8 +196,28 @@ function runRoutines(cfg: Cfg, host: string, primary: boolean) {
 const pendingRoute: string[] = [];
 const cancelled = new Set<string>(); // tasks the owner cancelled while their agent ran // decisions opened by workers, routed by the next tick
 async function processTask(path: string, cfg: Cfg, host: string) {
-  const { meta, body } = readDoc(path);
+  let { meta, body } = readDoc(path);
   runStarted.set(meta.id, meta.started);
+  /** What the owner added to the task since `body` was read (addFollowUp, amendDecision). Everything that puts the task back
+   *  takes this in, inside its `locked` section and after its pull: writing `body` alone drops their words without a trace. */
+  const ownerAdded = (): string => {
+    const file = [path, P("tasks", "inbox", `${meta.id}.md`)].find(existsSync);
+    const latest = file ? readDoc(file).body : body;
+    const added = latest.startsWith(body) ? latest.slice(body.length) : "";
+    if (CORRECTION.test(added)) delete meta.gate_override; // they changed an answer: its approval is gone, as for a queued task
+    return added;
+  };
+  /** Puts the task back in the queue. A push from another machine that this one has not pulled yet brings the claim back
+   *  beside the queued copy, with what the owner added: take that in and queue it once more. */
+  const requeue = async (message: string, extra: Record<string, string | undefined> = {}, text = () => body) => {
+    for (let i = 0; i < 3; i++) {
+      body += ownerAdded();
+      writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, claimed_by: undefined, ...extra }, text());
+      if (existsSync(path)) unlinkSync(path);
+      await _commitPush(message);
+      if (!existsSync(path) || readDoc(path).meta.started !== meta.started) return;
+    }
+  };
   const wanted = allowedClis(meta, cfg);
   const installed = (c: string) => !!Bun.which(c);
   const crossOk = failoverAllowed(meta, cfg);
@@ -203,11 +225,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   const first = taskAccount(cfg, meta, installed); // the rule the picker checked before claiming
   const from = `${agentName(AGENT)}@${host}`;
   if (!first) { // an account parked between the pick and now → put it back, don't fail it
-    await locked(async () => {
-      writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, claimed_by: undefined }, body);
-      if (existsSync(path)) unlinkSync(path);
-      await _commitPush(`[${host}] requeue ${meta.id} (no AI account available)`);
-    });
+    await locked(() => requeue(`[${host}] requeue ${meta.id} (no AI account available)`));
     return;
   }
   // the planner did not answer in time: at least the one project it came from. Only now, or the picker would have checked other CLIs
@@ -221,17 +239,18 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   const recoveryNote = meta.requeue_note ? `\n\n> ${meta.requeue_note}\n` : "";
   const metrics = await locked(async () => evolutionMetrics(meta.source));
   const metricsNote = metrics ? `\n\nFleet metrics for this run, computed at task start. Use this snapshot for the current analysis:\n\`\`\`json\n${JSON.stringify(metrics, null, 2)}\n\`\`\`\n\n${await learningDigest(metrics.window_days).catch((e) => `(the records could not be read: ${e})`)}` : "";
-  const promptBody = `${body}${recoveryNote}${metricsNote}`;
   const skills = await skillSet(meta);
   for (let hop = 0; ; hop++) { // quota / login trouble: switch account or CLI on this host instead of waiting it out
     cli = acct.cli;
     const model = cfg.clis?.[cli]?.model ?? (cli === "claude" ? "claude-opus-5-6" : cli === "agy" ? AGY_DEFAULT_MODEL : "default");
     meta.cli_used = cli; meta.model = model; meta.account = acct.name;
     await locked(async () => {
+      body += ownerAdded(); // this run starts with it
       if (existsSync(path)) writeDoc(path, meta, body); // the app shows which model runs it
       journal(host, `▶ ${meta.id} ${cli}: ${meta.title}`);
       await _commitPush(`[${host}] start ${meta.id}`);
     });
+    const promptBody = `${body}${recoveryNote}${metricsNote}`;
 
     const log = P("logs", "runs", `${meta.id}-${Date.now()}-${cli}.log`);
     const gh = await githubStarved(cfg);
@@ -245,11 +264,17 @@ async function processTask(path: string, cfg: Cfg, host: string) {
     const workCfg = limits.checkpointMinutes
       ? { ...cfg, clis: { ...cfg.clis, timeout_minutes: limits.workMinutes } }
       : cfg;
-    const env = { ...b.env, ...accountEnv(acct), NOOB_TASK: meta.id };
+    const env = { ...b.env, ...accountEnv(acct), ...taskTmpEnv(meta.id), NOOB_TASK: meta.id };
     out = await runAgent(cli, buildPrompt(promptMeta, promptBody, cfg, b.note, limits, undefined, skills, cli), cwd, workCfg, log, !!meta.gate_override, env, true, skills);
     meta.skills_used = skillsUsed(meta.skills_used, skills)!;
     await locked(guardRules); // while this task still counts as running
     if (cancelled.has(meta.id)) { cancelled.delete(meta.id); return; } // the owner cancelled it while it ran
+    // Ended from outside. At a logout or reboot the agent can be told to stop a moment before this daemon is: that is no
+    // failure, and the next daemon queues the task again.
+    if (/\n\[exit (?:143|137)\]/.test(out) && parseResult(out).status === "failed") {
+      if (!draining) await Bun.sleep(3000);
+      if (draining) return;
+    }
     if (out.includes(RUN_LIMIT)) {
       const partial = parseResult(out.slice(0, out.indexOf(RUN_LIMIT)));
       if (partial.status !== "failed") { res = partial; break; }
@@ -263,6 +288,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
       }
       if (limits.checkpointMinutes) {
         await locked(async () => {
+          ownerAdded(); // only for a revoked approval: their words bring the task back once the checkpoint is saved
           journal(host, L(`💾 ${meta.id} work window ended; saving a checkpoint`, `💾 ${meta.id} 工作窗口结束，开始保存检查点`));
           await _commitPush(`[${host}] checkpoint ${meta.id}`);
         });
@@ -300,12 +326,9 @@ async function processTask(path: string, cfg: Cfg, host: string) {
         await locked(async () => {
           await _pull();
           if (!holdsClaim(meta, host)) return;
-          writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, claimed_by: undefined, stalls: String(stalls),
-            requeue_note: `Your previous run was stopped: ${why}. Continue from where it got to: first check what is already done (branch agent/${meta.id}-*, commits, PRs, comments you posted) and don't redo it. If you are waiting on something slow, return "waiting" instead of sitting idle.` },
-            body);
-          if (existsSync(path)) unlinkSync(path);
           journal(host, L(`🔁 ${meta.id} stalled and was aborted (${why}), resuming (attempt ${stalls})`, `🔁 ${meta.id} 没有动静被中止（${why}），接着跑（第 ${stalls} 次）`));
-          await _commitPush(`[${host}] ${meta.id} stalled, rerun`);
+          await requeue(`[${host}] ${meta.id} stalled, rerun`, { stalls: String(stalls),
+            requeue_note: `Your previous run was stopped: ${why}. Continue from where it got to: first check what is already done (branch agent/${meta.id}-*, commits, PRs, comments you posted) and don't redo it. If you are waiting on something slow, return "waiting" instead of sitting idle.` });
         });
         return;
       }
@@ -330,10 +353,8 @@ async function processTask(path: string, cfg: Cfg, host: string) {
     await locked(async () => { // nothing usable on this host → requeue
       await _pull();
       if (!holdsClaim(meta, host)) return;
-      writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, claimed_by: undefined, retried_after: failure }, body);
-      if (existsSync(path)) unlinkSync(path);
       journal(host, `↻ ${meta.id} requeued (${cli}/${acct!.name}: ${failure})`);
-      await _commitPush(`[${host}] requeue ${meta.id} (${failure})`);
+      await requeue(`[${host}] requeue ${meta.id} (${failure})`, { retried_after: failure });
     });
     return;
   }
@@ -346,8 +367,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   const ownerWork = meta.origin === "owner" || /^owner/.test(meta.source ?? "") || ownerPickedMenu(meta);
   const wrote = ownerWrote(body);
   // the owner added to the request while it ran: run again with the additions instead of reporting a stale result
-  const latest = existsSync(path) ? readDoc(path).body : body;
-  const added = latest.length > body.length && latest.startsWith(body) ? latest.slice(body.length) : "";
+  const added = ownerAdded();
   const delegated = res.status === "delegated" && (res.followups?.length ?? 0) > 0;
   const children: string[] = [];
   const chans = taskChannels(meta, res.channels) || undefined;
@@ -379,7 +399,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
     journal(host, `  ↳ ${id}: ${f.title}`);
   }
   // gate_channels: the projects the task had before a run named its own (work.ts gated); "" is none, and has to stay
-  const done = { ...meta, channels: chans, gate_channels: meta.gate_channels ?? meta.channels ?? "", cli_used: cli, finished: now(), status: res.status, gate_override: undefined, requeue_note: undefined, stalls: undefined };
+  const done = { ...meta, channels: chans, gate_channels: meta.gate_channels ?? meta.channels ?? "", cli_used: cli, finished: now(), status: res.status, gate_override: undefined, requeue_note: undefined, stalls: undefined, killed_runs: undefined };
   // followups asked for but not created are recorded, never dropped silently; a rerun re-emitting them is not news
   const left = asked.slice(spawn.length);
   const dropped = droppedFollowups(left, capped);
@@ -390,11 +410,12 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   const runNote = `\n\n## Run ${now()} · ${host} · ${cli}\n**${res.status}** — ${res.summary}\n${skills.used.size ? `Skills: ${[...skills.used].join(", ")}\n` : ""}${reported ? "" : dropped}`;
   if (existsSync(path)) unlinkSync(path);
   const parked = delegated && children.length; // waits for its children, then wakes up to consolidate: with what the owner added, if anything
-  if (added.includes(FOLLOW_UP) && !parked) {
-    writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, claimed_by: undefined }, body + runNote + added +
-      "\nThe owner added the follow-up above while you were working: handle the whole request including it.\n");
+  if ((added.includes(FOLLOW_UP) || CORRECTION.test(added)) && !parked) {
     journal(host, `↻ ${meta.id} rerun with the owner's follow-up`);
-    await _commitPush(`[${host}] ${meta.id} follow-up`);
+    const ran = body;
+    body += added;
+    await requeue(`[${host}] ${meta.id} follow-up`, {}, () => ran + runNote + body.slice(ran.length) +
+      "\nThe owner added the follow-up above while you were working: handle the whole request including it.\n");
     return;
   }
 
@@ -404,7 +425,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   } else if (res.status === "waiting") { // parked: the slot is free until the wait is over
     const w = waitMeta(res);
     const wakes = Number(meta.wakes ?? 0);
-    const waitBase = await parkedWaitBase(res.wait_check || undefined);
+    const waitBase = await parkedWaitBase(res.wait_check || undefined, undefined, meta.id);
     // the owner's approval covers the whole task: a wait for CI before the approved merge must not revoke it
     writeDoc(P("tasks", "waiting", `${meta.id}.md`), { ...done, gate_override: meta.gate_override, waiting_since: meta.waiting_since || now(), parked_at: now(), wake_at: w.wake_at, wait_kind: w.kind, wakes: wakes ? String(wakes) : undefined,
       waiting_on: res.waiting_on ?? "", wait_check: res.wait_check || undefined, wait_check_base: waitBase, wait_note: res.summary?.trim() || meta.wait_note },
@@ -536,6 +557,7 @@ export const droppedFollowups = (dropped: NonNullable<Result["followups"]>, capp
 export const withoutDropped = (section: string): string => section.replace(/\n### Followups not created[^\n]*(?:\n(?:- \*\*|  )[^\n]*)*\n?/, "");
 
 const FOLLOW_UP = "## Owner follow-up";
+const CORRECTION = /^## Owner correction to /m; // decisions.ts amendDecision
 /** The owner wrote on this task since it last ended: its result is their answer. It says nothing about approval. */
 const ownerWrote = (body: string) => body.split(/\n## Run [^\n]*\n\*\*(?:done|failed)\*\*/).at(-1)!.includes(FOLLOW_UP);
 
@@ -663,16 +685,25 @@ export function reapStale(cfg: Cfg, host: string, ownOnly = false) {
   }
 }
 
+const UNSERVABLE_MS = 10 * 60_000;
 /** Note queued tasks with no eligible online worker. After the grace period, relax only planner-added host pins
- *  and only if a worker can meet the task's remaining requirements. */
-function noteUnservable(cfg: Cfg, host: string) {
-  const workers = onlineWorkers(cfg);
+ *  and only if a worker can meet the task's remaining requirements. A task no known machine can take, online or not, would
+ *  wait forever: the owner is told, once for the same tags. */
+export function noteUnservable(cfg: Cfg, host: string, tellOwner: (text: string) => unknown = (text) => notify(text, cfg, { kind: "notice" })) {
+  const workers = onlineWorkers(cfg), known = knownWorkers();
+  const impossible: string[] = [];
   const graceMs = (cfg.fleet?.host_pin_wait_minutes ?? 20) * 60_000;
   for (const p of list(P("tasks", "inbox"), /^T-.*\.md$/)) {
     const { meta, body } = readDoc(p);
     const pins = relaxablePins(meta);
+    const fixed = normalizeRequires(meta.requires); // a task edited by hand, or made before the spelling was known
+    if (meta.requires && fixed !== meta.requires) {
+      journal(host, `🏷 ${meta.id} requires ${meta.requires} → ${fixed}`);
+      meta.requires = fixed;
+      writeDoc(p, meta, body);
+    }
     if (workers.some((h) => matches(meta, h.caps))) {
-      if (meta.parked) writeDoc(p, { ...meta, parked: undefined }, body);
+      if (meta.parked || meta.unservable_since) writeDoc(p, { ...meta, parked: undefined, unservable_since: undefined }, body);
       continue;
     }
     if (pins.length) {
@@ -686,15 +717,31 @@ function noteUnservable(cfg: Cfg, host: string) {
     }
     const req = [meta.host !== "any" ? meta.host : "", meta.requires].filter(Boolean).join("+");
     if (req && !meta.parked) {
-      writeDoc(p, { ...meta, parked: now() }, body);
+      meta.parked = now();
+      writeDoc(p, meta, body);
       journal(host, `🅿️ ${meta.id} parked until a worker can satisfy ${req}`);
     }
+    const hard = (meta.requires ?? "").split(",").filter((r) => !pins.includes(r)).join(",");
+    const why = whyUnservable({ ...meta, requires: hard }, known);
+    if (!why || !meta.unservable_since) { // no reason: a machine that is offline now can take it, a normal wait
+      if (why || meta.unservable_since) writeDoc(p, { ...meta, unservable_since: why ? now() : undefined }, body);
+      continue;
+    }
+    if (meta.unservable === req || Date.now() - Date.parse(meta.unservable_since) < UNSERVABLE_MS) continue;
+    writeDoc(p, { ...meta, unservable: req }, body); // stays on the task, so a machine that comes and goes does not repeat it
+    journal(host, `🚫 ${meta.id} ${L("cannot start: ", "无法开始：")}${why}`);
+    impossible.push(`- ${meta.id} ${meta.title}${L(": ", "：")}${why}`);
   }
+  if (impossible.length) void tellOwner(`${L("No machine can do these tasks, so they would wait forever:", "这些任务没有机器能做，会一直排队：")}\n${impossible.join("\n")}\n${
+    L("If a machine can do them, add the missing tag on the Machines page. Tags that start with os:, cli: or host: come from the machine itself and cannot be added there: close such a task and ask again without that tag.",
+      "如果有机器能做，请在「执行节点」页给它补上缺少的标签。os:、cli:、host: 开头的标签由机器自己上报，不能手动添加：这样的任务请关闭，去掉这个要求后重新交代。")}`);
 }
 
 let running = 0;
 /** Set when the daemon is asked to stop or restart: running agents finish first instead of being killed and redone. */
 let draining = false;
+/** A new version is being tested while tasks run: start no benchmark beside its test suite. */
+let updating = false;
 const RESTART_FLAG = () => P("..", "restart-requested");
 /** Follow-up work a finished task still owes (retry bookkeeping etc.): drain waits for it too. */
 const inflight = new Set<Promise<unknown>>();
@@ -705,6 +752,16 @@ export function restartAllowed(force = false, file = LAST_RESTART(), t = Date.no
   if (force) return true;
   try { return t - Date.parse(readFileSync(file, "utf8").trim()) >= minGapMs; } catch { return true; }
 }
+const LAST_UPDATE_CHECK = () => P("logs", "last-update-check");
+/** Whether to look for new framework code now. An idle host looks every `everyMs`. A host that is never idle used to
+ *  never look at all: after `busyMs` without a check it looks anyway, and a new version then lets the running work
+ *  finish and starts nothing new until the restart.
+ *  `last` survives a restart, so a daemon that keeps being restarted under load gets there too. */
+export function updateDue(o: { running: number; last: number; everyMs: number; busyMs: number; now?: number }): boolean {
+  return (o.now ?? Date.now()) - o.last > (o.running > 0 ? Math.max(o.busyMs, o.everyMs) : o.everyMs);
+}
+const noteUpdateCheck = () => { try { mkdirSync(P("logs"), { recursive: true }); writeFileSync(LAST_UPDATE_CHECK(), now()); } catch {} };
+const lastUpdateCheck = (): number => { try { return Date.parse(readFileSync(LAST_UPDATE_CHECK(), "utf8").trim()) || 0; } catch { return 0; } };
 async function drainAndExit(why: string, host: string) {
   if (draining) return;
   draining = true;
@@ -723,6 +780,7 @@ async function drainAndExit(why: string, host: string) {
       await _commitPush(`[${host}] ${why}`, { force: true });
     });
   } catch {}
+  stopScopes(); // what finished runs left running ends with the daemon, as it did when it lived in the daemon's own service
   // cover the gap until the service manager has started the next daemon and it holds its own block
   bridgeRestart();
   process.exit(0);
@@ -770,14 +828,16 @@ async function ownerUpdate(c: Cfg, host: string) {
 /** What a failed run blames. No keyword matching for the task itself: when the agent could not even report a
  *  result, the medic (AI) decides whether the tooling broke. A network the model API refuses is the exception —
  *  no medic run can repair the owner's VPN, and every medic run sent to look at it dies of the same 403. */
-export function failureKind(summary: string, out: string): "network" | "gateway" | "tooling" | "task" {
+export function failureKind(summary: string, out: string): "network" | "gateway" | "killed" | "tooling" | "task" {
   if (networkBlocked(out)) return "network";
   if (!/agent returned no result block/.test(summary)) return "task";
+  if (out.includes(`${KILLED}\n[exit 137]`)) return "killed";
   // The model API or its gateway answered 5xx ("a server-side issue, usually temporary", "No available accounts"):
   // nothing on this machine is broken, and a medic sent to look at it hits the same outage. Just retry.
+  // The same goes for a connection to the API that dropped mid-run ("Connection dropped (ECONNRESET)").
   const tail = out.slice(-4000);
   if (agyEligibilityEOF(out.split("\n", 1)[0]!.replace(/^ERROR: /, "")) && classify(tail) === null) return "gateway";
-  if (/API Error: 5\d\d\b/.test(tail) && classify(tail) === null) return "gateway";
+  if (/API Error: (?:5\d\d\b|Connection dropped\b)/.test(tail) && classify(tail) === null) return "gateway";
   return "tooling";
 }
 
@@ -791,14 +851,27 @@ async function handleFailure(meta: Record<string, string>, body: string, summary
   if (blocked) void reportNetworkBlock(cfg, host);
   if (tooling) void medic(`Agent run for ${meta.id} on ${host} ended without a result. Decide whether the tooling (CLI, auth, environment) is at fault and fix it; ignore it if the task itself failed:\n${out.slice(-2500)}`,
     cfg, { auto: true, kind: `tool-${meta.cli_used ?? "agent"}` });
-  if (attempt < (cfg.fleet?.max_attempts ?? 2)) {
+  // Being killed for memory says nothing about the task: up to three such runs do not use up its attempts
+  const kills = Number(meta.killed_runs ?? 0) + (kind === "killed" ? 1 : 0);
+  const free = kind === "killed" && kills <= 3;
+  if (free || attempt < (cfg.fleet?.max_attempts ?? 2)) {
     await locked(async () => {
       await _pull();
       const f = P("tasks", "failed", `${meta.id}.md`);
-      if (existsSync(f)) unlinkSync(f);
-      writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, claimed_by: undefined, status: undefined, attempt: String(attempt + 1) },
-        `${body}\n\n> Attempt ${attempt} failed: ${summary.slice(0, 300)}. Try a different approach.\n`);
-      journal(host, `↻ ${meta.id} retry ${attempt + 1} (${blocked ? "network refused by the model API" : kind === "gateway" ? "model API outage" : tooling ? "tooling issue → medic" : "task failure"})`);
+      if (!existsSync(f)) return; // the owner reopened or closed it meanwhile: writing the retry would drop what they said
+      // a message pushed from another host just before the result: sync kept that copy of the claim beside the failed one
+      const claim = P("tasks", "active", `${meta.id}.md`);
+      const kept = existsSync(claim) ? readDoc(claim) : null;
+      if (kept && kept.meta.started !== meta.started) return; // another run has it
+      if (kept) unlinkSync(claim);
+      unlinkSync(f);
+      writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, gate_override: (kept?.meta ?? meta).gate_override, claimed_by: undefined, status: undefined,
+        ...(free
+          ? { killed_runs: String(kills), requeue_note: `The last run on ${host} was killed, most likely because the machine ran out of memory. Check for partial work, and build and test with fewer parallel jobs.` }
+          : { attempt: String(attempt + 1) }) },
+        free ? (kept?.body ?? body) : `${kept?.body ?? body}\n\n> Attempt ${attempt} failed: ${summary.slice(0, 300)}. Try a different approach.\n`);
+      if (free) journal(host, `↻ ${meta.id} queued again: its run was killed, most likely for memory (${kills} of 3)`);
+      else journal(host, `↻ ${meta.id} retry ${attempt + 1} (${blocked ? "network refused by the model API" : kind === "gateway" ? "model API outage" : tooling ? "tooling issue → medic" : kind === "killed" ? "killed again" : "task failure"})`);
       await _commitPush(`[${host}] retry ${meta.id}`);
     });
     return;
@@ -886,6 +959,7 @@ export const waitHost = (meta: Record<string, string | undefined>) => (meta.host
 export function runsCheckHere(meta: Record<string, string | undefined>, host?: string, primary = true, primaryOs = process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : "linux"): boolean {
   const owner = waitHost(meta);
   if (host && owner === host) return true;
+  if (owner && /\bTMPDIR\b|\/tmp(?:-\w+)?\/T-\w/.test(meta.wait_check ?? "")) return false; // a task's temp folder is on the machine that ran it
   return primary && !checkUnrunnable(meta.wait_check, primaryOs);
 }
 /** Non-primary hosts hand a finished wait to the primary through the synced task file. */
@@ -898,9 +972,10 @@ function markWaitsReady(ids: Set<string>) {
   }
 }
 /** Run a wait_check once: its exit code, or undefined when it timed out. */
-export async function runWaitCheck(cmd: string, timeoutMs = 60_000): Promise<number | undefined> {
+export async function runWaitCheck(cmd: string, timeoutMs = 60_000, id?: string): Promise<number | undefined> {
   // Non-login: the service already carries the user's PATH, and sourcing their profile can cost seconds (conda, etc.).
-  const proc = Bun.spawn([shellBash(), "-c", cmd], { stdout: "ignore", stderr: "ignore", cwd: homedir() });
+  const proc = Bun.spawn([shellBash(), "-c", cmd], { stdout: "ignore", stderr: "ignore", cwd: homedir(),
+    env: { ...process.env, ...(id ? taskTmpEnv(id) : {}) } }); // `$TMPDIR` means what it meant to the agent that wrote the check
   const timer = setTimeout(() => proc.kill(), timeoutMs);
   const code = await proc.exited;
   clearTimeout(timer);
@@ -910,9 +985,9 @@ export async function runWaitCheck(cmd: string, timeoutMs = 60_000): Promise<num
  * Taking it at the daemon's first check instead lost a wait whose condition came true in between: T-11872 parked at
  * 16:10:47 on `test -f …/done/T-11867.md`, T-11867 finished at 16:11:25, the first check recorded 0 as the baseline,
  * and the check never "changed" again (T-J0186, 2026-11-29). Undefined (timed out) leaves it to the first check. */
-export async function parkedWaitBase(cmd: string | undefined, timeoutMs = 20_000): Promise<string | undefined> {
+export async function parkedWaitBase(cmd: string | undefined, timeoutMs = 20_000, id?: string): Promise<string | undefined> {
   if (!cmd) return undefined;
-  const code = await runWaitCheck(cmd, timeoutMs);
+  const code = await runWaitCheck(cmd, timeoutMs, id);
   return code === undefined ? undefined : `${code} ${cmd}`;
 }
 export async function checkWaits(now = Date.now(), everyMs?: number, host?: string, primary = true, localOnly = false): Promise<Set<string>> {
@@ -931,7 +1006,7 @@ export async function checkWaits(now = Date.now(), everyMs?: number, host?: stri
     due.push([meta.id, meta.wait_check, p]);
   }
   await Promise.all(due.map(async ([id, cmd, path]) => {
-    const code = await runWaitCheck(cmd);
+    const code = await runWaitCheck(cmd, undefined, id);
     const prev = waitChecks.get(id);
     const same = prev && prev.cmd === cmd;
     const n = same ? prev.n + 1 : 0;
@@ -1084,7 +1159,7 @@ export async function tick(cfg: Cfg, background = false) {
     await _commitPush(`[${host}] tick`, { force: back }); // with the heartbeat, or the primary requeues them again
   });
   pruneMediaHourly(cfg);
-  if (primary && Date.now() >= offerSkillsAt) { // at start, then hourly: a hub that is offline or not updated yet gets asked again
+  if (primary && !updating && Date.now() >= offerSkillsAt) { // not with the files of a version still being tested; at start, then hourly: a hub that is offline or not updated yet gets asked again
     offerSkillsAt = Date.now() + 3600_000;
     const said = await offerShipped().catch((e) => `skills: ${e}`);
     if (said) await locked(() => journal(host, said));
@@ -1102,6 +1177,8 @@ export async function tick(cfg: Cfg, background = false) {
   const busyRepos = new Set(list(P("tasks", "active"), /^T-.*\.md$/).map((p) => readDoc(p).meta)
     .filter((m) => m.claimed_by === host && m.repo).map((m) => resolve(m.repo.replace(/^~/, homedir()))));
   await ensureDisk(cfg, host, busyRepos, (t) => notify(t, cfg));
+  const open = openTaskIds();
+  void reapTaskTmp((id) => open.has(id) || runningIds.has(id)); // a run being parked is in no folder for a moment
   // shared Claude keys decide which accounts the picker sees; a 15-minute-old set is fine for picking (processTask
   // refreshes it before running), so an idle tick costs no extra request
   const queuedNow = list(P("tasks", "inbox"), /^T-.*\.md$/).length;
@@ -1129,15 +1206,15 @@ export async function tick(cfg: Cfg, background = false) {
     const canStart = (m: Record<string, string>) => {
       const k = JSON.stringify([allowedClis(m, cfg), clisFor(m, cfg) ?? null]);
       if (!startable.has(k)) startable.set(k, !!taskAccount(cfg, m));
-      return startable.get(k)!;
+      return startable.get(k)! && !(updating && isExclusive(m)); // the new version's tests are not to run beside it
     };
-    const benchBusy = running > 0 && !!benchRunning(host, runningIds);
+    const benchBusy = updating || (running > 0 && !!benchRunning(host, runningIds));
     // a task still running here can be queued again by a host that thinks this one is offline: never start it twice
     // An excluded exclusive task waits until the tasks started after it finish; its claim just failed anyway.
     const untried = (m: Record<string, string>) => !tried.has(m.id);
     const t = pickTask(cfg, pressureOf(s), canRunHeavy(s, cfg, running), running, (m) => !runningIds.has(m.id) && untried(m) && canStart(m), benchBusy);
     if (!t && tried.size) break; // keep the "could not claim" stall below
-    if (!t && running === 0 && pickTask(cfg, pressureOf(s), canRunHeavy(s, cfg, running), running)) { stall = L("no usable AI account for the queued tasks' CLIs", "排队任务允许的 CLI 在本机都没有可用账户"); break; }
+    if (!t && running === 0 && !updating && pickTask(cfg, pressureOf(s), canRunHeavy(s, cfg, running), running)) { stall = L("no usable AI account for the queued tasks' CLIs", "排队任务允许的 CLI 在本机都没有可用账户"); break; }
     if (!t) { stall = running > 0 ? L("no queued task this host can run now (an exclusive task may be waiting for this host to drain)", "队列里没有本机现在能跑的任务（可能有独占任务在等本机空闲）") : L("no queued task this host can run now", "队列里没有本机现在能跑的任务"); break; }
     const active = await claim(t, host);
     if (!active) {
@@ -1240,7 +1317,8 @@ For each task decide:
 - channels: zero to three slugs from the channel goals below; [] when none fits.
 - requires: host capabilities it truly needs, comma-separated, from the hosts' caps below (e.g. "os:macos" for macOS builds
   or screenshots; "ios" for iOS simulators; "android" for an Android emulator; "os:windows|windows-vm" for Windows; "a|b" = either;
-  "" when any host will do). Only require what the work cannot be done without, and only words some host below has.
+  "" when any host will do). Only require what the work cannot be done without, and only words some host below has;
+  one single host must have all of them, including those the task already requires.
   Tags: ${Object.entries(TAG_GLOSSARY).map(([k, d]) => `${k} = ${d}`).join("; ")}.
 - cli: "claude" or "agy" for engineering, debugging, design, UI or judgement; "codex" for routine triage, monitoring, reports, first-pass reviews.
   A suggestion only — never pick against a task's fixed CLI below. Installed in this fleet: ${clis.join(", ") || "(unknown)"}; never suggest another.
@@ -1479,6 +1557,7 @@ async function daemon(cfg: Cfg) {
     }
     logBrain(m, out, got);
   });
+  startScopes(); // before the recovery below: it ends agents a killed daemon left running
   await locked(async () => { // recover tasks this host was running when it died/restarted
     await _pull();
     guardMemory(host, { full: true }); // a crash may have zero-filled a memory file: restore it before anything reads it
@@ -1501,6 +1580,8 @@ async function daemon(cfg: Cfg) {
   // a stray rejection (a voided notify/medic) used to kill the process → systemd restart → running work requeued
   process.on("unhandledRejection", (e) => console.error("unhandled rejection", e));
   process.on("uncaughtException", (e) => console.error("uncaught exception", e));
+  // the first check comes as soon as the host is idle, whatever the file says; the file only times the busy one
+  if (!lastUpdateCheck()) noteUpdateCheck();
   let lastUpdate = 0, failures = 0;
   for (;;) {
     const started = Date.now();
@@ -1512,23 +1593,31 @@ async function daemon(cfg: Cfg) {
     if ("error" in awake && !("error" in was)) journal(host, L(`⚠️ lost the sleep block: ${awake.error}`, `⚠️ 阻止睡眠失效：${awake.error}`));
     if ("how" in awake && "error" in was) journal(host, `☕ awake again: ${awake.how}`);
     if (adoptCloudUrl(c.cloud?.url)) journal(host, `☁️ hub moved: now syncing with ${c.cloud.url}`);
-    if (existsSync(RESTART_FLAG())) { // `noob restart` (throttled) / `noob restart --force`
+    if (!updating && existsSync(RESTART_FLAG())) { // `noob restart` (throttled) / `noob restart --force`
       const force = readFileSync(RESTART_FLAG(), "utf8").includes("force");
       if (restartAllowed(force)) { unlinkSync(RESTART_FLAG()); void drainAndExit("restart", host); }
     }
-    if (!draining) await ownerUpdate(c, host);
+    if (!draining && !updating) await ownerUpdate(c, host);
     await locked(() => guardMemory(host)); // damage sync reported since the last tick; the daily memory snapshot
     try { await tick(c, true); failures = 0; } catch (e) {
       console.error("tick failed", e);
       if (++failures >= 3) void medic(`noob daemon: ${failures} consecutive tick failures on ${host}.\n${(e as Error)?.stack ?? e}`, c, { auto: true, kind: "daemon" });
     }
-    // self-update only when idle and not restarted within the hour; otherwise check again next tick
-    if (!draining && running === 0 && restartAllowed() && Date.now() - lastUpdate > (c.update?.check_minutes ?? 30) * 60_000) {
+    // self-update when idle, or when this host has been busy for hours; never within an hour of the last restart or beside a benchmark task
+    if (!draining && !updating && restartAllowed() && !leaseHeld() && !(running && (benchRunning(host) || exclusiveRunning(host))) && updateDue({ running, last: running ? lastUpdateCheck() : lastUpdate,
+      everyMs: (c.update?.check_minutes ?? 30) * 60_000, busyMs: (c.update?.busy_hours ?? 6) * 3600_000 })) {
       lastUpdate = Date.now();
-      if (await selfUpdate({ busy: running }).catch(() => false)) {
-        journal(host, "⬆️ framework self-updated; restarting when workers finish");
+      noteUpdateCheck();
+      updating = true;
+      const update = track(selfUpdate().catch(() => false).then((updated) => { // tracked: a stop waits, so untested code never stays
+        updating = false;
+        if (!updated || draining) return;
+        journal(host, `⬆️ framework self-updated; restarting ${running ? `after ${running} running task(s)` : "now"}`);
         void drainAndExit("self-update", host); // service manager restarts us on the new code
-      }
+      }));
+      // Testing the new code can take half an hour. With tasks running the loop goes on, or the missing heartbeat makes
+      // this host look offline and its tasks start again on another one; an idle host waits, so nothing starts mid-swap.
+      if (!running) await update;
     }
     await rest(Math.max(started + every, Date.now() + Math.min(every, LOCAL_CHECK_MS)), c, host); // a slow tick does not push the next one back
   }

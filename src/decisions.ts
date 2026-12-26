@@ -7,7 +7,7 @@ import { notify } from "./notify";
 import { ask, codexSkillNames, unmentionSkills, type Result } from "./runner";
 import { judgeMayDecide, retireParkedCopy } from "./autonomy";
 import { AGENT, areaOf } from "./work";
-import { choice, isMergeCard, mergeHeadline } from "./waits";
+import { choice, isMergeCard, mergeHeadline, mergesPr } from "./waits";
 
 /** A refreshed next-steps menu replaces the older unanswered one: the old card no longer says what the fleet
  *  would ask today (D-0014 and D-0015, same items three hours apart, both waited overnight). Close it by the system
@@ -268,7 +268,7 @@ export function amendDecision(id: string, text: string, by: string): string | nu
     if (!existsSync(t)) continue;
     const { meta, body } = readDoc(t);
     const note = `\n\n## Owner correction to ${id} (${by}) — overrides the answer above\n${text}\n${chosenOptions(dm.options, text)}Do not act on the earlier answer where this contradicts it.\n`;
-    if (dir === "active") writeDoc(t, meta, body + note);
+    if (dir === "active") writeDoc(t, { ...meta, gate_override: undefined }, body + note);
     else {
       writeDoc(P("tasks", "inbox", `${tid}.md`), { ...meta, claimed_by: undefined, status: undefined, gate_override: undefined }, body + note);
       if (dir !== "inbox") unlinkSync(t);
@@ -314,7 +314,9 @@ export async function routeDecision(id: string, cfg: Cfg, host: string, verdict?
     journal(host, `👤 shadow-judge on ${id}: would ${v.verdict} "${v.answer ?? v.reason}"`);
     v = { verdict: "hold", reason: L(`Onboarding period, the judge thinks: ${v.verdict === "decided" ? v.answer : "send back: " + v.reason}`, `学习期，judge 认为：${v.verdict === "decided" ? v.answer : "应退回: " + v.reason}`) };
   }
-  if (v && v.verdict !== "hold" && isMergeCard(meta)) { // the judge's answer cannot click merge: hold for the owner
+  const picked = chosenOptions(meta.options, v?.answer ?? "").split("\n").slice(1).join("\n"); // without our own first line, which says "merge"
+  const merges = v?.verdict === "decided" && mergesPr(`${v.answer}\n${picked}`, meta.question);
+  if (v && v.verdict !== "hold" && (merges || isMergeCard(meta))) { // the judge's answer cannot click merge: hold for the owner
     journal(host, L(`👤 ${id} is a merge card, the judge does not answer it (the judge thinks: ${v.answer ?? v.reason})`, `👤 ${id} 是合并卡，judge 不代答（judge 认为：${v.answer ?? v.reason}）`));
     v = { verdict: "hold", reason: "merge card" };
   }
@@ -357,6 +359,7 @@ export async function routeDecision(id: string, cfg: Cfg, host: string, verdict?
   const ids = await notify(text, cfg, { kind: menu ? "menu" : "decision", ref: id, options: opts,
     attachments: (meta.attachments ?? "").split(" | ").filter(Boolean), from: `${agentName(meta.agent)}@${meta.host}`,
     ...(menu ? {} : { brief: { tag: "decide" as const } }) });
+  if (!existsSync(P("decisions", "open", `${id}.md`))) return; // answered while the message went out: do not open it again
   writeDoc(P("decisions", "open", `${id}.md`), { ...meta, held: now(), notified: ids.join(",") }, body);
   journal(host, `📨 ${id} held for owner: ${meta.question}`);
 }

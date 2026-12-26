@@ -1,10 +1,9 @@
 // 自动化: the prompts Noob runs on a schedule or when something changes, and one of them with its runs.
 import { computed, effect, signal, untracked, View } from "nsh";
-import { AlertDialog } from "nsh/base";
 import { type Desk, keepsWriting } from "../desk";
 import { areaAutonomy, type Automation, automationOf, automationTitle, autonomyLabel, cliKey, cliLabel, dayKey, dayLabel, everyLabel, needsLabel, patches, type TaskInfo, timeOf } from "../hub";
 import { L } from "../i18n";
-import { ago, AutonomyPick, Block, clock, Dropdown, Empty, failure, Field, FieldHint, giveUp, Head, Line, Page, Problem, RunnerPick, TaskLine, TextArea } from "../parts";
+import { ago, AutonomyPick, Block, clock, Dropdown, Empty, failure, Field, FieldHint, giveUp, Head, Line, Page, Problem, RunnerPick, showAlert, TaskLine, TextArea } from "../parts";
 import { Button, colors, Icon, Input as TextField, NumberField, size, Switch, TaskMark } from "../ui";
 
 // ---------------------------------------------------------------- schedules
@@ -311,7 +310,7 @@ function OneAutomation(props: { desk: Desk; id: string }) {
   /** What it said when it was reset: only the primary knows the original, so this stays on screen until it reports. */
   const left = signal("");
   const reset = async () => {
-    const r = await AlertDialog.show({
+    const r = await showAlert({
       title: L("Go back to the original?", "恢复成原来的样子？"), description: L("Your changes to its text, time and project are dropped.", "你对内容、时间和项目的改动都会丢掉。"),
       actions: [{ id: "cancel", label: L("Cancel", "取消"), role: "cancel" }, { id: "reset", label: L("Go back", "恢复"), role: "destructive" }],
     });
@@ -322,7 +321,7 @@ function OneAutomation(props: { desk: Desk; id: string }) {
     if (await save({ routines: { [id]: null } })) { left.set(was); await save(patches.routine(id, { enabled })); }
   };
   const remove = async () => {
-    const r = await AlertDialog.show({
+    const r = await showAlert({
       title: L(`Delete “${automationTitle(a()!)}”?`, `删除「${automationTitle(a()!)}」？`), description: L("It will not run again. What its runs did and their records stay.", "它不会再运行。以前运行的结果和记录都还在。"),
       actions: [{ id: "cancel", label: L("Cancel", "取消"), role: "cancel" }, { id: "delete", label: L("Delete", "删除"), role: "destructive" }],
     });

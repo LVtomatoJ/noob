@@ -11,6 +11,7 @@ export type Stats = {
   /** Share of CPU time busy (0-100) since the previous sample; null until a delta exists or where it cannot be read. */
   cpuBusyPct?: number | null;
   memFreePct: number; diskFreeGB: number; diskFreePct: number;
+  memTotalGB?: number;
 };
 
 type CpuTicks = { idle: number; total: number };
@@ -83,14 +84,18 @@ export function sample(cfg: Cfg): Stats {
     cpuBusyPct: busy == null ? null : Math.round(busy * 100),
     memFreePct: Math.round((availMem() / totalmem()) * 100),
     diskFreeGB: Math.round(free / 1e9), diskFreePct: Math.round((free / total) * 100),
+    memTotalGB: Math.round(totalmem() / 1e9),
   };
 }
 
 /** How many agents may run concurrently right now. */
 export function allowedParallel(s: Stats, cfg: Cfg, running: number): number {
-  const max = cfg.host?.max_parallel ?? Math.max(2, Math.floor(s.cores / 3));
-  if (max <= 0) return 0; // explicitly disabled (e.g. a coordinator-only primary)
   const r = cfg.resources ?? {};
+  // An agent that builds Rust needs about 6 GB with its compilers: many cores with little memory must not start more
+  // agents than fit (24 cores and 33 GB ran 8 and more, and systemd-oomd killed them all, seven times in one day).
+  const fits = s.memTotalGB ? Math.floor(s.memTotalGB / (r.mem_per_agent_gb ?? 6)) : Infinity;
+  const max = cfg.host?.max_parallel ?? Math.max(2, Math.min(Math.floor(s.cores / 3), fits));
+  if (max <= 0) return 0; // explicitly disabled (e.g. a coordinator-only primary)
   // Judge headroom by CPU actually spent, not by loadavg: on macOS loadavg counts every runnable thread of every
   // GUI app, so a Mac at two thirds idle reads 2-4x its core count and used to pin the fleet to one agent forever.
   const pressure = pressureOf(s);
@@ -274,10 +279,10 @@ export function taskIdsInName(name: string): string[] {
   return [...out];
 }
 
-/** Ids of tasks that may still use their scratch dir (active, waiting, blocked, inbox). */
-function openTaskIds(): Set<string> {
+/** Ids of tasks that may still use their scratch dir (active, waiting, blocked, inbox, or back in proposed until the owner approves). */
+export function openTaskIds(): Set<string> {
   const ids = new Set<string>();
-  for (const st of ["active", "waiting", "blocked", "inbox"]) {
+  for (const st of ["active", "waiting", "blocked", "inbox", "proposed"]) {
     const d = P("tasks", st);
     if (existsSync(d)) for (const f of readdirSync(d)) if (f.endsWith(".md")) ids.add(f.slice(0, -3));
   }
