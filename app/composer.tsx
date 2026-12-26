@@ -1,7 +1,8 @@
 // The message box: what is being written, the files that go with it, dictation and the "/" commands.
 import fs from "fs/promises";
 import {
-  cleanup, effect, Image, type InputRef, type JSX, keymap, locale, Picker, platform, type Signal, signal, Storage, untracked, View,
+  cleanup, effect, Image, type InputRef, type JSX, keyboardFrame, keymap, locale, Picker, platform, safeArea, type Signal, signal, Storage, untracked, View,
+  type ViewStyle, windowSize,
 } from "nsh";
 import { Dialog, Input } from "nsh/base";
 import { Speech, type SpeechSession } from "nsh-extra";
@@ -16,7 +17,7 @@ import { ImagePager, viewerDialog } from "./media";
 import type { Outgoing } from "./message";
 import { PastedDoc } from "./reader";
 import {
-  colors, composerLook, controlFont, dense, Frame, focusRing, H, hovered, Icon, IconButton, Live, RowLine, T, touch,
+  Button, colors, composerLook, controlFont, corner, dense, float, Frame, focusRing, H, hovered, Icon, IconButton, isDark, key, Live, press, raise, RowLine, T, Tooltip, touch, well,
 } from "./ui";
 
 /** Images attached to a message being written (pasted, dropped, picked); one set per composer. */
@@ -232,36 +233,55 @@ export function Composer(props: {
   onSent?: (id: string) => void;
   /** "/" lists the saved commands. */
   commands?: boolean;
-  /** Large words and room for them, bare: the panel around it is its card. */
+  /** To hand over a job: large words and room for them. On a phone a card of its own, in a window the whole of its dialog. */
   large?: boolean;
   autoFocus?: boolean;
   /** Beside the buttons under the field (a project to pick). */
   tools?: JSX.Element;
+  /** `large`, in a window: between the field and the buttons, where the commands take its place. */
+  between?: JSX.Element;
+  /** A command that is not a message was picked. */
+  onAction?: (c: CommandItem) => void;
 }) {
   const d = props.desk, frame = Frame();
   const box = d.boxes.of(props.box), files = box.files;
   let input: InputRef | undefined, caret: { start: number; end: number } | null = null;
-  const line = () => (props.large ? (dense() ? 28 : 34) : dense() ? 21 : 24);
+  const line = () => (props.large ? (dense() ? 36 : 38) : dense() ? 21 : 24);
   const grown = signal(0);
-  const least = () => (props.large ? (dense() ? 120 : 176) : line() + 4);
+  // a phone's card stands over the keyboard whole: the buttons under the field are never behind it
+  const room = () => Math.min(396, windowSize().height - safeArea().top - keyboardFrame().height - 84) - 132;
+  const least = () => (props.large ? (dense() ? 148 : Math.max(line() * 2, room())) : line() + 4);
+  const most = () => (props.large ? (dense() ? 260 : least()) : 220);
   const speech = createDictation(box, () => caret, (at) => input?.setSelection(at, at));
   const canSend = () => !!box.text().trim() || files.list().length > 0;
 
   // Commands: "/<query>" lists the built-in and the saved ones; Return runs the picked one.
-  const query = () => (props.commands ? slashQuery(box.text()) : null);
+  /** The "/" button was pressed over words already written: all of them are listed, and the words stay. */
+  const asked = signal(false);
+  const query = () => (!props.commands ? null : slashQuery(box.text()) ?? (asked() ? "" : null));
+  const close = () => { asked.set(false); if (slashQuery(untracked(box.text)) != null) box.text.set(""); };
+  const slash = () => {
+    if (untracked(query) != null) close();
+    else if (untracked(box.text).trim()) asked.set(true);
+    else box.text.set("/");
+    input?.focus();
+  };
   const items = () => { const q = query(); return q == null ? [] : commandItems(d.settings.view(), q).slice(0, 8); };
   const at = signal(0);
   effect(() => { query(); at.set(0); });
   effect(() => { if (query() != null && !untracked(d.settings.view)) d.settings.load(); });
   const listed = () => query() != null && frame.top();
   function run(c: CommandItem) {
-    d.boxes.clear(box);
+    if (untracked(asked)) asked.set(false);
+    else d.boxes.clear(box);
     if (c.action === "update-fleet") d.fleetUpdate.run();
-    else if (c.text) deliver(c.text, []);
+    else if (c.text) return deliver(c.text, []);
+    props.onAction?.(c);
   }
   function deliver(text: string, attached: Attachment[]) {
     if (props.send) return props.send(text, attached);
-    props.onSent?.(d.sender.send({ text, files: attached, ref: untracked(box.ref) ?? props.about, channel: props.channel, box: props.box }));
+    const id = d.sender.send({ text, files: attached, ref: untracked(box.ref) ?? props.about, channel: props.channel, box: props.box });
+    props.onSent?.(id);
   }
   function submit() {
     speech.stop(true);
@@ -289,15 +309,47 @@ export function Composer(props: {
   const images = () => files.list().filter((a) => a.type !== "text/markdown");
   /** The thumbnail whose full-size view is open; it pages through every attached image. */
   const viewing = signal<string | null>(null);
-  const pad = () => (dense() ? 14 : 18);
+  const phone = () => !!props.large && !dense(), dialog = () => !!props.large && dense();
+  const pad = () => (props.large ? (dense() ? 22 : 18) : dense() ? 14 : 18);
+  const thumb = () => (phone() ? { width: 54, height: 72 } : { width: 64, height: 64 });
+  const Files = () => (
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12, paddingHorizontal: pad(), paddingTop: 6, paddingBottom: 8 }}>
+      <Each of={files.list()} key={(a) => a.id}>
+        {(a) => (
+          <View testID="attachment" style={thumb()}>
+            <If when={a().type === "text/markdown"} else={
+              <View role="button" accessibilityLabel={L(`View ${a().name}`, `查看 ${a().name}`)} onPress={() => viewing.set(a().id)} focusStyle={focusRing()} style={{ ...thumb(), borderRadius: 12 }}>
+                <Image src={a().preview} style={{ ...thumb(), borderRadius: 12, backgroundColor: colors.inset, objectFit: "cover" }} />
+              </View>
+            }>
+              <PastedDoc name={a().name} size={thumb().width} />
+            </If>
+            <View testID="remove-attachment" role="button" accessibilityLabel={L(`Remove ${a().name}`, `移除 ${a().name}`)} hitSlop={10} onPress={() => { if (viewing() === a().id) viewing.set(null); files.unattach(a().id); }} hoverStyle={{ opacity: 0.85 }} focusStyle={focusRing()}
+              style={{ position: "absolute", top: -8, right: -8, width: 24, height: 24, borderRadius: 12, alignItems: "center", justifyContent: "center", ...float(true) }}>
+              <Icon name="close" size={13} weight={2.6} tint={colors.text} />
+            </View>
+          </View>
+        )}
+      </Each>
+    </View>
+  );
+  const heard = () => speech.state() !== "off";
+  const List = () => (
+    <CommandList flat={dialog()} items={items()} selected={Math.min(at(), items().length - 1)} onHover={(i) => at.set(i)}
+      onMove={(by) => { const n = untracked(items).length; if (n) at.set((untracked(at) + by + n) % n); }}
+      onRun={run} onClose={close} onManage={() => { close(); d.openSettings("commands"); }} />
+  );
+  const Attach = () => <IconButton testID="attach" icon={phone() ? "image" : "plus"} label={touch ? L("Add image", "添加图片") : L("Add image (or paste or drop)", "添加图片（也可粘贴或拖入）")} onPress={() => void pickImages()} />;
+  const Mic = () => (
+    <If when={speech.can()}>
+      <IconButton testID="dictate" icon={heard() ? "stop" : "mic"} label={heard() ? L("Stop voice input", "停止语音输入") : L("Voice input", "语音输入")} selected={heard()} onPress={speech.toggle} />
+    </If>
+  );
+  const listening = () => (speech.state() === "on" ? L("Listening…", "正在听…") : L("Recognizing…", "正在识别…"));
   return (
-    <View testID="composer-area" style={{ gap: 8 }}>
-      <If when={listed()}>
-        <CommandList items={items()} selected={Math.min(at(), items().length - 1)} onHover={(i) => at.set(i)}
-          onMove={(by) => { const n = untracked(items).length; if (n) at.set((untracked(at) + by + n) % n); }}
-          onRun={run} onClose={() => box.text.set("")} onManage={() => { box.text.set(""); d.openSettings("commands"); }} />
-      </If>
-      <View style={{ paddingTop: props.large ? (dense() ? 4 : 16) : 10, paddingBottom: touch ? 6 : 8, gap: touch ? 2 : 4, overflow: "hidden", ...(props.large ? {} : composerLook()) }}>
+    <View testID="composer-area" style={{ gap: 8, ...(dialog() ? { flexShrink: 1, minHeight: 0 } : {}) }}>
+      <If when={listed() && !props.large}>{List()}</If>
+      <View style={phone() ? { borderRadius: 30, borderCurve: "continuous", ...raise(), ...(isDark() ? { backgroundColor: colors.raised } : {}) } : dialog() ? { flexShrink: 1, minHeight: 0 } : { paddingTop: 10, paddingBottom: touch ? 6 : 8, gap: touch ? 2 : 4, overflow: "hidden", ...composerLook() }}>
         <If when={box.ref()}>
           <View testID="reply-chip" style={{ flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", maxWidth: "100%", paddingLeft: pad(), paddingRight: 8 }}>
             <Icon name="reply" size={15} tint={colors.muted} />
@@ -305,85 +357,132 @@ export function Composer(props: {
             <IconButton size="sm" icon="close" label={L("Cancel reply", "取消回复")} shortcut="Esc" onPress={() => { box.ref.set(null); box.note.set(null); }} />
           </View>
         </If>
-        <If when={files.list().length}>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10, paddingHorizontal: pad(), paddingTop: 4, paddingBottom: 4 }}>
-            <Each of={files.list()} key={(a) => a.id}>
-              {(a) => (
-                <View testID="attachment" style={{ width: 64, height: 64 }}>
-                  <If when={a().type === "text/markdown"} else={
-                    <View role="button" accessibilityLabel={L(`View ${a().name}`, `查看 ${a().name}`)} onPress={() => viewing.set(a().id)} focusStyle={focusRing()} style={{ width: 64, height: 64, borderRadius: 14 }}>
-                      <Image src={a().preview} style={{ width: 64, height: 64, borderRadius: 14, backgroundColor: colors.inset, objectFit: "cover" }} />
-                    </View>
-                  }>
-                    <PastedDoc name={a().name} size={64} />
-                  </If>
-                  <View testID="remove-attachment" role="button" accessibilityLabel={L(`Remove ${a().name}`, `移除 ${a().name}`)} hitSlop={10} onPress={() => { if (viewing() === a().id) viewing.set(null); files.unattach(a().id); }} hoverStyle={{ opacity: 0.85 }} focusStyle={focusRing()}
-                    style={{ position: "absolute", top: -7, right: -7, width: 22, height: 22, borderRadius: 11, alignItems: "center", justifyContent: "center", backgroundColor: colors.text }}>
-                    <Icon name="close" size={11} weight={2.6} tint={colors.background} />
-                  </View>
-                </View>
-              )}
-            </Each>
-          </View>
-        </If>
+        <If when={files.list().length && !phone()}>{Files()}</If>
         <Dialog open={viewing() != null} animation="fade" onOpenChange={({ open }) => !open && viewing.set(null)} {...viewerDialog()}>
           <If when={viewing() != null}>
             <ImagePager urls={images().map((a) => a.preview)} start={() => Math.max(0, images().findIndex((a) => a.id === viewing()))} onClose={() => viewing.set(null)} />
           </If>
         </Dialog>
         <Input
-          testID="composer" ref={(r) => (input = r)} multiline autoComplete="off" autoFocus={props.autoFocus} accessibilityLabel={props.placeholder}
+          testID="composer" ref={(r) => (input = r)} multiline autoComplete="off" autoFocus={props.autoFocus} accessibilityLabel={props.placeholder.replace("\n", "")}
           submitBehavior={touch ? "newline" : "submit"} onSubmit={submit}
           value={box.text()}
-          onChange={({ value }) => { box.text.set(value); speech.typed(value); }}
+          onChange={({ value }) => { if (value !== untracked(box.text)) asked.set(false); box.text.set(value); speech.typed(value); }}
           onSelectionChange={({ start, end }) => (caret = { start, end })}
           pasteBehavior="report"
           onPaste={(e) => files.paste(e, box.text(), caret, (v, to) => { box.text.set(v); caret = { start: to, end: to }; input?.setSelection(to, to); })}
           // the text's height, plus the 2 + 2 of padding, or the last line scrolls under the bottom edge
           onContentSizeChange={({ size: s }) => grown.set(s.height + 4)}
           placeholder={props.placeholder}
-          class={platform.os === "ios" ? "placeholder:text-muted-foreground" : "placeholder:text-faint"}
-          style={{ height: Math.min(props.large ? 420 : 220, Math.max(least(), grown())), minWidth: 0, paddingHorizontal: pad(), paddingVertical: 2, color: colors.text,
-            fontSize: props.large ? (dense() ? 20 : 24) : controlFont, lineHeight: line(), fontWeight: props.large ? "600" : "400" }}
+          class={platform.os === "ios" || props.large ? "placeholder:text-muted-foreground" : "placeholder:text-faint"}
+          style={{ height: Math.min(most(), Math.max(least(), grown())) - (phone() && files.list().length ? thumb().height + 14 : 0), minWidth: 0, flexShrink: 0, paddingHorizontal: pad(), paddingVertical: 2, marginTop: phone() ? 18 : dialog() ? 2 : 0, color: colors.text,
+            fontSize: props.large ? (dense() ? 25 : 28) : controlFont, lineHeight: line(), fontWeight: props.large ? "600" : "400", ...(props.large ? { letterSpacing: -0.3 } : {}) }}
         />
-        <If when={files.note()}><T testID="attach-note" t="foot" c={colors.warn} style={{ paddingHorizontal: pad() }}>{files.note()!}</T></If>
-        <H gap={touch ? 0 : 4} style={{ paddingHorizontal: touch ? 6 : 8 }}>
-          <IconButton testID="attach" icon="plus" label={L("Add image (or paste or drop)", "添加图片（也可粘贴或拖入）")} onPress={() => void pickImages()} />
-          {props.tools}
-          <View style={{ flex: 1, minWidth: 0, paddingHorizontal: 6 }}>
-            <If when={speech.state() !== "off"}><Live testID="dictating">{speech.state() === "on" ? L("Listening…", "正在听…") : L("Recognizing…", "正在识别…")}</Live></If>
-          </View>
-          <If when={speech.can()}>
-            <IconButton testID="dictate" icon={speech.state() === "off" ? "mic" : "stop"} label={speech.state() === "off" ? L("Voice input", "语音输入") : L("Stop voice input", "停止语音输入")} selected={speech.state() !== "off"} onPress={speech.toggle} />
+        <If when={files.list().length && phone()}>{Files()}</If>
+        <If when={files.note()}><T testID="attach-note" t="foot" c={colors.warn} style={{ paddingHorizontal: pad(), paddingBottom: props.large ? 6 : 0 }}>{files.note()!}</T></If>
+        <If when={props.large} else={
+          <H gap={touch ? 0 : 4} style={{ paddingHorizontal: touch ? 6 : 8 }}>
+            {Attach()}
+            <If when={props.commands}><Slash onPress={slash} /></If>
+            {props.tools}
+            <View style={{ flex: 1, minWidth: 0, paddingHorizontal: 6 }}><If when={heard()}><Live testID="dictating">{listening()}</Live></If></View>
+            {Mic()}
+            <View style={{ marginLeft: touch ? 6 : 2 }}><Send ready={canSend()} onPress={submit} /></View>
+          </H>
+        }>
+          <If when={dense()} else={
+            <>
+              <View style={{ paddingHorizontal: 8, paddingBottom: 6, alignItems: "flex-start" }}>{props.tools}</View>
+              <H style={{ height: 64, paddingLeft: 6, paddingRight: 7 }}>
+                <RowLine />
+                <If when={heard()} else={<>{Attach()}<If when={props.commands}><Slash onPress={slash} /></If>{Mic()}<View style={{ flex: 1 }} /><Send large ready={canSend()} onPress={submit} /></>}>
+                  <Wave />
+                  <View style={{ marginHorizontal: 14 }}><Live testID="dictating">{listening()}</Live></View>
+                  <View role="button" testID="dictate" accessibilityLabel={L("Stop voice input", "停止语音输入")} onPress={speech.toggle} activeStyle={{ opacity: 0.78 }} focusStyle={focusRing()} style={{ width: 50, height: 50, borderRadius: 25, alignItems: "center", justifyContent: "center", ...key() }}>
+                    <View style={{ width: 17, height: 17, borderRadius: 5, backgroundColor: colors.onAccent }} />
+                  </View>
+                </If>
+              </H>
+              <If when={listed()}><View style={{ position: "absolute", left: 8, right: 8, bottom: 70 }}>{List()}</View></If>
+            </>
+          }>
+            <View style={{ flexShrink: 1, minHeight: 158, borderTopWidth: 1, borderTopColor: colors.line, paddingHorizontal: 10, paddingTop: 10, paddingBottom: 12 }}>
+              <If when={listed()} else={props.between}>{List()}</If>
+            </View>
+            <H gap={8} style={{ flexShrink: 0, borderTopWidth: 1, borderTopColor: colors.line, paddingHorizontal: 16, paddingVertical: 12 }}>
+              {Attach()}
+              {Mic()}
+              <If when={props.commands}><Slash pill onPress={slash} /></If>
+              {props.tools}
+              <View style={{ flex: 1, minWidth: 0 }}><If when={heard()}><Live testID="dictating">{listening()}</Live></If></View>
+              <Button testID="send" variant="primary" label={L("Send ↵", "发送 ↵")} accessibilityLabel={L("Send", "发送")} disabled={!canSend()} onPress={submit} />
+            </H>
           </If>
-          <View style={{ marginLeft: touch ? 6 : 2 }}><IconButton testID="send" variant="primary" icon="arrow-up" label={L("Send", "发送")} shortcut="Enter" disabled={!canSend()} onPress={submit} /></View>
-        </H>
+        </If>
       </View>
     </View>
   );
 }
 
+/** The round key that sends; sunken while there is nothing to send. */
+function Send(props: { ready: boolean; large?: boolean; onPress: () => void }) {
+  const s = () => (props.large ? 50 : touch ? 44 : 32);
+  return (
+    <View role="button" testID="send" accessibilityLabel={L("Send", "发送")} accessibilityState={props.ready ? undefined : { disabled: true }} tooltip={touch ? undefined : <Tooltip label={L("Send", "发送")} shortcut="Enter" />} onPress={() => props.ready && props.onPress()}
+      hoverStyle={props.ready ? { opacity: 0.86 } : undefined} activeStyle={props.ready ? { opacity: 0.78, transform: [{ scale: press.control }] } : undefined} focusStyle={focusRing()}
+      style={{ width: s(), height: s(), borderRadius: s() / 2, flexShrink: 0, alignItems: "center", justifyContent: "center", ...(props.ready ? key() : well()) }}>
+      <Icon name="arrow-up" size={props.large ? 24 : touch ? 21 : 17} weight={2.4} tint={props.ready ? colors.onAccent : colors.muted} />
+    </View>
+  );
+}
+
+/** "/" as a button: the commands, for who does not know the key. */
+function Slash(props: { pill?: boolean; onPress: () => void }) {
+  if (props.pill) return <Button testID="slash" size="sm" label={L("/ Commands", "/ 指令")} accessibilityLabel={L("Commands", "指令")} onPress={props.onPress} />;
+  const s = touch ? 44 : 28;
+  return (
+    <View role="button" testID="slash" accessibilityLabel={L("Commands", "指令")} tooltip={touch ? undefined : <Tooltip label={L("Commands", "指令")} />} onPress={props.onPress} hoverStyle={hovered()} activeStyle={{ backgroundColor: colors.press }} focusStyle={focusRing()}
+      style={{ width: s, height: s, borderRadius: touch ? 22 : corner.icon, alignItems: "center", justifyContent: "center" }}>
+      <T w={500} style={{ fontSize: touch ? 23 : 17, lineHeight: 24 }}>/</T>
+    </View>
+  );
+}
+
+/** Drawn, not measured: the system gives no level of the voice. */
+const Wave = () => (
+  <View style={{ flex: 1, height: 34, flexDirection: "row", alignItems: "center", gap: 3, paddingLeft: 10, overflow: "hidden" }}>
+    {[6, 10, 18, 26, 14, 9, 20, 30, 24, 12, 7, 16, 28, 32, 20, 11, 8, 15, 23, 13, 6, 9, 5, 4].map((h) => <View style={{ width: 3.5, height: h, borderRadius: 2, flexShrink: 0, backgroundColor: colors.text }} />)}
+  </View>
+);
+
 /** The commands a "/" matches, over the field. While it shows, Up / Down (and Ctrl+P / Ctrl+N) move the pick, Tab or Return runs it, Escape clears the "/". */
-function CommandList(props: { items: CommandItem[]; selected: number; onHover: (i: number) => void; onMove: (delta: number) => void; onRun: (c: CommandItem) => void; onClose: () => void; onManage: () => void }) {
+function CommandList(props: { items: CommandItem[]; selected: number; /** In a dialog that holds it, under a heading. */ flat?: boolean; onHover: (i: number) => void; onMove: (delta: number) => void; onRun: (c: CommandItem) => void; onClose: () => void; onManage: () => void }) {
   const run = () => { const c = props.items[props.selected]; if (c) props.onRun(c); };
   keymap.bind(
     { up: () => props.onMove(-1), down: () => props.onMove(1), "ctrl+p": () => props.onMove(-1), "ctrl+n": () => props.onMove(1), tab: run, escape: props.onClose },
     { when: "always", repeat: true },
   );
+  const row = (): ViewStyle => ({ flexDirection: "row", alignItems: "center", gap: 10, minHeight: dense() ? (props.flat ? 38 : 32) : 44, paddingHorizontal: dense() ? 12 : 14, borderRadius: props.flat ? corner.item : dense() ? 12 : 22 });
   return (
-    <View testID="commands" role="menu" accessibilityLabel={L("Commands", "指令")} style={{ width: "100%", maxWidth: dense() ? 420 : undefined, padding: 6, overflow: "hidden", ...composerLook(), borderCurve: "continuous" }}>
+    <View testID="commands" role="menu" accessibilityLabel={L("Commands", "指令")} style={props.flat ? undefined : { width: "100%", maxWidth: dense() ? 420 : undefined, padding: 6, overflow: "hidden", ...composerLook(), borderCurve: "continuous" }}>
+      <If when={props.flat}>
+        <H style={{ justifyContent: "space-between", paddingHorizontal: 12, paddingBottom: 4 }}>
+          <T t="subh" w={600} c={colors.muted}>{L("Commands", "指令")}</T>
+          <View role="button" testID="commands-close" accessibilityLabel={L("Hide the commands", "收起指令")} onPress={props.onClose} hitSlop={8} hoverStyle={{ opacity: 0.7 }} focusStyle={focusRing()} style={{ borderRadius: 6 }}><T t="subh" c={colors.muted}>{L("Hide", "收起")}</T></View>
+        </H>
+      </If>
       <Each of={props.items} key={(c) => c.id}>
         {(c, i) => (
           <View testID={`command-${c().id}`} role="menuitem" accessibilityLabel={c().name} accessibilityState={{ selected: i() === props.selected }} onPress={() => props.onRun(c())} onMouseEnter={() => props.onHover(i())}
-            style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: dense() ? 32 : 44, paddingHorizontal: dense() ? 10 : 14, borderRadius: dense() ? 12 : 22, backgroundColor: i() === props.selected ? colors.wash : undefined }}>
+            style={{ ...row(), backgroundColor: i() === props.selected ? colors.wash : undefined }}>
             <T t="row" lines={1} style={{ flexShrink: 0, maxWidth: 200 }}>{`/${c().name}`}</T>
-            <T t="subh" c={colors.muted} lines={1} style={{ flex: 1 }}>{c().detail}</T>
+            <T t="subh" c={colors.muted} lines={1} style={{ flex: 1 }}>{c().text ? c().detail.replace(/\s+/g, " ") : c().detail}</T>
           </View>
         )}
       </Each>
       <If when={!props.items.length}><T t="subh" c={colors.muted} style={{ paddingHorizontal: 14, paddingVertical: 10 }}>{L("No matching commands", "没有匹配的指令")}</T></If>
-      <View testID="manage-commands" role="button" accessibilityLabel={L("Manage commands", "管理指令")} onPress={props.onManage} hoverStyle={hovered()} style={{ minHeight: dense() ? 32 : 44, justifyContent: "center", paddingHorizontal: dense() ? 10 : 14, marginTop: 1, borderRadius: dense() ? 12 : 22 }}>
-        <RowLine /><T t="row" c={colors.muted}>{L("Manage…", "管理…")}</T>
+      <View testID="manage-commands" role="button" accessibilityLabel={L("Manage commands", "管理指令")} onPress={props.onManage} hoverStyle={hovered()} focusStyle={focusRing(-2)} style={{ ...row(), marginTop: 1 }}>
+        <If when={!props.flat}><RowLine /></If><T t="row" c={colors.muted}>{L("Manage…", "管理…")}</T>
       </View>
     </View>
   );

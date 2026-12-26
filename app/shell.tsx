@@ -26,7 +26,7 @@ import { asks } from "./pages/today";
 import { clearNotification, closeNotification, createPush, setBadge, showing, systemNotifications } from "./push";
 import { clearDocCache, DocPane, reading, readerAt, releaseKeyboard } from "./reader";
 import { createChannels, createMessageReads } from "./reads";
-import { reposIn, Rich, setKnownRepos, setTaskLink, setTaskState } from "./rich";
+import { reposIn, Rich, setCardLink, setKnownRepos, setTaskLink, setTaskState } from "./rich";
 import { createSender, isAnswer } from "./sender";
 import { createSettings } from "./settings/store";
 import { SettingsToast } from "./settings-toast";
@@ -153,6 +153,7 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
     signOut: props.onSignOut,
   };
   setTaskLink((id) => open({ name: "task", id }));
+  setCardLink((id) => open({ name: "card", id }));
   setKnownRepos(computed(() => { const m = new Map<string, string>(); for (const e of hub.events()) reposIn(`${e.text}\n${(e.options ?? []).join("\n")}`, m); return m; }));
   setTaskState((id) => { const s = hub.status(); return [...(s?.active ?? []), ...(s?.recent ?? [])].find((t) => t.id === id)?.state ?? (s?.active?.some((t) => t.id === id) ? "active" : undefined); });
   // what was said about a task is read once its page is open
@@ -300,8 +301,8 @@ export function Shell(props: { hub: Hub; openRef?: string | null; onExpired: () 
       <Each of={[place()]} key={(p) => p}>{(p) => (PLACE[p()].List ? PLACE[p()].none?.(desk) ?? <Blank /> : PLACE[p()].page(desk))}</Each>
     </If>
   );
-  /** A phone's way back is the page below; in a window what was picked in the list needs none. */
-  const backOf = (r: Page) => () => (nav.routes().indexOf(r) > (wide() && PLACE[place()].List ? 1 : 0) ? desk.back : undefined);
+  /** A phone's way back is the page below; in a window what was picked in a list beside it needs none. */
+  const backOf = (r: Page) => () => (nav.routes().indexOf(r) > (wide() && list() ? 1 : 0) ? desk.back : undefined);
   const list = () => PLACE[place()].List;
 
   /** What the note at the foot says: the last thing sent that could not leave, or can still be taken back; not where it is in sight. */

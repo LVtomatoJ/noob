@@ -16,6 +16,8 @@ import { Button, colors, dense, float, focusRing, Frame, Icon, size, Spinner, T,
 
 /** Newest messages shown; older ones wait behind a button, so the list stays short. */
 const PAGE = 200;
+/** How long a card may be missing from the hub's list of open ones before it counts as settled. */
+const SETTLED_MS = 120_000;
 /** This close to the end the list follows it. */
 const AT_END = 24;
 type TimelineRow = Row | { key: string; unread: true } | { key: string; more: number; asks?: boolean };
@@ -73,10 +75,9 @@ export function Conversation(props: {
   });
   // one answer state for every view: the owner may answer a card in the main chat that a project also shows
   const answered = computed(() => {
-    if (!slug) return d.answered();
-    const here = shown(), done = new Set([...d.answered(), ...answeredIds(here)]), open = hub.status()?.decisions, from = hub.events()[0]?.ts;
-    // of a card older than what this device holds the answer may be missing: the hub lists every open card
-    if (open) for (const e of here) if (isAsk(e) && (!from || e.ts < from) && !open.some((x) => x.id === e.ref)) done.add(e.ref!);
+    const here = shown(), done = new Set([...d.answered(), ...(slug ? answeredIds(here) : [])]), open = hub.status()?.decisions;
+    // the hub lists every open card: one it no longer has was settled elsewhere. A new one may be here before that list is.
+    if (open) for (const e of here) if (isAsk(e) && Date.now() - Date.parse(e.ts) > SETTLED_MS && !open.some((x) => x.id === e.ref)) done.add(e.ref!);
     return done;
   });
 

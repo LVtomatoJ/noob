@@ -3,7 +3,7 @@ import fs from "fs/promises";
 // pickSavePath through the namespace: runtimes older than it lack the export, and a missing named import would fail to link
 import * as nshDesktop from "nsh/desktop";
 import {
-  Clipboard, openUrl, signal, type ViewStyle, View, Video, Text, Image, AudioPlayer, cleanup, platform, effect,
+  Clipboard, openUrl, signal, type ViewStyle, View, Video, Image, AudioPlayer, cleanup, platform, effect,
   type ScrollRef, untracked, Scroll,
 } from "nsh";
 import { Dialog, ContextMenu, Carousel, CarouselContent, CarouselItem, CarouselPrevious, CarouselNext } from "nsh/base";
@@ -14,7 +14,13 @@ import type { Hub } from "./look";
 import { isAvailable as hasWindow } from "nsh/desktop";
 import { showAlert, dialogLayer } from "./parts";
 import { DocAttachment } from "./reader";
-import { radius, colors, alpha, Icon, menuBox, menuEnter, MenuPanel, MenuRow, hovered,  } from "./ui";
+import { alpha, colors, corner, dense, focusRing, H, hovered, Icon, IconButton, key, menuBox, menuEnter, MenuPanel, MenuRow, raise, T, touch } from "./ui";
+
+/** What lies on a picture or a film is white on dark in both themes: nobody knows what is behind it. */
+const BLACK = "#000000", WHITE = "#ffffff";
+const onPicture = (size: number): ViewStyle => ({ width: size, height: size, borderRadius: size / 2, alignItems: "center", justifyContent: "center", backgroundColor: alpha(BLACK, 0.5) });
+/** A file or a sound: a small card of one line, as wide as the column allows. */
+const line = (): ViewStyle => ({ flexDirection: "row", alignItems: "center", gap: 12, width: 480, maxWidth: "100%", minHeight: dense() ? 44 : 56, paddingVertical: 6, paddingLeft: dense() ? 12 : 16, paddingRight: 6, borderRadius: corner.control, borderCurve: "continuous", ...raise() });
 
 /** Says that copying or saving an image failed: the menu it was asked from has closed, so nothing else would show it. */
 const imageFailed = (title: string) => void showAlert({ title, actions: [{ id: "ok", label: L("OK", "好"), role: "cancel" }] });
@@ -57,7 +63,7 @@ function Media(props: { hub: Hub; path: string; /** Every attachment of its mess
   const src = mediaUrl(props.hub.cfg.url, props.hub.cfg.token, props.path);
   const ratio = signal(16 / 10);
   const zoomed = signal(false);
-  const frame: ViewStyle = { borderRadius: radius.inset, backgroundColor: colors.inset };
+  const frame: ViewStyle = { borderRadius: 14, borderCurve: "continuous", backgroundColor: colors.inset, boxShadow: `0 0 0 0.75px ${colors.line}` }; // a white picture ends on a white page
   const compact = (props.siblings ?? []).filter((path) => isImage(path) || isVideo(path)).length > 1;
   const tile = { width: 144, height: 108 };
   if (isDoc(props.path)) return <DocAttachment src={src} name={attachmentName(props.path)} />;
@@ -86,17 +92,17 @@ function Media(props: { hub: Hub; path: string; /** Every attachment of its mess
     // the first frame as a still with a play badge: a video plays in the zoomed viewer, never at thumbnail size
     return (
       <>
-        <View testID="video-thumb" role="button" accessibilityLabel={L("Play video", "播放视频")} onPress={() => zoomed.set(true)} style={{ cursor: "pointer" }}>
+        <View testID="video-thumb" role="button" accessibilityLabel={L("Play video", "播放视频")} onPress={() => zoomed.set(true)} focusStyle={focusRing()} style={{ cursor: "pointer" }}>
           <Video
             src={src}
             paused
             muted
             onLoad={({ size }) => size.width && size.height && ratio.set(size.width / size.height)}
-            style={{ ...frame, ...size(), objectFit: "cover", backgroundColor: "#000000", pointerEvents: "none" }}
+            style={{ ...frame, ...size(), objectFit: "cover", backgroundColor: BLACK, pointerEvents: "none" }}
           />
           <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center", pointerEvents: "none" }}>
-            <View style={{ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: alpha("#000000", 0.55) }}>
-              <Icon name="play" size={20} tint="#ffffff" />
+            <View style={onPicture(44)}>
+              <Icon name="play" size={20} tint={WHITE} />
             </View>
           </View>
         </View>
@@ -110,7 +116,7 @@ function Media(props: { hub: Hub; path: string; /** Every attachment of its mess
       when={!gone()}
       else={
         <View testID="media-gone" style={{ ...frame, ...(compact ? tile : { width: THUMB, height: 72 }), alignItems: "center", justifyContent: "center" }}>
-          <Text style={{ fontSize: 13.5, color: colors.faint }}>{L("Image expired", "图片已过期")}</Text>
+          <T t="subh" c={colors.muted}>{L("Image expired", "图片已过期")}</T>
         </View>
       }
     >
@@ -119,7 +125,7 @@ function Media(props: { hub: Hub; path: string; /** Every attachment of its mess
         margin={8}
         popupStyle={menuBox()} popupStartingStyle={menuEnter()}
         trigger={
-          <View accessibilityLabel={L("View full size", "查看大图")} onPress={() => zoomed.set(true)} style={{ cursor: "pointer" }}>
+          <View role="button" accessibilityLabel={L("View full size", "查看大图")} onPress={() => zoomed.set(true)} focusStyle={focusRing()} style={{ borderRadius: 14, cursor: "pointer" }}>
             <Image
               src={src}
               onLoad={({ size }) => size.width && size.height && ratio.set(size.width / size.height)}
@@ -153,15 +159,12 @@ export function FileAttachment(props: { src: string; name: string; testID?: stri
       role="button"
       accessibilityLabel={L(`Open ${props.name}`, `打开 ${props.name}`)}
       onPress={() => void openUrl(props.src).catch(() => {})}
-      hoverStyle={hovered()}
-      style={{
-        flexDirection: "row", alignItems: "center", gap: 10, width: 480, maxWidth: "100%", paddingVertical: 8, paddingHorizontal: 10,
-        borderRadius: radius.inset, borderCurve: "continuous", cursor: "pointer", backgroundColor: alpha(colors.text, 0.04),
-      }}
+      hoverStyle={hovered()} activeStyle={{ opacity: 0.78 }} focusStyle={focusRing()}
+      style={{ ...line(), paddingRight: 14 }}
     >
-      <Icon name="document" size={18} tint={colors.muted} />
-      <Text style={{ flex: 1, minWidth: 0, fontSize: 14, lineHeight: 19, fontWeight: "600", color: colors.text, numberOfLines: 2 }}>{props.name}</Text>
-      <Icon name="download" size={14} tint={colors.faint} />
+      <Icon name="document" size={dense() ? 18 : 22} tint={colors.text} />
+      <T t="row" lines={2} style={{ flex: 1 }}>{props.name}</T>
+      <Icon name="download" size={16} tint={colors.muted} />
     </View>
   );
 }
@@ -199,43 +202,22 @@ function AudioAttachment(props: { src: string; name: string }) {
   const playing = () => state() === "playing" || state() === "loading";
   const share = () => (Number.isFinite(length()) && length() > 0 ? Math.min(1, time() / length()) : 0);
   return (
-    <View
-      testID="audio-attachment"
-      style={{
-        flexDirection: "row", alignItems: "center", gap: 10, width: 480, maxWidth: "100%", paddingVertical: 8, paddingHorizontal: 10,
-        borderRadius: radius.inset, borderCurve: "continuous", backgroundColor: alpha(colors.text, 0.04),
-      }}
-    >
-      <View
-        testID="audio-play"
-        role="button"
-        accessibilityLabel={playing() ? L(`Pause ${props.name}`, `暂停 ${props.name}`) : L(`Play ${props.name}`, `播放 ${props.name}`)}
-        onPress={toggle}
-        hoverStyle={{ opacity: 0.85 }}
-        style={{ width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: colors.accentFill, cursor: "pointer" }}
-      >
-        <Icon name={playing() ? "pause" : "play"} size={14} tint={colors.onAccent} />
+    <View testID="audio-attachment" style={{ ...line(), paddingLeft: 6 }}>
+      <View testID="audio-play" role="button" accessibilityLabel={playing() ? L(`Pause ${props.name}`, `暂停 ${props.name}`) : L(`Play ${props.name}`, `播放 ${props.name}`)}
+        onPress={toggle} hoverStyle={{ opacity: 0.86 }} activeStyle={{ opacity: 0.78 }} focusStyle={focusRing()}
+        style={{ width: touch ? 44 : 32, height: touch ? 44 : 32, borderRadius: 22, alignItems: "center", justifyContent: "center", ...key() }}>
+        <Icon name={playing() ? "pause" : "play"} size={touch ? 18 : 14} tint={colors.onAccent} />
       </View>
       <View style={{ flex: 1, minWidth: 0, gap: 5 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Text style={{ flex: 1, minWidth: 0, fontSize: 14, lineHeight: 19, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{props.name}</Text>
-          <Text testID="audio-time" style={{ fontSize: 12, color: state() === "error" ? colors.danger : colors.faint, fontVariant: ["tabular-nums"] }}>
-            {state() === "error" ? L("Can't play", "无法播放") : [playTime(time()), playTime(length())].filter(Boolean).join(" / ")}
-          </Text>
-        </View>
-        <View style={{ height: 3, borderRadius: 1.5, backgroundColor: alpha(colors.text, 0.1), overflow: "hidden" }}>
-          <View style={{ width: `${share() * 100}%`, height: 3, backgroundColor: colors.accent }} />
+        <H gap={8}>
+          <T t="row" lines={1} style={{ flex: 1 }}>{props.name}</T>
+          <T t="cap" num testID="audio-time" c={state() === "error" ? colors.danger : colors.muted}>{state() === "error" ? L("Can't play", "无法播放") : [playTime(time()), playTime(length())].filter(Boolean).join(" / ")}</T>
+        </H>
+        <View style={{ height: 3, borderRadius: 1.5, backgroundColor: colors.press, overflow: "hidden" }}>
+          <View style={{ width: `${share() * 100}%`, height: 3, backgroundColor: colors.text }} />
         </View>
       </View>
-      <View
-        testID="audio-download"
-        role="button"
-        accessibilityLabel={L(`Open ${props.name}`, `打开 ${props.name}`)}
-        onPress={() => void openUrl(props.src).catch(() => {})}
-        style={{ padding: 4, cursor: "pointer" }}
-      >
-        <Icon name="download" size={14} tint={colors.faint} />
-      </View>
+      <IconButton testID="audio-download" icon="download" label={L(`Open ${props.name}`, `打开 ${props.name}`)} tint={colors.muted} onPress={() => void openUrl(props.src).catch(() => {})} />
     </View>
   );
 }
@@ -260,8 +242,7 @@ function MediaStrip(props: { hub: Hub; paths: string[]; gap: number }) {
   if (props.paths.length <= 1) return <Each of={props.paths}>{(a) => <Media hub={props.hub} path={a()} siblings={props.paths} />}</Each>;
   const over = signal(false);
   const side = (left: boolean): ViewStyle => ({
-    position: "absolute", top: "50%", marginTop: -14, [left ? "left" : "right"]: 6, width: 28, height: 28, borderRadius: 14,
-    alignItems: "center", justifyContent: "center", backgroundColor: alpha("#000000", 0.5), cursor: "pointer",
+    position: "absolute", top: "50%", marginTop: -14, [left ? "left" : "right"]: 6, cursor: "pointer", ...onPicture(28),
   });
   // as wide as its tiles (144 each), never wider than the column; past that the row scrolls
   const natural = props.paths.length * 144 + (props.paths.length - 1) * props.gap;
@@ -277,8 +258,8 @@ function MediaStrip(props: { hub: Hub; paths: string[]; gap: number }) {
         </Each>
       </CarouselContent>
       <If when={over()}>
-        <CarouselPrevious testID="media-row-prev" accessibilityLabel={L("Previous", "上一个")} style={side(true)}><Icon name="back" size={14} tint="#ffffff" /></CarouselPrevious>
-        <CarouselNext testID="media-row-next" accessibilityLabel={L("Next", "下一个")} style={side(false)}><Icon name="chevron" size={14} tint="#ffffff" /></CarouselNext>
+        <CarouselPrevious testID="media-row-prev" accessibilityLabel={L("Previous", "上一个")} style={side(true)}><Icon name="back" size={14} tint={WHITE} /></CarouselPrevious>
+        <CarouselNext testID="media-row-next" accessibilityLabel={L("Next", "下一个")} style={side(false)}><Icon name="chevron" size={14} tint={WHITE} /></CarouselNext>
       </If>
     </Carousel>
   );
@@ -291,17 +272,14 @@ function MediaStrip(props: { hub: Hub; paths: string[]; gap: number }) {
 export function viewerDialog() {
   const phone = platform.os === "ios" || platform.os === "android";
   return phone
-    ? { backdropStyle: { backgroundColor: "#000000" } as ViewStyle, style: { flex: 1, padding: 0, borderWidth: 0, borderRadius: 0, boxShadow: "none", backgroundColor: "#000000" } as ViewStyle }
+    ? { backdropStyle: { backgroundColor: BLACK } as ViewStyle, style: { flex: 1, padding: 0, borderWidth: 0, borderRadius: 0, boxShadow: "none", backgroundColor: BLACK } as ViewStyle }
     : { backdropClass: "bg-scrim", style: { flex: 1, padding: 24, pointerEvents: "box-none" } as ViewStyle };
 }
 
 /** The full-size viewer's zoom: up to 4x, the desktop buttons step by 1.5x. */
 const ZOOM_MAX = 4;
 const ZOOM_STEP = 1.5;
-const zoomButton = (off: boolean): ViewStyle => ({
-  width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center",
-  backgroundColor: alpha("#000000", 0.45), opacity: off ? 0.4 : 1, cursor: off ? "default" : "pointer",
-});
+const zoomButton = (off: boolean): ViewStyle => ({ ...onPicture(32), opacity: off ? 0.4 : 1, cursor: off ? "default" : "pointer" });
 
 /**
  * Images and videos full size, paged in a loop (NSH's `Carousel`; not on Android, see `loops`): swipe, the arrow keys or the side
@@ -317,7 +295,7 @@ export function ImagePager(props: { urls: string[]; start: () => number; /** The
   // the viewer stays mounted between openings: follow the image the caller last pressed
   effect(() => index.set(props.start()));
   const many = props.urls.length > 1;
-  const touch = platform.os === "ios" || platform.os === "android";
+  const phone = platform.os === "ios" || platform.os === "android";
   // NSH's looping Carousel opens blank on Android: the slides are placed for a scroll offset of 0 while the
   // content rests on the first slide's middle-period offset, until a swipe moves it. Page without the loop there.
   const loops = many && platform.os !== "android";
@@ -342,8 +320,7 @@ export function ImagePager(props: { urls: string[]; start: () => number; /** The
     zooms[at]?.zoomTo({ scale: Math.min(ZOOM_MAX, Math.max(1, (scales[at]?.() ?? 1) * step)) });
   };
   const side = (left: boolean): ViewStyle => ({
-    position: "absolute", top: "50%", marginTop: -20, [left ? "left" : "right"]: 8, width: 40, height: 40, borderRadius: 20,
-    alignItems: "center", justifyContent: "center", backgroundColor: alpha("#000000", 0.45), cursor: "pointer",
+    position: "absolute", top: "50%", marginTop: -20, [left ? "left" : "right"]: 8, cursor: "pointer", ...onPicture(40),
   });
   return (
     <Carousel testID="image-viewer" index={index()} looping={loops} onChange={({ index: i }) => index.set(i)} accessibilityLabel={L("Images", "图片")} style={{ flex: 1 }}>
@@ -364,7 +341,7 @@ export function ImagePager(props: { urls: string[]; start: () => number; /** The
                       testID="video-player"
                       src={p()}
                       controls
-                      style={{ width: "100%", height: "100%", objectFit: "contain", backgroundColor: "#000000" }}
+                      style={{ width: "100%", height: "100%", objectFit: "contain", backgroundColor: BLACK }}
                     />
                   </If>
                 }
@@ -401,30 +378,30 @@ export function ImagePager(props: { urls: string[]; start: () => number; /** The
           role="button"
           accessibilityLabel={L("Close", "关闭")}
           onPress={props.onClose}
-          style={{ position: "absolute", top: 8, right: 8, width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: alpha("#000000", 0.45), backdropFilter: "blur(12px)", cursor: "pointer" }}
+          style={{ position: "absolute", top: 8, right: 8, cursor: "pointer", ...onPicture(44), backdropFilter: "blur(12px)" }}
         >
-          <Icon name="close" size={16} tint="#ffffff" />
+          <Icon name="close" size={16} tint={WHITE} />
         </View>
       </If>
       {/* phones page by swipe: the side arrows only cover the image there */}
-      <If when={many && !touch}>
-        <CarouselPrevious testID="image-prev" accessibilityLabel={L("Previous image", "上一张")} style={side(true)}><Icon name="back" size={18} tint="#ffffff" /></CarouselPrevious>
-        <CarouselNext testID="image-next" accessibilityLabel={L("Next image", "下一张")} style={side(false)}><Icon name="chevron" size={18} tint="#ffffff" /></CarouselNext>
+      <If when={many && !phone}>
+        <CarouselPrevious testID="image-prev" accessibilityLabel={L("Previous image", "上一张")} style={side(true)}><Icon name="back" size={18} tint={WHITE} /></CarouselPrevious>
+        <CarouselNext testID="image-next" accessibilityLabel={L("Next image", "下一张")} style={side(false)}><Icon name="chevron" size={18} tint={WHITE} /></CarouselNext>
       </If>
       {/* desktops: a mouse has no pinch (only macOS zooms on Control + wheel), so zoom buttons; phones pinch */}
-      <If when={!touch && !isVideo(props.urls[index()] ?? "")}>
+      <If when={!phone && !isVideo(props.urls[index()] ?? "")}>
         <View style={{ position: "absolute", bottom: 8, right: 8, flexDirection: "row", gap: 6 }}>
           <View testID="image-zoom-out" role="button" accessibilityLabel={L("Zoom out", "缩小")} disabled={!zoomed()} onPress={() => zoomBy(1 / ZOOM_STEP)} style={zoomButton(!zoomed())}>
-            <Text style={{ fontSize: 18, lineHeight: 20, color: "#ffffff" }}>−</Text>
+            <Icon name="minus" size={16} weight={2.4} tint={WHITE} />
           </View>
           <View testID="image-zoom-in" role="button" accessibilityLabel={L("Zoom in", "放大")} disabled={atMax()} onPress={() => zoomBy(ZOOM_STEP)} style={zoomButton(atMax())}>
-            <Text style={{ fontSize: 18, lineHeight: 20, color: "#ffffff" }}>+</Text>
+            <Icon name="plus" size={16} weight={2.4} tint={WHITE} />
           </View>
         </View>
       </If>
       <If when={many}>
-        <View style={{ position: "absolute", bottom: 8, alignSelf: "center", paddingHorizontal: 10, height: 24, borderRadius: 12, justifyContent: "center", backgroundColor: alpha("#000000", 0.45), backdropFilter: "blur(12px)" }}>
-          <Text style={{ fontSize: 12, color: "#ffffff", fontVariant: ["tabular-nums"] }}>{`${index() + 1} / ${props.urls.length}`}</Text>
+        <View style={{ position: "absolute", bottom: 8, alignSelf: "center", paddingHorizontal: 10, height: 24, borderRadius: 12, justifyContent: "center", backgroundColor: alpha(BLACK, 0.5), backdropFilter: "blur(12px)" }}>
+          <T t="cap" num c={WHITE}>{`${index() + 1} / ${props.urls.length}`}</T>
         </View>
       </If>
     </Carousel>

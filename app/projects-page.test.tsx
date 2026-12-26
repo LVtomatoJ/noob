@@ -580,8 +580,9 @@ describe("a project's conversation", () => {
       await app.clock!.runFor(500);
       expect(asked.at(-1)).toBe(n);
     }
-    await app.waitFor("text:Message 0");
     expect(app.shows("id:timeline-more")).toBe(false);
+    await app.scroll("id:timeline", -200000);
+    await app.waitFor("text:Message 0");
   });
 
   test("earlier messages are not counted as new, and stay while new ones come in", async () => {

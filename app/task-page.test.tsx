@@ -119,8 +119,8 @@ test("a short task conversation sits on the box and the agent acknowledges the m
   await see(app);
   await app.press("id:task-talk");
   await app.waitFor("id:task-heard");
-  const last = app.layout("Please check checkout")!;
-  expect(app.layout("id:composer")!.y - last.y - last.height).toBeLessThan(120);
+  const last = app.layout("Please check checkout")!; // its time and "Seen by Noob" stand between
+  expect(app.layout("id:composer")!.y - last.y - last.height).toBeLessThan(160);
 });
 
 test("a short conversation in a window sits on the box with the task title at the top", async () => {

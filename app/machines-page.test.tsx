@@ -356,7 +356,7 @@ describe("machines", () => {
     await app.waitFor("noob update");
     app.onDialog((d) => d.title === "更新所有机器？" ? "更新" : null);
     await app.press("id:page-host >> id:machines-update");
-    await app.waitFor("更新结束 · 2/2 完成");
+    await app.waitFor("更新结束 · 2/2 完成", { timeout: 9000 }); // the busy ones finish their task first
     await app.press("id:back");
     await app.waitFor("id:machine-linux-box >> text:已是最新");
   });

@@ -58,14 +58,18 @@ test("what cannot be read is left out and said so; a card gets no suggestions be
   const junk = [{ type: "map", tiles: 3 }, { type: "bars", items: [null] }, compare];
   const card = { id: "b2", ts: ts(30), from: "hub", kind: "decision", ref: "D-0802", text: "合并吗？\n\n建议：*A*", options: ["A: 合并", "B: 等"], blocks: [sources, next] };
   const odd = said("b3", "not a list", { ts: ts(40), text: "最后一条" });
-  const app = await open("./App.tsx", { storage: STORAGE, network: hub([], [said("b1", junk), card, odd]), width: 1200, height: 1200, platform: "macos" });
+  const net = { ...hub([], [said("b1", junk), card, odd]), [`GET ${URL}/api/status`]: { body: { ...status, decisions: [{ id: "D-0802", kind: "decision", question: "合并吗？", held: true }] } } };
+  const app = await open("./App.tsx", { storage: STORAGE, network: net, width: 1200, height: 1200, platform: "macos" });
   await go(app, "chat");
   await app.waitFor("id:blocks-b1 >> id:block-compare");
   expect(app.shows("id:blocks-b1 >> id:blocks-dropped")).toBe(true);
-  expect(app.shows("id:blocks-b2 >> id:block-sources")).toBe(true);
   expect(app.shows("id:block-next")).toBe(false);
-  expect(app.shows("id:opt-D-0802-A")).toBe(true);
   expect(app.shows("text:最后一条")).toBe(true);
+  // the waiting card itself, on its own page
+  await app.press("id:open-D-0802");
+  await app.waitFor("id:card-D-0802 >> id:block-sources");
+  expect(app.shows("id:card-D-0802 >> id:block-next")).toBe(false);
+  expect(app.shows("id:opt-D-0802-A")).toBe(true);
 });
 
 test("suggested lines go once the task says more or has a question open", async () => {
