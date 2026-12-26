@@ -1,7 +1,7 @@
 // Settings: what is set, said in words. On a phone an index whose rows open their pages; in a window a list beside the
 // section picked in it.
 import { type JSX, signal, View } from "nsh";
-import type { Desk, Route } from "../desk";
+import type { Desk, Route, Section as Id } from "../desk";
 import { autonomyLabel, BUILTIN_COMMANDS, dateTimeOf, type DiscordView, mediaDaysOf, savedCommands, timeOf } from "../hub";
 import { L, LANGS, lang } from "../i18n";
 import { themePref, themeTitle } from "../look";
@@ -23,7 +23,6 @@ import { SlackSettings, slackShort } from "./slack";
 import { StorageSettings } from "./storage";
 import { fleetLine, revLine, VersionSettings } from "./version";
 
-type Id = "notify" | "permissions" | "commands" | "mcp" | "claude" | "slack" | "discord" | "general" | "storage" | "version" | "account";
 /** Each section's name and icon, and words that find it in the search besides its name (what is on its page), in both languages. */
 const SECTIONS = (): Record<Id, [title: string, icon: IconName, words: string]> => ({
   notify: [L("Notifications", "通知"), "bell", "push quiet hours alerts 推送 免打扰 提醒"],
@@ -160,8 +159,8 @@ export const firstSetting = (): Route => to("notify");
 
 // ---------------------------------------------------------------- one section
 
-export function SettingPage(props: { desk: Desk; section: string }) {
-  const d = props.desk, id = (props.section in SECTIONS() ? props.section : "notify") as Id;
+export function SettingPage(props: { desk: Desk; section: Id }) {
+  const d = props.desk, id = props.section;
   if (!d.wide()) d.settings.load(); // in a window the list beside it has read them
   const own = { settings: d.settings }, team = { hub: d.hub, ...own, Wrap };
   const body = () => {

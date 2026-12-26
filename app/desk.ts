@@ -7,7 +7,7 @@ import { L } from "./i18n";
 import type { Hub } from "./look";
 import type { Push } from "./push";
 import type { MessageReads } from "./reads";
-import type { Place, Route } from "./route";
+import type { Place, Route, Section } from "./route";
 import type { Sender } from "./sender";
 import type { Settings } from "./settings/store";
 import type { Skills } from "./skills";
@@ -68,7 +68,7 @@ export type Desk = {
   /** The conversation, at a message. */
   openChat: (at?: string) => void;
   /** Settings, at one of its sections. */
-  openSettings: (section?: string) => void;
+  openSettings: (section?: Section) => void;
   /** Hand over a job: the panel, with the words and the project already in it. */
   ask: (start?: { text?: string; project?: string }) => void;
   search: () => void;

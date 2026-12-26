@@ -112,8 +112,8 @@ function board(d: Desk) {
     const e = d.settings.view()?.effective;
     const state = { off: L("Off", "未开启"), setup: L("Not set up", "还没连好"), connecting: L("Connecting", "连接中"), connected: L("Connected", "已连接"), error: L("Can’t connect", "连不上") };
     return [
-      { id: "slack", title: "Slack", status: e?.slack?.state, detail: L("Direct messages and mentions", "有人私信或 @ 你时") },
-      { id: "discord", title: "Discord", status: e?.discord?.state, detail: L("Questions in watched channels", "关注的频道里有人提问时") },
+      { id: "slack" as const, title: "Slack", status: e?.slack?.state, detail: L("Direct messages and mentions", "有人私信或 @ 你时") },
+      { id: "discord" as const, title: "Discord", status: e?.discord?.state, detail: L("Questions in watched channels", "关注的频道里有人提问时") },
     ].flatMap(({ status, ...x }) => status ? [{ ...x, state: state[status], connected: status === "connected", warn: status === "error" }] : []);
   };
   return { d, now, clock, save, enabled, off, own, first, active, headline, sub, sources };

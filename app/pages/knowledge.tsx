@@ -626,7 +626,7 @@ export function DocPage(props: { desk: Desk; path: string }) {
         icon: "shield",
         title: L("Permissions", "权限"),
         sub: L("How far Noob goes on its own", "Noob 自己能做到哪一步"),
-        onPress: () => d.openSettings("access"),
+        onPress: () => d.openSettings("permissions"),
       });
     }
     if (props.path === "policies/gates.md") {
