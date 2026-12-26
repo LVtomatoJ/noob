@@ -2,7 +2,8 @@
 import { leaseHeld, registerAgent, unregisterAgent } from "./bench";
 import { scoped, stopScope } from "./scope";
 import { usesTaskTmp } from "./tasktmp";
-import { claudeInput, type Steering } from "./steer";
+import { agyInput, claudeInput, type Input, type Steering } from "./steer";
+import { codexInput, serverLaunch } from "./codex-server";
 import { stallCheck } from "./stall";
 import { FLAGS_PER_DAY } from "./briefing";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -548,13 +549,14 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   while (leaseHeld()) await Bun.sleep(2000);
   const mcp: McpLaunch = await mcpLaunch(cli, cfg).catch(() => ({ args: [], env: {} }));
   const scope = `${logFile.split("/").pop()!.replace(/\.log$/, "")}-${Date.now()}`;
-  let cmd, agyJson, streamed, proc, input;
+  let cmd, agyJson, streamed, proc, input, server;
   try {
     cmd = cliCommand(cli, cfg, gateOverride, [...mcp.args, ...skillArgs(skills, cli, cfg)], extraEnv);
     agyJson = cli === "agy" && cmd.includes("stream-json");
     streamed = cli === "claude" && cmd.includes("--input-format") && cmd[cmd.indexOf("--input-format") + 1] === "stream-json";
-    input = streamed ? undefined : promptStdin(agyJson ? agyUserMessage(prompt) : prompt);
-    proc = Bun.spawn(scoped(unshim(cmd), scope), {
+    server = cli === "codex" && steering ? serverLaunch(cmd) : undefined;
+    input = streamed || server || (agyJson && steering) ? undefined : promptStdin(agyJson ? agyUserMessage(prompt) : prompt);
+    proc = Bun.spawn(scoped(unshim(server?.cmd ?? cmd), scope), {
       cwd: existsSync(dir) ? dir : ROOT, stdin: input?.stdin ?? "pipe", stdout: "pipe", stderr: "pipe",
       // Claude -p stops background subagents 10 min after the last turn; our own run limit bounds the run instead
       // NOOB_MODEL: the run's model, for signatures the agent's commands add (`noob slack reply`)
@@ -564,7 +566,8 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
     await mcp.close?.();
     throw err;
   } finally { input?.done(); }
-  const stream = streamed ? claudeInput(proc.stdin as import("bun").FileSink, prompt, steering) : undefined;
+  const pipe = proc.stdin as import("bun").FileSink, turn = server && codexInput(pipe, prompt, server, steering!);
+  const stream: Input | undefined = streamed ? claudeInput(pipe, prompt, steering) : turn ?? (agyJson && steering ? agyInput(pipe, prompt, steering) : undefined);
   const exited = proc.exited.finally(mcp.close);
   const tid = extraEnv.NOOB_TASK || basename(logFile).match(/^([A-Z]-[\w-]*?\d{4})-\d{10,}/)?.[1];
   if (tid) { agentProcs.set(tid, proc); try { registerAgent(tid, proc.pid); } catch {} }
@@ -595,6 +598,10 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   const onLine = (line: string) => {
     let e: any;
     try { e = JSON.parse(line); } catch { return line; }
+    if (turn) {
+      if (!(e = turn.translate(e))) return "";
+      line = JSON.stringify(e);
+    }
     const inputEvent = stream?.event(e);
     if (inputEvent === "replay") return "";
     if (inputEvent === "failed") resultText = undefined; // an earlier result mustn't hide a quota wall on the owner's next turn
@@ -690,7 +697,8 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   const logPart = (s: string, append = true) => {
     try { (append ? appendFileSync : writeFileSync)(logFile, s); } catch {}
   };
-  logPart(`$ ${cmd.join(" ")}\n\n`, false);
+  const shown = `$ ${(server?.cmd ?? cmd).join(" ")}`;
+  logPart(`${shown}\n\n`, false);
   const read = async (stream: ReadableStream<Uint8Array>, lines: boolean, log = false) => {
     const dec = new TextDecoder();
     let all = "", buf = "";
@@ -701,7 +709,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
         const parts = buf.split("\n");
         buf = parts.pop()!;
         if (parts.length) {
-          const records = parts.map((line) => stripImages(onLine(line))).join("\n") + "\n";
+          const records = parts.map((line) => stripImages(onLine(line))).filter((line) => line || !turn).map((line) => line + "\n").join("");
           all += records;
           if (log) logPart(records);
         }
@@ -743,7 +751,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   clearInterval(watch);
   if (partial) progress.report(partial);
   if (tid) agentActivity.delete(tid);
-  writeFileSync(logFile, `$ ${cmd.join(" ")}\n(exit ${code})\n\n${raw}\n\n[stderr]\n${err}`);
+  writeFileSync(logFile, `${shown}\n(exit ${code})\n\n${raw}\n\n[stderr]\n${err}`);
   // A claim can quote JSON. Never let it become the result (or a wait_check) through the bare-JSON fallback.
   const response = (resultText ?? assistantText).split("\n").filter((line) => !FINDING.test(line.trimEnd())).join("\n");
   const blockedResult: Result = { status: "failed", summary: CLAUDE_PROMPT_BLOCKED };
@@ -763,16 +771,18 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   // The same holds for a run that never reached the provider: a DNS or connection failure kills every task running at
   // that moment, and the CLI exits non-zero having burnt no tokens and touched nothing, so replaying is free of side
   // effects. The second spawn re-resolves DNS and walks the CLI's own connect retries again.
+  const again = async (why: string, retry: boolean, heard?: Steering) => {
+    const first = readFileSync(logFile, "utf8");
+    const out = await runAgent(cli, prompt, cwd, cfg, logFile, gateOverride, extraEnv, retry, skills, heard, usedFiles);
+    writeFileSync(logFile, `${first}\n\n[${why}]\n${readFileSync(logFile, "utf8")}`); // keep both attempts
+    return out;
+  };
+  // An older Codex has no such server, or it could not start the thread: `codex exec` does the work, or says why not.
+  if (turn && !turn.began && code !== 143 && code !== 137) return again("codex app-server started no turn, so codex exec runs it", retryEmpty);
   const nothingRan = progress.steps === before && progress.findings.length === reported && !assistantText.trim();
   // A separate transport warning must not override evidence that an agy session already ran.
   const unreachable = nothingRan && !!code && (eligibilityEOF ? agyStartupDisconnect(raw) : UNREACHABLE.test(`${out}\n${err}`));
-  if (retryEmpty && nothingRan && (unreachable || (!out.trim() && !code))) {
-    const first = readFileSync(logFile, "utf8");
-    const again = await runAgent(cli, prompt, cwd, cfg, logFile, gateOverride, extraEnv, false, skills, steering, usedFiles);
-    const why = unreachable ? "an unreachable API" : "an empty response";
-    writeFileSync(logFile, `${first}\n\n[retried after ${why}]\n${readFileSync(logFile, "utf8")}`); // keep both attempts
-    return again;
-  }
+  if (retryEmpty && nothingRan && (unreachable || (!out.trim() && !code))) return again(`retried after ${unreachable ? "an unreachable API" : "an empty response"}`, false, steering);
   return out + (code === 137 ? KILLED : "") + (code ? `\n[exit ${code}] ${err.slice(-2000)}` : "");
 }
 
