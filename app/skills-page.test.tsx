@@ -487,6 +487,46 @@ describe("skills the way a grown store has them", () => {
     expect(app.shows("读取中…")).toBe(false);
   });
 
+  test("a skill opened again shows the copy read last, and can be changed only once it was read anew", async () => {
+    const sent: Sent[] = [], old = { state: "superseded", origin: "owner", description: "Ship.", note: "", evidence: [], risk: null, by: "owner", ts, outcomes: {} };
+    let live = 3, delay = 0;
+    const net = store(sent, (_, b) => { live = b.version ?? live; return { body: { ok: true } }; }) as Record<string, any>, all = net[`GET ${URL}/api/skills`], was = net[`GET ${URL}/api/skills/get*`];
+    const row = () => ({ ...all.body.skills[0], version: live });
+    const app = await phone({ ...net, [`GET ${URL}/api/skills`]: () => ({ body: { ...all.body, skills: [row()] } }),
+      [`GET ${URL}/api/skills/get*`]: (r: { url: string }) => { const { body } = was(r); return { delay, body: { ...body, ...row(), shown: live, versions: [2, 3, 4].filter((n) => n <= Math.max(live, 3)).map((n) => ({ ...old, version: n, hash: String(n), state: n === live ? "active" : "superseded" })).reverse(),
+        files: body.files.map((f: { path: string }) => (f.path === "SKILL.md" ? { ...f, text: `---\nname: ship\ndescription: Use when shipping.\n---\n\nMethod of v${live}.\n` } : f)) } }; },
+    }, { clock: {} });
+    await go(app, "skills");
+    await app.press("id:skill-ship");
+    await app.waitFor("text:Method of v3.");
+    await app.press("id:back");
+    await app.waitFor("id:skill-ship");
+    live = 4; delay = 5000;
+    await app.press("id:skill-ship");
+    await app.waitFor("text:Method of v3."); // to read while it is asked for again
+    const refused = async (what: string) => expect(await app.press(what).then(() => "pressed", (e: Error) => e.message)).toContain("is disabled");
+    await app.press("id:skill-menu");
+    for (const x of ["edit-open", "lock", "archive"]) await refused(`id:skill-${x}`);
+    await app.keyboard.press("escape");
+    await app.press("id:skill-page >> text:版本");
+    await app.waitFor("id:rollback-2");
+    app.onDialog(() => "回到这一版");
+    await refused("id:rollback-2");
+    await app.clock!.runFor(5100);
+    await app.waitFor("id:rollback-3");
+    delay = 0;
+    await app.press("id:rollback-2");
+    await app.waitUntil(() => sent.length === 1);
+    await app.press("id:skill-note-toast >> text:撤回");
+    await app.waitUntil(() => sent.length === 2);
+    expect(sent.map((x) => [x.path, x.body.version])).toEqual([["rollback", 2], ["rollback", 4]]);
+    await app.press("id:skill-page >> text:做法");
+    await app.waitFor("text:Method of v4.");
+    await app.press("id:skill-menu");
+    await app.press("id:skill-edit-open");
+    await app.waitFor("id:skill-body");
+  });
+
   test("versions and history say what happened and when, not on which machine and in which task", async () => {
     const learned = { origin: "learned", by: "box/T-0009", evidence: [], risk: null, ts, outcomes: {}, description: "" };
     const app = await phone(grown(() => ({}), {

@@ -1,7 +1,8 @@
 // Reports: message cards, reader dialog/sheet, reading time, large numeric tables, copy/download/zoom/retry, and Reports page.
 import { describe, expect, open, test } from "nsh/test";
+import { tidyTitles } from "./hub";
 import { collectEventReports, readingMinutes, splitReport } from "./reader";
-import { go, hub, STORAGE, ts, URL } from "./testing";
+import { go, hub, status, STORAGE, ts, URL } from "./testing";
 
 const desk = { storage: STORAGE, width: 1200, height: 800, platform: "linux" as const };
 const phone = { storage: STORAGE, width: 390, height: 844, platform: "ios" as const };
@@ -68,6 +69,14 @@ describe("report helpers", () => {
     expect(about("One file")[0].part).toBe(undefined);
     // several files of one message: each by its own name too
     expect(about("Two files", ["/media/1762650000000-before.md", "/media/1762650000000-after.md"]).map((d) => d.part).sort()).toEqual(["after", "before"]);
+  });
+
+  test("only a run of an automation loses the time in its title: files, reports and what an agent had drawn keep their day", () => {
+    const run = { id: "T-0101", title: "Check links · 2026-01-05 08:00" }, week = (day: string) => ({ title: `Weekly review · 2026-12-${day}`, path: `reports/${day}.md` });
+    expect(tidyTitles({ active: [run], hosts: [{ running: [run] }], tasks: [{ id: "T-0102", title: "Plan for · 2026-12-07" }] }))
+      .toEqual({ active: [{ id: "T-0101", title: "Check links" }], hosts: [{ running: [{ id: "T-0101", title: "Check links" }] }], tasks: [{ id: "T-0102", title: "Plan for · 2026-12-07" }] });
+    const kept = { files: [week("07"), week("14")], events: [{ id: "e1", blocks: [{ type: "sources", items: [{ title: "Export · 2026-12-07 10:00", url: "https://acme.example/1" }] }] }], pulls: [{ title: "Prices · 2026-12-07 10:00", url: "https://acme.example/2" }] };
+    expect(tidyTitles(JSON.parse(JSON.stringify(kept)))).toEqual(kept);
   });
 });
 
@@ -200,10 +209,12 @@ describe("reports", () => {
 
   // Inherited from images.test.tsx: "the Reports page says so when there are none"
   test("the Reports page says so when there are none", async () => {
-    const app = await open("./App.tsx", { ...desk, network: hub([]) });
-    await app.waitFor("id:open-reports");
-    await app.press("id:open-reports");
-    await app.waitFor("id:reports-empty");
+    for (const list of [{ body: { files: [] } }, { status: 404, body: { error: "not found" } }]) { // an older server has no such list
+      const app = await open("./App.tsx", { ...desk, network: { ...hub([]), [`GET ${URL}/api/files/list?*`]: list } });
+      await app.waitFor("id:open-reports");
+      await app.press("id:open-reports");
+      await app.waitFor("id:reports-empty");
+    }
   });
 
   // Inherited from images.test.tsx: "a report that fails to load offers Retry, which loads it"
@@ -389,6 +400,58 @@ describe("reports", () => {
       expect(said.x + said.width).toBeLessThanOrEqual(size.width);
       if (size === phone) await app.press("id:back");
       await app.waitFor(`id:${size === phone ? "reports-item" : "doc-list-item"} >> text:The file is gone`);
+    }
+  });
+
+  test("saved reports of different days keep the day in their names", async () => {
+    const weeks = ["07", "14", "21"].map((day) => ({ path: `reports/shop-${day}.md`, title: `Shop weekly review · 2026-12-${day}`, size: 9, updated: ts(10) }));
+    const app = await open("./App.tsx", { ...phone, network: { ...hub([]), [`GET ${URL}/api/files/list?*`]: { body: { files: weeks } } } });
+    await app.waitFor("id:open-reports");
+    await app.press("id:open-reports");
+    for (const w of weeks) await app.waitFor(`id:reports-item >> text:${w.title}`);
+  });
+
+  test("a list of reports that is slow but still coming is waited for; one that never answers says so and can be asked again", async () => {
+    const list = JSON.stringify({ files: [{ path: "reports/weekly.md", title: "Weekly review", size: 9, updated: ts(10) }] }), third = Math.ceil(list.length / 3);
+    const sent = { id: "r1", ts: ts(8), from: "noob", kind: "notice", ref: "T-0005", text: "Done", attachments: ["/media/1762650000001-login.md"] };
+    for (const [size, extra] of [[phone, []], [phone, [sent]], [desk, []], [desk, [sent]]] as const) {
+      let slow = false;
+      const app = await open("./App.tsx", { ...size, clock: {}, network: { ...hub([], [...extra]), [`GET ${URL}/media/*`]: { body: "# Login" },
+        [`GET ${URL}/api/files/list?*`]: () => (slow
+          ? { headers: { "content-type": "application/json" }, body: list.slice(0, third), parts: [1, 2].map((i) => ({ body: list.slice(i * third, (i + 1) * third), delay: 30_000 })) }
+          : { delay: 600_000, body: "" }) } });
+      await app.waitFor("id:open-reports");
+      await app.press("id:open-reports");
+      await app.clock!.runFor(46_000);
+      await app.waitFor("id:reports-error");
+      expect(app.shows("id:reports-empty")).toBe(false);
+      slow = true;
+      await app.press("id:reports-error >> text:Try again");
+      await app.clock!.runFor(61_000);
+      await app.waitFor(`id:${size === phone ? "reports-item" : extra.length ? "doc-list-item" : "doc-reader"} >> text:Weekly review`);
+      expect(app.shows("id:reports-error")).toBe(false);
+    }
+  });
+
+  test("a new status or a new message leaves the open report alone: no second read of a file that cannot be read, and the text size stays open", async () => {
+    const r1 = { id: "r1", ts: ts(8), from: "noob", kind: "notice", ref: "T-0005", text: "Done", attachments: ["/media/1762650000001-login.md"] };
+    const saved = { path: "reports/plan.md", title: "Plan", size: 9, updated: ts(20) };
+    for (const [size, code, row] of [[phone, 404, 1], [phone, 503, 0], [desk, 404, 0], [phone, 200, 1]] as const) {
+      let reads = 0, seen = 0;
+      const read = () => { reads++; return code === 200 ? { body: "# Login test\n\nFixed." } : { status: code, body: "" }; };
+      const app = await open("./App.tsx", { ...size, clock: {}, network: { ...hub([], [r1]), [`GET ${URL}/media/*`]: read, [`GET ${URL}/api/files/read?*`]: read, [`GET ${URL}/api/files/list?*`]: { body: { files: [saved] } },
+        [`GET ${URL}/api/feed?*`]: () => ({ body: { events: [{ id: `n${++seen}`, ts: new Date().toISOString(), from: "noob", kind: "notice", text: `News ${seen}` }] } }),
+        [`GET ${URL}/api/status`]: () => { seen++; return { body: { ...status, recent: [{ ...status.recent[0], title: `Fix the login page, step ${seen}` }] } }; } } });
+      await app.waitFor("id:open-reports");
+      await app.press("id:open-reports");
+      if (size === phone) { await app.waitFor("id:reports-item"); await app.press(`id:reports-item >> nth=${row}`); }
+      await app.waitFor(code === 200 ? "text:Fixed." : "id:doc-status");
+      if (code === 200) { await app.press("id:doc-text-size"); await app.waitFor("id:doc-size-bar"); }
+      const before = [reads, seen];
+      await app.clock!.runFor(250_000); // without a socket the status is read every two minutes
+      expect(seen).toBeGreaterThan(before[1] + 1);
+      expect(reads).toBe(before[0]);
+      if (code === 200) expect(app.shows("id:doc-size-bar")).toBe(true);
     }
   });
 });

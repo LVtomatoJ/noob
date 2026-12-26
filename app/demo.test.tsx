@@ -34,6 +34,20 @@ describe("demo server", () => {
     expect(hub.status().decisions.map((d) => d.id)).toEqual(["D-0042"]);
   });
 
+  test("each decision gets the report of what was decided, not another one's", async () => {
+    const after = async (id: string, pick: string) => {
+      const hub = createDemoHub({ pace: 0 });
+      await hub.handle("POST", "/api/messages", { text: `${id} ${pick}`, reply_to: id });
+      return ((await hub.handle("GET", "/api/feed")).data as { events: { text: string; ref?: string }[] }).events.slice(-1)[0];
+    };
+    expect((await after("D-0041", "A")).text).toContain("PR #42");
+    for (const pick of ["A", "B"]) {
+      const said = await after("D-0042", pick);
+      expect([said.ref, /PR #42/.test(said.text), said.text.includes(pick === "A" ? "214" : "412")]).toEqual(["T-0115", false, true]);
+    }
+    expect((await after("D-0042", "C")).text).toBe("Got D-0042: C.");
+  });
+
   test("history, task detail, channels, files and settings answer", async () => {
     const hub = createDemoHub({ pace: 0 });
     const list = (await hub.handle("GET", "/api/tasks?limit=30&offset=0&q=login")).data as { tasks: { id: string }[]; total: number };

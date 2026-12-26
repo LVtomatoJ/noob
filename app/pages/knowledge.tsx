@@ -3,13 +3,13 @@
 import { cleanup, computed, effect, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { Input as BaseInput } from "nsh/base";
 import type { Desk, Route } from "../desk";
-import { everyLabel } from "../hub";
+import { everyLabel, RULE_PREFIXES } from "../hub";
 import { L, lang } from "../i18n";
 import {
   ageLabel, describeLastChange, type Doc, type Draft, drafts, EDITABLE, editDiffSummary, editorPlaceholder,
   entryDiffLines, FOUND_MAX, type Found, groupHint, groupKnowledge, type HistoryEntry, isDirty, knowledgeOf,
   type KnowledgeGroup, type KnowledgeItem, lastChangeHeadline, linesOnlyIn, paperBlocks, parsePrecedent, placeOf, plainLine, readOnlyNote, setDraft,
-  splitHeading, tasksOf, titleOf, why,
+  splitHeading, tasksOf, titleOf, wholeTitle, why,
 } from "../knowledge";
 import { shortGitHubRefs } from "../message";
 import { near } from "./search";
@@ -97,7 +97,7 @@ function FoundRow(props: { desk: Desk; file: Found; words: string[]; title: stri
     >
       <If when={!props.list}><RowLine inset={16} /></If>
       <H gap={8} style={{ alignItems: "baseline" }}>
-        <T t={props.list ? "row" : "head"} w={600} lines={1} style={{ flex: 1 }}>{props.title}</T>
+        <T t={props.list ? "row" : "head"} w={600} lines={2} style={{ flex: 1 }}>{props.title}</T>
         <If when={props.group}><T t="subh" c={colors.muted} lines={1} style={{ flexShrink: 0 }}>{props.group}</T></If>
       </H>
       <If when={line()}><Marked text={line()} words={props.words} /></If>
@@ -205,7 +205,7 @@ export function KnowledgePage(props: { desk: Desk }) {
                 <View testID="group-owner" style={{ gap: 12 }}>
                   <If when={og().items.length} else={
                     <Group title={og().title}>
-                      <Para line={false}><T t="subh" c={colors.faint}>{L("Nothing yet.", "还没有内容。")}</T></Para>
+                      <Para line={false}><T t="subh" c={colors.muted}>{og().loading ? L("Loading…", "读取中…") : L("Nothing yet.", "还没有内容。")}</T></Para>
                     </Group>
                   }>
                     <OwnerCard desk={d} title={og().title} item={og().items[0]!} lines={ownerLines()} />
@@ -273,7 +273,7 @@ export function KnowledgePage(props: { desk: Desk }) {
 export function KnowledgeList(props: { desk: Desk }) {
   const d = props.desk;
   const m = useKnowledgeList(d), { store, names, groups, unsaved, words, isOpen } = m;
-  const row = (it: () => KnowledgeItem, w = 600) => <ListRow testID={`file-${it().path}`} title={it().title} w={w} trail={ageLabel(it().updated)} selected={d.selected({ name: "doc", path: it().path })} onPress={() => d.pick({ name: "doc", path: it().path })} />;
+  const row = (it: () => KnowledgeItem, w = 600) => <ListRow testID={`file-${it().path}`} title={it().title} w={w} lines={2} trail={ageLabel(it().updated)} selected={d.selected({ name: "doc", path: it().path })} onPress={() => d.pick({ name: "doc", path: it().path })} />;
   const Older = (p: { g: KnowledgeGroup }) => (
     <>
       <Each of={m.older(p.g)} key={(it) => it.path}>{(it) => row(it, 500)}</Each>
@@ -397,10 +397,10 @@ export function firstKnowledge(d: Desk): Route | null {
 
 /** The last column while nothing is picked yet, or when the knowledge store is empty. */
 export function KnowledgeNone(props: { desk: Desk }) {
-  const store = knowledgeOf(props.desk.hub);
+  const store = knowledgeOf(props.desk.hub), reading = () => !store.error() && RULE_PREFIXES.some((p) => !store.lists()?.[p]);
   return (
     <View testID="knowledge-none" style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.window }}>
-      <If when={store.lists()} else={<T t="subh" c={colors.muted}>{L("Loading…", "读取中…")}</T>}>
+      <If when={!reading()} else={<T t="subh" c={colors.muted}>{L("Loading…", "读取中…")}</T>}>
         <Nothing
           icon="knowledge"
           title={L("No knowledge yet", "还没有知识文件")}
@@ -422,7 +422,7 @@ export function DocPage(props: { desk: Desk; path: string }) {
   const store = knowledgeOf(d.hub);
   const doc = signal<Doc | null>(null);
   const error = signal("");
-  const history = signal<HistoryEntry[] | null>(null);
+  const history = signal<HistoryEntry[] | null>(null), historyError = signal("");
   const draft = () => drafts()[props.path];
   const dirty = () => isDirty(draft());
   const editable = () => EDITABLE.test(props.path);
@@ -460,6 +460,7 @@ export function DocPage(props: { desk: Desk; path: string }) {
     if (!alive || mine !== histSeq) return;
     // 404 / 403 on an older server means "not there yet": stay quiet and hide the section
     history.set(r.ok && Array.isArray(r.data.history) ? (r.data.history as HistoryEntry[]) : null);
+    historyError.set(r.ok || r.status === 404 || r.status === 403 ? "" : L(`Earlier versions could not be read: ${why(r)}`, `以前的版本没读出来：${why(r)}`));
   };
 
   const edit = () => {
@@ -588,7 +589,8 @@ export function DocPage(props: { desk: Desk; path: string }) {
   const isDecision = props.path.startsWith("decisions/closed/");
   const card = () => (isDecision && doc() ? parsePrecedent(doc()!.content) : null);
   const split = () => splitHeading(doc()?.content ?? "");
-  const pageTitle = () => (doc() && !isDecision ? titleOf(props.path, split().heading ?? fileMeta()?.title, names()) : place().title);
+  // the list's name for it, which tells it from its likes, until the text says another
+  const pageTitle = () => { const line = isDecision ? null : split().heading; return line && line !== fileMeta()?.title ? titleOf(props.path, line, names()) : place().title; };
   const paper = () => paperBlocks(split().text);
   const lastChange = () => describeLastChange(history() ?? []);
   const previewDiff = () => {
@@ -769,6 +771,7 @@ export function DocPage(props: { desk: Desk; path: string }) {
           </If>
         }>
           {/* Main document content */}
+          <If when={!isDecision && wholeTitle(split().heading ?? "")}><T testID="doc-whole" t="subh" c={colors.muted} select>{wholeTitle(split().heading ?? "")}</T></If>
           <If when={card()} else={
             <If when={split().text.trim()} else={<T t="subh" c={colors.faint}>{L("This file is empty.", "这个文件是空的。")}</T>}>
               <If when={paper()} else={<View testID="doc-text">{d.rich(split().text, true)}</View>}>
@@ -927,6 +930,7 @@ export function DocPage(props: { desk: Desk; path: string }) {
           </If>
 
           {/* Version history */}
+          <Problem testID="doc-history-error" text={historyError()} again={loadHistory} />
           <If when={(history()?.length ?? 0) > 1}>
             <Group testID="doc-history">
               <Row

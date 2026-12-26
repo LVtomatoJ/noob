@@ -260,6 +260,61 @@ describe("a store that has grown", () => {
     await app.waitUntil(() => app.shows("id:found-decisions >> text:1"));
   });
 
+  test("files whose short names are the same say which file they are, in the list, in a search and on the page; the page has the first line whole", async () => {
+    const twins: Record<string, string> = {
+      "knowledge/audit-api.md": "Security audit (public API and webhooks)", "knowledge/audit-payments.md": "Security audit (payments and refunds)",
+      "memory/focus.md": "Current focus (12-08, T-5012)", "memory/archive/focus-1.md": "Current focus (11-20, T-5010)", "memory/archive/focus-2.md": "Current focus (12-01, T-5011)",
+      "agents/dev/memory-archive-2026-03-04.md": "Put away", "agents/dev/memory-archive-2026-03-05.md": "Put away",
+      "decisions/closed/D-0001.md": "Refund the order?", "decisions/closed/D-0002.md": "Refund the order?",
+    };
+    for (const look of [phone, {}] as Look[]) {
+      const s = server(Object.fromEntries(Object.entries(twins).map(([path, title]) => [path, { content: `# ${title}\n\nText.`, version: 1, title }])));
+      const app = await at({ network: { ...s.network, [`GET ${URL}/api/files/search?*`]: { body: { files: Object.keys(twins).slice(0, 5).map((path) => ({ path, count: 1, lines: ["a refund"] })) } } } as any }, look);
+      await app.waitFor("id:file-knowledge/audit-api.md >> text:Security audit · audit-api");
+      await app.press("id:older-experience");
+      await app.press("id:older-roles");
+      const wants: [string, string][] = [["knowledge/audit-payments.md", "Security audit · audit-payments"], ["memory/focus.md", "当前重点"], ["memory/archive/focus-1.md", "当前重点 · archive/focus-1"], ["memory/archive/focus-2.md", "当前重点 · archive/focus-2"]];
+      for (const [path, name] of [...wants, ["agents/dev/memory-archive-2026-03-04.md", "/^dev：更早的笔记，.*3 月 4 日$/"], ["agents/dev/memory-archive-2026-03-05.md", "/^dev：更早的笔记，.*3 月 5 日$/"], ["decisions/closed/D-0002.md", "Refund the order? · D-0002"]]) await app.waitFor(`id:file-${path} >> text:${name}`);
+      await app.type("id:knowledge-search", "refund");
+      await app.submit("id:knowledge-search");
+      for (const [path, name] of wants) await app.waitFor(`id:found-${path} >> text:${name}`);
+      await app.press("id:found-knowledge/audit-payments.md");
+      await app.waitFor("id:doc-whole");
+      expect(app.shows("text:Security audit (payments and refunds)")).toBe(true);
+      expect(app.texts().filter((t) => t === "Security audit · audit-payments").length).toBeGreaterThan(0);
+    }
+  });
+
+  test("a store read in part is still being read, not empty", async () => {
+    for (const look of [phone, {}] as Look[]) {
+      const net = server({ "decisions/closed/D-0001.md": { content: "---\nquestion: Refund?\nanswer: yes\n---\n", version: 1, title: "Refund?" }, "memory/focus.md": { content: "# Current focus\n\n- One\n", version: 1, title: "Current focus" } }).network as Record<string, any>, list = net[`GET ${URL}/api/files/list?*`];
+      const app = await at({ network: { ...net, [`GET ${URL}/api/files/list?*`]: (r: { url: string }) => ({ delay: r.url.includes("decisions") ? 0 : 8000, ...list(r) }) } as any }, look, {});
+      await app.waitFor("id:file-decisions/closed/D-0001.md");
+      expect(app.shows("id:group-owner >> text:读取中…")).toBe(true);
+      expect(app.texts().filter((t) => /还没有知识文件|还没有内容/.test(t))).toEqual([]);
+      if (look !== phone) expect(app.shows("id:knowledge-none >> text:读取中…")).toBe(true);
+      await app.clock!.runFor(8100);
+      await app.waitFor("id:file-memory/focus.md");
+    }
+  });
+
+  test("a history that is slow but still coming is waited for; one that could not be read says so and can be asked again", async () => {
+    let mode: "never" | "slow" = "never";
+    const s = server({ "knowledge/shop.md": { content: "# 商店\n\n- 二\n", version: 2, title: "商店" } }).network as Record<string, any>;
+    const text = JSON.stringify({ history: [2, 1].map((v) => ({ seq: v, version: v, ts: day(3 - v), by: "owner", hash: `${v}`, content: b64(v === 2 ? "# 商店\n\n- 二\n" : "# 商店\n") })) }), third = Math.ceil(text.length / 3);
+    const app = await at({ network: { ...s, [`GET ${URL}/api/files/history?*`]: () => (mode === "never" ? { headers: { "content-type": "application/json" }, body: text.slice(0, third), open: true }
+      : { headers: { "content-type": "application/json" }, body: text.slice(0, third), parts: [1, 2].map((i) => ({ body: text.slice(i * third, (i + 1) * third), delay: 30_000 })) }) } as any }, {}, {});
+    await app.waitFor("id:doc-text");
+    await app.clock!.runFor(121_000);
+    await app.waitFor("id:doc-history-error");
+    mode = "slow";
+    await app.press("id:doc-history-error >> text:重试");
+    await app.clock!.runFor(61_000);
+    await app.waitFor("id:doc-revert");
+    expect(app.shows("id:doc-history")).toBe(true);
+    expect(app.shows("id:doc-history-error")).toBe(false);
+  });
+
   test("the other pages do not wait for the decisions, and their group says it is still being read", async () => {
     const app = await at({ network: network({}, 9000) as any }, phone, {});
     await app.waitFor("id:file-knowledge/shop.md");

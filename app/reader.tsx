@@ -15,6 +15,7 @@ import {
 } from "./hub";
 import { L } from "./i18n";
 import type { Hub } from "./look";
+import { failure, Problem } from "./parts";
 import { Rich } from "./rich";
 import {
   Button, colors, corner, float, focusRing, Frame, Group, H, hovered, Icon, IconButton, type IconName,
@@ -486,16 +487,17 @@ export function DocPane(props: DocPaneProps) {
     copyTimer = setTimeout(() => copied.set(""), 3500);
   };
 
-  // Look up cached or newly fetched body once per report.
-  const cell = computed(() => { const d = props.doc; return untracked(() => docBody(d, props.desk?.hub)); });
+  // Look up cached or newly fetched body once per report: the list makes its entries anew with every status and message.
+  const src = computed(() => props.doc.src), key = computed(() => cacheKey(props.doc));
+  const cell = computed(() => { key(); return untracked(() => docBody(props.doc, props.desk?.hub)); });
   const body = () => cell()();
 
   // Defer rendering a newly switched report by one frame so switching feels instant.
   const shown = signal("");
   effect(() => {
-    const src = props.doc.src;
+    const now = src();
     sizeOpen.set(false);
-    const t = setTimeout(() => shown.set(src), 16);
+    const t = setTimeout(() => shown.set(now), 16);
     cleanup(() => clearTimeout(t));
   });
   const ready = () => shown() === props.doc.src && body().text !== null;
@@ -950,7 +952,7 @@ export function ReportsPage(props: { desk: Desk; src?: string }) {
   const d = props.desk;
   const frame = Frame();
   const picked = signal<string | null>(props.src ?? null);
-  const filesLoaded = signal(false);
+  const filesLoaded = signal(false), error = signal("");
 
   // One lightweight list call for reports saved under `reports/`; ignored on older servers that lack it.
   let alive = true;
@@ -963,6 +965,7 @@ export function ReportsPage(props: { desk: Desk; src?: string }) {
       for (const f of md) if (f.title) noteTitle(`file:${f.path}`, f.title);
       saved.set(md);
     }
+    error.set(r.ok || r.status === 404 || r.status === 403 ? "" : L(`The saved reports could not be read: ${failure(r)}`, `保存的报告没读出来：${failure(r)}`));
     filesLoaded.set(true);
   };
   // Also when the list is back on top; the page of one report has the list from the page below.
@@ -990,6 +993,7 @@ export function ReportsPage(props: { desk: Desk; src?: string }) {
   // A window opens with the newest one, and keeps it when another arrives.
   effect(() => { if (d.wide() && d.hub.loaded() && filesLoaded() && !picked() && docs().length) picked.set(docs()[0].src); });
   const dayGroups = computed(() => groupByDay(docs(), (x) => x.ts, 1));
+  const unread = () => <Problem testID="reports-error" text={error()} again={load} />;
 
   return (
     <If
@@ -997,12 +1001,14 @@ export function ReportsPage(props: { desk: Desk; src?: string }) {
       else={
         <Screen testID="reports" title={L("Reports", "报告")} head="large">
           <If when={filesLoaded()} else={<T t="subh" c={colors.muted}>{L("Loading…", "读取中…")}</T>}>
-            <Nothing
-              testID="reports-empty"
-              icon="document"
-              title={L("No reports yet", "还没有报告")}
-              text={L("Reports attached to messages and saved by tasks appear here.", "附在消息里的报告和任务生成的报告都会列在这里。")}
-            />
+            <If when={!error()} else={unread()}>
+              <Nothing
+                testID="reports-empty"
+                icon="document"
+                title={L("No reports yet", "还没有报告")}
+                text={L("Reports attached to messages and saved by tasks appear here.", "附在消息里的报告和任务生成的报告都会列在这里。")}
+              />
+            </If>
           </If>
         </Screen>
       }
@@ -1018,6 +1024,7 @@ export function ReportsPage(props: { desk: Desk; src?: string }) {
                 title={L("Reports", "报告")}
                 head="large"
               >
+                {unread()}
                 <Each of={dayGroups()} key={(g) => g.key}>
                   {(g) => (
                     <Group title={dayRangeLabel(g().newest, g().oldest)}>
@@ -1049,6 +1056,7 @@ export function ReportsPage(props: { desk: Desk; src?: string }) {
       >
         <View testID="reports" style={{ flex: 1, minWidth: 0 }}>
           <DocPane desk={d} mode="page" wide doc={current()!} docs={docs()} onPick={(x) => picked.set(x.src)} onBack={frame.back()} />
+          <If when={error()}><View style={{ paddingHorizontal: 20, paddingVertical: 10, borderTopWidth: 1, borderTopColor: colors.line }}>{unread()}</View></If>
         </View>
       </If>
     </If>
