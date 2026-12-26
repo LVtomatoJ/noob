@@ -488,7 +488,12 @@ const wire = (c: Change[]) => c.map(({ _bytes, _hash, ...w }) => w);
  *  journals and heartbeats go up once per LAZY_PUSH_MS); false = lost a race or offline. force: push those too. */
 export async function commitPush(msg: string, opts: { force?: boolean } = {}): Promise<boolean> {
   const t = await getTransport();
-  if (!t) { await (await import("./skills")).noteLocalUses(); return true; }
+  if (!t) {
+    await (await import("./skills")).noteLocalUses();
+    const by = msg.startsWith("owner edited ") || msg.startsWith("revert ") ? "owner" : process.env.HUB_HOST || machineName();
+    try { (await import("./server")).snapshotLocalHistory(msg, by, D()); } catch {}
+    return true;
+  }
   return withLock(async () => {
     const st = loadState();
     for (let attempt = 0; attempt < 4; attempt++) {
@@ -504,7 +509,14 @@ export async function commitPush(msg: string, opts: { force?: boolean } = {}): P
         if (send.some((c) => periodic(c.path))) { lastPeriodicTry.set(HOME(), at); if (ok) lastPeriodic.set(HOME(), at); }
       };
       if (r.status === 429) { pushed(false); saveState(st); return false; } // over the Worker's budget: later
-      if (r.status === 200) { recordCommitted(st, send, r.json.files); pushed(true); saveState(st); return true; }
+      if (r.status === 200) {
+        recordCommitted(st, send, r.json.files); pushed(true); saveState(st);
+        if (send.some((c) => /^(?:policies|memory|knowledge|agents|decisions\/closed|reports)\//.test(c.path))) {
+          const by = msg.startsWith("owner edited ") || msg.startsWith("revert ") ? "owner" : process.env.HUB_HOST || machineName();
+          try { (await import("./server")).snapshotLocalHistory(msg, by, D(), send.map((c) => ({ path: c.path, bytes: c.deleted ? null : c._bytes ?? null }))); } catch {}
+        }
+        return true;
+      }
       if (r.status !== 409) { console.error(`sync: commit rejected ${r.status}: ${JSON.stringify(r.json).slice(0, 300)}`); saveState(st); return false; }
       const conflicts: string[] = r.json.conflicts ?? [];
       const { ok, lost, seen } = await _pull(st, t);
