@@ -174,13 +174,13 @@ const recommendLine = (text: string) => [...text.matchAll(/^(?:建议：|Recomme
 export function recommended(e: HubEvent): string | null {
   const text = e.text ?? "";
   const m = recommendLine(text) ?? [...text.matchAll(/(?:建议：|Recommended: )\*?([^*\s　]+)/g)].at(-1);
-  return m?.[1].trim().match(/^(?:[A-Za-z]|\d+)(?=$|[\s:：.)、,，(（])/)?.[0] ?? null;
+  return m?.[1].trim().match(/^(?:all|none|[A-Za-z]|\d+)(?=$|[\s:：.)、,，(（])/i)?.[0] ?? null;
 }
 
 /** A card's text without the line that names the recommended option, which carries a mark instead. A line that says more than which one stays. */
 export function cardText(text: string): string {
   const m = recommendLine(text);
-  return (m && /^\s*(?:[A-Za-z]|\d+(?:\s*[,，]\s*\d+)*)\s*$/.test(m[1]) ? text.slice(0, m.index!).trimEnd() + text.slice(m.index! + m[0].length) : text).trimEnd();
+  return (m && /^\s*(?:-|all|none|[A-Za-z]|\d+(?:\s*[,，]\s*\d+)*)\s*$/i.test(m[1]) ? text.slice(0, m.index!).trimEnd() + text.slice(m.index! + m[0].length) : text).trimEnd();
 }
 
 export const choiceLabel = (c: string) => (c === "all" ? L("All", "全部") : c === "none" ? L("None", "都不要") : c);

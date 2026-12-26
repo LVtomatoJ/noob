@@ -1,7 +1,7 @@
 // What an agent has drawn under its words, on a phone and a desktop: the numbers are the app's to work out, a link says where
 // it goes, a suggestion never sends itself, and what cannot be read takes nothing else down.
 import { describe, expect, open, test } from "nsh/test";
-import { STORAGE, ts, URL, hub } from "./testing";
+import { STORAGE, ts, URL, hub, status } from "./testing";
 
 const compare = { type: "compare", from: "之前", to: "之后", rows: [{ label: "图片大小", from: 14.2, to: 3.1, unit: "MB" }, { label: "CI", from: "45 / 50", to: "50 / 50" }] };
 const bars = { type: "bars", title: "最大的图片", unit: "KB", items: [{ label: "team.jpg", value: 1412 }, { label: "map.png", value: 154 }] };
@@ -72,3 +72,17 @@ test("suggested lines go once the task says more or has a question open", async 
   await app.waitFor("text:又查了一遍");
   expect(app.shows("id:block-next")).toBe(false);
 });
+
+// Without the gate a press here, once sent, answers that card: the server takes words about a blocked task as the answer to its question.
+for (const [name, change] of [["the card names the task", { decisions: [{ id: "D-0900", kind: "decision", question: "合并吗？", held: true, task: "T-0005" }] }],
+  ["the task is blocked", { recent: [{ ...status.recent[0], state: "blocked" }] }]] as const)
+  test(`no suggested line while a question about the task is open: ${name}`, async () => {
+    const net = { ...hub([], [said("b1", [next])]), [`GET ${URL}/api/status`]: { body: { ...status, ...change } },
+      [`GET ${URL}/api/tasks/get?*`]: { body: { id: "T-0005", title: "修复登录页", agent: "dev", state: "blocked", decisions: [], events: [said("b1", [next])] } } };
+    const app = await open("./App.tsx", { storage: STORAGE, network: net, width: 1200, height: 900, platform: "macos" });
+    await app.waitFor("text:图片压好了");
+    expect(app.shows("id:block-next")).toBe(false);
+    await app.press("text:T-0005 >> nth=0");
+    await app.waitFor("id:task-page");
+    expect(app.shows("id:task-page >> id:block-next")).toBe(false);
+  });

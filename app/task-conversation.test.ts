@@ -45,6 +45,7 @@ test("a refreshed card stands in for the one before it, and the mark comes from 
   expect(cardText("Merge?\n\n建议：先备份")).toBe("Merge?\n\n建议：先备份"); // the agent's own words stay
   const unsure = { ...now, text: "Merge?\n\nRecommended: *B (after the backup)*" };
   expect([recommended(unsure), cardText(unsure.text)]).toEqual(["B", unsure.text]); // more than a letter: the condition stays readable
+  for (const [rec, mark] of [["-", null], ["all", "all"], ["1,3", "1"]]) expect([recommended({ ...now, text: `Which?\n建议：*${rec}*` }), cardText(`Which?\n建议：*${rec}*`)]).toEqual([mark, "Which?"]);
 });
 
 test("an attachment is only ever loaded from the hub: its address carries the owner's session", () => {
