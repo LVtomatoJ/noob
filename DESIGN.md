@@ -1,125 +1,59 @@
 # Noob design rules
 
-How Noob's desktop client looks and why. `app/ui/README.md` covers the component layer (which control to use, the
-radius ladder, states); this file covers the window, its materials and transparency, and the details that keep them
-legible. When a change here and the code disagree, fix one of them in the same change.
+How Noob looks and why. [`app/ui/README.md`](app/ui/README.md) covers the component layer: which part to use for what. When a change here and the code disagree, fix one of them in the same change.
 
-## The window
+## One light, one colour
 
-- The window's background is the system's material behind it, set in `nsh.json` (`window.backdrop`) so Windows has it
-  when the window is made (a backdrop set later does not make the window see-through there). At startup the app picks
-  the platform's material: macOS `sidebar`, Windows `popover` (Acrylic). Windows' Mica only tints the window with the
-  wallpaper and never shows what is behind it, so it does not give the see-through look.
-- `windowMaterial` in `App.tsx` is true on the desktops that have one (macOS, Windows). Linux has none: everything
-  there stays opaque.
-- No opaque fill may sit between the material and the content. On Windows the app root is transparent once signed in,
-  and the pages that show the material (`seeThrough`: the root page, which is the workbench or one project, and
-  Settings on Windows) turn off `NavPage`'s `contentBackground`, whose default fill is the window's color. Every other
-  page is opaque (`colors.background`), because it slides in over the page below it.
-- Opacity is decided by layers, and layers multiply. The window's tint (`colors.sidebar`) is the one strong layer;
-  the page pane over it adds only a thin layer of `colors.background`, so the sidebar and the pane read as equally
-  see-through. Changing how transparent the window looks means changing the window's tint, not each surface.
+- The surfaces are calm and lit from above: a card is a little lighter at its top edge and casts a soft shadow, a field is sunk in. `raise`, `soft`, `well`, `float`, `slab`, `key` and `sheet` in `app/ui/theme.ts` are all the surfaces there are.
+- **Red means one thing: it is the owner's turn.** A decision, a proposal, a change to a skill, a sign-in. Nothing else is red: errors are amber, a deletion is asked about in words, unread counts are neutral. Whoever sees red knows there is something to answer; whoever sees none knows there is not.
+- The main action of a screen is the black key (white in the dark). At most one per screen, and none where there is a red answer.
+- What an agent drew under its words (`app/blocks-view.tsx`) keeps plain colours: it is the agent's claim, not something the system measured.
+- Green and red as added and removed appear only in a diff.
 
-  | Layer (Windows) | Fill |
-  |---|---|
-  | Window tint, under the sidebar and the pane | `colors.sidebar` at 0.93 |
-  | Page pane, over the tint | `colors.background` at 0.25 dark / 0.3 light |
-  | Pane rim | `colors.text` at 0.12 dark / 0.08 light: kept firm so the pane's edge stays clear |
+## Words first
 
-  macOS draws Liquid Glass instead (clear glass for the pane) and keeps its own values.
+- A page's title says the state in words where it can ("3 waiting for you"), and names the page otherwise.
+- Every screen has one large thing: the state, a figure, a comparison. A screen where everything has one size has no hierarchy.
+- Short, plain, active words, in English and Chinese. A button says what happens and keeps its name through the flow. No slogans, no explanation of how the app is built.
+- No avatars, no staff, no emoji, no coloured dot where a word does it. There is one agent, so nothing says who did it.
 
-## What the window holds
+## Places
 
-- The sidebar lists six places, always in this order: Workbench, Projects, Automations, Skills, Machines, Knowledge
-  (`PLACES` in `app/desk.ts`). The running tasks and the recent projects follow, and the account row is last. Settings
-  are not a place: they open from the account menu, on a phone also from the top bar.
-- The number beside a place is what waits for the owner there: open cards on Workbench, proposed changes on Skills.
-- The workbench is the root page, with Overview and Chat. A project opens in the same page, with Activity, Tasks and
-  About. Every other page opens on top of it.
-- The overview shows first what the owner has to decide, then problems, then work under way, then results.
-- There is one agent, so every message from it carries Noob's mark, whatever the task.
+- Today, Projects and Automations are the owner's daily places. Skills, Knowledge, Machines and Chat belong to Noob itself; on a phone they are behind the Noob tab, in a window under its heading in the sidebar. Settings come last.
+- **A phone** has four tabs and, beside them, the key that hands over a job. Everything else is a page on top with a way back.
+- **A window** has columns: the sidebar, the list of a place, and what is picked in it. A place whose things are compared side by side (Machines) has no list and uses the whole room. The sidebar folds to its icons, below 1024 points by itself.
+- Today shows what waits, then what went wrong, what is under way, and what is done.
+- Handing over a job and searching are possible from everywhere (`Cmd+N`, `Cmd+K`), as is every answer (the number keys).
 
-## Transparency is always frosted
+## Type
 
-- Anything see-through that content can pass under is blurred: a translucent fill alone lets text show through and
-  mix with what is on top. Use `glass()` (`tokens.ts`): a tinted fill with `backdropFilter: "blur(20px)"`, Liquid
-  Glass where the platform draws it. Small overlays on images take `blur(12px)`.
-- The composer, the notices over the timeline (back to bottom, sent) and the image viewer's controls are frosted on every platform that draws a backdrop (Windows included). Only Linux and Android
-  before 12 draw none, and there these surfaces stay opaque.
-- A popup's layer (menus, the account menu) does not see the window under it on Windows, so a blur there has nothing
-  to blur. Popups stay all but opaque (0.96) on Windows; the blur is kept for when the runtime draws it.
-- Surfaces that lie directly on the system material (the window tint, the page pane) need no blur of their own: the
-  material is already blurred.
+- One family, Noob Sans, carried by the app (`app/fonts/`, its licence beside it): Allo for Latin, LXGW 975 Yuan for Chinese, in three weights. The web client loads the same files. A character it lacks falls back to the system's font.
+- Sizes come only from the text styles in `app/ui/tokens.ts` (`T t="…"`), each with a size for a phone and a smaller one for a window's columns. Figures that change have one width (`num`).
+- A phone keeps text fields at 16 points or more, under which iOS zooms a focused field.
 
-## Edges and fades
+## Shapes
 
-- A scroll's edge that no hairline separates from what is beside it fades out (`maskImage`) instead of cutting its
-  content off: `fadeTop` / `fadeBottom` in `app/parts.tsx`, always `EDGE_FADE` (12 pt). One short length everywhere: a
-  long fade is a blurred band, and a screen should have few of them.
-- Content clears its own fade: pad the scroll's content by the fade's length, so the first and last rows read in full
-  at rest.
-- A fade runs straight into the element after it, with no gap: the sidebar's account row sits right under the list's
-  fade.
-- An edge with a hairline (a page header's bottom border, a dialog header with a border) needs no fade.
-- A view takes one mask. A scroll that fades at both ends takes the top fade on a view around it and the bottom fade
-  on itself.
+- A button is a pill. What holds rows has soft corners, larger on a phone. The ladder is `corner` in `tokens.ts`.
+- Controls line up: one height per size, on a phone never less than 44 points to touch.
+- On an iPhone with iOS 26 or later the floating parts (bars, the tab bar, menus) are the system's Liquid Glass; elsewhere they are a nearly opaque surface with a blur. Nothing see-through lies over text without a blur.
+- The window is opaque. No page depends on what is behind it.
 
-## Highlights on see-through surfaces
+## Movement
 
-- Hover, press and selected fills are the text color at the `fill` steps (`tokens.ts`). On Windows' see-through
-  surfaces they are scaled by `seeThroughFill` (0.6), so a selected row does not read as a grey slab over the material.
-- A trigger stays highlighted while its menu is open (the sidebar rows, the account bar), so it reads as the one the
-  menu belongs to.
+- Things that are happening move: a turning ring, a step whose words breathe. Nothing else moves by itself, except the propeller when the sign-in page opens.
+- What the system asks for as "less movement" is respected everywhere.
 
-## Controls
+## The mark
 
-- One size for every control at `md` on the desktops: 32 pt high (`size.control` / `size.field`) with 14 pt text
-  (`controlFont`). A field, a number input, a search field, a button, a dropdown and a filter button line up in a row
-  and read as one set. Phones keep fields at 16 pt, under which iOS zooms a focused field.
-- Corners stay tight (`corner` in `tokens.ts`): field 7, button 6, icon button 5, badge 4, key 3. Only the surfaces
-  controls sit on are soft: menu popup 10, settings card 14, dialog 16, composer 24.
-- Controls are flat: no drop shadow under a button, a dropdown or a field (on a see-through surface a drop reads as a
-  smudge). Shadows belong to surfaces that float: menus, popovers, dialogs.
-- A trigger that opens a choice (`Dropdown`) looks like a secondary `Button`: the field's fill, a 1 pt edge at
-  `edge.rest`, a firmer edge under the pointer.
-- A picked option (`Button` `checked`) takes a light tint of its check's blue and a blue edge, never a grey wash,
-  which reads as pressed or disabled.
-- A text field's focus strengthens its edge (`fieldFocus`) and draws no ring. Buttons, switches and chips keep the
-  keyboard focus ring (`focusRing`): they have no caret to show where the focus is.
-
-## Menus
-
-- Every menu row is a `MenuRow` (`app/ui/menu.tsx`), never a hand-made `MenuItem` with its own padding, type or
-  check: one height (30 pt, 44 on phones), one inset and gap (8), a 15 pt leading icon or mark (`lead`), 14 pt label,
-  12 pt `detail` under it, `right` for a shortcut or a value, and a choice's check on the trailing side (`checked`).
-- A group inside a menu takes a `MenuLabel` title and is parted from the next by a `MenuSep`.
-- A custom menu that cannot use `MenuRow` (the account menu's segments) takes its measures from `menuRow`.
-
-## Sidebar header
-
-- The mark is a cap with a propeller, the beginner's hat: the app icon without its tile. It is drawn on an 18 unit grid,
-  one unit per pixel at its smallest size, so its straight edges stay sharp there.
-- The drawings are `app/logo/*.svg` and `app/tray.svg` (one colour, for the menu bar). `scripts/make-icons.sh` makes
-  every icon file from them: change a drawing and run it, never edit a PNG.
-- The propeller is the only colour. The cap is ink on a light appearance and white on a dark one.
-- 18 pt next to the 14 pt name. It is centred on the rows' icon column, and the name starts where the rows' labels do.
-  Check alignment on a screenshot: measure the edges rather than judging by eye.
-
-## Composer
-
-- On desktops the field's text is 15 pt (17 pt on phones), a step under the messages, so the field reads as a field.
-- Its line is 22 pt in the 36 pt compact pill. On Windows it is padded 5.5 pt above and 8.5 pt below, so the text's ink
-  centres on the round buttons (`+`, the microphone); other desktops pad it evenly. When the size or the font changes,
-  re-measure the text against the buttons on each platform.
+- A cap with a propeller, the beginner's hat: the app icon without its tile. It is drawn on an 18 unit grid, one unit per pixel at its smallest size, so its straight edges stay sharp there.
+- The drawings are `app/logo/*.svg` and `app/tray.svg` (one colour, for the menu bar). `scripts/make-icons.sh` makes every icon file from them: change a drawing and run it, never edit a PNG.
+- The propeller is red, the cap ink on a light appearance and white on a dark one. As a plain icon it has one colour.
 
 ## Appearance
 
-- Appearance is Auto, Light or Dark everywhere it is offered (the account menu, settings, the app menu). Auto follows
-  the system as it switches and stores nothing; the selected segment is the user's choice, not the current scheme.
+- Auto, Light or Dark. Auto follows the system as it switches and stores nothing.
 
 ## Checking a change
 
-- Look at it on the platform it is for, in both appearances, with the window active (Windows draws Mica and Acrylic
-  solid in an inactive window) and over a busy wallpaper.
-- Sample pixels from a screenshot when something looks off: a neutral grey where a tint should show means an opaque
-  layer is still in the way.
+- Look at it on a phone and in a window, in both appearances and both languages, with nothing to show, with too much to show, while it loads and when loading failed.
+- A picture says more than the code: compare it with the page beside it.

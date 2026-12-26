@@ -109,16 +109,17 @@ To look around first, install the app and choose **Try the demo** on its sign-in
 
 ## Use
 
-Say what you need, in your own words. Noob makes it a task, works on it and reports back. The app has six places:
+Say what you need, in your own words. Noob makes it a task, works on it and reports back. The app has these places:
 
 | Place | What it holds |
 |---|---|
-| Workbench | What waits for you, what is running, problems and recent results, and the conversation |
+| Today | What waits for you, what went wrong, what is running and what is done |
 | Projects | Long-running goals, each with its own tasks, automations, knowledge and skills |
 | Automations | Work that starts by itself, at a set time or when something happens |
 | Skills | The library, its versions and the changes Noob proposes |
 | Machines | Which computers are online and how work is spread over them |
 | Knowledge | Your rules, what Noob remembers and what it knows about each project |
+| Chat | Everything you and Noob said to each other |
 
 How much it does without asking is up to you, for everything or for a single automation or project:
 

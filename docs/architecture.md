@@ -106,9 +106,9 @@ Installations from before skills had agents with roles. `noob migrate` shows wha
 | `cloud/src/files.ts`, `cloud/src/skills.ts` | file sync and history; the skill store |
 | `cloud/src/tools.ts`, `cloud/src/mcp.ts` | tools shared by the chat and the [MCP server](mcp.md) |
 | `cloud/src/budget.ts` | the daily Cloudflare budget and what is dropped when it runs short |
-| `app/App.tsx` | the NSH client: window, navigation, chat, task pages, settings |
-| `app/pages/` | the places: workbench, projects, automations, skills, machines, knowledge |
-| `app/desk.ts`, `app/parts.tsx`, `app/ui/` | what a page is given, the pieces pages share, the component layer |
+| `app/App.tsx`, `app/shell.tsx` | the NSH client: sign-in and window; the places, the pages open in them, keys and notifications |
+| `app/pages/` | the places and pages: today, projects, automations, skills, knowledge, machines, chat; handing over a job, search |
+| `app/desk.ts`, `app/parts.tsx`, `app/ui/` | what a page is given, the pieces pages share, the component layer ([`DESIGN.md`](../DESIGN.md)) |
 | `templates/` | default config, policies and memory seeded into a new install, and the shipped skills |
 | `presets/routines.toml` | optional automations to copy |
 
@@ -146,20 +146,22 @@ Auth: `Authorization: Bearer` with the machine key or an owner session from sign
 | `PUT /api/settings` | owner | change them |
 | `GET /api/usage` | both | today's requests, rows and storage against the budget |
 | `GET /api/tasks`, `/api/tasks/get` | both | task list and one task |
-| `POST /api/tasks/cancel`, `/api/routines/run` | owner | cancel a task, start an automation now |
+| `POST /api/tasks/cancel`, `/retry`, `/restore`, `/api/routines/run` | owner | cancel a task, run a failed one again, take a cancel back, start an automation now |
+| `GET /api/search` | owner | words in the messages and reports |
 | `GET /api/channels`, `/api/channels/feed` | both | projects and their digest |
 | `POST /api/channels` | owner | open, edit, archive a project |
 | `POST /api/uploads`, `/api/media`, `GET /media/<id>` | both | images sent with a message, screenshots and recordings |
 | `/api/push/vapid` | both | Web Push key |
 | `/api/push/answer` | owner | answer from a notification |
 | `/api/push/subscribe`, `/unsubscribe`, `/test` | owner | Web Push for a device |
+| `POST /api/push/phone` | owner | this iPhone takes pushes from Apple ([ios-push.md](ios-push.md)) |
 | `GET /api/files/list`, `/read`, `/search` | both | read policies, memory, knowledge, closed decisions, reports |
 | `POST /api/files/write` | owner | edit a Markdown file in `policies/`, `memory/` or `knowledge/` |
 | `/api/files/history`, `/revert` | owner | audit and undo |
 | `/api/files/changes`, `/commit` | machine | file sync |
 | `GET /api/skills`, `/get`, `/log`, `POST /api/skills/fetch` | both | catalogue, one skill, changes, file contents |
 | `POST /api/skills/propose`, `/seed`, `/rollback` | both | offer a change, fill an empty store, take a version back; a machine can roll back only a learned version |
-| `POST /api/skills/save`, `/publish`, `/reject`, `/archive`, `/restore`, `/lock`, `/mode` | owner | decide about skills |
+| `POST /api/skills/save`, `/publish`, `/reject`, `/reopen`, `/archive`, `/restore`, `/lock`, `/mode` | owner | decide about skills |
 | `POST /api/events`, `PUT /api/host/state`, `GET /api/host/inbox` | both | the primary's bridge: events and status up, the owner's messages down |
 | `WS /api/host/stream` | machine | tells the primary that its inbox has something, and how many clients are watching |
 | `POST /api/host/join` | owner | a new machine gets the key |

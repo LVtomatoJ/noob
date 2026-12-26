@@ -305,7 +305,7 @@ export function status() {
     tasks: Object.fromEntries(["proposed", "inbox", "active", "waiting", "blocked", "failed", "done"].map((f) => [f, count(f)])),
     active,
     // every open task (queued, waiting on sub-tasks or something slow, blocked), the newest finished ones that did something and
-    // what failed in the last three days (the app's Problems, app/workbench.ts), unless its automation went well since; a task copied in two folders mid-sync shows once, as running
+    // what failed in the last three days (the app's Problems, app/today.ts), unless its automation went well since; a task copied in two folders mid-sync shows once, as running
     recent: (() => {
       const rest = others.filter((t) => !active.some((a) => a.id === t.id));
       const open = rest.filter((t) => ["inbox", "nohost", "waiting", "parked", "blocked"].includes(t.state));
