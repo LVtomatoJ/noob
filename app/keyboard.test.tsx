@@ -76,6 +76,22 @@ describe("keyboard", () => {
     await app.waitUntil(() => !app.shows("id:recall-send"));
   });
 
+  test("nothing moves when the hub has the message and the recall button goes away", async () => {
+    const posts: { text: string }[] = [];
+    const above = { id: "above", ts: ts(1), from: "agent", kind: "notice", text: "上面的一句" };
+    const app = await open("./App.tsx", { ...desk, network: hub(posts, [above]) });
+    await app.waitFor("text:上面的一句");
+    await app.type("id:composer", "看一下");
+    await app.submit("id:composer");
+    await app.waitFor("id:recall-send");
+    const gap = () => app.layout("text:看一下")!.y - app.layout("text:上面的一句")!.y;
+    await app.wait(400); // the bubble has settled
+    const held = gap();
+    await app.waitUntil(() => posts.length === 1, { timeout: 8000 });
+    await app.waitUntil(() => !app.shows("id:recall-send"));
+    expect(gap()).toBe(held);
+  });
+
   test("a delivered message shows a check that goes away on its own", async () => {
     const posts: { text: string }[] = [];
     const app = await open("./App.tsx", { ...desk, network: hub(posts) });

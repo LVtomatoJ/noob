@@ -446,6 +446,29 @@ describe("images", () => {
     expect(posts[0].attachments?.length).toBe(1);
   });
 
+  for (const platform of ["ios", "linux"] as const) test(`images sent without words do not move when the hub has them and the recall button goes away (${platform})`, async () => {
+    const posts: { text: string; attachments?: string[] }[] = [];
+    const above = { id: "above", ts: ts(1), from: "agent", kind: "notice", text: "上面的一句" };
+    const network = { ...withUploads(posts, []), [`GET ${URL}/api/feed`]: { body: { events: [above] } }, [`POST ${URL}/api/messages`]: (r: { body?: string | null }) => {
+      const m = JSON.parse(r.body!);
+      posts.push(m);
+      return { body: { id: "sent-1", ts: new Date().toISOString(), from: "owner", kind: "owner", text: m.text, client_id: m.client_id, attachments: m.attachments } };
+    } };
+    const app = await open("./App.tsx", { ...desk, platform, network });
+    await app.waitFor("text:上面的一句");
+    await app.paste("id:composer", { files: [here("icon.png")] });
+    await app.waitFor("id:attachment");
+    if (platform === "ios") await app.press("label:Send");
+    else await app.submit("id:composer");
+    await app.waitFor("id:recall-send");
+    const gap = () => app.layout("id:owner-images")!.y - app.layout("text:上面的一句")!.y;
+    await app.wait(400); // the bubble has settled
+    const held = gap();
+    await app.waitUntil(() => posts.length === 1, { timeout: 8000 });
+    await app.waitUntil(() => !app.shows("id:recall-send"));
+    expect(gap()).toBe(held);
+  });
+
   test("in a project a pasted image sends there without leaving the reading place", async () => {
     const chans = [{ slug: "docs", name: "Docs", goal: "文档多语言", status: "active", created: ts(-900), last_activity: ts(60), stale: false, count: 0, refs: [], items: [] }];
     const talk = Array.from({ length: 60 }, (_, i) => ({ id: `c${i}`, ts: ts(i), from: "noob@primary", kind: "notice", text: `Project line ${i}\n${"Some longer content. ".repeat(6)}`, channel: "docs" }));
