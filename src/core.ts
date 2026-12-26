@@ -427,12 +427,11 @@ export type HostBeat = { host: string; caps: string[]; seen: string; busy: numbe
   /** Per running task: when its agent last showed a sign of life and what it was doing. */ activity?: Record<string, Activity>;
   /** Its AI accounts: how each signs in, as whom, its state, and which one runs next (src/accounts.ts accountsInfo). */ accounts?: unknown[] };
 
-/** A running agent's latest sign of life: any output; for Claude also the step it took ("Bash · gh pr checks 814"). */
-export type Activity = { at: string; step?: string; steps: number;
+/** A running agent's latest sign of life and what it is doing. */
+export type Activity = { at: string; step?: string; command?: string; steps: number;
   /** The model actually answering (Claude reports it in its stream; Codex: the one it was started with). */ model?: string;
-  /** Claude's own plan for the run, from its latest TodoWrite: each item and whether it is done, in progress or not started. */
-  plan?: PlanItem[] };
-export type PlanItem = { text: string; state: "done" | "active" | "todo" };
+  plan?: PlanItem[]; findings?: { at: string; text: string }[] };
+export type PlanItem = { text: string; state: "done" | "active" | "todo"; at?: string };
 /** This process's running agents (written by runAgent, published in the heartbeat). */
 export const agentActivity = new Map<string, Activity>();
 
