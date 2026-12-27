@@ -14,7 +14,7 @@ test('English and Chinese routes keep correct links, language and metadata', asy
   expect((await page.request.get('/noob/icon.png')).ok()).toBe(true);
   await expect(page.locator('#set-up')).toHaveAttribute('href', '#install');
   await expect(page.locator('#desktop-download')).toHaveAttribute('href', /noop-(macos-arm64\.zip|windows-x86_64\.zip|linux-x86_64\.tar\.gz)$/);
-  for (const [name, file] of [['Windows', 'noop-windows-x86_64.zip'], ['Linux', 'noop-linux-x86_64.tar.gz']]) {
+  for (const [name, file] of [['Intel Mac', 'noop-macos-x86_64.zip'], ['Windows', 'noop-windows-x86_64.zip'], ['Linux', 'noop-linux-x86_64.tar.gz']]) {
     await expect(page.locator('.get-app-note').getByRole('link', { name, exact: true })).toHaveAttribute('href', `https://github.com/LVtomatoJ/noob/releases/latest/download/${file}`);
   }
   await expect(page.getByRole('link', { name: 'Native Shell' })).toHaveAttribute('href', 'https://nsh.dev');

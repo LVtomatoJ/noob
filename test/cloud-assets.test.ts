@@ -53,3 +53,12 @@ test("a missing compressed asset cannot turn the SPA fallback into encoded wasm"
   expect(fetched).toEqual([`${path}.br`, `${path}.gz`]);
   expect(new Uint8Array(gunzipSync(bytes))).toEqual(raw);
 });
+
+test("existing desktop clients can fetch both Mac updates after the Noob.app rename", async () => {
+  const names = ["latest.json", "latest.json.sig", "noop-1.2.3.nshpkg", "noop-1.2.3-macos-aarch64.tar.gz", "noop-1.2.3-macos-x86_64.tar.gz"];
+  for (const name of names) {
+    const res = await worker.fetch(new Request(`https://example.test/api/updates/direct/${name}`), {});
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("https://github.com/LVtomatoJ/noob/releases/latest/download/" + (name.startsWith("latest.") ? "direct-" : "") + name);
+  }
+});

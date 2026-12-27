@@ -31,6 +31,22 @@ class ReleaseMetadataTest(unittest.TestCase):
                 self.assertEqual(sandboxed, channel == 'store')
                 (app / 'nsh.json').write_text(json.dumps(original))
 
+    def test_direct_mac_uses_the_new_bundle_name_with_the_same_identity(self):
+        original = json.loads(CONFIG.read_text())
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'nsh.json'
+            for target in ('macos', 'windows', 'linux', 'web'):
+                path.write_text(json.dumps(original))
+                subprocess.run(['python3', str(SCRIPT), '--app', directory, '--config', str(path),
+                                '--version', '1.2.3', '--build', '1005', '--target', target], check=True)
+                config = json.loads(path.read_text())
+                self.assertEqual(config['name'], 'Noob' if target == 'macos' else original['name'])
+                self.assertEqual(config['id'], 'dev.noop.app')
+                self.assertEqual(config['updater'], original['updater'])
+                self.assertEqual(config['capabilities'], original['capabilities'])
+                self.assertEqual(config['dependencies'], original['dependencies'])
+                self.assertNotIn('rust', config)
+
     def test_testflight_is_its_own_app_without_an_updater(self):
         with tempfile.TemporaryDirectory() as directory:
             app = Path(directory)

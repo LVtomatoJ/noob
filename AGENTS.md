@@ -50,7 +50,7 @@ One general agent does every task. A skill holds method, `memory/` and `knowledg
 
 The product is **Noob**, the command `noob`. Use that name in everything people read. Older spellings keep working: the commands `noop` and `hub`, `NOOP_*` variables (`src/env.ts`) and their services (tested in `test/names.test.ts`), and the homes `~/.noop` and `~/.agent-hub` (`HOME_DIR` in `src/core.ts`).
 
-These identifiers keep the old name until the owner decides; `docs/cutover.md` says what each change costs: the bundle IDs `dev.noop.app` and `com.lvtomatoj.noop`, `"name": "Noop"` in `nsh.json` and the desktop package files named after it (the iPhone app is `Noob`: `scripts/prepare-client-release.py`), the Worker name `noop`, `noop.toml`, the release assets `noop-*` and the header `x-noop-host`.
+These identifiers keep the old name until the owner decides; `docs/cutover.md` says what each change costs: the bundle IDs `dev.noop.app` and `com.lvtomatoj.noop`, `"name": "Noop"` in `nsh.json` and the Windows and Linux binaries named after it (the direct Mac and TestFlight builds use `Noob` via `scripts/prepare-client-release.py`), the Worker name `noop`, `noop.toml`, the release assets `noop-*` and the header `x-noop-host`.
 
 The owner's address is `noob.lvtomatoj.stream` since 2026-12-25. `noop.lvtomatoj.stream` is the same Worker and must stay: installed clients update from it. Both are custom domains attached to the Worker in the owner's Cloudflare account, and a deploy leaves them as they are. Never put them into `cloud/wrangler.toml`: everybody deploys with that file, and in another account they fail the deploy. If one is ever lost: `bunx wrangler deploy --name noop --domain noob.lvtomatoj.stream --domain noop.lvtomatoj.stream` in `cloud/`.
 

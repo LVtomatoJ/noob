@@ -94,10 +94,10 @@ Email codes, language and updates work differently for such a Worker: see [deplo
 
 Your Noob address works in any browser. On a phone, add it to the home screen and turn on notifications there; there is no Android or iPhone app to download. A notification opens the question it is about, and some browsers let you answer on the notification itself.
 
-The desktop app is optional. It still installs under the project's earlier name, **Noop**:
+The desktop app is optional. The Mac installer places **Noob.app** in Applications. It can upgrade an existing Noop.app without changing the app ID or the folder that holds your sign-in. Windows and Linux still use the earlier name, **Noop**.
 
 ```bash
-# macOS 14+ on Apple silicon, or x86_64 Linux with GTK 4.14+ and glibc 2.39+ (Ubuntu 24.04 or newer)
+# macOS 14+ on Apple silicon or Intel, or x86_64 Linux with GTK 4.14+ and glibc 2.39+ (Ubuntu 24.04 or newer)
 curl -fsSL https://raw.githubusercontent.com/LVtomatoJ/noob/main/install-client.sh | bash
 ```
 
@@ -106,7 +106,7 @@ curl -fsSL https://raw.githubusercontent.com/LVtomatoJ/noob/main/install-client.
 irm https://raw.githubusercontent.com/LVtomatoJ/noob/main/install-client.ps1 | iex
 ```
 
-After that it downloads new versions itself and offers a restart. The archives are on the [releases page](https://github.com/LVtomatoJ/noob/releases/latest), with one for Intel Macs (`noop-macos-x86_64.zip`) that the installer does not cover. The macOS app is not notarized, so macOS stops a copy downloaded with a browser until you allow it in System Settings › Privacy & Security.
+After that it downloads new versions itself and offers a restart. The [release archives](https://github.com/LVtomatoJ/noob/releases/latest) keep their `noop-*` filenames for existing download links. On a Mac, a code-only update leaves the installed filename alone. Install the full app update or run the installer again to get the new name. The macOS app is not notarized, so macOS stops a copy downloaded with a browser until you allow it in System Settings › Privacy & Security.
 
 To look around first, install the app and choose **Try the demo** on its sign-in screen. It runs on your device with made-up data.
 
