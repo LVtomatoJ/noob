@@ -41,12 +41,26 @@ export function thinking(hub: Hub, said: () => HubEvent[]) {
   effect(() => { // it is not said for ever
     if (!last()) return;
     now();
-    const timer = setTimeout(() => now.set(Date.now()), 10_000);
+    const timer = setTimeout(() => now.set(Date.now()), 5_000);
     cleanup(() => clearTimeout(timer));
   });
   return computed(() => {
-    const e = last(), name = e?.model && hub.status()?.chat?.find((c) => c.id === e.model)?.name;
-    return !e ? "" : name ? L(`${name} is thinking…`, `${name} 正在想…`) : L("Thinking…", "正在想…");
+    const e = last();
+    if (!e) return "";
+    const p = hub.progress?.().find((x) => x.id === e.id);
+    const model = p?.model ?? e.model, name = model && hub.status()?.chat?.find((c) => c.id === model)?.name;
+    const elapsed = Math.max(0, Math.floor((now() - Date.parse(e.ts)) / 1000));
+    const label = p ? {
+      queued: L("Waiting for the previous reply", "等待上一条回复"),
+      preparing: L("Reading the conversation", "正在读取对话"),
+      model: L("Thinking…", "正在想…"),
+      tools: L("Looking up information", "正在查资料"),
+      fallback: L("Trying a backup", "正在切换候补"),
+      responding: L("Preparing a response", "正在整理回复"),
+    }[p.stage] : "";
+    const who = p?.stage === "fallback" && !p.model ? "" : name;
+    const what = label ? [who, label].filter(Boolean).join(" · ") : name ? L(`${name} is thinking…`, `${name} 正在想…`) : L("Thinking…", "正在想…");
+    return [what, p?.round && p.round > 1 ? L(`Round ${p.round}`, `第 ${p.round} 轮`) : "", elapsed >= 5 ? L(`${elapsed}s`, `${elapsed} 秒`) : ""].filter(Boolean).join(" · ");
   });
 }
 export const Thinking = (props: { text: string }) => <View style={{ paddingVertical: dense() ? 6 : 10 }}><Live testID="thinking">{props.text}</Live></View>;

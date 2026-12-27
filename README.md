@@ -126,6 +126,10 @@ Say what you need, in your own words. Noob makes it a task, works on it and repo
 
 On a task's page you can ask about it at any time, and one press hands it what should change. The agent takes that in while it works: Claude Code and Codex at their next step, Antigravity as soon as it has finished what it is doing. A failed task can run again, and a cancelled one can come back. One search finds tasks, projects, reports and what was said.
 
+In **Settings → Models & accounts**, choose the order for chat and planning, task execution, and automatic reviews separately. Chat and reviews run on the primary. Each machine tries its accounts in priority order within a runner. Open an account to see where it is signed in and when its quota returns.
+
+In a conversation, pick a model by provider or search, star your favorites and arrange them on this device. A task or project chat follows the main chat until you pick a different model there. **Prefer speed** limits a reply to one batch of lookups and turns off web search for that conversation. When you hand work over, you can pick a separate execution model. An explicit model on a retry applies only to that attempt.
+
 How much it does without asking is up to you, for everything or for a single automation or project:
 
 - **Onboarding** (the start): most work it came up with itself waits for your approval, and every question comes to you.

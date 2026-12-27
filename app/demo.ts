@@ -2,11 +2,12 @@
 // in-memory hub instead of a Worker: a small simulated fleet with tasks, cards, projects, automations, skills and files. Nothing leaves
 // the device, so it serves App Store review, screenshots and UI work without anyone's real server.
 // `scripts/demo-server.ts` serves the same hub over HTTP and WebSocket for local development of the real network path.
+import { chatMenu, modelCatalog, modelPatchProblem, parseModelId, runnerOrders, isAgentCli, validModelId } from "./models";
 import { EDITABLE, readable, validPath } from "./file-paths";
 import { isAck, isQuestion, settles } from "./answers";
 import type { Block } from "./blocks";
 import { L } from "./i18n";
-import { type Automation, type ChatChoice, type HubEvent, type Status, type TaskInfo, settingsShown, type SettingsView } from "./hub";
+import { type Automation, type HubEvent, type Status, type TaskInfo, settingsShown, type SettingsView } from "./hub";
 import { type Channel, channelDigest, slugify } from "./channels";
 import { createDemoSkills } from "./demo-skills";
 
@@ -22,8 +23,6 @@ export const isDemo = (url: string) => /^https?:\/\/demo(\/|$)/i.test(url.trim()
 
 type Reply = { status: number; data: unknown; text?: string };
 type Listener = (frame: string) => void;
-/** The models to pick from in the chat, as a machine with every runner offers them. */
-const CHAT: ChatChoice[] = [{ id: "claude:claude-haiku-5-5", name: "Haiku 5.5" }, { id: "claude:claude-sonnet-5-6", name: "Sonnet 5.6", deep: true }, { id: "claude:claude-opus-5-6", name: "Opus 5.6", deep: true }];
 type Task = TaskInfo;
 type Card = { id: string; kind: string; question: string; held: boolean; task?: string; options: string[]; open: boolean };
 
@@ -115,7 +114,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       t("T-0115", L("Compress the website images", "压缩网站图片"), "studio", "done", 180, { source: "owner", channels: ["website"], skills: "website/image-budget@1", changes: { files: 38 }, pulls: [{ url: "https://github.com/acme/website/pull/39", title: L("Compress 38 images", "压缩 38 张图片"), state: "merged" }], runs: [{ ts: iso(180), host: "studio", cli: "claude", status: "done", summary: L("Compressed 38 images (14.2 MB → 3.1 MB). The homepage now loads in 1.1 s on 4G.", "压缩了 38 张图片（14.2 MB → 3.1 MB），首页在 4G 下 1.1 秒打开。") }] }),
       t("T-0114", L("Summarise this week's issues", "汇总本周 issue"), "studio", "done", 60 * 22, { source: "owner", skills: "reporting@1", runs: [{ ts: iso(60 * 22), host: "studio", cli: "claude", status: "done", summary: L("23 new issues, 4 are bugs (2 urgent), the rest are feature ideas.", "本周新增 23 个 issue，4 个是 bug（2 个紧急），其余是功能建议。") }] }),
       t("T-0113", L("Translate the docs into Chinese", "把文档翻译成中文"), "studio", "inbox", 3, { source: "owner", channels: ["website"] }),
-      t("T-0112", L("Dependency audit: update the image library", "依赖检查：升级图片处理库"), "linux-box", "failed", 60 * 20, { source: "followup:T-0101", parent: "T-0101", skills: "deliver-change@2", changes: { files: 0 }, request: L("Update the image library to its new major version.", "把图片处理库升到新的大版本。"),
+      t("T-0112", L("Dependency audit: update the image library", "依赖检查：升级图片处理库"), "linux-box", "failed", 60 * 20, { source: "followup:T-0101", parent: "T-0101", requires: "os:linux", skills: "deliver-change@2", changes: { files: 0 }, request: L("Update the image library to its new major version.", "把图片处理库升到新的大版本。"),
         plan: [{ text: L("Read the release notes", "读更新说明"), state: "done", at: iso(60 * 20 + 9) }, { text: L("Try the upgrade in a branch", "在分支里试升级"), state: "active" }, { text: L("Open a pull request", "开 PR"), state: "todo" }],
         log: [
           { at: iso(60 * 20 + 12), text: L("Read the release notes", "读更新说明"), item: L("Read the release notes", "读更新说明"), run: 0 },
@@ -178,6 +177,9 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       effective: {
         autonomy: "assisted",
         clis: ["claude", "codex"],
+        models: { router: ["claude:claude-haiku-5-5", "claude:claude-sonnet-5-6", "agy:gemini-4-carbon-low", "codex:gpt-6-luna"],
+          judge: ["claude:claude-opus-5-6", "agy", "codex"], defaults: { claude: "claude-opus-5-6", agy: "gemini-4-neon-high" },
+          areas: {}, orders: { general: ["claude", "codex"], deps: ["codex", "claude"] } },
         routines: [
           automation({ name: "deps", desc: L("Dependency audit", "依赖检查"), every: "weekly MON 09:00", ...clock(9, 1), clis_own: ["codex", "claude"], clis: ["codex", "claude"], custom: true,
             prompt: L("Check every repo for outdated or vulnerable dependencies. Open a pull request for each safe upgrade and ask about the rest.", "检查所有仓库里过期或有漏洞的依赖。安全的升级直接开 PR，其余的问我。") }),
@@ -207,7 +209,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
           rules: { enabled: true, guilds: [{ id: "2100000000000000002", name: "Acme", channels: ["2100000000000000003"] }], daily_limit: 20, signature: "" },
         },
       },
-      options: { clis: [["claude"], ["codex", "claude"], ["claude", "codex"], ["codex"], ["agy", "claude"], ["claude", "agy"], ["agy"], ["claude", "codex", "agy"]], autonomy: ["onboarding", "assisted", "autonomous"] },
+      options: { clis: runnerOrders(), autonomy: ["onboarding", "assisted", "autonomous"] },
     };
 
     // yesterday and today in the main chat
@@ -251,6 +253,15 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
 
   // ---------------------------------------------------------------- views
   const count = (s: string) => tasks.filter((t) => t.state === s).length;
+  const routing = () => settingsShown(settingsView).effective.models!;
+  const enabled = (cli: string, name = "default") => {
+    const prefs = settingsView.current.claude_accounts as Record<string, { enabled?: boolean }> | undefined;
+    return prefs?.[cli === "claude" ? name : `${cli}.${name}`]?.enabled !== false;
+  };
+  const chat = () => {
+    const models = routing();
+    return chatMenu(models.router, modelCatalog(models), (cli) => enabled(cli) || (cli === "claude" && enabled(cli, "backup") && now() >= Date.parse(backupUntil)));
+  };
   const modes = new Map<string, string>(), backupUntil = iso(-130);
   let update: { at: string; ts: string; state: string } | undefined;
   function status(): Status & { hub: { online: boolean; seen: string } } {
@@ -261,8 +272,8 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       busy: active.filter((t) => t.host === name).length, os, arch, clis, lan: primary ? "192.168.1.10" : "192.168.1.23",
       stats: { loadRatio: primary ? 0.31 : 0.58, cores: primary ? 12 : 16, memFreePct: 46, diskFreeGB: primary ? 412 : 180, diskFreePct: 58 },
       accounts: [
-        ...clis.map((cli) => ({ cli, name: "default", state: "ok" as const, auth: "oauth" as const, mode: modes.get(`${name}/${cli}`), active: modes.get(`${name}/${cli}`) !== "backup" })),
-        ...(primary ? [{ cli: "claude", name: "backup", label: L("Backup", "备用"), state: "cooldown" as const, auth: "oauth" as const, mode: modes.get(`${name}/claude`), until: backupUntil }] : []),
+        ...clis.map((cli) => ({ cli, name: "default", state: enabled(cli) ? "ok" as const : "off" as const, auth: "oauth" as const, mode: modes.get(`${name}/${cli}`), active: enabled(cli) && modes.get(`${name}/${cli}`) !== "backup" })),
+        ...(primary ? [{ cli: "claude", name: "backup", label: L("Backup", "备用"), state: !enabled("claude", "backup") ? "off" as const : "cooldown" as const, auth: "oauth" as const, mode: modes.get(`${name}/claude`), until: backupUntil }] : []),
       ],
       running: active.filter((t) => t.host === name).map((t) => ({ id: t.id, title: t.title, agent: t.agent, started: t.started, activity: t.activity })),
       recent: tasks.filter((t) => t.host === name && t.state === "done").slice(0, 3).map((t) => ({ id: t.id, title: t.title, state: "done", finished: t.finished })),
@@ -276,8 +287,8 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       recent: tasks.filter((t) => t.state !== "active" && t.state !== "cancelled" && !t.quiet).sort((a, b) => String(b.updated).localeCompare(String(a.updated))),
       decisions: cards.filter((c) => c.open).map(({ id, kind, question, held, task }) => ({ id, kind, question, held, ...(task ? { task } : {}) })),
       hosts: [host("studio", "macos", "arm64", ["claude", "codex", "agy"], true), host("linux-box", "linux", "x64", ["claude", "codex"], false)],
-      update, skills: skills.status(), chat: CHAT,
-      hub: { online: true, seen: iso(0), asks: true },
+      update, skills: skills.status(), chat: chat(), chatQuick: true, taskModels: modelCatalog(routing()), taskOrders: routing().orders,
+      hub: { online: true, seen: iso(0), asks: true, models: true },
     };
   }
 
@@ -350,9 +361,11 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
 
   function work(owner: HubEvent) {
     const text = owner.text.trim();
+    const choices = chat();
+    const speaker = owner.mode !== "do" ? choices.find((c) => c.id === owner.model) ?? choices[0] : undefined;
     /** What the chat says to it, where it was said. */
     const reply = (ms: number, words: string, extra: Partial<HubEvent> = {}) => later(ms, () => say({ from: owner.ref ? "hub" : "Noob", kind: "system", re: owner.id, text: words, ...(owner.ref ? { ref: owner.ref } : {}),
-      ...(owner.thread ? { thread: true } : {}), ...(owner.channel ? { channel: owner.channel } : {}), ...(owner.model ? { model: CHAT.find((c) => c.id === owner.model)?.name } : {}), ...extra }));
+      ...(owner.thread ? { thread: true } : {}), ...(owner.channel ? { channel: owner.channel } : {}), ...(speaker ? { model: speaker.name } : {}), ...extra }));
     const about = tasks.find((x) => x.id === owner.ref);
     if (about && owner.mode === "do") {
       if (about.state === "active") { if (about.activity) about.activity = { ...about.activity, at: iso(), heard: owner.id }; reply(700, L("Passed on to the agent at work on it.", "已转给正在干活的 Agent。")); return pushStatus(); }
@@ -381,12 +394,26 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
     if (/^(hi|hello|hey|你好|嗨|在吗)/i.test(text)) {
       return later(900, () => say({ from: "hub", kind: "notice", re: owner.id, ...(owner.channel ? { channel: owner.channel } : {}), text: L("Hi! This is the Noob demo. Ask for anything, for example \"check the website for broken links\", and watch it work.", "你好！这是 Noob 演示。随便交代一件事，比如「检查一下网站有没有死链」，看看它怎么干活。") }));
     }
-    if (owner.mode !== "do" && isQuestion(text)) return reply(owner.model ? 4000 : 1400, L("I can only make something up here, because this is the demo. On your own server I answer from your projects, your notes and the web, and say what I would do.\n\nIf you want it done, I can look into it and report back.",
+    if (owner.mode !== "do" && isQuestion(text)) {
+      const ms = owner.model && !owner.quick ? 4000 : 1400;
+      const stage = (stage: string, round: number) => push({ $chat: { id: owner.id, stage, round, model: speaker?.id } });
+      later(100, () => stage("model", 1));
+      later(ms * 0.3, () => stage("tools", 1));
+      later(ms * 0.6, () => stage("model", 2));
+      later(ms * 0.85, () => stage("responding", 2));
+      return reply(ms, L("I can only make something up here, because this is the demo. On your own server I answer from your projects, your notes and the web, and say what I would do.\n\nIf you want it done, I can look into it and report back.",
       "这里是演示，我只能编。连上你自己的服务器后，我会看你的项目、笔记和网上的资料来回答，并说说我会怎么做。\n\n要查的话，我可以专门去查一遍再告诉你。"), { do: L(`Look into this and report back: ${text}`, `查清楚再告诉我：${text}`) });
+    }
     const title = text.split("\n")[0].replace(/[。.!！?？]+$/, "").slice(0, 60);
     later(1000, () => {
       const t = newTask(title, text, owner.channel);
       t.message = owner.id;
+      const models = routing(), allowed = models.orders[owner.channel ?? "general"] ?? models.orders.general ?? [];
+      const choice = parseModelId(owner.run_model), cli = choice && allowed.includes(choice.cli) ? choice.cli : allowed[0];
+      if (isAgentCli(cli)) {
+        t.cli = cli;
+        t.model = (choice?.cli === cli ? choice.model : undefined) ?? models.areas[owner.channel ?? "general"]?.[cli] ?? models.areas.general?.[cli] ?? models.defaults[cli] ?? undefined;
+      }
       say({ from: "hub", kind: "notice", re: owner.id, ref: t.id, ...(owner.channel ? { channel: owner.channel } : {}), text: L(`On it: ${t.id} ${title}.`, `收到，已建任务 ${t.id}：${title}。`) });
       pushStatus();
       run(t, text, title);
@@ -432,7 +459,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         const prior = b.client_id ? events.find((e) => e.client_id === b.client_id) : undefined;
         if (prior) return ok(prior);
         const ev = say({ from: "owner", kind: "owner", text, ...(b.reply_to ? { ref: String(b.reply_to) } : {}), ...(b.client_id ? { client_id: String(b.client_id) } : {}),
-          ...(Array.isArray(b.attachments) && b.attachments.length ? { attachments: b.attachments as string[] } : {}), ...(b.thread ? { thread: true } : {}), ...(b.channel ? { channel: String(b.channel) } : {}), ...(b.mode === "ask" || b.mode === "do" ? { mode: b.mode } : {}), ...(CHAT.some((c) => c.id === b.model) ? { model: String(b.model) } : {}) });
+          ...(Array.isArray(b.attachments) && b.attachments.length ? { attachments: b.attachments as string[] } : {}), ...(b.thread ? { thread: true } : {}), ...(b.channel ? { channel: String(b.channel) } : {}), ...(b.mode === "ask" || b.mode === "do" ? { mode: b.mode } : {}), ...(b.mode !== "do" && b.quick === true ? { quick: true } : {}), ...(typeof b.run_model === "string" && b.mode !== "ask" && parseModelId(b.run_model) ? { run_model: b.run_model } : {}), ...(chat().some((c) => c.id === b.model) ? { model: String(b.model) } : {}) });
         work(ev);
         return ok(ev);
       }
@@ -465,13 +492,15 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         return ok(demoAllow());
       }
       case "PUT /api/settings": {
+        const problem = modelPatchProblem(b);
+        if (problem) return { status: 400, data: { error: problem } };
         const deep = (a: Record<string, unknown>, c: Record<string, unknown>): Record<string, unknown> => {
           const o = { ...a };
           for (const [k, v] of Object.entries(c ?? {})) o[k] = v && typeof v === "object" && !Array.isArray(v) ? deep((o[k] ?? {}) as Record<string, unknown>, v as Record<string, unknown>) : v;
           return o;
         };
         settingsView = { ...settingsView, current: deep(settingsView.current, b) };
-        if (b.host) pushStatus();
+        if (b.host || b.clis || b.router || b.judge) pushStatus();
         return ok(settingsView);
       }
       case "GET /api/tasks": {
@@ -511,9 +540,10 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         return ok({ ok: true, state: t.state });
       }
       case "POST /api/tasks/retry": {
+        if (b.model !== undefined && (!isAgentCli(b.cli) || !validModelId(b.model))) return { status: 400, data: { error: "invalid model" } };
         const t = tasks.find((x) => x.id === b.id);
         if (!t || t.state !== "failed") return { status: 409, data: { error: "not failed" } };
-        Object.assign(t, { state: "active", started: iso(), updated: iso(), cli: typeof b.cli === "string" ? b.cli : t.cli, activity: { at: iso(), step: L("Reading what went wrong", "看上次哪里出了错"), steps: 1 } });
+        Object.assign(t, { state: "active", started: iso(), updated: iso(), cli: isAgentCli(b.cli) ? b.cli : t.cli, ...(b.model ? { model: b.model } : {}), activity: { at: iso(), step: L("Reading what went wrong", "看上次哪里出了错"), steps: 1 } });
         delete t.finished;
         later(200, pushStatus);
         return ok();

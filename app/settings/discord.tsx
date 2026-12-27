@@ -3,7 +3,7 @@ import { type DiscordView, patches, discordInviteUrl, toggleDiscordChannel, disc
 import { L } from "../i18n";
 import { Dropdown } from "../parts";
 import { IconButton, Row } from "../ui";
-import { Connection, ReplyField, Steps, UpdatePrimary, type Wrap } from "./connection";
+import { Connection, ReplyField, Steps, UpdatePrimary, type Wrap, watchModel } from "./connection";
 import type { Settings } from "./store";
 
 /** The Discord bot token, stored as the team's shared key (src/discord.ts reads it on the primary). */
@@ -110,7 +110,7 @@ export function DiscordSettings(props: { settings: Settings; Wrap: Wrap }) {
           <ReplyField st={st} id="keywords" value={(v().rules.keywords ?? []).join(", ")} placeholder={v().rules.keywords ? L("Every message", "所有消息") : L("Server default", "服务器默认设置")} />
         </W>
         <W title={L("Signature", "署名")}>
-          <ReplyField st={st} id="discord" value={v().rules.signature} placeholder={discordSignature()} />
+          <ReplyField st={st} id="discord" value={v().rules.signature} placeholder={discordSignature(watchModel(st.view()!, "discord"))} />
         </W>
         <If when={next(v()) < 0}><Setup v={v()} /></If>
         </If>

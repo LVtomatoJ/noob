@@ -8,6 +8,8 @@ import { existsSync, statSync, mkdirSync, readFileSync, writeFileSync } from "no
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { AGENT_CLIS, type Cfg, L, P, allowedClis, cliName, failoverAllowed, hm, hostName, journal, setBeatAccounts, HOME_DIR, isEnglish } from "./core";
+import { accountModel } from "./model-routing";
+import { clisFor, defaultClis } from "./work";
 import { notify } from "./notify";
 import { cachedSecrets, sharedSecrets } from "./secrets";
 
@@ -314,23 +316,14 @@ export function pickAccount(cfg: Cfg, clis: string[]): Account | null {
   return null;
 }
 
-const OTHER_CLIS: Record<string, string[]> = {
-  claude: ["codex", "agy"],
-  codex: ["claude", "agy"],
-  agy: ["claude", "codex"],
-};
-
 /** After `failed` hit a quota/login wall (or nothing in `wanted` is usable when failed is null):
- *  another usable account of the same CLI first, else another installed CLI (honoring `clis.preference` when set) when `crossOk` allows it. */
+ *  another account of the same CLI first, then the work's own order, then the fleet preference, all within policy. */
 export function failoverAccount(cfg: Cfg, failed: Account | null, wanted: string[], installed: (cli: string) => boolean = (c) => !!Bun.which(c), crossOk: (cli: string) => boolean = () => true): Account | null {
   const same = failed ? [failed.cli] : wanted;
   const first = same.filter(installed);
   for (const cli of first) for (const a of accounts(cfg, cli)) if (usable(a) && !(failed && key(a) === key(failed))) return a;
-  const pref: string[] | null = Array.isArray(cfg.clis?.preference) && cfg.clis.preference.length ? cfg.clis.preference.map(String) : null;
-  const candidates: string[] = pref
-    ? pref.filter((c) => !first.includes(c))
-    : [...new Set(same.flatMap((c) => OTHER_CLIS[c] ?? []).filter((c) => !first.includes(c)))];
-  const others = candidates.filter((c) => installed(c) && crossOk(c));
+  const candidates = new Set([...wanted, ...defaultClis(cfg)]);
+  const others = [...candidates].filter((c) => !same.includes(c) && crossOk(c) && installed(c));
   return pickAccount(cfg, others);
 }
 
@@ -339,9 +332,12 @@ export function failoverAccount(cfg: Cfg, failed: Account | null, wanted: string
  *  rule. Before they shared it the picker only checked that the CLI was installed: a Claude-only task with every
  *  Claude account cooling, on a host whose Codex was usable, was claimed, found unrunnable and put back on every
  *  tick — T-J0506 went inbox ↔ active over 4,100 times in an evening, ~95% of the Durable Object's rows written. */
-export function taskAccount(cfg: Cfg, meta: Record<string, string>, installed: (cli: string) => boolean = (c) => !!Bun.which(c)): Account | null {
+export function taskAccount(cfg: Cfg, meta: Record<string, string>, installed: (cli: string) => boolean = (c) => !!Bun.which(c), failed: Account | null = null): Account | null {
   const wanted = allowedClis(meta, cfg);
-  return pickAccount(cfg, wanted.filter(installed)) ?? failoverAccount(cfg, null, wanted, installed, failoverAllowed(meta, cfg));
+  // A legacy --cli pin picks the first runner only. Its fallback still follows the area's order. A retry pin is strict.
+  const order = meta.cli && meta.cli !== "auto" && meta.cli_restore === undefined
+    ? [...new Set([...wanted, ...(clisFor(meta, cfg) ?? [])])] : wanted;
+  return failoverAccount(cfg, failed, order, installed, failoverAllowed(meta, cfg));
 }
 
 /** Runs `attempt` on the CLI's usable accounts in order, the first configured one when none is usable. An attempt that
@@ -513,7 +509,7 @@ export async function reportFailure(a: Account, kind: Failure, output: string, c
     if (st.told !== st.cooldown_until) {
       st.told = st.cooldown_until;
       const same = accounts(cfg, a.cli).filter((other) => key(other) !== key(a) && usable(other)).map((other) => `${other.cli}/${other.name}`);
-      const others = [...same, ...(cfg.clis?.preference ?? [...AGENT_CLIS]).filter((c: string) => c !== a.cli && Bun.which(c) && accounts(cfg, c).some(usable))];
+      const others = [...same, ...defaultClis(cfg).filter((c) => c !== a.cli && Bun.which(c) && accounts(cfg, c).some(usable))];
       // the machine's zone is rarely the owner's: Chinese texts give Beijing time, as the Worker's alerts do, English ones name the zone
       const until = new Date(st.cooldown_until), loc = L("en-US", "zh-CN"), zone = isEnglish() ? {} : { timeZone: "Asia/Shanghai" };
       const dayOf = (d: Date) => d.toLocaleDateString(loc, { month: "short", day: "numeric", ...zone });
@@ -537,7 +533,7 @@ export async function reportFailure(a: Account, kind: Failure, output: string, c
     if (st.told !== `gateway:${day}`) {
       st.told = `gateway:${day}`;
       journal(host, `${key(a)} gateway auth failed → cooldown 1h (no OAuth login for gateway accounts)`);
-      const other = (OTHER_CLIS[a.cli] ?? []).map(cliName).join(" / ") || "another CLI";
+      const other = defaultClis(cfg).filter((cli) => cli !== a.cli).map(cliName).join(" / ") || "another CLI";
       const where = a.cli === "claude" ? "~/.claude/settings.json (ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN)" : a.cli === "agy" ? "GEMINI_API_KEY / ~/.gemini/antigravity-cli/settings.json" : "~/.codex/config.toml ([model_providers.*]: experimental_bearer_token / env_key / base_url)";
       void notify([L(`${cliName(a.cli)} (${host}) authenticates through an API gateway and the gateway rejected the token. Tasks go to ${other} for now. No login link will be sent: replace the token in ${where}.`,
         `${cliName(a.cli)}（${host}）使用 API 网关鉴权，网关拒绝了令牌，任务暂时交给 ${other}。这里不适用 OAuth 登录，不会再发登录链接；请更换 ${where} 里的令牌。`)].join("\n"), cfg, { kind: "notice" });
@@ -822,7 +818,7 @@ export function accountsInfo(cfg: Cfg): AccountInfo[] {
       const st = s.accounts[key(a)] ?? {};
       const cool = !!st.cooldown_until && Date.parse(st.cooldown_until) > Date.now();
       const pref = accountPrefs(cfg)[prefKey(a)];
-      return { cli: a.cli, name: a.name, label: pref?.label || undefined, priority: pref?.priority, auth: a.auth ?? (usesGateway(a) ? "api" : "oauth"), mode, identity: accountIdentity(a),
+      return { cli: a.cli, name: a.name, model: accountModel(cfg, c, a.default ? undefined : a.dir), label: pref?.label || undefined, priority: pref?.priority, auth: a.auth ?? (usesGateway(a) ? "api" : "oauth"), mode, identity: accountIdentity(a),
         active: !!using && key(using) === key(a), state: !enabled(a, cfg) ? "off" : st.needs_login ? "login" : cool ? "cooldown" : "ok", until: cool ? st.cooldown_until : undefined };
     });
   });

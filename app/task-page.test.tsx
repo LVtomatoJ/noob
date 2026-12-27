@@ -549,7 +549,7 @@ test("another runner is offered only where a machine has one that takes tasks", 
   await app.press("id:task-more");
   await app.waitFor("id:finish-task");
   expect(app.shows("Try another runner")).toBe(false);
-  app = await at([{ ...status.hosts[0], clis: undefined }]); // an older server
+  app = await at([{ ...status.hosts[0], clis: undefined, caps: [] }]); // an older server without CLI information
   await see(app, "problem-T-0005");
   await app.press("id:retry-other");
   await app.waitFor("id:retry-agy");

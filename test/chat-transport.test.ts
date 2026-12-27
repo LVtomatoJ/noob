@@ -1,0 +1,126 @@
+import { expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { AgyModel, ClaudeModel, createChatModel } from "../src/brain";
+import { HOME_DIR } from "../src/core";
+
+// Isolate both the CLI lookup and account cooldowns from other tests in this process.
+async function withCli(script: string, run: (path: string) => Promise<void>) {
+  const state = join(HOME_DIR, "accounts", "state.json");
+  mkdirSync(dirname(state), { recursive: true });
+  const previous = existsSync(state) ? readFileSync(state) : undefined, path = process.env.PATH;
+  const bin = mkdtempSync(join(HOME_DIR, "chat-stream-"));
+  const oldEnv = Object.fromEntries(["HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME"].map((key) => [key, process.env[key]]));
+  try {
+    for (const key in oldEnv) process.env[key] = bin;
+    writeFileSync(state, '{"seq":0,"accounts":{}}');
+    const cli = join(bin, "codex");
+    writeFileSync(cli, `#!${process.execPath}\n${script}`, { mode: 0o700 });
+    process.env.PATH = bin;
+    await run(cli);
+  } finally {
+    for (const [key, value] of Object.entries(oldEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    if (path === undefined) delete process.env.PATH;
+    else process.env.PATH = path;
+    if (previous) writeFileSync(state, previous);
+    else rmSync(state, { force: true });
+    rmSync(bin, { recursive: true, force: true });
+  }
+}
+
+const codex = (seconds = 10) => createChatModel({ router: { cli: "codex", fallback: [], timeout_seconds: seconds } }, (cli) => cli === "codex").model;
+const stream = `
+const input = await Bun.stdin.text();
+const say = (text) => JSON.stringify({type:"item.completed", item:{type:"agent_message", text}});
+console.log("noise");
+console.log(JSON.stringify({type:"item.completed", item:{type:"reasoning", text:"ignore"}}));
+console.log(say("interim"));
+if (input.endsWith("failed")) {
+  console.log(JSON.stringify({type:"turn.failed", error:{message:"test failure"}}));
+} else if (input.endsWith("complete")) {
+  console.log(JSON.stringify({type:"error", message:"retrying"}));
+  const bytes = Buffer.from(say("你好") + "\\n");
+  const split = bytes.indexOf("你") + 1;
+  process.stdout.write(bytes.subarray(0, split));
+  await Bun.sleep(5);
+  process.stdout.write(bytes.subarray(split));
+  console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",phase:"commentary",text:"ignore me"}}));
+  console.log(JSON.stringify({type:"turn.completed"}));
+  // An ephemeral CLI can be slow to shut down. Its completed turn is already final.
+  await Bun.sleep(2000);
+  process.exit(1);
+} else if (input.endsWith("old")) {
+  process.stdout.write(say("no trailing newline"));
+} else {
+  await Bun.sleep(20000);
+}
+`;
+
+test.skipIf(process.platform === "win32")("Codex reads only the final completed answer without waiting for shutdown", () => withCli(stream, async () => {
+  const stages: string[] = [];
+  const session = await codex().open("system", (stage) => stages.push(stage));
+  try {
+    expect(await session.send("complete")).toBe("你好");
+    expect(stages).toEqual(["responding"]);
+    expect(await session.send("old")).toBe("no trailing newline");
+    await expect(session.send("failed")).rejects.toThrow("test failure");
+  } finally { session.close(); }
+}));
+
+test.skipIf(process.platform === "win32")("Codex never acts on an interim answer when the turn hangs or chat closes", () => withCli(stream, async () => {
+  const slow = await codex(0.08).open("system");
+  try { await expect(slow.send("hang")).rejects.toThrow("model timeout"); }
+  finally { slow.close(); }
+  const cancelled = await codex().open("system", () => cancelled.close());
+  await expect(cancelled.send("hang")).rejects.toThrow("closed");
+}));
+
+test.skipIf(process.platform === "win32")("cancelling a Codex launcher also stops its native child", () => withCli(`
+const child = Bun.spawn([process.execPath, "-e", ${JSON.stringify(`
+  import { existsSync } from "node:fs";
+  console.log(JSON.stringify({type:"item.completed", item:{type:"agent_message", text:"interim"}}));
+  for (let i = 0; i < 1000 && existsSync(process.env.HOME); i++) {
+    if (existsSync(process.env.HOME + "/resume")) {
+      await Bun.write(process.env.HOME + "/continued", "running");
+      break;
+    }
+    await Bun.sleep(10);
+  }
+`)}], { stdout: "inherit", stderr: "inherit", stdin: "ignore" });
+await child.exited;
+`, async (cli) => {
+  const session = await codex().open("system", () => session.close());
+  await expect(session.send("cancel")).rejects.toThrow("closed");
+  writeFileSync(join(dirname(cli), "resume"), "now");
+  await Bun.sleep(100);
+  expect(existsSync(join(dirname(cli), "continued"))).toBe(false);
+}));
+
+test.skipIf(process.platform === "win32")("Agy and Claude reuse one process, signal reply text once per turn and return only final results", () => withCli(`
+const claude = process.argv.includes("--system-prompt");
+let turn = 0;
+for await (const _ of Bun.stdin.stream()) {
+  const update = (type, text) => console.log(JSON.stringify(claude
+    ? {type:"assistant", message:{content:[{type, text}]}}
+    : {event:"step_update", step_update:{step_type:type === "text" ? "agent_response" : type, text_delta:text}}));
+  update("thinking", "ignore");
+  update("text", "part 1");
+  update("text", "part 2");
+  const response = "done " + ++turn;
+  console.log(JSON.stringify(claude ? {type:"result", result:response} : {event:"result", result:{response}}));
+}
+`, async (cli) => {
+  for (const model of [new AgyModel("test", cli, 10_000, true), new ClaudeModel("test", cli, 10_000, true)]) {
+    const stages: string[] = [];
+    const session = await model.open("system", (stage) => stages.push(stage));
+    try {
+      expect(await session.send("first")).toBe("done 1");
+      expect(stages).toEqual(["responding"]);
+      expect(await session.send("next")).toBe("done 2");
+      expect(stages).toEqual(["responding", "responding"]);
+    } finally { session.close(); }
+  }
+}));

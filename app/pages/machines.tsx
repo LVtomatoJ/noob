@@ -228,7 +228,7 @@ function Defaults(props: { desk: Desk }) {
       {(v) => (
         <Group testID="spread" title={props.desk.wide() ? spreadTitle() : undefined} foot={props.desk.wide() ? priorityHint() : L("Projects and automations can have their own order.", "项目和自动化可以另设自己的顺序。")}>
           <If when={v().options.clis.length}>
-            <Row title={L("Runners", "运行器")} end={<View style={{ maxWidth: "72%" }}><RunnerPick hideLabel view={v()} area="general" own={v().effective.clis ?? null} save={st.save} /></View>} />
+            <Row title={v().effective.models ? L("Task models", "任务模型") : L("Runners", "运行器")} end={<View style={{ maxWidth: "72%" }}><RunnerPick hideLabel view={v()} area="general" own={v().effective.clis ?? null} save={st.save} /></View>} />
           </If>
           <Row title={L("Tasks per machine", "每台同时做几件")} lines={0} subLines={0}
             sub={v().effective.max_parallel == null ? L("Not set: each machine goes by its processor cores.", "还没设置，各机器按自己的 CPU 核数决定。") : undefined}

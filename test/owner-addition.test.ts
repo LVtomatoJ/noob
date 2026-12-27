@@ -18,7 +18,7 @@ const setup = `
   mock.module("./src/core", () => ({ ...core, hostName: () => "worker", _commitPush: async (message, o) => { const ok = await core._commitPush(message, o); return onPush(message) ?? ok; } }));
   const account = (name) => ({ cli: "bun", name, dir: P("account") });
   let spare = null, onNetworkBlock = () => {}; // the account a failover finds
-  mock.module("./src/accounts", () => ({ ...accounts, pickAccount: () => account("one"), taskAccount: () => account("one"), failoverAccount: () => spare,
+  mock.module("./src/accounts", () => ({ ...accounts, pickAccount: () => account("one"), taskAccount: (_cfg, _meta, _installed, failed) => failed ? spare : account("one"),
     reportFailure: async () => {}, reportNetworkBlock: async () => onNetworkBlock(), pendingLoginIds: () => new Set(), retryLogins: async () => {} }));
   mock.module("./src/resources", () => ({ ...resources, sample: () => ({ loadRatio: 0 }), allowedParallel: () => 1, canRunHeavy: () => true, ensureDisk: async () => {} }));
   mock.module("./src/github", () => ({ ...github, githubStarved: async () => ({ starved: false }) }));

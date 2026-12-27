@@ -11,14 +11,24 @@ const fake = (name: string, failAt: number, log: string[]): Model => ({
   },
 });
 
-test("a failing chat model hands the conversation to the next one, replaying earlier turns", async () => {
+test("a replacement gets the actual completed conversation in one call, then continues normally", async () => {
   const log: string[] = [];
   const fell: number[] = [];
-  const conv = await new FallbackModel([fake("haiku", 2, log), fake("sonnet", 0, log)], (i) => fell.push(i)).open("sys");
+  const stages: string[] = [];
+  const conv = await new FallbackModel([fake("haiku", 2, log), fake("sonnet", 0, log)], (i) => fell.push(i)).open("sys", (stage) => stages.push(stage));
   expect(await conv.send("a")).toBe("haiku:a");
-  expect(await conv.send("b")).toBe("sonnet:b");
-  expect(log).toEqual(["haiku:a", "haiku:b", "sonnet:a", "sonnet:b"]);
+  const retry = await conv.send("Tool results: b");
+  expect(retry).toStartWith("sonnet:");
+  expect(retry).toContain('"input":"a"');
+  expect(retry).toContain('"assistant":"haiku:a"');
+  expect(retry).toEndWith("Tool results: b");
+  expect(await conv.send("c")).toBe("sonnet:c");
+  expect(log).toEqual(["haiku:a", "haiku:Tool results: b", retry, "sonnet:c"]);
   expect(fell).toEqual([0]);
+  expect(stages).toEqual(["fallback"]);
+  conv.close();
+  await expect(conv.send("d")).rejects.toThrow("closed");
+  expect(log).toHaveLength(4);
 });
 
 test("when every model fails the error reaches the caller", async () => {

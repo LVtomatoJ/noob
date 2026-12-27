@@ -45,7 +45,7 @@ describe("settings", () => {
     const app = await open("./App.tsx", { ...phone, platform, network: settingsServer(puts) });
     await go(app, "settings");
     await app.waitFor("id:phone-settings");
-    for (const t of ["Notifications", "Permissions", "Commands", "MCP & keys", "AI accounts", "Slack", "Discord", "Appearance & language", "Storage", "Version"]) expect(app.shows(`id:phone-settings >> text:${t}`)).toBe(true);
+    for (const t of ["Notifications", "Permissions", "Commands", "MCP & keys", "Models & accounts", "Slack", "Discord", "Appearance & language", "Storage", "Version"]) expect(app.shows(`id:phone-settings >> text:${t}`)).toBe(true);
     // the connection opens the index as a card: its state, and the server only while private values show
     expect(app.shows("id:settings-section-account >> text:Account & connection")).toBe(true);
     expect(app.shows("text:****")).toBe(false);

@@ -28,7 +28,7 @@ export function markSent(id: string | undefined) {
 }
 
 /** A message the owner sent that the hub has not confirmed yet: it reads as sent unless delivery fails. */
-export type Outgoing = { id: string; ts: string; text: string; ref: string | null; files: Attachment[]; state: "held" | "sending" | "failed"; channel?: string; box?: string } & Pick<HubEvent, "mode" | "model"> & { /** A line of Noob's that was pressed. */ pressed?: boolean };
+export type Outgoing = { id: string; ts: string; text: string; ref: string | null; files: Attachment[]; state: "held" | "sending" | "failed"; channel?: string; box?: string } & Pick<HubEvent, "mode" | "model" | "run_model" | "quick"> & { /** A line of Noob's that was pressed. */ pressed?: boolean };
 
 /** The label of an option button: the option's own text when the hub gives one ("B: 升级"). */
 export function optionText(e: HubEvent, c: string): string {

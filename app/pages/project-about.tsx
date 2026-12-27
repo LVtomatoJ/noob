@@ -282,7 +282,7 @@ export function Details(props: { desk: Desk; project: Channel; actions?: import(
         <If when={c().due}><Row icon="calendar" title={L("Due date", "目标日期")} trail={c().due} onPress={edit} /></If>
         <If when={d.settings.view()} else={<If when={!d.settings.error()}><Row title={L("Loading…", "读取中…")} c={colors.muted} /></If>}>
           {(v) => <>
-            <Row icon="terminal" title={L("Runners", "运行器")} end={<View style={{ maxWidth: "66%" }}><RunnerPick hideLabel view={v()} area={slug} own={areaClis(v(), slug)} save={d.settings.save} /></View>} />
+            <Row icon="terminal" title={v().effective.models ? L("Task models", "任务模型") : L("Runners", "运行器")} end={<View style={{ maxWidth: "66%" }}><RunnerPick hideLabel view={v()} area={slug} own={areaClis(v(), slug)} save={d.settings.save} /></View>} />
             <Row icon="gauge" title={L("Autonomy", "自主程度")} end={<View style={{ maxWidth: "66%" }}><AutonomyPick hideLabel view={v()} area={slug} own={areaAutonomy(v(), slug)} save={d.settings.save} /></View>} />
           </>}
         </If>

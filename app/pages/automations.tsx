@@ -2,8 +2,9 @@
 import { cleanup, computed, effect, lifecycle, signal, untracked, View } from "nsh";
 import { Input, Menu } from "nsh/base";
 import { type Desk, keepsWriting, type Route } from "../desk";
-import { areaAutonomy, type Automation, automationOf, automationTitle, autonomyLabel, cliKey, cliLabel, doing, everyLabel, needsLabel, patches, type TaskInfo } from "../hub";
+import { areaAutonomy, type Automation, automationOf, automationTitle, autonomyLabel, cliKey, cliLabel, doing, everyLabel, legacyOrder, needsLabel, patches, type TaskInfo } from "../hub";
 import { L } from "../i18n";
+import { isAgentCli, type ModelPatch } from "../models";
 import { ago, AutonomyPick, Dropdown, Field, FieldLabel, giveUp, RunnerPick, since, TextArea } from "../parts";
 import { BarButton, Button, colors, dense, fieldFocus, float, focusRing, Frame, Group, H, hovered, Icon, IconButton, ListColumn, ListGroup, ListRow, Live, menuBox, menuEnter, MenuPanel, MenuRow, Note, Nothing, Panel, Para, Ring, Row, RowLine, Screen, showAlert, Switch, T, TimeRuler, V, well } from "../ui";
 import { lastSeen, RunButton, RunMessage, running, Runs } from "./automation-runs";
@@ -535,7 +536,8 @@ function OneAutomation(props: { desk: Desk; id: string }) {
     );
   };
   const removable = () => a()?.custom && !a()?.builtin;
-  const changed = () => !!a() && !a()?.custom && Object.keys((d.settings.view()?.current as { routines?: Record<string, object | null> } | undefined)?.routines?.[id] ?? {}).some((k) => k !== "enabled");
+  const edits = () => (d.settings.view()?.current as { routines?: Record<string, Partial<Automation> | null> } | undefined)?.routines?.[id];
+  const changed = () => !!a() && !a()?.custom && Object.keys(edits() ?? {}).some((k) => k !== "enabled" && k !== "cli");
   const asIs = () => JSON.stringify([a()?.desc, a()?.prompt, a()?.every, a()?.project]);
   /** What it said when it was reset: only the primary knows the original, so this stays on screen until it reports. */
   const left = signal("");
@@ -545,12 +547,12 @@ function OneAutomation(props: { desk: Desk; id: string }) {
       actions: [{ id: "cancel", label: L("Cancel", "取消"), role: "cancel" }, { id: "reset", label: L("Go back", "恢复"), role: "destructive" }],
     });
     if (r.action !== "reset" || !changed() || busy()) return;
-    const enabled = a()?.enabled !== false, was = asIs();
-    // null drops everything set here, the switch too: put that back, so nothing starts that was off
+    const enabled = a()?.enabled !== false, cli = edits()?.cli, was = asIs();
+    // Restore the switch and any released CLI pin too. A content reset must not silently undo the runner order.
     if (!await save({ routines: { [id]: null } })) return;
     left.set(was);
     drop(id);
-    while (!await save(patches.routine(id, { enabled }))) {
+    while (!await save(patches.routine(id, { enabled, ...(cli ? { cli } : {}) }))) {
       const again = await showAlert({
         title: L("The switch was not saved", "开关没有保存"),
         description: enabled ? L("The original is back. It was on, but until this is saved it may stay off.", "已恢复原来的内容。它本来是开着的，保存之前可能不会运行。") : L("The original is back. It was off, but until this is saved it may run by itself.", "已恢复原来的内容。它本来是关着的，保存之前可能会自己运行。"),
@@ -709,11 +711,24 @@ function OneAutomation(props: { desk: Desk; id: string }) {
 
 function Options(props: { desk: Desk; a: Automation; save: Save }) {
   const d = props.desk, id = props.a.name;
+  const pin = () => props.a.cli && props.a.cli !== "auto" ? props.a.cli : undefined;
+  const runnerView = () => {
+    const view = d.settings.view()!, legacy = legacyOrder(props.a, view.effective.models);
+    const custom = pin() && !isAgentCli(pin());
+    // A legacy list is the fallback below the project. Unrecognised pins can only use the plain runner menu.
+    if (!legacy && !custom) return view;
+    return { ...view, effective: { ...view.effective, clis: legacy ?? view.effective.clis, models: custom ? undefined : view.effective.models } };
+  };
+  const saveRunners = (patch: Record<string, unknown>) => {
+    // Changing a model alone keeps the pin. Replacing or resetting the order releases it in the very same save.
+    const replace = pin() && (patch as ModelPatch).clis?.areas?.[id] !== undefined;
+    return props.save(replace ? { ...patch, ...patches.routine(id, { cli: "auto" }) } : patch);
+  };
   return (
     <>
       <Row title={L("Project", "项目")} icon={d.wide() ? undefined : "project"} end={<View style={{ maxWidth: "62%" }}><ProjectPick hideLabel desk={d} slug={props.a.project ?? ""} onPick={(project) => void props.save(patches.routine(id, { project }))} /></View>} />
-      <If when={d.settings.view()?.options.clis.length}><Row title={L("Runners", "运行器")} icon={d.wide() ? undefined : "terminal"}
-        end={<View style={{ maxWidth: "65%" }}><RunnerPick hideLabel view={d.settings.view()!} area={id} own={props.a.clis_own ?? null} save={props.save} /></View>} /></If>
+      <If when={d.settings.view()?.options.clis.length}><Row title={runnerView().effective.models ? L("Task models", "任务模型") : L("Runners", "运行器")} icon={d.wide() ? undefined : "terminal"}
+        end={<View style={{ maxWidth: "65%" }}><RunnerPick hideLabel view={runnerView()} area={id} project={props.a.project} own={pin() ? [pin()!] : props.a.clis_own ?? null} save={saveRunners} /></View>} /></If>
       <If when={d.settings.view()?.options.autonomy.length}><Row title={L("Autonomy", "自主程度")} icon={d.wide() ? undefined : "gauge"}
         end={<View style={{ maxWidth: "62%" }}><AutonomyPick hideLabel view={d.settings.view()!} area={id} own={props.a.autonomy_own ?? null} save={props.save} /></View>} /></If>
     </>

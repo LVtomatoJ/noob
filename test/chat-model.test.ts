@@ -63,9 +63,14 @@ test("an empty answer to more than an acknowledgement is asked for once more", a
 test("the owner picks among the models this machine has; anything else means the usual one", () => {
   const all = chatChoices({} as Cfg, () => true);
   expect(all[0]).toEqual({ id: "claude:claude-haiku-5-5", name: "Haiku 5.5" });
-  expect(all.slice(1).every((c) => c.deep && chatFields(undefined, c.id).model === c.id)).toBe(true);
-  expect(all.map((c) => c.id.split(":")[0])).toEqual(["claude", "claude", "claude", "codex", "agy"]);
+  expect(all.slice(1).every((c) => (!!c.deep !== !!c.fast) && chatFields(undefined, c.id).model === c.id)).toBe(true);
+  expect(all.slice(0, 4).map((c) => c.id)).toEqual(["claude:claude-haiku-5-5", "claude:claude-sonnet-5-6", "agy:gemini-4-carbon-low", "codex:gpt-6-luna"]);
+  expect(all.find((c) => c.id === "agy:gemini-4-neon-high")?.deep).toBe(true);
+  expect(all.find((c) => c.id === "codex:gpt-6-luna")?.fast).toBe(true);
   expect(chatChoices({} as Cfg, (c) => c === "claude").every((c) => c.id.startsWith("claude:"))).toBe(true);
+  const paused = chatChoices({ claude_accounts: { default: { enabled: false }, api: { enabled: false } } } as Cfg, () => true);
+  expect(paused[0].id).toBe("agy:gemini-4-carbon-low");
+  expect(paused.some((choice) => choice.id.startsWith("claude:"))).toBe(false);
   // the usual one is not offered a second time as one that takes longer
   expect(chatChoices({ router: { cli: "claude", model: "claude-opus-5-6" } } as Cfg, () => true).map((c) => c.id).filter((id) => id.endsWith("opus-5-6")).length).toBe(1);
   for (const id of [undefined, "", all[0].id, "claude:claude-1"]) expect(pickedModel({} as Cfg, id)).toBeNull();
@@ -89,4 +94,20 @@ test("how a message is to be answered, and what an answer offers, come through t
   expect((await h.owner("/api/feed")).json.events.find((e: any) => e.id === "e-1")).toMatchObject(answer);
   expect((await h.owner("/api/status")).json.hub.asks).toBe(true);
   expect((await h.owner("/api/messages", { body: { text: "x", mode: "run", model: "nope" } })).json).not.toHaveProperty("mode");
+});
+
+test("quick answers get at most one batch of lookups, never use a deep search prompt, and keep ask read-only", async () => {
+  const look = { calls: [{ tool: "get_feed", args: {} }, { tool: "list_tasks", args: {} }], reply: "" };
+  const { st, did } = store(), m = scripted([look, { ...look, calls: [...look.calls, { tool: "create_task", args: { title: "skip" } }], reply: "Here it is" }, look]);
+  const out = await think({ text: "How is it?", quick: true, mode: "ask" }, st, m, () => {}, true);
+  expect(out.rounds).toBe(2);
+  expect(out.reply).toBe("Here it is");
+  expect(out.calls.map((c) => c.tool)).toEqual(["get_feed", "list_tasks"]);
+  expect(did).toHaveLength(0);
+  expect(m.seen[0]).toContain("one batch of lookups");
+  expect(m.seen[0]).not.toContain("Use your CLI's web search");
+  expect(m.seen[1]).toContain("Last turn");
+  expect(chatFields("do", chatFields("ask", "codex:test").model, null, true)).not.toHaveProperty("quick");
+  expect(chatFields("ask", undefined, null, "true")).not.toHaveProperty("quick");
+  expect(chatFields("ask", undefined, null, true)).toMatchObject({ quick: true });
 });

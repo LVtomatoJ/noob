@@ -7,14 +7,15 @@ import type { Desk } from "../desk";
 import { activityLine, automationOf, canAsk, cliName, dayLabel, doing, isQueued, needsWords, type Row as TalkRow, rows, type HubEvent, type TaskInfo, whyFailed } from "../hub";
 import { L } from "../i18n";
 import { askLine, Message, OwnerBubble, roomOf, shortGitHubRefs, under } from "../message";
-import { ModelPick } from "../model-pick";
+import { ModelPick, ModelPicker } from "../model-pick";
+import { jobModels, jobRunners } from "../job-model";
+import { parseModelId } from "../models";
 import { ago, clock, stateText } from "../parts";
 import { releaseKeyboard } from "../reader";
 import {
   BarButton, Big, Button, Card, Code, colors, dense, Frame, Group, GroupHead, H, Icon, Live, menuBox, menuEnter, MenuPanel, MenuRow,
   MenuSep, Panel, Ring, Row, RowLine, Screen, Segmented, showAlert, size, T, tints, V,
 } from "../ui";
-import type { Machine } from "./machines";
 import { lasted, Plan, stepCount, TaskLog, Track } from "./task-log";
 import { type TaskModel, taskModel } from "./task-model";
 import { automationName, Details, Findings, host, named, Next, parentOf, Products, Proof, Questions, runner, SkillsUsed, Updates } from "./task-result";
@@ -24,7 +25,7 @@ const label = (state?: string) => state === "failed" ? L("Went wrong", "出了�
 const joined = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(" · ");
 const cancelLabel = () => L("Cancel task", "取消任务");
 const retryLabel = () => L("Try again", "再试一次");
-const otherLabel = () => L("Try another runner", "换个运行器再试");
+const otherLabel = (models: number) => models ? L("Change model or runner", "换模型或运行器再试") : L("Try another runner", "换个运行器再试");
 const awayLabel = () => L("Put away", "收起来");
 const talkLabel = () => L("Conversation", "对话");
 const logLabel = () => L("Activity log", "运行记录");
@@ -54,12 +55,11 @@ function controls(m: TaskModel) {
   const canEnd = () => m.active() || failed() || isQueued(m.state()) || m.state() === "blocked" || m.state() === "proposed";
   const hasLog = () => !!(m.steps() || m.task()?.log_more);
   const phoneRun = () => !m.d.wide() && m.active();
-  // One no machine has would leave the task in the queue for good. A server that does not name them gets the choice of all.
-  const alternatives = () => {
-    const all = ["claude", "codex", "agy"], there = new Set(((m.d.hub.status()?.hosts ?? []) as Machine[]).flatMap((h) => h.worker_disabled ? [] : h.clis ?? []));
-    return all.filter((c) => c !== runner(m) && (there.has(c) || !all.some((x) => there.has(x))));
-  };
-  const other = () => failed() && !m.noRetry() && !!alternatives().length;
+  const alternatives = () => jobRunners(m.d.hub.status(), undefined, m.task()).filter((cli) => cli !== runner(m));
+  const available = computed(() => jobModels(m.d.hub.status(), undefined, m.task()));
+  const retryModel = signal("");
+  const selected = () => parseModelId(available().find((x) => x.id === retryModel())?.id);
+  const other = () => failed() && !m.noRetry() && !!(alternatives().length || available().length);
   effect(() => {
     if (!frame.top()) details.set(false);
     if (!frame.top() || !failed()) choose.set(false);
@@ -82,12 +82,12 @@ function controls(m: TaskModel) {
     // A machine may have started it while the question was open: the owner's word still holds.
     if (await confirmEndTask(m.id, done, m.active(), !done && failed()) && canEnd()) await m.act("cancel", done ? { done: true } : {});
   }
-  async function retry(cli?: string) {
+  async function retry(cli?: string, model?: string) {
     choose.set(false);
-    if (failed() && !m.noRetry()) await m.act("retry", cli ? { cli } : {});
+    if (failed() && !m.noRetry()) await m.act("retry", cli ? { cli, model } : {});
   }
   const restore = () => void m.act("restore");
-  return { m, tab, writing, choose, details, log, brief, raw, sent, failed, canEnd, hasLog, phoneRun, alternatives, other, write, onSent, end, retry, restore };
+  return { m, tab, writing, choose, details, log, brief, raw, sent, failed, canEnd, hasLog, phoneRun, alternatives, available, retryModel, selected, other, write, onSent, end, retry, restore };
 }
 type Controls = ReturnType<typeof controls>;
 
@@ -112,8 +112,17 @@ export function TaskPage(props: { desk: Desk; id: string }) {
             </If>
           </View>
         )} />
-      <Panel testID="task-runners" open={c.choose() && c.failed()} title={otherLabel()} onClose={() => c.choose.set(false)}>
-        <Group><Each of={c.alternatives()}>{(cli) =>
+      <Panel testID="task-runners" open={c.choose() && c.failed()} title={c.available().length ? L("Retry options", "重试选项") : otherLabel(0)} onClose={() => c.choose.set(false)}>
+        <If when={c.available().length}>
+          <V gap={10}>
+            <T t="subh" c={colors.muted}>{L("Choose a model for this run only. The next run uses the task’s settings again.", "只为这次重试选模型，之后继续跟随任务设置。")}</T>
+            <H gap={8}>
+              <H style={{ flex: 1 }}><ModelPicker testID="retry-model" choices={c.available()} selected={c.retryModel()} onPick={(x) => c.retryModel.set(x.id)} /></H>
+              <Button testID="retry-selected" label={retryLabel()} variant="primary" disabled={!c.selected() || m.busy()} onPress={() => { const t = c.selected(); if (t) void c.retry(t.cli, t.model); }} />
+            </H>
+          </V>
+        </If>
+        <Group title={c.available().length && c.alternatives().length ? L("Use a runner’s default", "用运行器的默认模型") : undefined}><Each of={c.alternatives()}>{(cli) =>
           <Row testID={`retry-${cli()}`} icon="refresh" title={L(`Try with ${cliName(cli())}`, `换 ${cliName(cli())} 再试一次`)} disabled={m.busy()} onPress={() => void c.retry(cli())} />
         }</Each></Group>
       </Panel>
@@ -137,7 +146,7 @@ function Actions(props: { c: Controls }) {
       <MenuPanel>
         <MenuRow icon="copy" testID="copy-task" label={L("Copy task ID", "复制任务编号")} onSelect={copy} />
         <MenuRow icon="layers" label={detailsLabel()} onSelect={() => c.details.set(true)} />
-        <If when={c.other()}><MenuRow icon="refresh" label={otherLabel()} disabled={m.busy()} onSelect={() => c.choose.set(true)} /></If>
+        <If when={c.other()}><MenuRow icon="refresh" label={otherLabel(c.available().length)} disabled={m.busy()} onSelect={() => c.choose.set(true)} /></If>
         <If when={c.canEnd()}>
           <MenuSep />
           <MenuRow testID="finish-task" icon="check" label={L("Mark as done", "标记完成")} disabled={m.busy()} onSelect={() => void c.end(true)} />
@@ -164,7 +173,7 @@ function Foot(props: { c: Controls }) {
             <Button testID="restore-task" icon="refresh" label={L("Restore task", "恢复任务")} disabled={m.busy()} onPress={c.restore} />
           </If>
           <Composer desk={m.d} box={m.box} about={m.id} commands autoFocus={c.writing() && c.failed() && !m.d.wide()} placeholder={hint()}
-            tools={<If when={!m.asking()}><ModelPick hub={m.d.hub} /></If>} send={(text, files) => c.onSent(m.say(text, files))} />
+            tools={<If when={!m.asking()}><ModelPick hub={m.d.hub} box={m.box} compact /></If>} send={(text, files) => c.onSent(m.say(text, files))} />
         </If>
       }>
         <Button size="lg" variant="primary" testID="retry-task" label={retryLabel()} onPress={() => void c.retry()} disabled={m.busy()} />
@@ -344,7 +353,7 @@ function Summary(props: { c: Controls }) {
         <If when={wide() || c.other()}>
           <Group title={L("What now?", "接下来怎么办")}>
             <If when={wide() && !m.noRetry()}><Row testID="retry-task" icon="refresh" title={retryLabel()} onPress={() => void c.retry()} disabled={m.busy()} /></If>
-            <If when={c.other()}><Row testID="retry-other" icon="replace" title={otherLabel()} go disabled={m.busy()} onPress={() => c.choose.set(true)} /></If>
+            <If when={c.other()}><Row testID="retry-other" icon="replace" title={otherLabel(c.available().length)} go disabled={m.busy()} onPress={() => c.choose.set(true)} /></If>
             <If when={wide()}><Row testID="away-task" icon="archive" title={awayLabel()} sub={L("Remove from Went wrong", "不再列在「出了问题」里")} disabled={m.busy()} onPress={() => void c.end()} /></If>
           </Group>
         </If>

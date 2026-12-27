@@ -7,6 +7,7 @@ import { Composer, composerNow } from "../composer";
 import type { Desk, Route, Waiting } from "../desk";
 import { automationTitle, cardText, cliName, dateTimeOf, dayKey, doing, everyLabel, isQueued, type TaskInfo, timeOf, weekday } from "../hub";
 import { L } from "../i18n";
+import { jobModel, JobModelPick } from "../job-model";
 import { briefly, answersHere, askLine, isHeadline, shortGitHubRefs } from "../message";
 import { ago, since } from "../parts";
 import { fleetClock } from "./automation-time";
@@ -292,7 +293,7 @@ export function TodaySummary(props: { desk: Desk }) {
 }
 
 function Summary(props: { d: Desk }) {
-  const d = props.d, m = model(d), box = "today";
+  const d = props.d, m = model(d), box = "today", job = jobModel(d.hub.status, d.boxes.of(box).runModel);
   effect(() => { if (!untracked(d.settings.view)) d.settings.load(); });
   const running = () => m.running().length;
   const online = () => (m.s()?.hosts ?? []).filter((h) => !h.primary || m.s()?.hub?.online !== false).length;
@@ -318,7 +319,7 @@ function Summary(props: { d: Desk }) {
           <T c={colors.muted}>{[running() && L(`${running()} running`, `${running()} 件在做`), next()[0] && L(`Next automation · ${when(next()[0].next!)}`, `下一次自动运行：${when(next()[0].next!)}`)].filter(Boolean).join(" · ")}</T>
         </V>
         <Composer desk={d} box={box} commands placeholder={L("Hand over a job…", "交代一件事…")}
-          send={(text, files) => d.sender.send({ text, files, box })} />
+          runModel={job.value()} tools={<JobModelPick job={job} testID="today-model" />} />
         <H gap={8} style={{ flexWrap: "wrap" }}>
           <Each of={jobs()}>{(line) => <Button testID="suggest-job" label={line()} size={dense() ? "sm" : "md"} onPress={() => fill(line())} />}</Each>
         </H>

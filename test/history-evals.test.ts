@@ -9,6 +9,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { FREE, TARGET } from "../cloud/src/budget";
+import { runnerOrders } from "../app/models";
 import { HISTORY_FILTERS } from "../cloud/src/tools";
 
 const ROOT = resolve(import.meta.dir, "..");
@@ -171,7 +172,11 @@ describe("eval 3: upstream merge and fork invariants (AGENTS.md)", () => {
 
   test("Antigravity (agy), owner-held approvals, logo assets and direct update/TestFlight chain survive", () => {
     expect(existsSync(join(ROOT, "src/agy-output.ts"))).toBe(true);
-    expect(read("src/server.ts")).toContain('"agy"');
+    expect(read("src/server.ts")).toContain("clis: runnerOrders()");
+    const orders = runnerOrders();
+    expect(orders).toContainEqual(["agy"]);
+    expect(orders).toContainEqual(["agy", "codex", "claude"]);
+    expect(orders).toContainEqual(["claude", "codex", "agy"]);
     expect(read("app/parts.tsx")).toContain("export function RunnerPick");
     expect(read("app/hub.ts")).toContain('agy: "Antigravity"');
     expect(read("app/settings/accounts.tsx")).toContain('"agy"');

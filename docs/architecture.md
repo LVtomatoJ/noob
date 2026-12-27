@@ -23,7 +23,10 @@
 - The Worker keeps `history` for 90 days, at most 20k rows and 30 versions per path, and always the latest version of a path. Past 500 MB of storage only the latest version stays, and none for `reports/`. Journals, logs, heartbeats, `memory/experience/`, `memory/lessons.md` and `memory/judge-feedback.md` have no history. In the app, **Knowledge** shows the kept versions of a file and puts one back (`/api/files/history`, `/revert`, with an owner session); the command line does not.
 - Skills are not part of this sync. They have a store of their own in the same Durable Object, with their own versions ([skills.md](skills.md)).
 - The primary mirrors chat events to the Worker and takes the owner's messages, settings and MCP writes from its inbox (`src/cloud.ts`). A hibernating WebSocket (`/api/host/stream`) says that something arrived; the primary then fetches the items (`GET /api/host/inbox`). It polls, once a minute, only while the socket is down.
-- Chat brain (`src/brain.ts`): every owner message that isn't a bare `D-0012 A` goes to a fast model (Claude Haiku via the local `claude` CLI, a pre-spawned warm process; other models and CLIs take over when it fails) that runs a short loop over Noob's tools (`cloud/src/tools.ts`, shared with the MCP server): answer, look up, create/amend/cancel/reprioritise tasks, answer decisions, remember, edit or delete memories. It can read skills but not change them. The owner's model login stays on the primary; only the message and the reply cross the Worker. Latency per message: `~/.noob/brain.jsonl`.
+- The primary queues messages by conversation (`src/chat-queue.ts`). An earlier turn in the same chat finishes first. Other chats and inbox delivery can continue. The local model calls the same tools as the MCP server (`cloud/src/tools.ts`). It can read skills, look up work, and act on requests within the existing approval rules. Task questions stay read-only.
+- Chat and planning share the ordered models under `[router]`. Automatic reviews have their own `[judge]` order. Model IDs are qualified with the runner, for example `codex:gpt-6-luna`. A per-chat choice goes first. If a model fails partway through, the next one gets the completed turns as context. A quick reply allows one batch of lookups and disables web search.
+- The live channel `/api/stream?v=2&chat=1` includes short-lived `$chat` frames with the message ID, stage, optional round and model. These travel over the existing host and client sockets and leave no rows in the feed. Only the final message carries the reply. An older client or server continues to use the ordinary feed.
+- To investigate a slow reply, read `brain.jsonl` in the primary's Noob home. Compare `transport_ms` with `before_ms` (queue and preparation) and `first_reply_ms` (start of processing to the posted reply). Their sum is `end_to_end_ms`. The model round times in `model_ms` include any fallback attempts. `first_output_ms` marks the first output signal a runner emitted, which can arrive before an answer is ready. The log includes the start of each owner message and stays on the primary.
 
 ## One agent, and its skills
 
@@ -44,6 +47,8 @@ The run decides how much process the work needs. It starts a sub-agent for indep
 2. the owner's list for its automation or project, `[clis.areas]`; `general` there covers all other work. This list also limits which CLI may take over when an account runs out,
 3. the planner's suggestion for this task,
 4. `[clis] preference`, otherwise Claude Code, Codex, Antigravity.
+
+A model chosen when handing over work moves its runner to the front of the allowed list. A one-off retry pins a runner for that attempt. Each runner uses the first model set for that retry, task, automation, project, or `general`, then its own CLI configuration. A custom launch command controls its own model. Clearing an override restores inheritance. The model recorded on a finished run is historical.
 
 **Which machine** depends on `requires` (such as `os:macos`), a pinned `host`, and on what the machine has free. `prefer` is a wish: another machine may take the task.
 
@@ -140,7 +145,7 @@ Auth: `Authorization: Bearer` with the machine key or an owner session from sign
 | Route | Who | Purpose |
 |---|---|---|
 | `POST /api/auth/start`, `/verify`, `/logout` | public | sign-in with an emailed code and the authenticator |
-| `GET /api/feed`, `WS /api/stream?v=2` | both | chat timeline; with `v=2` the stream also pushes status |
+| `GET /api/feed`, `WS /api/stream?v=2` | both | chat timeline and live status, with optional progress via `&chat=1` |
 | `POST /api/messages` | owner | a message, or the answer to a card |
 | `GET /api/status`, `/api/settings` | both | dashboard, UI-adjustable settings |
 | `PUT /api/settings` | owner | change them |

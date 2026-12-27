@@ -220,6 +220,12 @@ export function restoreTarget(
 export const taskOrigin = (m: Record<string, string>, state: string, summary = "") => ({
   source: m.source, channels: m.channels ? taskChannels(m) : undefined, skills: m.skills_used, quiet: (state === "done" && isNoChangeRoutine(m.source, summary)) || undefined });
 
+/** A retry keeps the task's placement constraints. `claimed_by` only says where the previous run happened. */
+export const retryPlacement = (m: Record<string, string>) => ({
+  ...(m.host && m.host !== "any" ? { required_host: m.host } : {}),
+  ...(m.requires ? { requires: m.requires } : {}),
+});
+
 /** A task as the app shows it: also one that waits for the owner's approval. Cancelled tasks live in rejected/, next to routine copies nobody approved. */
 const HISTORY_STATES = [...TASK_STATES, "proposed", "rejected"] as const;
 const historyRow = (f: FileRow, folder: string, m: Record<string, string>) => {
@@ -333,7 +339,7 @@ export function taskInfo(st: ToolStore, id: string) {
     const { meta, body } = parseDoc(f.text);
     const details = s === "active" ? {} : { plan: taskPlan(meta), findings: taskFindings(meta) };
     const log = meta.has_log ? readRunLog(st.read(runLogPath(id))?.text) : {};
-    return { ...historyRow(f, s, meta), ...parseTaskBody(meta.title, body), decisions, ...details, ...log };
+    return { ...historyRow(f, s, meta), ...parseTaskBody(meta.title, body), decisions, ...details, ...log, ...(s === "failed" ? retryPlacement(meta) : {}) };
   }
   return null;
 }

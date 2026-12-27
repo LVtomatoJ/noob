@@ -55,7 +55,7 @@ export function SecretEditor(props: { settings: Settings }) {
     const n = name(), prefix = SLACK_KEYS.find((k) => k.name === n)?.prefix;
     if (!NAME.test(n)) return refuse(L("Use letters, digits and _. Start with a letter or _.", "名称只能用字母、数字和 _，不能以数字开头。"));
     if (isNew() && st.secrets()?.some((k) => k.name === n)) return refuse(L(`“${n}” already exists`, `已经有「${n}」了`));
-    if (isNew() && accountKey(n)) return refuse(L("Add this credential under AI accounts.", "请在「AI 账号」里添加这个凭据。"));
+    if (isNew() && accountKey(n)) return refuse(L("Add this credential under Models & accounts.", "请在「模型与账号」里添加这个凭据。"));
     if (!remove && prefix && !d.value().trim().startsWith(prefix)) return refuse(L(`This token starts with ${prefix}`, `这个令牌以 ${prefix} 开头`));
     st.error.set("");
     if (await st.putSecret(n, remove ? null : prefix || n === "DISCORD_BOT_TOKEN" ? d.value().trim() : d.value())) return true;

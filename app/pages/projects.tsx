@@ -361,7 +361,7 @@ function Project(props: { desk: Desk; project: Channel }) {
     </V>
   );
   const box = `project:${slug}`;
-  const composer = () => <Composer desk={d} box={box} channel={slug} commands tools={<ModelPick hub={d.hub} />} placeholder={L(`Message “${c().name}”…`, `在「${c().name}」里说…`)}
+  const composer = () => <Composer desk={d} box={box} channel={slug} commands tools={<ModelPick hub={d.hub} box={box} compact />} placeholder={L(`Message “${c().name}”…`, `在「${c().name}」里说…`)}
     send={(text, files) => d.sender.send({ box, channel: slug, text, files, ref: d.boxes.of(box).ref() ?? cardFor(text, files) })} />;
   const column = (children: JSX.Element) => <V gap={16} style={{ width: "100%", maxWidth: size.column + 64, alignSelf: "center", paddingHorizontal: 32, paddingTop: 18 }}>{children}</V>;
   const last = () => m().done[0];

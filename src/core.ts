@@ -5,7 +5,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, w
 import { homedir, networkInterfaces } from "node:os";
 import { machineName } from "./machine";
 import { basename, dirname, join, relative, resolve } from "node:path";
-import { AGENT, clisFor } from "./work";
+import { AGENT, clisFor, defaultClis } from "./work";
+import { AGENT_CLIS, isAgentCli } from "../app/models";
 import * as sync from "./sync";
 import { recoverMemory, snapshotMemory } from "./integrity";
 import { BUILTIN_ROUTINES } from "./builtin-routines";
@@ -206,10 +207,7 @@ export type TaskOpts = {
   extra?: Record<string, string>;
 };
 
-/** Agent CLIs Noob can run tasks on. */
-export const AGENT_CLIS = ["claude", "codex", "agy"] as const;
-export type AgentCli = (typeof AGENT_CLIS)[number];
-export const isAgentCli = (c: unknown): c is AgentCli => typeof c === "string" && (AGENT_CLIS as readonly string[]).includes(c);
+export { AGENT_CLIS, type AgentCli, isAgentCli } from "../app/models";
 
 /** Plain-word capability tags every host and planner shares. Detected ones are found on the machine; the rest only the owner
  *  sets (Settings → Machines, `fleet.host_tags`). Tasks name them in `requires`, e.g. "android" or "os:windows|windows-vm". */
@@ -365,10 +363,10 @@ export function unshim(cmd: string[], platform: string = process.platform, find:
 
 /** Which CLI runs a task, strongest first:
  *  1. a CLI pinned on the task itself (`noob add --cli …`, a routine's `cli`): the owner naming one for this task;
- *  2. the owner's list for this automation or project (work.ts clisFor): policy for that work, not a suggestion;
+ *  2. the owner's list for this task, automation or project (work.ts clisFor): policy for that work, not a suggestion;
  *  3. `cli_hint`, what the planner (an AI call, see planInbox) suggested for this task — a hint, so it may not
  *     override policy. It used to be written into `cli`, which made every planned task look owner-pinned;
- *  4. otherwise either CLI, Claude first.
+ *  4. the fleet preference, defaulting to the standard order.
  *  The owner's list is checked before the hint on purpose: work set to codex-only in the app must not have that
  *  silently undone by the planner picking Claude for a task it calls "hard". */
 export function allowedClis(meta: Record<string, string>, cfg: Cfg): string[] {
@@ -376,8 +374,7 @@ export function allowedClis(meta: Record<string, string>, cfg: Cfg): string[] {
   const set = clisFor(meta, cfg);
   if (set) return set;
   if (isAgentCli(meta.cli_hint)) return [meta.cli_hint];
-  const pref = Array.isArray(cfg.clis?.preference) ? cfg.clis.preference.filter(isAgentCli) : [];
-  return pref.length ? pref : [...AGENT_CLIS];
+  return defaultClis(cfg);
 }
 
 /** What the planner may write back about the CLI: only a `cli_hint`, and only when the task is not pinned and the owner

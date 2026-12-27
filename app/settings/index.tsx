@@ -29,7 +29,7 @@ const SECTIONS = (): Record<Id, [title: string, icon: IconName, words: string]> 
   permissions: [L("Permissions", "权限"), "shield", "autonomy approval policy rules gates 自主 审批 规则 边界"],
   commands: [L("Commands", "常用指令"), "cmd", "slash prompts 指令 斜杠"],
   mcp: [L("MCP & keys", "MCP 和密钥"), "plug", "servers tools keys secrets oauth 服务 工具 密钥"],
-  claude: [L("AI accounts", "AI 账号"), "key", "claude codex antigravity token api key subscription account 令牌 订阅 账号 额度"],
+  claude: [L("Models & accounts", "模型与账号"), "key", "model order fallback 模型 顺序 候补 claude codex antigravity token api key subscription account 令牌 订阅 账号 额度"],
   slack: ["Slack", "bubble", "messages reply mentions dm token workspace 消息 回复 提及 私信 令牌 工作区"],
   discord: ["Discord", "chat", "community server bot channels forum digest questions 社区 服务器 机器人 频道 论坛 汇总 问题"],
   general: [L("Appearance & language", "外观与语言"), "sun", ""],
@@ -76,7 +76,7 @@ function states(d: Desk) {
   const view = d.settings.view, notify = notifyModel(d.push, view, d.settings.save);
   const accounts = () => { // as on their page: only what the order of use may take
     const all = d.settings.hostAccounts(), order = view()?.effective.clis ?? ["claude", "codex"];
-    return accountsLine(all.filter((a) => order.includes(a.cli))) ?? (all.length ? { ok: 0, note: "" } : null);
+    return accountsLine(view()?.effective.models ? all : all.filter((a) => order.includes(a.cli))) ?? (all.length ? { ok: 0, note: "" } : null);
   };
   const say: Partial<Record<Id, () => string | undefined>> = {
     notify: notify.short,

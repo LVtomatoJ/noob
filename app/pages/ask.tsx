@@ -5,6 +5,7 @@ import { Composer, composerNow, written } from "../composer";
 import type { Desk } from "../desk";
 import { type Attachment, doing, isQueued, notifyPrefsOf, type TaskInfo, updateLine } from "../hub";
 import { L } from "../i18n";
+import { jobModel, JobModelPick } from "../job-model";
 import { roomOf, under } from "../message";
 import { ago, since, stateText } from "../parts";
 import { PastedDoc } from "../reader";
@@ -41,6 +42,8 @@ export function AskPanel(props: { desk: Desk }) {
   const d = props.desk, box = d.boxes.of("ask");
   const projects = () => d.projects.list().filter((c) => c.status !== "archived");
   const picked = () => projects().find((c) => c.slug === project());
+  const job = jobModel(d.hub.status, box.runModel, () => picked()?.slug);
+  effect(() => { if (!open() && !written(box)) job.clear(); });
 
   const out = () => d.sender.outbox().find((o) => o.id === sent()?.id);
   const event = () => { const id = sent()?.id; return id ? d.hub.events().find((e) => e.client_id === id) : undefined; };
@@ -65,7 +68,7 @@ export function AskPanel(props: { desk: Desk }) {
   const show = (go: () => void) => { closeAsk(); go(); };
   // a window has room for it beside the list: the task opens by itself as soon as there is one
   effect(() => { const t = tasks()[0]; if (t && open() && d.wide() && at() === "sent") untracked(() => show(() => d.pick({ name: "task", id: t.id }))); });
-  const again = () => { sent.set(null); asked.set(null); };
+  const again = () => { job.clear(); sent.set(null); asked.set(null); };
   const back = () => { const id = sent()!.id; if (d.sender.undo(id)) sent.set(null); };
 
   let filled = "";
@@ -96,13 +99,13 @@ export function AskPanel(props: { desk: Desk }) {
   );
   const Write = () => (
     <>
-      <Composer desk={d} box="ask" large autoFocus commands channel={picked()?.slug}
+      <Composer desk={d} box="ask" large autoFocus commands channel={picked()?.slug} runModel={job.value()}
         placeholder={dense() ? L("For example: review the open pull requests", "例如：审查一遍待处理的 PR") : L("For example:\nreview the open pull requests", "例如：\n审查一遍待处理的 PR")}
         onSent={(id) => { const o = untracked(d.sender.outbox).find((x) => x.id === id); asked.set(null); sent.set({ id, text: o?.text ?? "", files: o?.files ?? [], project: untracked(picked)?.name }); }}
         onAction={() => asked.set({ before: untracked(line)?.text })}
         between={Lines()}
-        tools={
-          <Menu margin={6} popupStyle={menuBox()} popupStartingStyle={menuEnter()} trigger={
+        tools={<H gap={4} style={{ flexShrink: 1, ...(!dense() ? { width: "100%" } : {}) }}>
+          <Menu margin={6} style={{ flexShrink: 1, minWidth: 0, maxWidth: job.choices().length ? "55%" : "100%" }} popupStyle={menuBox()} popupStartingStyle={menuEnter()} trigger={
             <View role="button" testID="ask-project" accessibilityLabel={L(`Project: ${picked()?.name ?? "none"}`, `项目：${picked()?.name ?? "不放进项目"}`)} hoverStyle={dense() ? { opacity: 0.86 } : undefined} activeStyle={{ opacity: 0.6 }} focusStyle={focusRing()}
               style={{ flexDirection: "row", alignItems: "center", gap: 7, minWidth: 0, flexShrink: 1, ...(dense() ? { height: 28, borderRadius: 14, paddingHorizontal: 11, ...soft() } : { height: 44, borderRadius: 22, paddingHorizontal: 9 }) }}>
               <Icon name="project" size={dense() ? 14 : 19} weight={2} tint={colors.text} />
@@ -117,7 +120,8 @@ export function AskPanel(props: { desk: Desk }) {
               <MenuRow label={L("All projects", "看所有项目")} onSelect={() => show(() => d.openPlace("projects"))} />
             </MenuPanel>
           </Menu>
-        } />
+          <JobModelPick job={job} testID="ask-model" />
+        </H>} />
       <If when={!dense()}>
         <If when={recent().length} else={
           <Group testID="ask-ideas" title={L("Things to hand over", "可以交代的")}>

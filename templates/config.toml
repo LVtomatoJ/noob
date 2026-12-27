@@ -50,6 +50,13 @@ timeout_minutes = 90
                                       # project (its slug, the file name in channels/); an automation's list goes first
 # pr-review = ["codex", "claude"]     # nobody outside the list: ["codex"] waits while codex has no usable account
 # general = ["claude", "codex"]       # everything without a list of its own
+# Model overrides use the same area names. Each runner inherits separately from the automation, project,
+# general, then its CLI configuration. A custom launch command sets its own model.
+# [clis.models.general]
+# codex = "gpt-6-luna"
+# [clis.models.pr-review]
+# codex = "gpt-6.3-astra"
+# claude = "claude-sonnet-5-6"
 [clis.claude]
 permission_mode = "bypassPermissions" # hard gates still apply via --disallowedTools (src/gates.ts)
 model = "claude-opus-5-6"
@@ -107,6 +114,7 @@ timeout_minutes = 30
 enabled = true
 cli = "claude"
 model = "claude-opus-5-6"
+# fallback = ["agy", "codex:gpt-6-luna"]  # a bare runner keeps its usual review model, [] disables model fallback
 
 [server]                              # runs on the primary; local API for the client + built-in web chat
 enabled = true

@@ -1,0 +1,276 @@
+// A job's model belongs to this handover or retry. The chat still has its own model and timing.
+import { describe, expect, open, test } from "nsh/test";
+import { jobRunners } from "./job-model";
+import { go, hub, status, STORAGE, ts, URL } from "./testing";
+
+const phone = { width: 402, height: 874, platform: "ios" as const };
+const wide = { width: 1280, height: 820, platform: "macos" as const };
+const claude = { id: "claude:claude-sonnet-5-6", name: "Sonnet 5.6", deep: true };
+const codex = { id: "codex:gpt-6.3-astra", name: "GPT-6.3 Astra", deep: true };
+const agy = { id: "agy:gemini-4-neon-high", name: "Gemini 4 Neon", deep: true };
+const custom = { id: "claude:custom-build-2026-12", name: "Claude Sonnet custom build for translations and automated publishing" };
+const project = { slug: "site", name: "The website and documentation for the international launch", status: "active", created: ts(-900), last_activity: ts(5), stale: false, count: 0, refs: [], items: [] };
+const failed = { ...status.recent[0], state: "failed", cli: "claude", summary: "Missing a format" };
+const worker = { ...status.hosts[0], clis: ["claude", "codex"] };
+const scheduler = { ...worker, host: "scheduler", worker_disabled: true, clis: ["agy"] };
+const features = { online: true, seen: ts(60), asks: true, models: true };
+const storage = { ...STORAGE, "hub.model": codex.id };
+type Post = { text: string; channel?: string; run_model?: string; model?: string };
+type App = Awaited<ReturnType<typeof open>>;
+const network = (posts: Post[], patch = {}, retries: unknown[] = []) => ({
+  ...hub(posts), [`GET ${URL}/api/feed`]: { body: { events: [] } },
+  [`GET ${URL}/api/status`]: { body: {
+    ...status, decisions: [], hosts: [worker, scheduler], hub: features,
+    chat: [{ id: "claude:haiku", name: "Haiku 5.5" }, codex],
+    taskModels: [claude, codex, agy, custom], taskOrders: { general: ["codex", "claude", "agy"], site: ["claude"] }, ...patch,
+  } },
+  [`GET ${URL}/api/channels`]: { body: { channels: [project] } },
+  [`GET ${URL}/api/tasks/get?*`]: { body: failed },
+  [`POST ${URL}/api/tasks/retry`]: (r: { body?: string | null }) => { retries.push(JSON.parse(r.body!)); return { body: { ok: true } }; },
+  [`GET ${URL}/api/settings`]: { body: { current: { commands: [{ name: "Report", text: "Write a report" }] }, effective: { routines: [], clis: ["claude"] }, options: { clis: [], autonomy: [] } } },
+});
+async function ask(app: App) {
+  await app.waitUntil(() => app.shows("id:sidebar") || app.shows("id:tab-noob"));
+  if (app.shows("id:sidebar")) await app.keyboard.press("mod+n");
+  else await app.press("label:Hand over a job");
+  await app.waitFor("id:ask >> id:composer");
+}
+async function pick(app: App, where: string, choice: { id: string }) {
+  await app.press(`id:${where}-model`);
+  await app.press(`id:${where}-model-${choice.id}`);
+  await app.waitUntil(() => !app.shows(`id:${where}-model-panel`));
+}
+
+describe("execution models", () => {
+  test("a retry lists its automation or project's order before other explicit alternatives", () => {
+    const hosts = [{ host: "worker", caps: ["cli:claude", "cli:codex", "cli:agy"] }];
+    const fleet = { ...status, hosts, taskOrders: { general: ["agy", "claude"], site: ["codex"], audit: ["claude", "agy"] } };
+    const task = { ...failed, channels: ["unknown", "site"] };
+    expect(jobRunners(fleet, "site")).toEqual(["codex"]);
+    expect(jobRunners(fleet, undefined, task)).toEqual(["codex", "agy", "claude"]);
+    expect(jobRunners(fleet, undefined, { ...task, source: "approved:routine:audit" })).toEqual(["claude", "agy", "codex"]);
+    expect(jobRunners(fleet, undefined, { ...task, required_host: "lost" })).toEqual([]);
+  });
+
+  test("handover follows the project's runners and Undo preserves its choice, independent of the chat model", async () => {
+    const posts: Post[] = [];
+    const app = await open("./App.tsx", { ...phone, storage, clock: {}, network: network(posts) });
+    await ask(app);
+    await pick(app, "ask", codex);
+    await app.press("id:ask-project");
+    await app.press("id:ask-project-site");
+    await app.waitFor("id:ask-model >> text:Auto");
+    await app.press("id:ask-model");
+    expect(app.shows(`id:ask-model-${codex.id}`)).toBe(false);
+    await app.press(`id:ask-model-${claude.id}`);
+    await app.type("id:ask >> id:composer", "Review the website");
+    await app.press("id:ask >> id:send");
+    await app.press("id:ask-undo");
+    await app.waitFor(`id:ask-model >> text:${claude.name}`);
+    await app.clock!.runFor(6000);
+    expect(posts).toEqual([]);
+    await app.press("id:ask >> id:send");
+    await app.press("id:ask-again");
+    await app.waitFor("id:ask-model >> text:Auto");
+    await app.clock!.runFor(6000);
+    expect(posts.length).toBe(1);
+    expect(posts[0]).toMatchObject({ text: "Review the website", channel: "site", run_model: claude.id });
+    expect(posts[0].model).toBeUndefined();
+    await app.press("id:ask-close");
+    await go(app, "chat");
+    await app.type("id:composer", "What changed?");
+    await app.press("id:send");
+    await app.waitUntil(() => posts.length === 2);
+    expect(posts[1].model).toBe(codex.id);
+    expect(posts[1].run_model).toBeUndefined();
+  });
+
+  test("a narrow phone keeps both long names operable and restores the model when Undo reopens the handover", async () => {
+    const app = await open("./App.tsx", { ...phone, storage, clock: {}, network: network([]) });
+    await ask(app);
+    await app.setViewport(320, 650);
+    await app.press("id:ask-project");
+    await app.press("id:ask-project-site");
+    await pick(app, "ask", custom);
+    const left = app.layout("id:ask-project")!, right = app.layout("id:ask-model")!;
+    expect(left.width).toBeGreaterThanOrEqual(44);
+    expect(left.x + left.width).toBeLessThanOrEqual(right.x);
+    expect(right.width).toBeGreaterThanOrEqual(44);
+    expect(right.x + right.width).toBeLessThanOrEqual(320);
+    expect(app.accessibility("id:ask-model")?.name).toBe(`Model: ${custom.name}`);
+    await app.type("id:ask >> id:composer", "Update the guide");
+    await app.press("id:ask >> id:send");
+    await app.press("id:ask-close");
+    await app.press("id:sent-note >> text:Undo");
+    await app.waitFor("id:ask-model");
+    expect(app.value("id:ask >> id:composer")).toBe("Update the guide");
+    expect(app.accessibility("id:ask-model")?.name).toBe(`Model: ${custom.name}`);
+  });
+
+  test("long handover labels leave the desktop command and send buttons on one line", async () => {
+    const app = await open("./App.tsx", { ...wide, storage, clock: {}, network: network([]) });
+    await ask(app);
+    await app.press("id:ask-project");
+    await app.press("id:ask-project-site");
+    await pick(app, "ask", custom);
+    const right = app.layout("id:ask-model")!, send = app.layout("id:ask >> id:send")!;
+    expect(right.x + right.width).toBeLessThanOrEqual(send.x);
+    expect(send.height).toBeLessThanOrEqual(36);
+    expect(app.layout("id:ask >> id:slash")!.height).toBeLessThanOrEqual(32);
+  });
+
+  test("Today's choice comes back with Undo, leaves on send, and applies to a saved command only once", async () => {
+    const posts: Post[] = [];
+    const app = await open("./App.tsx", { ...wide, storage, clock: {}, network: network(posts) });
+    await app.waitFor("id:today-summary");
+    await app.press("id:today-model");
+    expect(app.shows(`id:today-model-${agy.id}`)).toBe(false);
+    expect(app.layout(`id:today-model-${codex.id}`)!.y).toBeLessThan(app.layout(`id:today-model-${claude.id}`)!.y);
+    await app.press(`id:today-model-${claude.id}`);
+    await app.type("id:composer", "Review the launch");
+    await app.press("id:send");
+    await app.press("id:sent-note >> text:Undo");
+    expect(app.value("id:composer")).toBe("Review the launch");
+    expect(app.shows(`id:today-model >> text:${claude.name}`)).toBe(true);
+    await app.clock!.runFor(6000);
+    expect(posts).toEqual([]);
+    await app.press("id:send");
+    await app.clock!.runFor(6000);
+    expect(posts[0]).toMatchObject({ text: "Review the launch", run_model: claude.id });
+    await app.waitFor("id:today-model >> text:Auto");
+    await pick(app, "today", codex);
+    await app.type("id:composer", "/");
+    await app.press("id:command-saved:0");
+    await app.clock!.runFor(6000);
+    expect(posts[1]).toMatchObject({ text: "Write a report", run_model: codex.id });
+    await app.waitFor("id:today-model >> text:Auto");
+    await app.type("id:composer", "Run the checks");
+    await app.press("id:send");
+    await app.clock!.runFor(6000);
+    expect(posts[2].run_model).toBeUndefined();
+    expect(posts[2].model).toBeUndefined();
+  });
+
+  test("taking back an earlier job leaves a newer draft's model alone", async () => {
+    const posts: Post[] = [], app = await open("./App.tsx", { ...wide, storage, clock: {}, network: network(posts) });
+    await app.waitFor("id:today-summary");
+    await pick(app, "today", claude);
+    await app.type("id:composer", "Prepare notes");
+    await app.press("id:send");
+    await pick(app, "today", codex);
+    await app.type("id:composer", "Review notes");
+    await app.press("id:sent-note >> text:Undo");
+    expect(app.value("id:composer")).toBe("Prepare notes\nReview notes");
+    await app.press("id:send");
+    await app.clock!.runFor(6000);
+    expect(posts.length).toBe(1);
+    expect(posts[0].run_model).toBe(codex.id);
+  });
+
+  test("retry needs confirmation and posts both the chosen runner and its native model, once", async () => {
+    const retries: unknown[] = [];
+    const app = await open("./App.tsx", { ...phone, storage, clock: {}, network: network([], { recent: [failed] }, retries) });
+    await app.press("id:problem-T-0005");
+    await app.press("id:retry-other");
+    await app.setViewport(320, 650);
+    await pick(app, "retry", custom);
+    expect(app.layout("id:retry-selected")!.height).toBeLessThanOrEqual(48);
+    await app.press("id:retry-model");
+    expect(app.shows(`id:retry-model-${agy.id}`)).toBe(false);
+    expect(app.layout(`id:retry-model-${codex.id}`)!.y).toBeLessThan(app.layout(`id:retry-model-${claude.id}`)!.y);
+    await app.press(`id:retry-model-${codex.id}`);
+    await app.waitFor(`id:retry-model >> text:${codex.name}`);
+    expect(retries).toEqual([]);
+    await app.press("id:retry-selected");
+    await app.waitUntil(() => retries.length > 0);
+    expect(retries).toEqual([{ id: failed.id, cli: "codex", model: "gpt-6.3-astra" }]);
+  });
+
+  test("a retry uses the task's host pin even when its previous worker offers more models", async () => {
+    const hosts = [
+      { host: "studio", caps: ["os:macos", "cli:claude"] },
+      { host: "previous", caps: ["os:macos", "cli:codex"] },
+    ];
+    const task = { ...failed, host: "previous", required_host: "studio", requires: "os:macos" };
+    const app = await open("./App.tsx", { ...phone, storage, network: {
+      ...network([], { recent: [failed], hosts }),
+      [`GET ${URL}/api/tasks/get?*`]: { body: task },
+    } });
+    await app.press("id:problem-T-0005");
+    await app.waitFor("id:retry-other");
+    await app.press("id:retry-other");
+    await app.waitFor("id:retry-model");
+    expect(app.shows("id:retry-codex")).toBe(false);
+    await app.press("id:retry-model");
+    expect(app.shows(`id:retry-model-${claude.id}`)).toBe(true);
+    expect(app.shows(`id:retry-model-${codex.id}`)).toBe(false);
+  });
+
+  test("a retry without a host pin needs every required capability together on one machine", async () => {
+    const hosts = [
+      { host: "previous", caps: ["os:macos", "cli:claude"] },
+      { host: "other", caps: ["os:linux", "ios", "cli:codex"] },
+      { host: "studio", caps: ["os:macos", "xcode", "cli:agy"] },
+    ];
+    const task = { ...failed, host: "previous", requires: "os:macos, ios|xcode" };
+    const retries: unknown[] = [];
+    const app = await open("./App.tsx", { ...phone, storage, network: network([], { recent: [task], hosts }, retries) });
+    await app.press("id:problem-T-0005");
+    await app.press("id:retry-other");
+    await app.waitFor("id:retry-agy");
+    expect(app.shows("id:retry-codex")).toBe(false);
+    await app.press("id:retry-model");
+    expect(app.shows(`id:retry-model-${claude.id}`)).toBe(false);
+    expect(app.shows(`id:retry-model-${codex.id}`)).toBe(false);
+    await app.press(`id:retry-model-${agy.id}`);
+    await app.press("id:retry-selected");
+    await app.waitUntil(() => retries.length === 1);
+    expect(retries).toEqual([{ id: failed.id, cli: "agy", model: "gemini-4-neon-high" }]);
+  });
+
+  test("a Worker without support keeps runner-only retry and can still hand jobs over", async () => {
+    const posts: Post[] = [], retries: unknown[] = [];
+    const app = await open("./App.tsx", { ...phone, storage, clock: {}, network: network(posts, { recent: [failed], hub: { online: true, asks: true } }, retries) });
+    await ask(app);
+    expect(app.shows("id:ask-model")).toBe(false);
+    await app.type("id:ask >> id:composer", "Check dependencies");
+    await app.press("id:ask >> id:send");
+    await app.press("id:ask-close");
+    await app.clock!.runFor(6000);
+    expect(posts[0].run_model).toBeUndefined();
+    await app.press("id:problem-T-0005");
+    await app.press("id:retry-other");
+    expect(app.shows("id:retry-model")).toBe(false);
+    await app.press("id:retry-codex");
+    await app.waitUntil(() => retries.length > 0);
+    expect(retries).toEqual([{ id: failed.id, cli: "codex" }]);
+  });
+
+  test("runner-only retry honors CLI capabilities, disabled hosts and explicit empty lists", async () => {
+    const launch = (hosts: object[]) => open("./App.tsx", { ...phone, storage, clock: {}, network: network([], { recent: [failed], taskModels: undefined, hosts }) });
+    for (const hosts of [[scheduler], [{ ...worker, clis: [] }], [{ ...worker, clis: undefined, caps: ["cli:claude"] }]]) {
+      const app = await launch(hosts);
+      await app.press("id:problem-T-0005");
+      await app.waitFor("id:retry-task");
+      expect(app.shows("id:retry-other")).toBe(false);
+      app.dispose();
+    }
+    const app = await launch([{ ...worker, clis: undefined, caps: ["cli:codex"] }, scheduler]);
+    await app.press("id:problem-T-0005");
+    await app.press("id:retry-other");
+    await app.waitFor("id:retry-codex");
+    expect(app.shows("id:retry-agy")).toBe(false);
+    expect(app.shows("id:retry-model")).toBe(false);
+  });
+
+  test("unavailable models leave the ordinary composer usable", async () => {
+    for (const patch of [{ taskModels: undefined }, { hub: { online: true } }, { hosts: [] }, { hosts: [scheduler] }, { hosts: [{ ...worker, clis: [] }] }, { taskOrders: { general: ["agy"] } }]) {
+      const app = await open("./App.tsx", { ...wide, storage, clock: {}, network: network([], patch) });
+      await app.waitFor("id:today-summary >> id:composer");
+      expect(app.shows("id:today-model")).toBe(false);
+      await ask(app);
+      expect(app.shows("id:ask-model")).toBe(false);
+      app.dispose();
+    }
+  });
+});
