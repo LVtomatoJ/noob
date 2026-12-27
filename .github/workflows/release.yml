@@ -58,13 +58,16 @@ jobs:
         include:
           - { target: linux, os: ubuntu-24.04, asset: noop-linux-x86_64.tar.gz, installer: install-client.sh }
           - { target: windows, os: windows-latest, asset: noop-windows-x86_64.zip, installer: install-client.ps1 }
-          # GitHub rarely gives this repository an Apple silicon runner, and an Intel one at once. The Apple silicon app is
-          # cross-built there. Both bundles are verified, and the Intel build exercises the installer.
-          - { target: macos, channel: direct, os: macos-15-intel, asset: noop-macos-arm64.zip }
+          # Use the Intel pool shared with CI and iOS. Cross-build for Apple silicon, verify both
+          # bundles and exercise the installer on Intel.
+          - { target: macos, channel: direct, os: macos-26-intel, asset: noop-macos-arm64.zip }
           - { target: web, os: ubuntu-24.04, asset: noop-web.tar.gz }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - name: Keep both Mac builds compatible with macOS 14
+        if: matrix.target == 'macos'
+        run: echo 'MACOSX_DEPLOYMENT_TARGET=14.0' >> "$GITHUB_ENV"
       - uses: ./.github/actions/setup-nsh
         with:
           ref: ${{ env.NSH_REF }}

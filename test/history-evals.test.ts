@@ -186,7 +186,9 @@ describe("eval 3: upstream merge and fork invariants (AGENTS.md)", () => {
     expect(read("install-client.sh")).toContain("LVtomatoJ/noob");
     expect(read("install-client.ps1")).toContain("LVtomatoJ/noob");
     const relYml = read(".github/workflows/release.yml");
-    expect(relYml).toContain("macos-15-intel");
+    expect(Bun.YAML.parse(relYml)).toHaveProperty("jobs.package.strategy.matrix.include", expect.arrayContaining([{
+      target: "macos", channel: "direct", os: "macos-26-intel", asset: "noop-macos-arm64.zip",
+    }]));
     expect(relYml).toContain("testflight");
     expect(relYml).toContain("IOS_SDK_MIN");
     expect(existsSync(join(ROOT, "app/tray.svg"))).toBe(true);
