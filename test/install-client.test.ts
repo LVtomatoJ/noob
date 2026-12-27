@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const mac = test.skipIf(process.platform === "win32");
+// The archives are made with zip and, off macOS, unpacked with unzip: a machine without them skips.
+const mac = test.skipIf(process.platform === "win32" || !Bun.which("zip") || (process.platform !== "darwin" && !Bun.which("unzip")));
 const installer = join(import.meta.dir, "../install-client.sh");
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { force: true, recursive: true }); });
