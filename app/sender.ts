@@ -16,7 +16,7 @@ export const isAnswer = (o: { text: string; ref: string | null }) => (!o.ref || 
 /** Taken back, it has something for the box it was written in. */
 const returns = (o: Outgoing) => (!isAnswer(o) && !o.pressed) || o.files.length > 0;
 
-export type Message = { text: string; ref?: string | null; files?: Attachment[]; /** The project it is said in. */ channel?: string; /** The box it was written in, which gets it back. */ box?: string;
+export type Message = { text: string; run_model?: string; ref?: string | null; files?: Attachment[]; /** The project it is said in. */ channel?: string; /** The box it was written in, which gets it back. */ box?: string;
   /** "ask": it only asks, about a task. "do": it hands work over. */ mode?: HubEvent["mode"]; /** A line of Noob's that was pressed, not written: there is nothing to give back. */ pressed?: boolean };
 
 /** Only something said in a conversation, which nothing has to be taken back from: it leaves at once, for the model the owner picked. What answers a card or hands over work can be taken back first. */
@@ -44,7 +44,7 @@ export function createSender(hub: Hub, putBack: (o: Outgoing) => void) {
     if (!o || o.state === "sending") return;
     outbox.update((l) => l.map((x) => (x.id === id ? { ...x, state: "sending" } : x)));
     try {
-      markSent(await hub.send(o.text, o.ref, o.files, o.box?.startsWith("task:"), id, o.channel, { ...(o.mode ? { mode: o.mode } : {}), ...(o.model ? { model: o.model } : {}) }));
+      markSent(await hub.send(o.text, o.ref, o.files, o.box?.startsWith("task:"), id, o.channel, { ...(o.mode ? { mode: o.mode } : {}), ...(o.model ? { model: o.model } : {}), ...(o.run_model ? { run_model: o.run_model } : {}) }));
       delivered.update((d) => [...d.slice(-50), o]);
       outbox.update((l) => l.filter((x) => x.id !== id));
     } catch {
@@ -58,8 +58,8 @@ export function createSender(hub: Hub, putBack: (o: Outgoing) => void) {
 
   function send(m: Message): string {
     const id = `local:${crypto.randomUUID()}`;
-    const s = untracked(hub.status), now = canAsk(s) && talk(m), model = now ? untracked(() => modelNow(s)) : undefined;
-    outbox.update((l) => [...l, { id, ts: sentAt(untracked(hub.events)), text: m.text, ref: m.ref ?? null, files: m.files ?? [], state: "held", channel: m.channel, box: m.box, mode: m.mode, pressed: m.pressed, ...(model?.deep ? { model: model.id } : {}) }]);
+    const s = untracked(hub.status), now = canAsk(s) && talk(m), model = now ? untracked(() => modelNow(s, hub.cfg.url, m.box)) : undefined;
+    outbox.update((l) => [...l, { id, ts: sentAt(untracked(hub.events)), text: m.text, ref: m.ref ?? null, files: m.files ?? [], state: "held", channel: m.channel, box: m.box, mode: m.mode, run_model: m.run_model, pressed: m.pressed, ...(model?.deep || model?.fast ? { model: model.id } : {}) }]);
     if (now) leaves(id);
     else holds.set(id, setTimeout(() => { holds.delete(id); leaves(id); }, UNDO_MS));
     return id;
@@ -74,7 +74,7 @@ export function createSender(hub: Hub, putBack: (o: Outgoing) => void) {
     if (returns(o)) putBack(o);
     return true;
   }
-  const asEvent = (o: Outgoing): HubEvent => ({ id: o.id, ts: o.ts, from: "owner", kind: "owner", text: o.text, ref: o.ref ?? undefined, channel: o.channel, thread: o.box?.startsWith("task:"), mode: o.mode, model: o.model, attachments: o.files.length ? o.files.map((f) => f.preview) : undefined });
+  const asEvent = (o: Outgoing): HubEvent => ({ id: o.id, ts: o.ts, from: "owner", kind: "owner", text: o.text, ref: o.ref ?? undefined, channel: o.channel, thread: o.box?.startsWith("task:"), mode: o.mode, model: o.model, run_model: o.run_model, attachments: o.files.length ? o.files.map((f) => f.preview) : undefined });
   return {
     outbox, send, undo, flush,
     resend: leaves,

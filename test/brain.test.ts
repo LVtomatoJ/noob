@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type Model, addFollowUp, context, createChatModel, dataActs, localStamp, localStore, reopenTask, replyWhileRunning, parseTurn, think, warmLines } from "../src/brain";
 import { type Cfg, DATA, HOME_DIR, readDoc } from "../src/core";
+import { ChatSessions } from "../src/chat-sessions";
 import { claudeDisallowed } from "../src/gates";
 import { runTool, taskInfo, toolsFor, TOOLS, type WriteOp, listRoutines } from "../cloud/src/tools";
 
@@ -100,8 +101,44 @@ test("edit_memory corrects or deletes exactly one entry", async () => {
 /** A model that plays back scripted turns and records what it was sent. */
 function scripted(turns: string[]): Model & { seen: string[] } {
   const seen: string[] = [];
-  return { seen, open: async () => ({ send: async (t: string) => { seen.push(t); return turns.shift() ?? "{}"; }, close() {} }) };
+  const create = async () => ({ send: async (t: string) => { seen.push(t); return turns.shift() ?? "{}"; }, close() {} });
+  return { seen, open: async (_, __, turn) => turn ? turn.open("script", create) : create() };
 }
+
+test("task follow-ups keep the ask-only rule and send only new records or changed task data", async () => {
+  const { st, did } = store(), pool = new ChatSessions();
+  const saved = st.read, fakeTask = "tasks/done/T-0100.md";
+  let body = "Initial task details";
+  st.read = (path) => path === fakeTask ? { ...saved(path)!, text: body } : saved(path);
+  const model = scripted(['{"reply":"ok"}', '{"reply":"ok"}',
+    '{"calls":[{"tool":"cancel_task","args":{"id":"T-0184"}}]}', '{"reply":"unchanged"}', '{"reply":"ok"}']);
+  const events: { id: string; re?: string; line: string }[] = [];
+  const send = async (text: string) => {
+    const session = pool.turn("task:T-0100", "ask", { events, message: text });
+    const out = await think({ text, chat: events.map(e => e.line), session, mode: "ask", replyTo: "T-0100" }, st, model, () => {});
+    events.push({ id: text, line: text }, { id: "r-" + text, re: text, line: "reply to " + text });
+    return out;
+  };
+  try {
+    await send("first-question");
+    events.push({ id: "project", line: "new run reported" });
+    await send("second-question");
+    expect(model.seen[0]).toContain("Initial task details");
+    expect(model.seen[1]).not.toContain("Initial task details");
+    expect(model.seen[1]).not.toContain("first-question");
+    expect(model.seen[1]).toContain("new run reported");
+    expect(model.seen[1]).toContain("no write tools");
+    body = "New task evidence";
+    const attempted = await send("change-request");
+    expect(model.seen[2]).toContain(body);
+    expect(model.seen[2]).not.toContain("new run reported");
+    expect(attempted.calls[0].ok).toBe(false);
+    expect(did).toEqual([]);
+    // Even a rejected write ends reuse. Another question gets the full record.
+    expect((await send("another-question")).continuity).toBe("fresh");
+    expect(model.seen[4]).toContain(body);
+  } finally { pool.clear(); }
+});
 
 test("brain: reads, then answers; writes run after the reply is posted", async () => {
   const { st, did } = store();
@@ -118,6 +155,48 @@ test("brain: reads, then answers; writes run after the reply is posted", async (
   expect(out.rounds).toBe(2);
 });
 
+test("independent reads overlap within a limit, stay in order, and never run a pending write", async () => {
+  const { st, did } = store();
+  let busy = 0, peak = 0;
+  st.github = async (_repo, number) => {
+    peak = Math.max(peak, ++busy);
+    try {
+      // Yield long enough for the other calls to start. The first lookup finishes behind the second.
+      if (number === 1) await Bun.sleep(5);
+      else await Promise.resolve();
+      if (number === 2) throw new Error("unavailable");
+      return { number };
+    } finally { busy--; }
+  };
+  const calls = [1, 2, 3, 4].map((n) => ({ tool: "github_status", args: { ref: `acme/repo#${n}` } }));
+  const m = scripted([JSON.stringify({ calls: [...calls, { tool: "amend_task", args: { id: "T-0184", text: "edit" } }] }), '{"reply":"done"}']);
+  const out = await think({ text: "check" }, st, m, () => {});
+  expect(peak).toBe(3);
+  expect(out.calls.map((c) => c.args.ref)).toEqual(calls.map((c) => c.args.ref));
+  expect(out.calls.map((c) => c.ok)).toEqual([true, false, true, true]);
+  expect(m.seen[1]).toMatch(/repo#1.*\n.*repo#2.*unavailable.*\n.*repo#3.*\n.*repo#4/);
+  expect(did).toEqual([]);
+});
+
+test("live progress counts distinct task reads, excludes failed results and never names a target", async () => {
+  const { st } = store(), progress: unknown[] = [];
+  const calls = ["T-0184", "T-0184", "T-0190", "T-0999"].map(id => ({ tool: "get_task", args: { id } }));
+  const model = scripted([
+    JSON.stringify({ calls }),
+    JSON.stringify({ calls: [calls[0], { tool: "get_status", args: {} }] }),
+    '{"reply":"done"}',
+  ]);
+  await think({ text: "check", onStage: (stage, round, _, lookup) => {
+    if (lookup) progress.push({ stage, round, ...lookup });
+  } }, st, model, () => {});
+  expect(progress).toEqual([
+    { stage: "tools", round: 1, lookup: "tasks", count: 3 },
+    { stage: "model", round: 2, lookup: "tasks", count: 2 },
+    { stage: "tools", round: 2, lookup: "records" },
+    { stage: "model", round: 3, lookup: "records" },
+  ]);
+});
+
 test("a message to a running task is answered from its heartbeat; only a question the answer settles stays off the task", async () => {
   const st = { ...store().st, status: () => ({ active: [{ id: "T-0184", activity: { at: new Date().toISOString(), step: "box · exec", steps: 9, said: "两个 PR 已通过测试，正在核对第三个。" } }] }) } as ReturnType<typeof store>["st"];
   const ask = (turn: string, text = "现在在做什么") => { const model = scripted([turn]); return replyWhileRunning(st, model, { id: "T-0184", text }).then((r) => ({ ...r, seen: model.seen[0]! })); };
@@ -131,6 +210,12 @@ test("a message to a running task is answered from its heartbeat; only a questio
   expect((await ask('{"reply":"x","question":true}', "看这张图\n\nAttached images from the owner (absolute paths …):\n- /a.png")).question).toBe(false);
   const never: Model = { open: async () => ({ send: () => new Promise(() => {}), close() {} }) };
   expect(await replyWhileRunning(st, never, { id: "T-0184", text: "在吗" }, 20)).toMatchObject({ reply: expect.stringMatching(/./), question: false });
+  const late = Promise.withResolvers<Awaited<ReturnType<Model["open"]>>>();
+  const actions: string[] = [];
+  await replyWhileRunning(st, { open: () => late.promise }, { id: "T-0184", text: "在吗" }, 5);
+  late.resolve({ send: async () => { actions.push("send"); return ""; }, close: () => actions.push("close") });
+  await Promise.resolve();
+  expect(actions).toEqual(["close"]);
 });
 
 test.skipIf(process.platform === "win32")("brain: Codex answers after Claude and Agy cool down", async () => {
@@ -363,6 +448,68 @@ test("a running task's heartbeat activity reaches get_task and the chat context"
   const q = await runTool(st, "get_task", { id: "T-0190" }); // queued: no activity
   expect(q.ok && q.data.activity).toBeUndefined();
   expect(context(st, { text: "T-0184 进度？" } as any)).toContain("T-0184 [active on h1] noob: MCP server — last activity 3 min ago (26 steps): Bash · cargo test");
+});
+
+test("chat checks live activity without rebuilding the dashboard or forwarding a previous run's heartbeat", async () => {
+  const { chatStatus } = await import("../src/server");
+  const { agentActivity } = await import("../src/core");
+  const id = "T-Z8164", file = `tasks/active/${id}.md`;
+  const at = new Date().toISOString();
+  put(file, `---\nid: ${id}\ntitle: live\nclaimed_by: chat-test\nstarted: ${at}\n---\nOwner request`);
+  try {
+    agentActivity.set(id, { at: new Date(Date.now() - 60_000).toISOString(), steps: 1, said: "stale heartbeat for T-Z8164" });
+    expect(chatStatus().active.find((t) => t.id === id)?.activity).toBeUndefined();
+    agentActivity.set(id, { at, steps: 2, said: "compiling" });
+    const st = localStore({ status: () => { throw new Error("dashboard"); }, chatStatus, feed: () => [], acts: {} });
+    expect(context(st, { text: "progress" })).toContain("compiling");
+    const model = scripted([JSON.stringify({ calls: [{ tool: "get_task", args: { id } }] }), '{"reply":"done"}']);
+    await think({ text: "progress", mode: "ask", replyTo: id }, st, model, () => {});
+    expect(model.seen[0]).toContain("compiling");
+    expect(model.seen[1]).toContain("compiling");
+    expect(model.seen.join("")).not.toContain("stale heartbeat for T-Z8164");
+  } finally {
+    agentActivity.delete(id);
+    rmSync(join(DATA, file), { force: true });
+  }
+});
+
+test("large read batches keep the request, newest results and fresh feed without passing every historical event", async () => {
+  let feeds = 0, dashboards = 0, beats = 0;
+  const root = mkdtempSync(join(tmpdir(), "chat-history-"));
+  const ids = ["T-0001", "T-0002", "T-0003"];
+  mkdirSync(join(root, "tasks", "active"), { recursive: true });
+  mkdirSync(join(root, "tasks", "done"), { recursive: true });
+  writeFileSync(join(root, "tasks", "done", "T-0010.md"),
+    "---\nid: T-0010\ntitle: finished\n---\nFix it\n## Run 2026-11-01 · box · agy\n**done** — shipped build 99\n");
+  for (const id of ids) writeFileSync(join(root, "tasks", "active", id + ".md"),
+    `---\nid: ${id}\ntitle: long task\n---\nRequest for ${id}\n${"x".repeat(15_000)}\nResult for ${id}`);
+  const st = localStore({
+    root, acts: {},
+    status: () => { dashboards++; return { hub: "full status" }; },
+    chatStatus: () => ({ active: ids.map((id) => ({ id, activity: { said: `live ${id}` } })), hosts: [{ host: `host-${++beats}` }] }),
+    feed: () => {
+      feeds++;
+      return Array.from({ length: 60 }, (_, i) => ({ ts: "now", ref: ids[i % 3], text: `Feed ${feeds}/${i} ${"y".repeat(800)}` }));
+    },
+  });
+  const model = scripted([
+    JSON.stringify({ calls: ids.map((id) => ({ tool: "get_task", args: { id } })) }),
+    JSON.stringify({ calls: [{ tool: "get_feed" }, { tool: "get_status" }] }),
+    '{"reply":"done"}',
+  ]);
+  try {
+    const out = await think({ text: "progress" }, st, model, () => {}, true);
+    expect([feeds, dashboards, beats]).toEqual([2, 1, 2]);
+    expect(model.seen[0]).toContain("T-0010 finished — shipped build 99");
+    expect(model.seen[1].length).toBeLessThan(25_000);
+    for (const [i, id] of ids.entries()) {
+      for (const what of ["Request for", "Result for", "live"]) expect(model.seen[1]).toContain(`${what} ${id}`);
+      expect(model.seen[1]).toContain(`Feed 1/${57 + i}`);
+      expect(out.calls[i].result.body).toContain("x".repeat(15_000));
+    }
+    expect(model.seen[2]).toContain("Feed 2/59");
+    expect(model.seen[2]).toContain("full status");
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test("what a list needs of each file is read once, also across a restart", async () => {

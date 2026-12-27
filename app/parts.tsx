@@ -4,6 +4,7 @@ import { openUrl, Text, token, View } from "nsh";
 import type { InputStyle, JSX, ViewStyle } from "nsh";
 import { Input, Menu } from "nsh/base";
 import { L } from "./i18n";
+import { ModelOrder } from "./model-order";
 import { autonomyLabel, cliKey, cliLabel, cliName, patches, type SettingsView } from "./hub";
 import {
   Badge, Button, colors, controlFont, corner, dense, fieldBox, fieldFocus, focusRing, Icon, type IndicatorStatus,
@@ -86,17 +87,20 @@ export function Dropdown(props: { hideLabel?: boolean; label: string; value: str
 
 const FOLLOW = "default";
 /** The runners of one area of work, in the order they are tried. Without its own it follows all other work's. */
-export function RunnerPick(props: { hideLabel?: boolean; view: SettingsView; area: string; own: string[] | null; save: (patch: Record<string, unknown>) => unknown; testID?: string }) {
+export function RunnerPick(props: { hideLabel?: boolean; view: SettingsView; area: string; project?: string; own: string[] | null; save: (patch: Record<string, unknown>) => unknown; testID?: string }) {
   const general = () => props.view.effective.clis ?? ["claude", "codex"];
   const top = () => props.area === "general"; // the default itself has nothing to follow
   const id = () => props.testID ?? `runners-${props.area}`;
-  return (
+  // A primary can upgrade, or a legacy custom runner can be replaced, with the page still open.
+  return <If when={props.view.effective.models} else={
     <Dropdown hideLabel={props.hideLabel} testID={id()} label={L("Runners", "运行器")} value={props.own ? cliLabel(props.own) : top() ? cliLabel(general()) : L(`Default (${cliLabel(general())})`, `默认（${cliLabel(general())}）`)}
       options={[...(top() ? [] : [{ id: FOLLOW, label: L("Same as other work", "跟随默认"), detail: cliDetail(general()), testID: `${id()}-default` }]),
         ...props.view.options.clis.map((c) => ({ id: cliKey(c), label: cliLabel(c), detail: cliDetail(c), testID: `${id()}-${cliKey(c)}` }))]}
       selected={props.own ? cliKey(props.own) : top() ? cliKey(general()) : FOLLOW}
       onPick={(k) => props.save(patches.clis(props.area, props.view.options.clis.find((c) => cliKey(c) === k) ?? null))} />
-  );
+  }>
+    <ModelOrder view={props.view} kind="tasks" area={props.area} project={props.project} own={props.own} save={props.save} testID={id()} />
+  </If>;
 }
 /** How far Noob goes by itself in one area of work. */
 export function AutonomyPick(props: { hideLabel?: boolean; view: SettingsView; area: string; own: string | null; save: (patch: Record<string, unknown>) => unknown; testID?: string }) {

@@ -1,9 +1,10 @@
 // Controls the Slack and Discord pages share.
-import { cleanup, effect, openUrl, signal, type JSX } from "nsh";
+import { cleanup, effect, openUrl, signal, type JSX, View } from "nsh";
 import { keepsWriting } from "../desk";
-import { type DiscordView, type SlackView, patches } from "../hub";
+import { type DiscordView, type SlackView, type SettingsView, areaClis, cliName, patches } from "../hub";
 import { L } from "../i18n";
-import { Dropdown, Field } from "../parts";
+import { AGENT_CLIS, type ModelPatch, inheritedModel, isAgentCli, modelChoice } from "../models";
+import { Dropdown, Field, RunnerPick } from "../parts";
 import { Big, Button, colors, dense, H, Icon, Row, Segmented, Switch, T, touch, V } from "../ui";
 import { openSecret, SecretEditor } from "./secrets";
 import type { Settings } from "./store";
@@ -11,6 +12,36 @@ import { fleetLine, updateAllMachines } from "./version";
 
 type Service = "slack" | "discord";
 export type Wrap = (p: { title: string; hint?: string; children: JSX.Element }) => JSX.Element;
+
+/** Each integration feeds a standing routine. Its old service-specific CLI pin precedes the area's backups. */
+function watchOrder(view: SettingsView, id: Service) {
+  const first = view.effective[id]?.rules.cli, own = areaClis(view, `${id}-watch`);
+  return isAgentCli(first) ? [...new Set([first, ...(own ?? view.effective.clis ?? AGENT_CLIS)])] : own;
+}
+
+/** Sample only. A sent reply signs with the actual run's model, including after failover. */
+export function watchModel(view: SettingsView, id: Service): string | undefined {
+  const m = view.effective.models, area = `${id}-watch`;
+  const cli = (watchOrder(view, id) ?? view.effective.clis ?? AGENT_CLIS)[0];
+  if (!m || !isAgentCli(cli) || m.fixed?.includes(cli)) return;
+  const model = m.areas[area]?.[cli] ?? inheritedModel(m, cli, area);
+  return model && cli === "claude" ? modelChoice(`claude:${model}`).name : model ?? undefined;
+}
+
+function WatchModels(props: { st: Settings; id: Service; view: SlackView | DiscordView }) {
+  const st = props.st, id = props.id, area = `${id}-watch`;
+  const pin = () => props.view.rules.cli;
+  const save = (patch: Record<string, unknown>) => {
+    // Keep a pin on model-only edits. An explicit order (including reset) replaces it in the same save.
+    const replace = isAgentCli(pin()) && (patch as ModelPatch).clis?.areas?.[area] !== undefined;
+    return st.save(replace ? { ...patch, ...patches[id]({ cli: "auto" }) } : patch);
+  };
+  return <Row title={L("Task models", "任务模型")} lines={2}
+    sub={isAgentCli(pin()) ? L(`${cliName(pin()!)} first`, `优先用 ${cliName(pin()!)}`) : L("For new messages", "用于新消息")}
+    end={<View style={{ maxWidth: "66%" }}>
+      <RunnerPick hideLabel testID={`${id}-models`} view={st.view()!} area={area} own={watchOrder(st.view()!, id)} save={save} />
+    </View>} />;
+}
 
 export function UpdatePrimary(props: { st: Settings; id: Service; Wrap: Wrap }) {
   const { st, id, Wrap: W } = props;
@@ -91,6 +122,7 @@ export function Connection(props: {
             sub={slack ? L("Past the limit, messages wait for you.", "超过上限后，消息都等你处理。") : L("Past the limit, questions go in the digest.", "超过上限后，问题留到每日汇总。")}
             end={<Dropdown testID={`${id}-limit-menu`} label={L("Up to", "上限")} value={label(limit())} options={options()} selected={String(limit())} onPick={pick} />} />
         </If>
+        <If when={on() && st.view()?.effective.models}><WatchModels st={st} id={id} view={props.view} /></If>
       </W>
       <If when={on() && compact()}>
         <V gap={7}>

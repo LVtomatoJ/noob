@@ -4,9 +4,7 @@
 //   init → step_update (tool / subagent / agent_response text_delta) → result
 // A failed turn (quota, sign-in, region) carries the reason in `result.error`, which must reach classify().
 
-export const AGY_DEFAULT_MODEL = "gemini-4-neon-high";
-export const AGY_FAST_MODEL = "gemini-4-carbon-low";
-export const AGY_FAST_FALLBACK_MODEL = "gemini-4-carbon-medium";
+export { AGY_DEFAULT_MODEL, AGY_FAST_MODEL, AGY_FAST_FALLBACK_MODEL } from "../app/models";
 
 /** Encode one user prompt for `agy --input-format stream-json`. */
 export function agyUserMessage(content: string): string {

@@ -20,7 +20,7 @@ import type { ProposalItem } from "../app/hub";
 import type { ServerWebSocket } from "bun";
 import { Database } from "bun:sqlite";
 import { type AccountInfo, type AuthMode, AUTH_FILE, accountsInfo, validMode } from "./accounts";
-import { cliCommand, liveRuns, startModel } from "./runner";
+import { liveRuns } from "./runner";
 import { TITLES } from "./builtin-routines";
 import { type Cfg, type HostBeat, DATA, JOURNAL_DAY, L, P, _commitPush, _pull, agentActivity, hm, isAgentCli, allowedClis, hostName, hostPriority, ownerTags, TAG_GLOSSARY, locked, list, loadConfig, localTimeZone, onlineHosts, readDoc, UPDATE_REQUEST, watchCli } from "./core";
 import { mediaResponse, ownerAttachments, sniffImage, uploadId, uploadProblem } from "../cloud/src/uploads";
@@ -28,8 +28,10 @@ import { timingSafeEqual } from "node:crypto";
 import { EDITABLE, READABLE, SEARCHED, b64enc, editProblem, pageTitle, prefixEnd, readable, searchFiles, taskOfMsg, usedBy, validPath } from "../cloud/src/files";
 import { REPORT_INDEX_BYTES, type SearchMessage, type SearchReport, type SearchResult, isSearchableEvent, isTextReport, matchLine, queryWords, reportSample, textHasAll } from "../cloud/src/search";
 import { attachmentName, docTitle } from "../app/files";
-import { channelDigest, channelEdit, channelFeed, channelRefs, channelsView, feedLimit, historyQuery, parseTaskBody, TASK_ID, taskHistory, taskInfo, taskOrigin, taskPlan, taskProducts } from "../cloud/src/tools";
+import { channelDigest, channelEdit, channelFeed, channelRefs, channelsView, feedLimit, historyQuery, parseTaskBody, retryPlacement, TASK_ID, taskHistory, taskInfo, taskOrigin, taskPlan, taskProducts } from "../cloud/src/tools";
 import { channels, updateChannel } from "./channels";
+import { modelCatalog, modelPatchProblem, runnerOrders, validModelId } from "../app/models";
+import { modelSettings } from "./model-routing";
 import { chatChoices, localStore, taskBrief } from "./brain";
 import { AREA, type Brief, briefFeedback } from "./briefing";
 import { acceptRule, guardRules } from "./guard";
@@ -37,11 +39,12 @@ import { nextRun, scheduleBase } from "./schedule";
 import { localSkills, skillStore } from "./skills";
 import { isPick } from "./autonomy";
 import { IGNORE } from "./decisions";
-import { level, routineOf } from "./work";
+import { defaultClis, level, routineOf } from "./work";
 import { ensureWebClient, webHeaders } from "./webclient";
 import { localSecretList, localSecretPut, localSecretReveal } from "./secrets";
 import { checkSlack, OLD_MARK, SLACK_MANIFEST, slackOn, slackStatus } from "./slack";
 import { DISCORD_PERMISSIONS, discordRules, discordStatus } from "./discord";
+import type { ChatProgress } from "../app/chat-progress";
 import type { Block } from "../app/blocks";
 import { type McpServer, mcpProblem, mcpServers } from "../app/mcp-servers";
 
@@ -55,7 +58,7 @@ export type Event = {
   /** What the chat said to the owner's message with this id. */
   re?: string;
   /** Of such an answer: the model that gave it, when it is not the usual one, and the work a press on its button hands over. */
-  model?: string; do?: string;
+  model?: string; do?: string; run_model?: string;
   /** Of the owner's message: "ask" only wants an answer, "do" is a press on that button. */
   mode?: ChatMode;
   /** In the owner's Briefing (src/briefing.ts): why this conclusion is worth reading. */
@@ -70,8 +73,15 @@ export const MEDIA = join(DATA, "..", "media");
 const NSH_WEB = join(import.meta.dir, "..", "app", "dist", "web", "noop"); // built NSH web client
 const FEED_DIR = join(DATA, "..", "feed"); // primary-local (next to the data repo), append-only JSONL per day
 /** `status`: the client asked for dashboard frames (?v=2), as the web client always does. */
-type Sock = ServerWebSocket<{ status?: boolean }>;
+type Sock = ServerWebSocket<{ status?: boolean; chat?: boolean }>;
 const sockets = new Set<Sock>();
+let chatMirror: ((frame: string) => void) | undefined;
+export const setChatMirror = (fn?: (frame: string) => void) => { chatMirror = fn; };
+export function chatProgress(progress: ChatProgress) {
+  const frame = JSON.stringify({ $chat: progress });
+  for (const ws of sockets) if (ws.data?.chat) try { ws.send(frame); } catch { /* gone */ }
+  chatMirror?.(frame);
+}
 /** Owner clients that asked for status frames get the dashboard pushed, as the Cloudflare hub does; without it their
  * badge and "waiting for you" list would only change on reconnect. Change-detected, so a quiet hub sends nothing. */
 const STATUS_PUSH_MS = 5_000;
@@ -103,7 +113,7 @@ const enqueue = (r: Inbound) => queue([...pendingInbound(), r]);
 /** A chat message goes to the chat brain (src/brain.ts), which replies and acts through noob's tools. `reply`: the task
  * whose message the owner replied to ("T-0125"), or whose page they wrote on; `answered`: the decision the owner answered
  * moments ago (the message may change that answer); `sentAt`: when the owner sent it (for latency). */
-export type OwnerTask = (text: string, o: { message?: string; running?: boolean; reply?: string; answered?: string; sentAt?: string; thread?: boolean; channel?: string; mode?: ChatMode; model?: string }) => Promise<void>;
+export type OwnerTask = (text: string, o: { message?: string; running?: boolean; reply?: string; answered?: string; sentAt?: string; thread?: boolean; channel?: string; mode?: ChatMode; model?: string; run_model?: string }) => Promise<void>;
 let ownerTask: OwnerTask | null = null;
 
 const today = () => new Date().toLocaleDateString("sv-SE");
@@ -132,20 +142,29 @@ export function feed(since?: string, limit = 300): Event[] {
 /** What the owner and Noob said to each other reaches the chat model whole and for a day, up to this many characters: a
  *  discussion goes on from it. The fleet's reports around it stay short. */
 const TALK_CHARS = 24_000, TALK_LINE = 8000;
+/** A queued turn sees late replies to earlier requests, but cannot act on later requests. */
+export function beforeTurn(recent: Event[], message?: string) {
+  const at = message ? recent.findIndex((e) => e.id === message) : -1;
+  return at < 0 ? recent : recent.filter((e, i) => i < at || e.from !== "owner");
+}
 /** The channel's last few hours as plain lines, oldest first: what a new chat message ("不行", "这个细节记下来") refers to.
  * The message being handled (the owner's last event, `text`) is left out. */
-export function recentChat(text = "", opts: { hours?: number; channel?: string; message?: string } = {}): string[] {
+type ChatWindow = { hours?: number; channel?: string; thread?: string; message?: string };
+export function recentChat(text = "", opts: ChatWindow = {}): string[] {
+  return recentChatRows(text, opts).map(row => row.line);
+}
+export function recentChatRows(text = "", opts: ChatWindow = {}) {
   const since = new Date(Date.now() - (opts.hours ?? 6) * 3600_000).toISOString(), talk = (e: Event) => e.from === "owner" || !!e.re;
-  const all = feed(new Date(Date.now() - 24 * 3600_000).toISOString(), 2000).filter((e) => e.kind !== "login" && e.text?.trim()), st = taskStore();
+  const recent = feed(new Date(Date.now() - 24 * 3600_000).toISOString(), 2000), st = taskStore();
+  const all = beforeTurn(recent, opts.message).filter((e) => e.kind !== "login" && e.text?.trim() && (opts.thread ? e.ref === opts.thread : !e.thread));
   // inside a project: what its page shows, so "this is wrong" finds the result it is about
-  let evs = opts.channel ? channelDigest(all, channelRefs(st, opts.channel)?.refs ?? [], opts.channel, 200) : all.filter((e) => !e.channel);
+  let evs = opts.thread ? all : opts.channel ? channelDigest(all, channelRefs(st, opts.channel)?.refs ?? [], opts.channel, 200) : all.filter((e) => !e.channel);
   const last = evs.at(-1);
-  if (opts.message) evs = evs.filter((e) => e.id !== opts.message);
-  else if (last?.from === "owner" && last.text.trim() === text.trim()) evs = evs.slice(0, -1);
+  if (!opts.message && last?.from === "owner" && last.text.trim() === text.trim()) evs = evs.slice(0, -1);
   // another machine sends its results to the Worker, never to this feed: the finished task has them. One the owner closed names no
   // machine: it said what it had to before. In the main chat only what they asked for, or a busy fleet hides the conversation
   const me = hostName(loadConfig());
-  const far = taskHistory(st, { limit: 100, channel: opts.channel }).tasks.filter((t) => t.host && t.host !== me && (t.state === "done" || (t.state === "failed" && /^owner/.test(t.source ?? ""))) && t.finished && Date.parse(t.finished) > Date.parse(since) && t.summary && !t.quiet
+  const far = opts.thread ? [] : taskHistory(st, { limit: 100, channel: opts.channel }).tasks.filter((t) => t.host && t.host !== me && (t.state === "done" || (t.state === "failed" && /^owner/.test(t.source ?? ""))) && t.finished && Date.parse(t.finished) > Date.parse(since) && t.summary && !t.quiet
     && (opts.channel || /^owner/.test(t.source ?? "")) && !all.some((e) => e.ref === t.id && e.from !== "owner" && Date.parse(e.ts) >= Date.parse(t.finished!)));
   let room = TALK_CHARS;
   const said = evs.filter(talk).slice(-30).reverse().filter((e) => (room -= Math.min(e.text.length, TALK_LINE)) >= 0);
@@ -153,7 +172,8 @@ export function recentChat(text = "", opts: { hours?: number; channel?: string; 
   evs = [...evs.filter((e) => kept.has(e)), ...far.slice(0, 5).map((t): Event => ({ id: t.id, ts: new Date(t.finished!).toISOString(), from: `Noob@${t.host}`, kind: "system", ref: t.id, text: `${t.title}\n${t.summary}` }))].sort((x, y) => x.ts.localeCompare(y.ts));
   return evs.map((e) => {
     const most = talk(e) ? TALK_LINE : 700, t = e.text.length > most ? `${e.text.slice(0, most)}…` : e.text;
-    return `[${hm(e.ts)}] ${e.from}${e.ref ? ` (${e.ref})` : ""}: ${t.replace(/\n+/g, " ⏎ ")}${e.do ? ` ⏎ (button under it: ${e.do})` : ""}`;
+    const line = `[${hm(e.ts)}] ${e.from}${e.ref ? ` (${e.ref})` : ""}: ${t.replace(/\n+/g, " ⏎ ")}${e.do ? ` ⏎ (button under it: ${e.do})` : ""}`;
+    return { id: e.id, re: e.re, line };
   });
 }
 
@@ -287,7 +307,7 @@ export function taskView(path: string, folder: string, log = new Map<string, str
     });
   const { state, needs } = taskState(folder, m);
   return { id: m.id, title: m.title, agent: m.agent, host: m.claimed_by, state, needs, waiting_on: m.waiting_on, wake_at: m.wake_at, started: m.started, created: m.created, cli: m.cli_used, model: m.model,
-    plan: state === "failed" || state === "blocked" ? taskPlan(m) : undefined,
+    plan: state === "failed" || state === "blocked" ? taskPlan(m) : undefined, ...(state === "failed" ? retryPlacement(m) : {}),
     finished: m.finished, updated: m.finished ?? m.started ?? m.created, attempt: m.attempt, decision: m.decision, ...taskOrigin(m, state, runs.at(-1)?.summary), ...taskProducts(m), request, runs, steps };
 }
 
@@ -305,6 +325,19 @@ function activeProgress(t: { id: string; host?: string; started?: string }, host
   if (!a || (t.started && Date.parse(a.at) < Date.parse(t.started))) return {}; // heartbeat from a previous run
   const { findings, ...activity } = a;
   return { activity, findings };
+}
+
+/** A chat only needs online machines and current activity until it explicitly asks for get_status.
+ *  Avoid reading journals, accounts and the entire task history to check one running task. */
+export function chatStatus() {
+  const hosts = beats();
+  const active = list(P("tasks", "active"), /^T-.*\.md$/).flatMap((path) => {
+    try {
+      const { id, claimed_by: host, started } = parsedTask(path).meta;
+      return [{ id, ...activeProgress({ id, host, started }, hosts) }];
+    } catch { return []; } // it finished while we were listing the active tasks
+  });
+  return { hosts: hosts.map(({ host }) => ({ host })), active };
 }
 
 /** Each machine’s current work, recent tasks and AI accounts. */
@@ -327,8 +360,7 @@ function hostViews(active: (TaskView & ReturnType<typeof activeProgress>)[], fin
       clis: h.caps.filter((c) => c.startsWith("cli:")).map((c) => c.slice(4)),
       // every machine reports its own accounts in its heartbeat; this machine's are read live
       accounts: (() => { try {
-        const list = (cfg && h.host === me ? accountsInfo(cfg) : (h.accounts ?? [])) as AccountInfo[];
-        return cfg ? list.map((a) => ({ ...a, model: startModel(a.cli, cliCommand(a.cli, cfg!)) })) : list;
+        return cfg && h.host === me ? accountsInfo(cfg) : (h.accounts ?? []) as AccountInfo[];
       } catch { return undefined; } })(),
       running: active.filter((t) => t.host === h.host).map((t) => ({ id: t.id, title: t.title, agent: t.agent, started: t.started, activity: t.activity })),
       recent,
@@ -387,6 +419,8 @@ export function status() {
     channels_revision: JSON.stringify(channels()),
     /** The models the owner may pick for the chat, the usual one first. */
     chat: cfg ? chatChoices(cfg) : undefined,
+    taskModels: cfg ? taskChoices(cfg) : undefined,
+    taskOrders: cfg ? { ...cfg.clis?.areas, general: allowedClis({}, cfg) } : undefined,
     hosts: hostViews(active, others.filter((t) => t.state === "done" || t.state === "failed"), cfg, hosts),
     /** The owner's latest "update every machine" (each host reports its progress on it in `hosts[].update`). */
     update: (() => { try { return { at: String(JSON.parse(readFileSync(UPDATE_REQUEST(), "utf8")).at ?? "") }; } catch { return undefined; } })(),
@@ -416,12 +450,18 @@ function slackRules(v: any, full = false) {
   return o;
 }
 
+function taskChoices(cfg: Cfg) {
+  const models = modelSettings(cfg);
+  return modelCatalog(models).filter((c) => !models.fixed?.some((cli) => c.id.startsWith(cli + ":")));
+}
+
 export function settingsView() {
   const cfg = loadConfig();
   let last: Record<string, string> = {};
   try { last = JSON.parse(readFileSync(P("logs", "routine-state.json"), "utf8")); } catch {}
   const saved = existsSync(P("settings.json")) ? JSON.parse(readFileSync(P("settings.json"), "utf8")) : {};
   const own = (table: any, area: string) => table?.areas?.[area] ?? null;
+  const models = modelSettings(cfg);
   return {
     current: saved,
     effective: {
@@ -429,17 +469,24 @@ export function settingsView() {
       agents: [], // apps from before skills list the fleet's roles from here
       autonomy: cfg.autonomy?.level ?? "onboarding",
       /** The CLIs of work nobody set a list for, in order. */
-      clis: allowedClis({}, cfg),
+      clis: allowedClis({}, cfg), models,
       // `clis` and `autonomy` are what applies; `*_own` is what the owner set for this automation, null when it follows the default
       routines: (cfg.routine ?? []).map((r: any) => {
         const meta = { source: `routine:${r.name}`, channels: r.project ? String(r.project) : "" };
+        // Only routineTask copies a legacy CLI pin onto new tasks. "auto" leaves selection to the area's policy.
+        const cli = !r.kind && typeof r.cli === "string" && r.cli !== "auto" ? r.cli : undefined;
+        // A pre-migration role list takes precedence over the fleet default, but never over a project or automation.
+        const legacy = r.agent && cfg.clis?.agents?.[r.agent];
+        // With a different old role, a missing list fell through to fleet preference, never to the lead's list.
+        const preference = r.agent && !legacy && cfg.clis?.agents?.lead?.length ? defaultClis(cfg) : undefined;
         return {
           name: r.name, desc: routineTitle(r) || String(r.prompt ?? "").split(/(?<=[.。])\s/)[0].slice(0, 120).trim() || undefined,
           titles: r.desc ? undefined : TITLES[r.name], // the app has a language of its own
           every: r.every, enabled: r.enabled !== false, builtin: !!r.builtin, custom: !!r.custom, readonly: !!r.readonly,
           prompt: r.prompt, project: r.project, requires: r.requires, only_if: r.only_if, on_change: !!r.signal, each: (r.scheduler ?? (r.kind === "learn" ? "each" : "")) === "each", task: !r.kind || r.kind === "learn",
           last: last[r.name], next: r.enabled === false ? undefined : nextRun(r.every, scheduleBase(last[r.name], r.created)),
-          clis: r.cli ? [r.cli] : allowedClis(meta, cfg), clis_own: own(cfg.clis, r.name), autonomy: level(cfg, meta), autonomy_own: own(cfg.autonomy, r.name),
+          ...(cli ? { cli } : {}), ...(Array.isArray(legacy) && legacy.length ? { clis_legacy: legacy } : {}), ...(preference ? { clis_preference: preference } : {}),
+          clis: cli ? [cli] : allowedClis(meta, cfg), clis_own: own(cfg.clis, r.name), autonomy: level(cfg, meta), autonomy_own: own(cfg.autonomy, r.name),
         };
       }),
       max_parallel: cfg.host?.max_parallel ?? null,
@@ -450,7 +497,7 @@ export function settingsView() {
       tag_glossary: TAG_GLOSSARY,
     },
     options: {
-      clis: [["claude"], ["codex", "claude"], ["claude", "codex"], ["codex"], ["agy", "claude"], ["claude", "agy"], ["agy"], ["claude", "codex", "agy"]],
+      clis: runnerOrders(),
       autonomy: ["onboarding", "assisted", "autonomous"],
     },
   };
@@ -490,6 +537,8 @@ export function writeSettings(patch: Record<string, unknown>) {
     return o;
   };
   const clean = Object.fromEntries(Object.entries(patch).filter(([k]) => SETTABLE.includes(k)));
+  // An old Worker can enqueue a malformed edit. Drop just that section without wedging the inbox.
+  for (const field of ["clis", "router", "judge"]) if (modelPatchProblem({ [field]: clean[field] })) delete clean[field];
   if ("fleet" in clean) {
     // only the machine priority and tags are set from the app; other [fleet] keys (primary, …) stay in config.toml
     const table = (clean.fleet as any)?.host_priority, tagTable = (clean.fleet as any)?.host_tags;
@@ -540,10 +589,10 @@ export const setCancelTask = (fn: (tid: string, done?: boolean) => Promise<strin
 /** The owner cancels a task (queued, waiting, blocked, proposed or running). */
 /** done: the owner finished it himself (merged by hand, …): it ends as done, not cancelled. */
 export const cancelTask = async (tid: string, done = false) => (cancelHook ? cancelHook(tid, done) : "not available");
-let retryHook: ((tid: string, cli?: string) => Promise<"ok" | "not failed">) | null = null;
-export const setRetryTask = (fn: (tid: string, cli?: string) => Promise<"ok" | "not failed">) => { retryHook = fn; };
+let retryHook: ((tid: string, cli?: string, model?: string) => Promise<"ok" | "not failed">) | null = null;
+export const setRetryTask = (fn: (tid: string, cli?: string, model?: string) => Promise<"ok" | "not failed">) => { retryHook = fn; };
 /** The owner retries a failed task, optionally pinned to one runner for that run only. */
-export const retryTask = async (tid: string, cli?: string): Promise<"ok" | "not failed" | "not available"> => (retryHook ? retryHook(tid, cli) : "not available");
+export const retryTask = async (tid: string, cli?: string, model?: string): Promise<"ok" | "not failed" | "not available"> => (retryHook ? retryHook(tid, cli, model) : "not available");
 let restoreHook: ((tid: string) => Promise<{ ok: true; state: string } | { error: string }>) | null = null;
 export const setRestoreTask = (fn: (tid: string) => Promise<{ ok: true; state: string } | { error: string }>) => { restoreHook = fn; };
 /** The owner undoes a cancel: puts a cancelled task back to its prior state (or the queue). */
@@ -654,7 +703,7 @@ const PASTED_MAX = 60_000;
 
 export async function handleOwnerMessage(
   text: string, reply_to?: string, noAmend = false,
-  att: { paths?: string[]; key?: string; fetch?: FetchAttachment; sentAt?: string; thread?: boolean; channel?: string; mode?: ChatMode; model?: string } = {},
+  att: { paths?: string[]; key?: string; fetch?: FetchAttachment; sentAt?: string; thread?: boolean; channel?: string; mode?: ChatMode; model?: string; run_model?: string } = {},
 ) {
   const replyTask = reply_to && TASK_ID.test(reply_to) ? reply_to : undefined;
   const running = !!replyTask && existsSync(P("tasks", "active", `${replyTask}.md`));
@@ -679,7 +728,7 @@ export async function handleOwnerMessage(
     // everything else goes to the chat brain: it answers, looks things up, and creates or adjusts work through the tools
     const answered = !words && !noAmend && !replyTask && lastAnswer && Date.now() - lastAnswer.at < AMEND_MS ? lastAnswer.id : undefined;
     await ownerTask(words ? `${id} ${answer}` : text, { message: att.key, running, reply: replyTask, answered, sentAt: att.sentAt, thread: !!(att.thread && replyTask), ...(att.channel ? { channel: att.channel } : {}),
-      ...(att.mode && !id ? { mode: att.mode } : {}), ...(att.model ? { model: att.model } : {}) });
+      ...(att.mode && !id ? { mode: att.mode } : {}), ...(att.model ? { model: att.model } : {}), ...(!id && att.run_model ? { run_model: att.run_model } : {}) });
   }
 }
 
@@ -947,7 +996,7 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask, opts: { statusPush
   };
   const json = (d: unknown, status = 200) => Response.json(d, { status });
 
-  const server = Bun.serve<{ status?: boolean }>({
+  const server = Bun.serve<{ status?: boolean; chat?: boolean }>({
     hostname: s.host ?? "0.0.0.0",
     port: s.port ?? 8787,
     async fetch(req, srv) {
@@ -963,7 +1012,7 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask, opts: { statusPush
       if (url.pathname === "/manifest.webmanifest")
         return new Response(Bun.file(join(import.meta.dir, "..", "web", "manifest.webmanifest")));
       if (!auth(req)) return json({ error: "unauthorized" }, 401);
-      if (url.pathname === "/api/stream" && srv.upgrade(req, { data: { status: url.searchParams.get("v") === "2" } })) return undefined as unknown as Response;
+      if (url.pathname === "/api/stream" && srv.upgrade(req, { data: { status: url.searchParams.get("v") === "2", chat: url.searchParams.get("chat") === "1" } })) return undefined as unknown as Response;
       if (url.pathname.startsWith("/media/")) {
         const f = join(MEDIA, basename(url.pathname));
         if (!existsSync(f)) return json({ error: "not found" }, 404);
@@ -1035,6 +1084,8 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask, opts: { statusPush
       if (url.pathname === "/api/settings" && req.method === "GET") return json(settingsView());
       if (url.pathname === "/api/settings" && req.method === "PUT") {
         const patch = await readObject(req);
+        const problem = patch && modelPatchProblem(patch);
+        if (problem) return json({ error: problem }, 400);
         return patch ? json(await saveSettings(patch)) : json({ error: "expected a JSON object" }, 400);
       }
       if (url.pathname === "/api/tasks" && req.method === "GET") {
@@ -1054,9 +1105,10 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask, opts: { statusPush
         return json({ ok: true, result: await cancelTask(id, done === true) });
       }
       if (url.pathname === "/api/tasks/retry" && req.method === "POST") {
-        const { id, cli } = (await req.json().catch(() => ({}))) as { id?: unknown; cli?: unknown };
+        const { id, cli, model } = await readObject(req) ?? {};
         if (typeof id !== "string" || !TASK_ID.test(id)) return json({ error: "id required" }, 400);
-        const r = await retryTask(id, isAgentCli(cli) ? cli : undefined);
+        if (model !== undefined && (!isAgentCli(cli) || !validModelId(model))) return json({ error: "invalid model" }, 400);
+        const r = await retryTask(id, isAgentCli(cli) ? cli : undefined, validModelId(model) ? model : undefined);
         return r === "ok" ? json({ ok: true }) : json({ error: r }, r === "not failed" ? 409 : 503);
       }
       if (url.pathname === "/api/tasks/restore" && req.method === "POST") {
@@ -1125,7 +1177,7 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask, opts: { statusPush
         return event ? json(appendEvent(event as Event)) : json({ error: "expected a JSON object" }, 400);
       }
       if (url.pathname === "/api/messages" && req.method === "POST") {
-        const { text = "", reply_to, attachments, thread: inThread, client_id, channel: inChannel, mode, model } = await readObject(req) ?? {};
+        const { text = "", reply_to, attachments, thread: inThread, client_id, channel: inChannel, mode, model, run_model } = await readObject(req) ?? {};
         if (typeof text !== "string" || (reply_to !== undefined && typeof reply_to !== "string")) return json({ error: "bad message" }, 400);
         const channel = typeof inChannel === "string" && inChannel ? channels().find((c) => c.slug === inChannel)?.slug : undefined;
         if (inChannel !== undefined && inChannel !== "" && !channel) return json({ error: "channel not found" }, 400);
@@ -1140,7 +1192,7 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask, opts: { statusPush
         if (files.some((p) => !existsSync(join(MEDIA, basename(p))))) return json({ error: "attachment not found" }, 400);
         if (!text.trim() && !files.length) return json({ error: "text required" }, 400);
         const thread = inThread === true && /^T-/.test(reply_to ?? "");
-        const how = chatFields(mode, model);
+        const how = chatFields(mode, model, run_model);
         const ev = appendEvent({ from: "owner", kind: "owner", text, ref: reply_to, ...(client_id ? { client_id: client_id as string } : {}), ...(files.length ? { attachments: files } : {}), ...(thread ? { thread } : {}), ...(channel ? { channel } : {}), ...how });
         await handleOwnerMessage(text, reply_to, false, { paths: files, key: ev.id, sentAt: ev.ts, thread, channel: ev.channel, ...how });
         return json(ev);

@@ -1,29 +1,210 @@
-// Which model answers in the chat: a small word beside the message box, and the menu behind it.
-import { View } from "nsh";
-import { Menu } from "nsh/base";
-import { modelNow, pickModel } from "./connect";
-import { canAsk } from "./hub";
+// The caller supplies the available models in order. Stars are a local view of that list, never a change to routing.
+import { computed, signal, Storage, untracked, type ScrollRef, type ViewRef, windowSize } from "nsh";
+import { boxModel, modelNow, pickBoxModel, pickModel } from "./connect";
+import { canAsk, cliName } from "./hub";
 import { L } from "./i18n";
 import type { Hub } from "./look";
-import { colors, dense, focusRing, hovered, Icon, menuBox, menuEnter, MenuPanel, MenuRow, T, touch } from "./ui";
+import type { ModelChoice } from "./models";
+import { Button, colors, Panel, T, touch, V } from "./ui";
+import { FavoriteRow, ModelList, ModelRow, ModelSearch, ModelTrigger } from "./ui/model-picker";
 
-/** Stays as it is picked, for every conversation on this device. Nothing where there is no choice. */
-export function ModelPick(props: { hub: Hub }) {
-  const s = props.hub.status, all = () => (canAsk(s()) ? s()!.chat! : []), now = () => modelNow(s());
+const STAR_KEY = "hub.modelStars";
+const stars = signal<string[]>([]);
+let loaded: Promise<void> | undefined;
+function loadStars() {
+  return loaded ??= Storage.getItem(STAR_KEY).then((raw) => {
+    const ids = JSON.parse(raw ?? "[]");
+    if (Array.isArray(ids)) stars.set([...new Set<string>(ids.filter((id) => typeof id === "string"))]);
+  }).catch(() => { /* A missing or unreadable list starts empty. */ });
+}
+// Quick successive moves must reach disk in the same order, even if one write stalls.
+let writing = Promise.resolve();
+function saveStars(ids: string[]) {
+  stars.set(ids);
+  writing = writing.then(() => Storage.setItem(STAR_KEY, JSON.stringify(ids))).catch(() => { /* Still kept for this session. */ });
+}
+function toggleStar(id: string) {
+  const ids = untracked(stars);
+  saveStars(ids.includes(id) ? ids.filter((s) => s !== id) : [...ids, id]);
+}
+
+const runner = (id: string) => id.split(":")[0];
+const modelName = (c: ModelChoice) => runner(c.id) === "claude" && /^(Haiku|Sonnet|Opus)\b/i.test(c.name) ? `Claude ${c.name}` : c.name;
+const family = (cli: string) => cli === "codex" ? "OpenAI" : cli === "claude" ? "Anthropic" : cli === "agy" ? "Google" : "";
+const allLabel = () => L("All models", "全部模型");
+const starLabel = () => L("Favorites", "收藏");
+
+type PickerOptions = {
+  selected?: string;
+  /** Marks the default, independent of the current selection. */
+  defaultId?: string;
+  compact?: boolean;
+  prominent?: boolean;
+  /** Overrides the trigger's text, e.g. an inherited model. */
+  label?: string;
+  title?: string;
+  testID?: string;
+  onReset?: () => void;
+  resetLabel?: string;
+};
+type ModelPickerProps = PickerOptions & { choices: ModelChoice[]; onPick: (choice: ModelChoice) => void; chat?: boolean };
+
+/** A choice scoped by its caller. The row for returning to an inherited value is optional. */
+export function ModelPicker(props: ModelPickerProps) {
+  const id = () => props.testID ?? "model";
+  const open = signal(false), filter = signal("all"), query = signal(""), cursor = signal<string | undefined>(undefined);
+  const edit = signal(false);
+  const selected = () => props.choices.find((c) => c.id === props.selected);
+  const name = () => props.label || selected()?.name || props.resetLabel || L("Choose model", "选择模型");
+  // Keep the distinguishing suffix on a phone. The accessible name and the rows always use the full name.
+  const trigger = () => {
+    const text = name(), width = windowSize().width;
+    return (props.chat || props.compact) && (width < 360 || (width < 480 && text.length > 15)) ? text.replace(/^(?:Gemini |GPT-)\d+(?:\.\d+)? (?=\S)/, "") : text;
+  };
+  const providers = computed(() => [...new Set(props.choices.map((c) => runner(c.id)))]);
+  const filters = computed(() => [
+    { id: "all", label: allLabel(), cli: providers().length === 1 ? providers()[0] : undefined },
+    { id: "favorites", label: starLabel(), favorite: true },
+    ...(providers().length > 1 ? providers().map((cli) => ({ id: cli, cli, label: cliName(cli) })) : []),
+  ]);
+  const active = () => filters().find((f) => f.id === filter()) ?? filters()[0];
+  const words = computed(() => query().trim().toLowerCase().split(/\s+/).filter(Boolean));
+  const visible = computed(() => {
+    if (!words().length && active().id === "favorites") {
+      const choices = new Map(props.choices.map((c) => [c.id, c]));
+      return stars().flatMap((id) => choices.get(id) ?? []);
+    }
+    return props.choices.filter((c) => {
+      const cli = runner(c.id);
+      if (!words().length) return active().id === "all" || cli === active().id;
+      const text = [c.id, c.name, cliName(cli), family(cli)].join(" ").toLowerCase();
+      return words().every((word) => text.includes(word));
+    });
+  });
+  const sortable = () => !words().length && active().id === "favorites" && visible().length > 1;
+  const editing = () => edit() && sortable();
+  const detail = (c: ModelChoice) => {
+    const cli = runner(c.id);
+    if (!props.chat) return cliName(cli);
+    return c.deep && (cli === "claude" || cli === "codex") ? L("Web search", "可搜索网页") : undefined;
+  };
+  const reset = () => props.onReset && !editing() && !words().length && (active().id === "all" || active().id === "favorites");
+  const resetLabel = () => props.resetLabel ?? L("Use default", "使用默认模型");
+  // The inheritance row joins keyboard navigation, but is never a model id or a favorite.
+  const keys = computed(() => [...(reset() ? [""] : []), ...visible().map((c) => c.id)]);
+  const here = computed(() => {
+    const key = cursor() ?? (words().length ? undefined : props.selected);
+    return key !== undefined && keys().includes(key) ? key : keys()[0];
+  });
+  const highlight = (id: string) => !touch && (!!words().length || cursor() !== undefined) && here() === id;
+  const rows = new Map<string, ViewRef>();
+  let list: ScrollRef | undefined;
+  let reveal: string | undefined;
+  const hold = (id: string, row: ViewRef) => {
+    if (!row) return;
+    rows.set(id, row);
+    if (id === reveal) { reveal = undefined; row.reveal({ vertical: "nearest", animated: false }); }
+  };
+  const search = (s: string) => {
+    edit.set(false); query.set(s); cursor.set(undefined);
+    list?.scrollTo({ y: 0, animated: false });
+  };
+  const show = (tab: string) => { filter.set(tab); search(""); };
+  const start = async () => {
+    await loadStars();
+    const current = selected();
+    show(current && stars().includes(current.id) ? "favorites" : "all");
+    reveal = props.selected;
+    open.set(true);
+  };
+  const move = (index: number, by: number) => {
+    const source = visible()[index], target = visible()[index + by];
+    if (!source || !target) return;
+    // Leave favorites unavailable in this scope exactly where they were.
+    const ids = [...untracked(stars)], a = ids.indexOf(source.id), b = ids.indexOf(target.id);
+    [ids[a], ids[b]] = [ids[b], ids[a]];
+    saveStars(ids);
+    requestAnimationFrame(() => rows.get(source.id)?.reveal({ vertical: "nearest", animated: false }));
+  };
+  const close = () => { open.set(false); rows.clear(); list = undefined; };
+  const choose = (c?: ModelChoice) => { if (c) { close(); props.onPick(c); } };
+  const inherit = () => { close(); props.onReset?.(); };
+  const submit = () => {
+    if (editing()) return;
+    if (here() === "") inherit();
+    else choose(visible().find((c) => c.id === here()));
+  };
+  const step = (by: number) => {
+    const ids = keys();
+    if (editing() || !ids.length) return;
+    const next = ids[(ids.indexOf(here()) + by + ids.length) % ids.length];
+    cursor.set(next);
+    rows.get(next)?.reveal({ vertical: "nearest", animated: false });
+  };
+  const height = () => {
+    const n = props.choices.length + (props.onReset ? 1 : 0);
+    return touch ? Math.min(420, Math.max(208, filters().length * 49, 42 + n * 62)) : Math.min(354, Math.max(176, filters().length * 39, 36 + n * 50));
+  };
+  return (
+    <>
+      <ModelTrigger testID={id()} label={L(`Model: ${name()}`, `模型：${name()}`)} name={trigger()} cli={runner(selected()?.id ?? props.defaultId ?? "")}
+        compact={props.compact || (props.chat && windowSize().width < 360)} prominent={props.prominent} open={open()} onPress={start} />
+      <Panel testID={`${id()}-panel`} title={props.title ?? L("Choose model", "选择模型")} open={open()} onClose={close} width={456} bare fields
+        foot={<ModelSearch testID={`${id()}-search`} value={query()} placeholder={L("Find a model", "搜索模型或厂商")} clearLabel={L("Clear search", "清除搜索")}
+          onChange={search} onSubmit={submit} step={step} />}>
+        <ModelList testID={id()} filters={filters()} active={words().length ? "" : active().id} onFilter={show}
+          editLabel={sortable() ? editing() ? L("Done", "完成") : L("Edit", "编辑") : undefined}
+          editTitle={editing() ? L("Done editing favorites", "完成收藏排序") : L("Edit favorites order", "编辑收藏顺序")}
+          onEdit={() => { cursor.set(undefined); edit.set(!editing()); }}
+          heading={words().length ? L("Search results", "搜索结果") : active().label} count={visible().length} listRef={(v) => (list = v)} height={height()}>
+          <If when={reset()}>
+            <ModelRow testID={`${id()}-reset`} name={resetLabel()} rowRef={(r) => hold("", r)} checked={!props.selected} highlighted={highlight("")} onPress={inherit} />
+          </If>
+          <Each of={visible()} key={(c) => c.id}>{(c, index) => {
+            const starred = () => stars().includes(c().id);
+            return (
+              <If when={editing()} else={
+                <ModelRow testID={`${id()}-${c().id}`} rowRef={(r) => hold(c().id, r)}
+                  name={modelName(c())} cli={runner(c().id)} detail={detail(c())} badge={c().id === props.defaultId ? L("Default", "默认") : undefined}
+                  checked={c().id === props.selected} highlighted={highlight(c().id)} onPress={() => choose(c())}
+                  starred={starred()} onStar={() => toggleStar(c().id)}
+                  starLabel={starred() ? L(`Remove ${c().name} from favorites`, `取消收藏 ${c().name}`) : L(`Favorite ${c().name}`, `收藏 ${c().name}`)} />
+              }>
+                <FavoriteRow testID={`${id()}-${c().id}`} rowRef={(r) => hold(c().id, r)} name={modelName(c())} cli={runner(c().id)}
+                  first={!index()} last={index() === visible().length - 1} onMove={(by) => move(index(), by)}
+                  up={L(`Move ${modelName(c())} up`, `上移 ${modelName(c())}`)} down={L(`Move ${modelName(c())} down`, `下移 ${modelName(c())}`)} />
+              </If>
+            );
+          }}</Each>
+          <If when={!visible().length && (!reset() || active().id === "favorites")}>
+            <V gap={10} style={{ alignItems: "center", padding: 16 }}>
+              <T t="subh" c={colors.muted} align="center">{words().length ? L("No matching models", "没有匹配的模型")
+                : active().id === "favorites" ? L("Tap the star beside a model to save it here.", "点模型旁的星标，就能收藏到这里。") : L("No models available", "暂无可用模型")}</T>
+              <If when={props.choices.length}><Button variant="ghost" label={allLabel()} testID={`${id()}-show-all`} onPress={() => show("all")} /></If>
+            </V>
+          </If>
+        </ModelList>
+      </Panel>
+    </>
+  );
+}
+
+/** The trigger always shows what will answer. In a project or task the check tells a pinned pick from inheritance. */
+export function ModelPick(props: PickerOptions & { hub: Hub; box?: string; onPick?: (choice: ModelChoice) => void }) {
+  const s = props.hub.status, all = () => canAsk(s()) ? s()!.chat! : [];
+  const url = props.hub.cfg.url, main = () => modelNow(s());
+  const pin = () => boxModel(s(), url, props.box);
+  const pick = (c: ModelChoice) => props.box ? pickBoxModel(url, props.box, c) : pickModel(c);
+  const reset = () => { if (props.box) pickBoxModel(url, props.box); };
+  const title = () => props.box?.startsWith("task:") ? L("Task chat model", "任务对话模型") : L("Project chat model", "项目对话模型");
   return (
     <If when={all().length > 1}>
-      <Menu margin={8} popupStyle={menuBox()} popupStartingStyle={menuEnter()} trigger={
-        <View role="button" testID="chat-model" accessibilityLabel={L(`Model: ${now()?.name}`, `模型：${now()?.name}`)} hoverStyle={hovered()} activeStyle={{ backgroundColor: colors.press }} focusStyle={focusRing()}
-          style={{ height: touch ? 44 : 28, flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: touch ? 8 : 9, borderRadius: touch ? 22 : 14 }}>
-          <T t="subh" w={now()?.deep ? 600 : 500} c={now()?.deep ? colors.text : colors.muted} lines={1} style={{ flexShrink: 1 }}>{now()?.name ?? ""}</T>
-          <Icon name="chevron-down" size={dense() ? 12 : 13} weight={2.4} tint={colors.muted} />
-        </View>
-      }>
-        <MenuPanel>
-          <Each of={all()} key={(c) => c.id}>{(c) => <MenuRow testID={`chat-model-${c().id}`} label={c().name} checked={c().id === now()?.id} onSelect={() => pickModel(c())}
-            detail={c().deep ? L("Thinks longer, can search the web", "想得更久，会上网查") : L("The usual one, answers in seconds", "平时用的，几秒就回")} />}</Each>
-        </MenuPanel>
-      </Menu>
+      <ModelPicker {...props} choices={all()} chat
+        testID={props.testID ?? "chat-model"} defaultId={props.defaultId ?? all()[0]?.id}
+        title={props.title ?? (props.box ? title() : undefined)} label={props.label ?? (props.box && !pin() ? main()?.name : undefined)}
+        selected={props.selected ?? (props.box ? pin()?.id : props.onReset ? undefined : main()?.id)} onPick={props.onPick ?? pick}
+        onReset={props.onReset ?? (props.box ? reset : undefined)}
+        resetLabel={props.resetLabel ?? (props.box ? L(`Follow main chat · ${main()?.name}`, `跟随主对话 · ${main()?.name}`) : undefined)} />
     </If>
   );
 }

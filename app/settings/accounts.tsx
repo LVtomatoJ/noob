@@ -2,6 +2,9 @@
 import { cleanup, computed, effect, signal, type Signal, View } from "nsh";
 import { cliKey, cliLabel, cliName, patches } from "../hub";
 import { L } from "../i18n";
+import { AGENT_CLIS, type AgentCli } from "../models";
+import { ModelOrder } from "../model-order";
+import { ModelIcon } from "../ui/model-picker";
 import { clock, Field, RunnerPick } from "../parts";
 import { BarButton, Big, Button, colors, dense, Group, H, key, Meter, Row, Segmented, showAlert, Switch, T, touch, V, well } from "../ui";
 import { Editor } from "./editor";
@@ -63,6 +66,22 @@ function accounts(st: Settings) {
   });
   const state = (a: Report) => a.state === "cooldown" && a.until && Date.parse(a.until) <= now() ? "ok" : a.state;
   const hosts = (r: AccountRow) => reports().filter((a) => prefKey(a) === r.pref);
+  // Only the primary answers and judges. Another machine's ready account cannot cover for it.
+  const primaryIssue = (cli: AgentCli) => {
+    const primary = st.hub.status()?.hosts?.find((h) => h.primary);
+    if (!primary) return;
+    const local = reports().filter((a) => a.host === primary.host && a.cli === cli);
+    if (!local.length) {
+      if (primary.clis && !primary.clis.includes(cli)) return L("Not installed on primary", "主机未安装");
+      return;
+    }
+    const enabled = local.filter((a) => pref(prefKey(a)).enabled ?? a.state !== "off");
+    if (!enabled.length) return L("Paused on primary", "主机账号已暂停");
+    if (enabled.some((a) => state(a) === "ok" || state(a) === "off")) return;
+    if (enabled.every((a) => state(a) === "login")) return L("Sign in on primary", "主机需要登录");
+    if (enabled.every((a) => state(a) === "cooldown")) return L("Primary out of quota", "主机额度用完");
+    return L("Check primary accounts", "请检查主机账号");
+  };
   const on = (r: AccountRow) => pref(r.pref).enabled ?? (!hosts(r).length || hosts(r).some((a) => a.state !== "off"));
   const priority = (r: AccountRow) => Number(pref(r.pref).priority) || 0;
   const rank = (r: AccountRow) => order().indexOf(r.cli);
@@ -104,8 +123,12 @@ function accounts(st: Settings) {
   const title = (r: AccountRow) => privName(pref(r.pref).label || hosts(r)[0]?.label || r.fallback);
   const kind = (r: AccountRow) => {
     if (r.kind === "api") return r.host ? "API Key · Host" : "API Key";
-    if (r.kind === "oauth" || (r.cli === "claude" && hosts(r)[0]?.auth === "oauth")) return L("Subscription token", "订阅令牌");
+    if (r.kind === "oauth" || (!st.view()?.effective.models && r.cli === "claude" && hosts(r)[0]?.auth === "oauth")) return L("Subscription token", "订阅令牌");
     if (hosts(r)[0]?.auth === "api") return L("Local API key", "本机 API Key");
+    if (st.view()?.effective.models) {
+      const n = hosts(r).length;
+      return !n ? L("Sign in on a machine", "需在机器上登录") : n === 1 ? L(`Login on ${hosts(r)[0].host}`, `${hosts(r)[0].host} 登录`) : L(`Local logins · ${n} machines`, `本机登录 · ${n} 台`);
+    }
     return hosts(r).length === 1 ? L(`Login on ${hosts(r)[0].host}`, `${hosts(r)[0].host} 自己的登录`) : L("Each machine’s login", "各机器自己的登录");
   };
   const status = (r: AccountRow) => {
@@ -113,7 +136,8 @@ function accounts(st: Settings) {
     const xs = hosts(r), lines: { id: string; text: string; warn: boolean }[] = [];
     const using = xs.filter((a) => a.active && state(a) === "ok"), login = xs.filter((a) => state(a) === "login");
     const where = (hs: Report[]) => hs.length === 1 ? hs[0].host : L(`${hs.length} machines`, `${hs.length} 台`);
-    if (using.length && rank(r) >= 0) lines.push({ id: "active", text: L(`In use · ${where(using)}`, `${where(using)}${using.length === 1 ? " " : ""}在用`), warn: false });
+    if (using.length && st.view()?.effective.models) lines.push({ id: "active", text: L(`Preferred · ${where(using)}`, `首选 · ${where(using)}`), warn: false });
+    else if (using.length && rank(r) >= 0) lines.push({ id: "active", text: L(`In use · ${where(using)}`, `${where(using)}${using.length === 1 ? " " : ""}在用`), warn: false });
     if (login.length) lines.push({ id: "login", text: L(`Sign in · ${where(login)}`, `需要登录 · ${where(login)}`), warn: true });
     const cool = xs.filter((a) => state(a) === "cooldown");
     if (cool.length) {
@@ -124,7 +148,7 @@ function accounts(st: Settings) {
     if (!lines.length) lines.push({ id: "ok", text: ready(r).length ? L("Available", "可用") : L("No report", "暂无上报"), warn: false });
     return lines;
   };
-  return { list, ordered, other, on, order, pref, priority, state, status, hosts, title, kind, ready, available };
+  return { list, ordered, other, on, order, pref, priority, state, status, hosts, title, kind, ready, available, primaryIssue };
 }
 type Accounts = ReturnType<typeof accounts>;
 
@@ -143,12 +167,16 @@ function Rank(props: { n: number; last: boolean; id: string }) {
 export function AccountRows(props: { settings: Settings & { addAccount?: Signal<boolean> } }) {
   const st = props.settings, a = accounts(st), adding = st.addAccount ?? signal(false);
   const editing = signal<AccountRow | null>(null);
+  const modern = () => !!st.view()?.effective.models;
+  const byRunner = (cli: string) => a.list().filter((r) => r.cli === cli);
+  const live = (rows: AccountRow[]) => rows.filter((r) => a.on(r) && a.ready(r).length).length;
   cleanup(() => adding.set(false));
   void st.loadSecrets();
   // Read only the credential in use for each shared account, never the host or any other key.
   const peek = signal<Record<string, string>>({});
   let peeked = "";
   effect(() => {
+    if (!st.view() || modern()) return; // the new list needs only machine reports, never credential values
     const names = a.list().map(keyOf).filter((k): k is string => !!k).sort();
     const stamp = names.map((n) => `${n}@${st.secrets()?.find((k) => k.name === n)?.updated}`).join(",");
     if (stamp === peeked) return;
@@ -169,15 +197,20 @@ export function AccountRows(props: { settings: Settings & { addAccount?: Signal<
   const pick = (patch: Record<string, unknown>) => { if (!st.saving()) void st.save(patch); };
   const row = (r: () => AccountRow, i?: () => number) => {
     const mark = () => peek()[keyOf(r()) ?? ""];
-    const statuses = computed(() => a.status(r())), name = () => withCli(r().cli, a.title(r()));
+    const statuses = computed(() => a.status(r())), name = () => modern() ? a.title(r()) : withCli(r().cli, a.title(r()));
+    const subtitle = () => {
+      if (!modern()) return a.kind(r());
+      const kind = r().keys.length ? L("Shared", "共享") + " · " + a.kind(r()) : a.kind(r());
+      return a.priority(r()) && byRunner(r().cli).length > 1 ? L(`${kind} · Priority ${a.priority(r())}`, `${kind} · 优先级 ${a.priority(r())}`) : kind;
+    };
     const say = (warn: boolean) => <Each of={statuses().filter((s) => s.warn === warn)} key={(s) => s.id}>
       {(s) => <T t="subh" testID={`account-status-${r().pref}-${s().id}`} num align={warn ? undefined : "right"} c={warn ? colors.warn : colors.muted}>{s().text}</T>}
     </Each>;
     return (
-      <Row testID={`account-${r().pref}`} title={name()} lines={2} w={i ? 600 : 400} sub={a.kind(r())} go
+      <Row testID={`account-${r().pref}`} title={name()} lines={2} w={i ? 600 : 400} sub={subtitle()} subLines={2} go
         label={[i && i() + 1, name(), a.kind(r()), ...statuses().map((x) => x.text)].filter(Boolean).join("，")}
-        icon={i ? undefined : "key"} minHeight={i ? (dense() ? 58 : 72) : undefined}
-        lead={i ? <Rank n={i() + 1} last={i() + 1 === a.ordered().length} id={r().pref} /> : undefined}
+        icon={i || modern() ? undefined : "key"} minHeight={i ? (dense() ? 58 : 72) : undefined}
+        lead={modern() ? <ModelIcon cli={r().cli} size={dense() ? 21 : 25} /> : i ? <Rank n={i() + 1} last={i() + 1 === a.ordered().length} id={r().pref} /> : undefined}
         below={<><If when={mark()}><T testID={`account-peek-${r().pref}`} mono t="cap" c={colors.muted} lines={1}>{mark()}</T></If>{say(true)}</>}
         end={<V style={{ maxWidth: "50%" }}>{say(false)}</V>}
         onPress={() => editing.set(r())} />
@@ -185,6 +218,7 @@ export function AccountRows(props: { settings: Settings & { addAccount?: Signal<
   };
   return (
     <>
+      <If when={modern()} else={<>
       <V gap={16}>
         <V gap={2}>
           <H gap={8}>
@@ -214,6 +248,28 @@ export function AccountRows(props: { settings: Settings & { addAccount?: Signal<
       </If>
       <If when={st.view() && options().length && (!two() || options().length > 2)}>
         <Group><Row title={L("Order", "顺序")} end={<View style={{ maxWidth: "78%" }}><RunnerPick hideLabel view={st.view()!} area="general" own={a.order()} save={pick} testID="account-runners" /></View>} /></Group>
+      </If>
+      </>}>
+        <Group testID="account-models" title={L("Models & fallback order", "模型与切换顺序")}>
+          <ModelOrder view={st.view()!} full kind="router" warning={a.primaryIssue} save={st.save} testID="account-router" />
+          <ModelOrder view={st.view()!} full kind="tasks" save={st.save} testID="account-runners" />
+          <ModelOrder view={st.view()!} full kind="judge" warning={a.primaryIssue} save={st.save} testID="account-judge" />
+        </Group>
+        <V gap={6}>
+          <H gap={10}>
+            <T t="title2" w={600} header>{L("Accounts", "账号")}</T>
+            <T t="subh" c={colors.muted} testID="accounts-ready">{L(`${live(a.list())} of ${a.list().length} available`, `${a.list().length} 个中有 ${live(a.list())} 个可用`)}</T>
+            <View style={{ flex: 1 }} />
+            <If when={!st.addAccount}><BarButton testID="account-new" icon="plus" label={L("Add account", "添加账号")} disabled={!st.secrets()} onPress={() => adding.set(true)} /></If>
+          </H>
+          <T t="subh" c={colors.muted}>{L("Chat and reviews run on the primary. Tasks can use other machines. Open an account to check quota or set its priority within a runner.", "对话和审核在主机上运行，任务可分给其他机器。点开账号查看额度，或调整同一运行器内的优先级。")}</T>
+        </V>
+        <Each of={AGENT_CLIS.filter((cli) => byRunner(cli).length)} key={(cli) => cli}>{(cli) =>
+          <Group title={cliName(cli())} testID={`accounts-${cli()}`} trailing={L(`${live(byRunner(cli()))} available`, `${live(byRunner(cli()))} 个可用`)}>
+            <Each of={byRunner(cli())} key={(r) => r.pref}>{(r) => row(r)}</Each>
+          </Group>
+        }</Each>
+        <If when={!a.list().length}><Button label={L("Add account", "添加账号")} disabled={!st.secrets()} onPress={() => adding.set(true)} /></If>
       </If>
       <If when={editing() || adding()}>
         <AccountEditor st={st} accounts={a} account={editing()} close={() => { editing.set(null); adding.set(false); }} />
@@ -250,8 +306,10 @@ function MachineReports(props: { st: Settings; a: Accounts; r: AccountRow; busy:
   };
   const detail = (h: Report) => {
     const state = a.state(h);
-    const text = state === "ok" && h.active ? L("In use", "在用") : ACCOUNT_STATE()[state]?.[0];
-    return [text, state === "cooldown" && h.until && L(`back at ${clock(h.until)}`, `${clock(h.until)} 恢复`), h.identity && priv(h.identity), h.model].filter(Boolean).join(" · ");
+    const modern = !!st.view()?.effective.models;
+    const text = state === "ok" && h.active ? modern ? L("Preferred", "首选") : L("In use", "在用") : ACCOUNT_STATE()[state]?.[0];
+    const model = h.model && modern ? L(`Task default · ${h.model}`, `任务默认 · ${h.model}`) : h.model;
+    return [text, state === "cooldown" && h.until && L(`back at ${clock(h.until)}`, `${clock(h.until)} 恢复`), h.identity && priv(h.identity), model].filter(Boolean).join(" · ");
   };
   return (
     <If when={reports().length}>
@@ -271,6 +329,8 @@ function MachineReports(props: { st: Settings; a: Accounts; r: AccountRow; busy:
 
 function AccountEditor(props: { st: Settings; accounts: Accounts; account: AccountRow | null; close: () => void }) {
   const { st, accounts: a, account: r } = props;
+  const provider = signal<AgentCli>("claude");
+  const local = () => !r && provider() !== "claude";
   const name = signal(""), kind = signal<"oauth" | "api">("oauth"), token = signal(""), apiKey = signal(""), base = signal("");
   const label = signal(r ? a.title(r) : ""), prio = signal(r ? String(a.priority(r)) : ""), enabled = signal(!r || a.on(r));
   const note = signal(""), busy = signal(false), addingHost = signal(false);
@@ -376,9 +436,9 @@ function AccountEditor(props: { st: Settings; accounts: Accounts; account: Accou
   );
   return (
     <Editor id="account" settings={st} open title={r ? a.title(r) : L("Add account", "添加账号")}
-      sub={r ? a.kind(r) : L("Every machine can use this account.", "所有机器都能用这个账号。")}
-      note={note()} ready={ready()} busy={busy()} save={save} close={props.close}
-      action={r ? L("Save", "保存") : L("Add", "添加")}
+      sub={r ? a.kind(r) : local() ? L("Sign in on the machine that runs the work.", "在执行任务的机器上登录。") : L("Every machine can use this account.", "所有机器都能用这个账号。")}
+      note={note()} ready={local() || ready()} busy={busy()} save={local() ? async () => true : save} close={props.close}
+      action={r ? L("Save", "保存") : local() ? L("Done", "知道了") : L("Add", "添加")}
       remove={r?.keys.length ? { question: L(`Delete account ${a.title(r)}?`, `删除账号 ${a.title(r)}？`),
         detail: L("Machines stop using it at their next key refresh, within a minute.", "各机器下次刷新密钥时就会停用，最多一分钟。"),
         run: async () => {
@@ -386,6 +446,15 @@ function AccountEditor(props: { st: Settings; accounts: Accounts; account: Accou
           return true;
         } } : undefined}>
       {(submit) => <>
+        <If when={!r && st.view()?.effective.models}>
+          <Segmented fill label={L("Runner", "运行器")} value={provider()} onChange={(c) => { provider.set(c); note.set(""); }}
+            options={AGENT_CLIS.map((c) => ({ value: c, label: cliName(c), testID: `add-${c}` }))} />
+        </If>
+        <If when={!local()} else={<V gap={12}>
+          <T>{L("Open a terminal on the machine and run", "在那台机器上打开终端，运行下面的命令")}</T>
+          <T mono select t="head" testID="account-login-command">{provider() === "codex" ? "codex login" : "agy"}</T>
+          <T t="subh" c={colors.muted}>{L("Complete sign-in there. The account appears here after the machine reports it. Additional logins can be configured under [[accounts]].", "在机器上完成登录，下次上报后就会出现在这里。多个独立登录可在配置的 [[accounts]] 中添加。")}</T>
+        </V>}>
         {r ? existing(r) : <>
           <Field label={L("Name", "名称")} value={name()} onChange={(v) => { name.set(v); note.set(""); }} placeholder="work" testID="account-name" maxLength={40} autoFocus />
           <Segmented value={kind()} onChange={kind.set} fill label={L("Sign in with", "登录方式")}
@@ -404,6 +473,7 @@ function AccountEditor(props: { st: Settings; accounts: Accounts; account: Accou
         <If when={r}>
           <Row title={L("Use this account", "使用这个账号")} sub={L("Turn off to pause it on every machine.", "关闭后所有机器暂停使用。")} subLines={0}
             end={<Switch testID="account-enabled" label={L("Use this account", "使用这个账号")} checked={enabled()} onChange={enabled.set} />} />
+        </If>
         </If>
       </>}
     </Editor>

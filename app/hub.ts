@@ -1,4 +1,5 @@
 // noob: the server's shapes and the pure logic of the timeline (no UI, no I/O), shared by App.tsx and the tests.
+import { type AgentCli, type ModelChoice, type ModelPatch, type ModelSettings, modelsShown } from "./models";
 import { isAck, saidTo, settles } from "./answers";
 import { L } from "./i18n";
 
@@ -23,6 +24,8 @@ export type HubEvent = {
   do?: string;
   /** Of such an answer, the name of the model that gave it, when it is not the usual one. Of the owner's message, the id of the one they picked. */
   model?: string;
+  /** A separate preference for the work itself, independent of the conversational model. */
+  run_model?: string;
   /** Of the owner's message: "ask" only wants an answer and changes nothing, "do" hands over a line Noob wrote. */
   mode?: "ask" | "do";
   options?: string[];
@@ -42,6 +45,7 @@ export type ProposalItem = { n: number; title: string; why?: string; project?: s
 export type HostInfo = {
   host: string;
   caps: string[];
+  worker_disabled?: boolean;
   /** The fleet's primary: it runs the server, routines and the judge. */
   primary?: boolean;
   seen?: string;
@@ -133,6 +137,8 @@ export function whyFailed(text: string): { text: string; raw?: string } {
 }
 export type TaskInfo = {
   id: string; title: string; agent: string; host?: string; state?: string;
+  /** Failed tasks keep these requirements on retry. `host` is only the machine that last claimed the task. */
+  required_host?: string; requires?: string;
   /** state "nohost": what the task needs that no online machine has ("os:windows"). */
   needs?: string;
   started?: string; created?: string; finished?: string; updated?: string; attempt?: string; decision?: string; cli?: string; model?: string;
@@ -214,10 +220,12 @@ export type Status = {
   skills?: { rev: number; mode: "review" | "auto"; pending: number };
   /** The models the owner may pick for the chat, the usual one first. Absent on an older primary. */
   chat?: ChatChoice[];
+  taskModels?: ModelChoice[];
+  taskOrders?: ModelSettings["orders"];
   /** The server's view of the primary; it is what pushes everything above. `asks`: it passes on what a message says about how to answer it. */
-  hub?: { online: boolean; seen?: string; asks?: boolean };
+  hub?: { online: boolean; seen?: string; asks?: boolean; models?: boolean };
 };
-export type ChatChoice = { id: string; name: string; /** It thinks longer, and can search the web. */ deep?: boolean };
+export type ChatChoice = ModelChoice;
 /** The fleet knows a message that only asks, a press that hands work over, and the owner's pick of a model. An older one takes every message as it always did. */
 export const canAsk = (s: Status | null): boolean => !!s?.chat?.length && (!s.hub || !!s.hub.asks);
 
@@ -520,8 +528,13 @@ export type Automation = {
    *  machine runs its own copy. `task` false: Noob's own housekeeping, no agent runs. */
   only_if?: string; on_change?: boolean; each?: boolean; task?: boolean;
   last?: string; next?: string;
+  /** A legacy runner pin (or "auto" once released), and the fallback list from before the fleet migrated to skills. */
+  cli?: string; clis_legacy?: string[]; clis_preference?: string[];
   clis?: string[]; clis_own?: string[] | null; autonomy?: Autonomy; autonomy_own?: Autonomy | null;
 };
+
+/** As in work.ts, a former role's own list precedes general. An unconfigured role uses general or fleet preference. */
+export const legacyOrder = (a: Automation, models?: ModelSettings) => a.clis_legacy ?? (!models?.orders.general ? a.clis_preference : undefined);
 
 export const automationTitle = (a: Automation): string => (a.titles ? L(a.titles.en, a.titles.zh) : a.desc) || a.name;
 /** The automation's id, for a run of an earlier version that is called by it. */
@@ -538,6 +551,7 @@ export type SettingsView = {
     /** The team's level, and the CLIs of all work without a list of its own, in order. */
     autonomy: Autonomy;
     clis?: string[];
+    models?: ModelSettings;
     routines: Automation[];
     max_parallel: number | null;
     /** The time zone schedules are read in, the primary's ("Asia/Shanghai"). */
@@ -608,6 +622,7 @@ export function settingsShown(v: SettingsView): SettingsView {
   const state = e.slack && typeof saved.enabled === "boolean" && saved.enabled !== e.slack.rules.enabled
     ? (saved.enabled ? "connecting" : "off") : e.slack?.state;
   const level = current.autonomy?.level ?? e.autonomy, general = current.clis?.areas?.general ?? e.clis;
+  const models = e.models && modelsShown(e.models, current as ModelPatch);
   /** What the owner set for one area; null: they set it back to the default. */
   const own = <T,>(table: Record<string, T | null> | undefined, area: string, reported: T | null | undefined): T | null => (table && area in table ? table[area] : reported) ?? null;
   // an automation made a moment ago: the primary has not reported it yet
@@ -616,12 +631,17 @@ export function settingsShown(v: SettingsView): SettingsView {
   return { ...v, options: { ...v.options, clis: v.options?.clis ?? [], autonomy: v.options?.autonomy ?? [] }, effective: { ...e,
     autonomy: level,
     clis: general,
+    ...(models ? { models } : {}),
     routines: [...e.routines, ...made].filter((r) => !current.routines?.[r.name]?.removed).map((r) => {
       const clis_own = own(current.clis?.areas, r.name, r.clis_own), autonomy_own = own(current.autonomy?.areas, r.name, r.autonomy_own);
       const saved = current.routines?.[r.name]; // null: set back to how it was shipped
+      const cli = saved?.cli ?? r.cli, project = saved?.project ?? r.project;
+      // A newer primary reports every layer. Older ones only gave us the outcome of project/legacy inheritance.
+      const inherited = models ? (project && models.orders[project]) || legacyOrder(r, models) || general
+        : r.cli || r.clis_own || cliKey(r.clis ?? []) === cliKey(e.clis ?? []) ? general : r.clis;
       // the next run of a schedule the primary has not taken over yet would be the old one's
       return { ...r, ...saved, titles: saved?.desc ? undefined : r.titles, next: saved?.every && saved.every !== r.every ? undefined : r.next, clis_own, autonomy_own,
-        clis: clis_own ?? (r.clis_own || cliKey(r.clis ?? []) === cliKey(e.clis ?? []) ? general : r.clis), autonomy: autonomy_own ?? (r.autonomy_own || r.autonomy === e.autonomy ? level : r.autonomy) };
+        clis: cli && cli !== "auto" ? [cli] : clis_own ?? inherited, autonomy: autonomy_own ?? (r.autonomy_own || r.autonomy === e.autonomy ? level : r.autonomy) };
     }),
     max_parallel: current.host?.max_parallel ?? e.max_parallel,
     media_days: current.media_days ?? e.media_days,
@@ -639,7 +659,7 @@ export const mediaDaysOf = (v: SettingsView | null | undefined): number => {
   return MEDIA_DAYS.includes(d) ? d : 7;
 };
 
-export type SlackRules = { enabled: boolean; channels: string[]; daily_limit: number; signature: string };
+export type SlackRules = { enabled: boolean; channels: string[]; daily_limit: number; signature: string; cli?: AgentCli | "auto" };
 /** One line of a Slack Check (src/slack.ts `checkSlack`): id "app_token", "user_token", "scope:<s>" or "channel:<ID>". */
 export type SlackCheckItem = { id: string; status: "ok" | "warn" | "fail"; detail?: string; code?: string };
 export type SlackCheck = { at: string; items: SlackCheckItem[] };
@@ -659,10 +679,10 @@ export const slackCreateUrl = (manifest: unknown) => `https://api.slack.com/apps
 /** Channel IDs typed by the owner ("C0123ABCD, C0456" or links to them) → the IDs. */
 export const slackChannels = (text: string): string[] => [...new Set((text.toUpperCase().match(/\b[CGD](?=[A-Z0-9]*\d)[A-Z0-9]{6,14}\b/g) ?? []))];
 /** How Noob's default signature reads in Slack (src/slack.ts `signature`), for the settings preview. */
-export const slackSignature = (user?: string) => `🤖 Noob · Opus 5.6 acting for @${user || "you"}`;
+export const slackSignature = (user?: string, model = "Opus 5.6") => `🤖 Noob · ${model} acting for @${user || "you"}`;
 
 export type DiscordGuildRule = { id: string; name?: string; channels: string[] };
-export type DiscordRules = { enabled: boolean; guilds: DiscordGuildRule[]; daily_limit: number; signature: string; keywords?: string[] };
+export type DiscordRules = { enabled: boolean; guilds: DiscordGuildRule[]; daily_limit: number; signature: string; keywords?: string[]; cli?: AgentCli | "auto" };
 export type DiscordView = {
   state: "off" | "setup" | "connecting" | "connected" | "error";
   bot?: string; app?: string; error?: string;
@@ -683,11 +703,11 @@ export function toggleDiscordChannel(guilds: DiscordGuildRule[], guild: { id: st
   g.channels = on ? [...new Set([...g.channels, channel])] : g.channels.filter((c) => c !== channel);
   return list.filter((x) => x.channels.length);
 }
-export const discordSignature = () => "🤖 Noob · Opus 5.6 acting for the maintainers";
+export const discordSignature = (model = "Opus 5.6") => `🤖 Noob · ${model} acting for the maintainers`;
 
 /** What the owner set for one area of work (an automation's name, a project's slug, "general"), or null while it follows
  *  the default. Areas that only config.toml names are reported with their automation (`clis_own`, `autonomy_own`). */
-export const areaClis = (v: SettingsView | null, area: string): string[] | null => (v?.current as { clis?: { areas?: Record<string, string[] | null> } } | undefined)?.clis?.areas?.[area] ?? null;
+export const areaClis = (v: SettingsView | null, area: string): string[] | null => v?.effective.models?.orders[area] ?? (v?.current as ModelPatch | undefined)?.clis?.areas?.[area] ?? null;
 export const areaAutonomy = (v: SettingsView | null, area: string): Autonomy | null => (v?.current as { autonomy?: { areas?: Record<string, Autonomy | null> } } | undefined)?.autonomy?.areas?.[area] ?? null;
 
 /** The settings changes the app sends with PUT /api/settings. */

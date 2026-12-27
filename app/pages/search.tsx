@@ -84,7 +84,7 @@ function saidHit(d: Desk, e: { id: string; ts: string; from: string; text: strin
 /** The settings' sections, by the ids `openSettings` takes, with other words they are looked for by. */
 const SETTINGS = (): [Section, string, string][] => [
   ["notify", L("Notifications", "通知"), "push quiet hours 推送 免打扰 提醒"], ["permissions", L("How far Noob goes by itself", "Noob 能自己做到哪一步"), "permissions autonomy approval 权限 自主 审批"], ["commands", L("Commands", "常用指令"), "slash 斜杠"],
-  ["mcp", "MCP", "servers tools secrets keys 服务 工具 密钥"], ["claude", L("AI accounts", "AI 账号"), "claude codex antigravity token quota 令牌 订阅 额度"], ["slack", "Slack", ""], ["discord", "Discord", "community 社区"],
+  ["mcp", "MCP", "servers tools secrets keys 服务 工具 密钥"], ["claude", L("Models & accounts", "模型与账号"), "model order fallback 模型 顺序 候补 claude codex antigravity token quota 令牌 订阅 额度"], ["slack", "Slack", ""], ["discord", "Discord", "community 社区"],
   ["general", L("Appearance and language", "外观与语言"), "theme dark light 主题 深色 浅色 english 中文"], ["storage", L("Storage", "存储"), "images disk 图片 磁盘"], ["version", L("Version", "版本"), "update upgrade 更新 升级"],
   ["account", L("Account and connection", "账号与连接"), "server sign out logout ip privacy 服务器 退出 登录 白名单 隐私"],
 ];

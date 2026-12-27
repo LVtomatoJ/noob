@@ -128,6 +128,23 @@ test("task changes, pulls and source message appear in status, tasks list and ta
   expect((await owner("/api/tasks/get?id=T-0202")).json).toMatchObject({ changes: { files: 3 }, pulls: [{ url: "https://github.com/acme/website/pull/39", title: "Compress images", state: "merged" }], message: "ev-msg-2" });
 });
 
+test("retry placement is distinct from the last worker in status and both task detail APIs", async () => {
+  const { owner, machine } = await localHub();
+  const st = localStore({ acts: {}, status: () => ({}), feed: () => [], root: DATA });
+  for (const [id, host] of [["T-0501", "studio"], ["T-0502", "any"]]) {
+    const path = `tasks/failed/${id}.md`;
+    const requires = "os:macos,ios|xcode";
+    writeDoc(P(path), { id, title: "Build", claimed_by: "previous", host, requires, finished: new Date().toISOString() }, "test");
+    const content = Buffer.from(await Bun.file(P(path)).text()).toString("base64");
+    expect((await machine("/api/files/commit", { body: { msg: "seed", changes: [{ path, base_version: 0, content }] } })).status).toBe(200);
+    const detail = (await owner("/api/tasks/get?id=" + id)).json;
+    for (const row of [hubStatus().recent.find((t) => t.id === id), taskInfo(st, id), detail]) {
+      expect(row).toMatchObject({ id, state: "failed", host: "previous", requires });
+      expect(row.required_host).toBe(host === "any" ? undefined : host);
+    }
+  }
+});
+
 test("Worker and local server enforce auth, state checks, and older-primary detection on retry and restore", async () => {
   const { owner, machine } = await localHub();
   const doc = (m: Record<string, string>, b = "body") => Buffer.from(`---\n${Object.entries(m).map(([k, v]) => `${k}: ${v}`).join("\n")}\n---\n${b}`).toString("base64");

@@ -14,9 +14,10 @@ const repo = 'https://github.com/LVtomatoJ/noob';
 const canonical = new URL(asset(language === 'en' ? '' : 'zh-CN/'), Astro.site);
 const scripts = 'https://raw.githubusercontent.com/LVtomatoJ/noob/main';
 const latest = `${repo}/releases/latest/download`;
-// Direct desktop downloads; the client needs Apple silicon on macOS.
+// The macOS button downloads the Apple silicon build. Show the Intel download alongside it.
 const desktop = [
   { id: 'macos', label: 'macOS', href: `${latest}/noop-macos-arm64.zip` },
+  { id: 'intel', label: 'Intel Mac', href: `${latest}/noop-macos-x86_64.zip` },
   { id: 'windows', label: 'Windows', href: `${latest}/noop-windows-x86_64.zip` },
   { id: 'linux', label: 'Linux', href: `${latest}/noop-linux-x86_64.tar.gz` },
 ];

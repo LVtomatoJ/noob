@@ -1,5 +1,6 @@
 // The connection to a hub: the saved address and session, the live feed and status, and the demo switch.
 import { computed, host, localeSettings, setColorScheme, Storage, signal, untracked, effect, lifecycle } from "nsh";
+import { type ChatProgress, readProgress } from "./chat-progress";
 import { isDemo, DEMO_URL, DEMO_TOKEN, type Socket, hubFetch, openSocket } from "./demo";
 import { asksOf, type ChatChoice, normalizeUrl, tidyTitles, type HubEvent, type Status, merge, wsUrl, type Attachment, type SettingsView } from "./hub";
 import { LANG_KEY, lang, L } from "./i18n";
@@ -17,11 +18,27 @@ export const KEYS = { url: "hub.url", token: "hub.token", email: "hub.email", th
 /** The model the owner picked for the chat on this device, "" for the usual one. */
 export const chatModel = signal("");
 export function pickModel(c: ChatChoice) {
-  chatModel.set(c.deep ? c.id : "");
-  Storage.setItem(KEYS.model, untracked(chatModel));
+  chatModel.set(c.deep || c.fast ? c.id : "");
+  void Storage.setItem(KEYS.model, untracked(chatModel)).catch(() => {});
 }
-/** The one a message goes to now: the usual one again where the fleet has the picked one no longer. */
-export const modelNow = (s: Status | null): ChatChoice | undefined => s?.chat?.find((c) => c.deep && c.id === chatModel()) ?? s?.chat?.[0];
+
+/** The latest explicit project and task picks on this device. An absent pick follows the main chat.
+ * Keep the actual id even for the first model: the main chat might have picked a different one. */
+type BoxPick = { url: string; box: string; id: string };
+const PICKS = "hub.modelPicks", KEEP_PICKS = 128, picks = signal<BoxPick[]>([]);
+export function pickBoxModel(url: string, box: string, c?: ChatChoice) {
+  const rest = untracked(picks).filter((p) => p.url !== url || p.box !== box);
+  picks.set(c ? [{ url, box, id: c.id }, ...rest].slice(0, KEEP_PICKS) : rest);
+  void Storage.setItem(PICKS, JSON.stringify(untracked(picks))).catch(() => {});
+}
+export function boxModel(s: Status | null, url: string, box?: string) {
+  if (!box) return;
+  const id = picks().find((p) => p.url === url && p.box === box)?.id;
+  return s?.chat?.find((c) => c.id === id);
+}
+/** The sender and the picker use the same fallback when this machine loses a model. */
+export const modelNow = (s: Status | null, url = "", box?: string): ChatChoice | undefined =>
+  boxModel(s, url, box) ?? s?.chat?.find((c) => c.id === chatModel()) ?? s?.chat?.[0];
 
 // ---------------------------------------------------------------- settings & connection
 
@@ -53,6 +70,10 @@ export async function loadConfig(): Promise<Boot> {
   lang.set(saved === "en" || saved === "zh" ? saved : /^zh\b/i.test(localeSettings().languages[0] ?? "") ? "zh" : "en");
   revealed.set((await Storage.getItem(PRIVATE_KEY)) === "1");
   chatModel.set((await Storage.getItem(KEYS.model)) ?? "");
+  try {
+    const saved = JSON.parse((await Storage.getItem(PICKS)) ?? "[]");
+    if (Array.isArray(saved)) picks.set(saved.filter((p) => typeof p?.url === "string" && typeof p.box === "string" && typeof p.id === "string").slice(0, KEEP_PICKS));
+  } catch { /* Unreadable picks leave conversations following the main chat. */ }
   let url = (await Storage.getItem(KEYS.url)) ?? "";
   const token = (await Storage.getItem(KEYS.token)) ?? "";
   if (!url && page.origin) url = page.origin;
@@ -132,6 +153,15 @@ export const forgetKept = async (url: string) => { await Storage.removeItem(kept
 export function createHub(cfg: Config) {
   const events = signal<HubEvent[]>([]);
   const status = signal<Status | null>(null);
+  // Best-effort socket updates, never part of the saved feed. A reply removes its pending stage.
+  const progress = signal<ChatProgress[]>([]);
+  effect(() => {
+    const all = events(), current = untracked(progress);
+    if (!current.length) return;
+    const done = new Set(all.map((e) => e.re).filter(Boolean));
+    const pending = current.filter((p) => !done.has(p.id));
+    if (pending.length < current.length) progress.set(pending);
+  });
   const conn = signal<Conn>("connecting");
   const blockedIp = signal("");
   const loaded = signal(false);
@@ -242,7 +272,7 @@ export function createHub(cfg: Config) {
 
   function stream() {
     if (disposed || untracked(conn) === "unauthorized" || (socket && socket.readyState < 2)) return;
-    const ws = openSocket(wsUrl(cfg.url, cfg.token));
+    const ws = openSocket(wsUrl(cfg.url, cfg.token) + "&chat=1");
     socket = ws;
     ws.onopen = () => {
       const reconnect = openedOnce;
@@ -259,8 +289,11 @@ export function createHub(cfg: Config) {
       if (ws === socket) { lastFrame = Date.now(); hear(); }
       if (m.data === "pong") return;
       try {
-        const d = tidyTitles(JSON.parse(String(m.data)) as HubEvent & { $status?: Status });
-        if (d.$status) setStatus(d.$status);
+        const d = tidyTitles(JSON.parse(String(m.data)) as HubEvent & { $status?: Status; $chat?: unknown });
+        if ("$chat" in d) {
+          const p = readProgress(d.$chat);
+          if (p && !untracked(events).some((e) => e.re === p.id)) progress.update((xs) => [...xs.filter((x) => x.id !== p.id).slice(-31), p]);
+        } else if (d.$status) setStatus(d.$status);
         else events.update((evs) => merge(evs, [d]));
       } catch {
         /* not JSON */
@@ -289,7 +322,7 @@ export function createHub(cfg: Config) {
     return ((await r.json()) as { url: string }).url;
   }
 
-  async function send(text: string, replyTo: string | null, files: Attachment[] = [], thread = false, clientId?: string, channel?: string, how: Pick<HubEvent, "mode" | "model"> = {}) {
+  async function send(text: string, replyTo: string | null, files: Attachment[] = [], thread = false, clientId?: string, channel?: string, how: Pick<HubEvent, "mode" | "model" | "run_model"> = {}) {
     const attachments: string[] = [];
     for (const f of files) attachments.push(await upload(f));
     const r = await hubFetch(`${cfg.url}/api/messages`, {
@@ -401,5 +434,5 @@ export function createHub(cfg: Config) {
   };
   /** Nothing said now would arrive: an answer is not offered. False during a short reconnect, which it survives. */
   const offline = computed(() => asOf() !== null && cut());
-  return { events, status, conn, asOf, offline, trying, reconnect, blockedIp, loaded, send, settings, api, logout, dispose, cfg };
+  return { events, status, progress, conn, asOf, offline, trying, reconnect, blockedIp, loaded, send, settings, api, logout, dispose, cfg };
 }

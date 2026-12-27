@@ -36,14 +36,16 @@ function model(send: (text: string) => string): Model {
   return { open: async () => ({ send: async (text) => send(text), close() {} }) };
 }
 
-test("auth failover replays context and retries the failed turn on the API account", async () => {
+test("auth failover transfers context but spends only one API call on the failed turn", async () => {
   const seen: string[] = [];
   const subscription = model((t) => { if (t === "next") throw new Error("usage limit"); return "ok"; });
   const api = model((t) => { seen.push(t); return "api reply"; });
   const session = await new FallbackModel([subscription, api], undefined, (e) => /usage limit/.test(String(e))).open("system");
   await session.send("first");
   expect(await session.send("next")).toBe("api reply");
-  expect(seen).toEqual(["first", "next"]);
+  expect(seen).toHaveLength(1);
+  expect(seen[0]).toContain('"input":"first","assistant":"ok"');
+  expect(seen[0]).toEndWith("next");
   session.close();
 });
 

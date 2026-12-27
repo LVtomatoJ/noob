@@ -79,7 +79,7 @@ export function taskModel(d: Desk, id: string) {
     if (previous && previous !== now && now !== "active") refresh();
     previous = now;
   });
-  async function act(action: Action, options: { done?: true; cli?: string } = {}) {
+  async function act(action: Action, options: { done?: true; cli?: string; model?: string } = {}) {
     if (busy() || gone) return;
     const before = listed()?.state, from = state();
     sending.set(true);

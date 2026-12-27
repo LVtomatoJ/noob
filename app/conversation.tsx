@@ -5,6 +5,7 @@ import {
 } from "nsh";
 import { saidTo, settles } from "./answers";
 import { channelDigest } from "./channels";
+import type { ChatProgress } from "./chat-progress";
 import type { Desk } from "./desk";
 import { answeredIds, asksOf, canAsk, dayLabel, type HubEvent, isAsk, merge, offers, type Row, rows, unanswered } from "./hub";
 import { L } from "./i18n";
@@ -34,6 +35,18 @@ export const conversationNow = () => mounted().findLast((c) => c.shown());
 /** The card a bare choice typed there answers ("B", "1,3", "全部"): it never becomes a new job. */
 export const cardFor = (text: string, files: unknown[]) => (files.length ? undefined : conversationNow()?.pending((e) => offers(e, text))?.ref);
 
+function lookupLabel({ stage, lookup, count }: ChatProgress) {
+  if (!lookup) return "";
+  const subject = {
+    tasks: count ? L(count === 1 ? "1 task" : `${count} tasks`, ` ${count} 个任务`) : L("tasks", "任务"),
+    decisions: L("decisions", "决策卡"), status: L("machine status", "节点状态"),
+    feed: L("recent messages", "近期消息"), memory: L("memory", "记忆"),
+    skills: L("skills", "技能"), routines: L("automations", "自动化"), github: L("GitHub", " GitHub"),
+    records: L("records", "相关记录"),
+  }[lookup];
+  return stage === "tools" ? L(`Looking up ${subject}`, `正在查${subject}`) : L(`Reviewing ${subject}`, `正在核对${subject}`);
+}
+
 /** What stands at the end of a conversation while the chat still owes the last message in it an answer; "" while it does not. */
 export function thinking(hub: Hub, said: () => HubEvent[]) {
   const now = signal(Date.now());
@@ -41,15 +54,30 @@ export function thinking(hub: Hub, said: () => HubEvent[]) {
   effect(() => { // it is not said for ever
     if (!last()) return;
     now();
-    const timer = setTimeout(() => now.set(Date.now()), 10_000);
+    const timer = setTimeout(() => now.set(Date.now()), 5_000);
     cleanup(() => clearTimeout(timer));
   });
   return computed(() => {
-    const e = last(), name = e?.model && hub.status()?.chat?.find((c) => c.id === e.model)?.name;
-    return !e ? "" : name ? L(`${name} is thinking…`, `${name} 正在想…`) : L("Thinking…", "正在想…");
+    const e = last();
+    if (!e) return "";
+    const p = hub.progress?.().find((x) => x.id === e.id);
+    const model = p?.model ?? e.model, name = model && hub.status()?.chat?.find((c) => c.id === model)?.name;
+    const elapsed = Math.max(0, Math.floor((now() - Date.parse(e.ts)) / 1000));
+    const detail = p && lookupLabel(p);
+    const label = p ? {
+      queued: L("Waiting for the previous reply", "等待上一条回复"),
+      preparing: L("Reading the conversation", "正在读取对话"),
+      model: detail || L("Thinking…", "正在想…"),
+      tools: detail || L("Looking up information", "正在查资料"),
+      fallback: L("Trying a backup", "正在切换候补"),
+      responding: L("Preparing a response", "正在整理回复"),
+    }[p.stage] : "";
+    const who = p?.stage === "fallback" && !p.model ? "" : name;
+    const what = label ? [who, label].filter(Boolean).join(" · ") : name ? L(`${name} is thinking…`, `${name} 正在想…`) : L("Thinking…", "正在想…");
+    return [what, p?.round && p.round > 1 ? L(`Round ${p.round}`, `第 ${p.round} 轮`) : "", elapsed >= 5 ? L(`${elapsed}s`, `${elapsed} 秒`) : ""].filter(Boolean).join(" · ");
   });
 }
-export const Thinking = (props: { text: string }) => <View style={{ paddingVertical: dense() ? 6 : 10 }}><Live testID="thinking">{props.text}</Live></View>;
+export const Thinking = (props: { text: string }) => <View style={{ paddingVertical: dense() ? 6 : 10 }}><Live lines={2} testID="thinking">{props.text}</Live></View>;
 
 export function Conversation(props: {
   desk: Desk;

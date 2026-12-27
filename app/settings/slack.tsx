@@ -5,7 +5,7 @@ import { L } from "../i18n";
 import type { Hub } from "../look";
 import { Field } from "../parts";
 import { colors, IconButton, Icon, Button, Row, T, touch } from "../ui";
-import { Connection, ReplyField, Steps, UpdatePrimary, type Wrap } from "./connection";
+import { Connection, ReplyField, Steps, UpdatePrimary, type Wrap, watchModel } from "./connection";
 import { Editor } from "./editor";
 import type { Settings } from "./store";
 
@@ -175,7 +175,7 @@ export function SlackSettings(props: { hub: Hub; settings: Settings; Wrap: Wrap 
         <W title={L("Where Noob may reply", "允许代答的地方")} hint={L("For other channels and past the daily limit, Noob drafts a reply and asks you.", "其他频道或超过上限的消息，Noob 会拟好回复交给你决定。")}>
           <SlackChannelRows st={st} channels={v().rules.channels} names={v().names} />
         </W>
-        <W title={L("Signature", "署名")}><ReplyField st={st} id="slack" value={v().rules.signature} placeholder={slackSignature(v().user)} /></W>
+        <W title={L("Signature", "署名")}><ReplyField st={st} id="slack" value={v().rules.signature} placeholder={slackSignature(v().user, watchModel(st.view()!, "slack"))} /></W>
         <If when={saved() && v().state !== "error"}><Setup st={st} view={v()} next={next(v())} Wrap={W} hub={props.hub} /></If>
         </If>
       </>}

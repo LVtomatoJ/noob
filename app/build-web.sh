@@ -8,8 +8,7 @@ set -e
 # nsh.json is at the repository root, so nsh runs from there.
 cd "$(dirname "$0")/.."
 NSH="${NSH:-nsh}"
-# The package directory is named after nsh.json's display name; the Worker serves dist/web/noop. Installed apps keep the
-# name "Noop" until the owner reinstalls them (docs/cutover.md), so the web page gets the product's own name here.
+# The Worker serves dist/web/noop. Windows and Linux still need the old name in nsh.json, so set the web name here.
 OUT="app/dist/web/noop"
 TMP="app/dist/.web-build"
 rm -rf "$TMP"

@@ -10,6 +10,7 @@ parser.add_argument('--app', type=Path, default=Path('app'))
 parser.add_argument('--config', type=Path, default=Path('nsh.json'))
 parser.add_argument('--version', required=True)
 parser.add_argument('--build', type=int, required=True)
+parser.add_argument('--target', help='NSH packaging target for a platform-specific app name')
 parser.add_argument('--channel', choices=['direct', 'store', 'testflight'], default='direct')
 args = parser.parse_args()
 if not re.fullmatch(r'\d+\.\d+\.\d+', args.version) or args.build < 3:
@@ -19,6 +20,10 @@ config = json.loads(path.read_text())
 config.update(id='dev.noop.app', version=args.version, build=args.build)
 config['updater'].pop('github', None)
 config['updater']['url'] = 'https://noop.lvtomatoj.stream/api/updates/direct/latest.json'
+# Both Mac architectures use the new name before NSH generates the executable, plist and signed archives.
+# Keep the desktop ID, update keys and the installation paths other platforms already use.
+if args.channel == 'direct' and args.target == 'macos':
+    config['name'] = 'Noob'
 if args.channel == 'store':
     config['id'] = 'dev.huacnlee.noop'
     config['updater']['url'] = 'https://github.com/LVtomatoJ/noob/releases/latest/download/store-latest.json'
@@ -33,7 +38,7 @@ if args.channel == 'store':
 elif args.channel == 'testflight':
     # This fork's own iPhone app. TestFlight updates it, and the package certificate covers only dev.noop.app.
     config['id'] = 'com.lvtomatoj.noop'
-    # The name under its icon. Its data belongs to the ID, so this one can change; the desktops' is where they are installed.
+    # The name under the iPhone icon. The data belongs to the ID.
     config['name'] = 'Noob'
     del config['updater']
     # Answered in the package: the upload-only key of the release job may not answer it in App Store Connect.

@@ -7,18 +7,21 @@ import { codexInput, serverLaunch } from "./codex-server";
 import { stallCheck } from "./stall";
 import { FLAGS_PER_DAY } from "./briefing";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { AGY_DEFAULT_MODEL, AGY_FAST_MODEL, agyEligibilityEOF, agyError, agyInitModel, agyMessages, agyResult, agySettingsJson, agyStartupDisconnect, agyTextDelta, agyToolStep, agyUserMessage } from "./agy-output";
+import { judgeOrder, resolveRouterChain, startModel } from "./model-routing";
+export { startModel } from "./model-routing";
+import { parseModelId } from "../app/models";
+import { AGY_DEFAULT_MODEL, agyEligibilityEOF, agyError, agyInitModel, agyMessages, agyResult, agySettingsJson, agyStartupDisconnect, agyTextDelta, agyToolStep, agyUserMessage } from "./agy-output";
 import { codexExec, codexMessage, codexTurnError } from "./codex-output";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import {
-  type Cfg, type PlanItem, HOME_DIR, WORK_DIR, L, P, ROOT, agentActivity, isAgentCli, isMemoryArchive, list, readDoc, readPolicies, readIf, unshim, signature, promptStdin,
+  type Cfg, type PlanItem, HOME_DIR, WORK_DIR, L, P, ROOT, agentActivity, isAgentCli, isMemoryArchive, list, readDoc, readPolicies, unshim, signature, promptStdin,
 } from "./core";
 import { agyDenied, claudeDisallowed } from "./gates";
 import { mergePrompt } from "./merge";
 import { projectPrompt } from "./channels";
 import { recall } from "./recall";
-import { AGENT } from "./work";
+import { AGENT, scopedModels } from "./work";
 import type { Suggestion } from "./proposals";
 import { type Block, readBlocks } from "../app/blocks";
 import { type OAuthRoute, canSignIn, claudeMcpConfig, codexMcpLaunch, mcpServers, usableMcp, withOAuth } from "../app/mcp-servers";
@@ -240,6 +243,14 @@ export function sharedMcp(cfg: Cfg, env: Record<string, string | undefined> = pr
 const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const claudeEffort = (v: unknown) => (typeof v === "string" && CLAUDE_EFFORTS.includes(v) ? v : undefined);
 
+/** Resolve afresh on each account hop, without changing another concurrent task's defaults. A custom command is literal. */
+export function taskRunConfig(cfg: Cfg, meta: Record<string, string | undefined>, cli: string): Cfg {
+  if (!isAgentCli(cli) || Array.isArray(cfg.clis?.[cli]?.command)) return cfg;
+  const model = scopedModels(meta, cfg)[cli];
+  if (!model) return cfg;
+  return { ...cfg, clis: { ...cfg.clis, [cli]: { ...cfg.clis?.[cli], model } } };
+}
+
 /** `mcpArgs`: the MCP flags of this run (see `mcpLaunch`); none when left out (status views, model lookups). */
 export function cliCommand(cli: string, cfg: Cfg, gateOverride = false, mcpArgs: string[] = [], extraEnv: Record<string, string | undefined> = {}): string[] {
   const c = cfg.clis?.[cli] ?? {};
@@ -322,21 +333,6 @@ export function codexSkillNames(cwd: string, codexHome = process.env.CODEX_HOME 
   return names;
 }
 
-/** The model a CLI is started with: an explicit `--model`/`-m`, else Codex's or Agy's own config default. */
-export function startModel(cli: string, cmd: string[], codexHome?: string): string | undefined {
-  codexHome ??= process.env.CODEX_HOME ?? join(homedir(), ".codex");
-  const i = cmd.findIndex((c) => c === "--model" || c === "-m");
-  if (i >= 0 && cmd[i + 1]) return cmd[i + 1];
-  if (cli === "codex") return readIf(join(codexHome, "config.toml"), 100000).match(/^\s*model\s*=\s*"([^"]+)"/m)?.[1];
-  if (cli === "agy") {
-    try {
-      const m = JSON.parse(readIf(join(homedir(), ".gemini", "antigravity-cli", "settings.json"), 100000))?.model;
-      if (typeof m === "string" && m) return m;
-    } catch {}
-  }
-  return undefined;
-}
-
 /** Where the task runs and where scratch goes. Every Noob working copy lives under ~/.noob/work so the owner can
  *  delete them all at once; the owner's own checkouts (and the folders around them) are never written to. */
 export function workspaceNote(meta: Record<string, string | undefined>, root = ROOT, platform: string = process.platform): string {
@@ -377,6 +373,7 @@ const MAX_STEPS = 120;
 
 /** One task run can span an account switch or a checkpoint. Only its latest activity goes into the heartbeat. */
 export class RunProgress {
+  model?: string;
   plan?: PlanItem[];
   findings: { at: string; text: string }[] = [];
   log: Step[] = [];
@@ -549,9 +546,10 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   while (leaseHeld()) await Bun.sleep(2000);
   const mcp: McpLaunch = await mcpLaunch(cli, cfg).catch(() => ({ args: [], env: {} }));
   const scope = `${logFile.split("/").pop()!.replace(/\.log$/, "")}-${Date.now()}`;
-  let cmd, agyJson, agyOpen, streamed, proc, input, server;
+  let cmd, agyJson, agyOpen, streamed, proc, input, server, launchModel;
   try {
     cmd = cliCommand(cli, cfg, gateOverride, [...mcp.args, ...skillArgs(skills, cli, cfg)], extraEnv);
+    launchModel = startModel(cli, cmd, extraEnv.CODEX_HOME);
     const open = cmd.includes("--input-format") && cmd[cmd.indexOf("--input-format") + 1] === "stream-json";
     agyJson = cli === "agy" && cmd.includes("stream-json");
     streamed = cli === "claude" && open;
@@ -562,7 +560,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
       cwd: existsSync(dir) ? dir : ROOT, stdin: input?.stdin ?? "pipe", stdout: "pipe", stderr: "pipe",
       // Claude -p stops background subagents 10 min after the last turn; our own run limit bounds the run instead
       // NOOB_MODEL: the run's model, for signatures the agent's commands add (`noob slack reply`)
-      env: { ...process.env, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "0", NOOB_MODEL: startModel(cli, cmd, extraEnv.CODEX_HOME) ?? "", ...mcp.env, ...extraEnv, HUB_DATA: ROOT },
+      env: { ...process.env, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "0", NOOB_MODEL: launchModel ?? "", ...mcp.env, ...extraEnv, HUB_DATA: ROOT },
     });
   } catch (err) {
     await mcp.close?.();
@@ -584,16 +582,17 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   // Every chunk of output is a sign of life. Only assistant messages can report findings.
   const codexJson = cli === "codex" && cmd.includes("--json");
   const json = cmd.includes("stream-json") || codexJson;
-  const act = { at: Date.now(), model: startModel(cli, cmd, extraEnv.CODEX_HOME) };
+  let activeAt = Date.now();
   const progress = (tid && liveRuns.get(tid)) || new RunProgress(), before = progress.steps, reported = progress.findings.length;
+  progress.model = launchModel; // the provider may resolve a model alias to a particular version during this run
   const inFlight = new Map<string, { name: string; step: Step }>();
   let partial = ""; // agy sends its response a few characters at a time
   let resultText: string | undefined, assistantText = "", turnErrors = "", seenTurnError = "";
   let promptBlocked = false, eligibilityEOF = false;
   const touch = () => {
-    act.at = Date.now();
+    activeAt = Date.now();
     const last = progress.log.at(-1);
-    if (tid) agentActivity.set(tid, { heard: stream?.heard, at: new Date(act.at).toISOString(), step: last?.text, command: last?.command, steps: progress.steps, said: progress.said, model: act.model,
+    if (tid) agentActivity.set(tid, { heard: stream?.heard, at: new Date(activeAt).toISOString(), step: last?.text, command: last?.command, steps: progress.steps, said: progress.said, model: progress.model,
       plan: progress.plan, findings: progress.findings.length ? progress.findings : undefined });
   };
   touch();
@@ -637,7 +636,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
     }
     if (agyJson) {
       const m = agyInitModel(e);
-      if (m) act.model = m;
+      if (m) progress.model = m;
       const step = agyToolStep(e);
       if (step) {
         if (partial) { progress.report(partial); partial = ""; }
@@ -666,9 +665,9 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
       if (failure && failure !== seenTurnError) { seenTurnError = failure; turnErrors += `ERROR: ${failure}\n`; }
       return line;
     }
-    if (e.type === "system" && e.subtype === "init" && e.model) act.model = String(e.model);
+    if (e.type === "system" && e.subtype === "init" && e.model) progress.model = String(e.model);
     if (e.type === "assistant") {
-      if (e.message?.model && !e.parent_tool_use_id) act.model = String(e.message.model);
+      if (e.message?.model && !e.parent_tool_use_id) progress.model = String(e.message.model);
       for (const c of e.message?.content ?? []) {
         if (c.type === "tool_use") {
           let label = c.name;
@@ -735,15 +734,15 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   };
   timer = setTimeout(expire, timeoutMs);
   // a run that has gone quiet: no output at all, and nothing slow in flight (a sub-agent may work quietly for long)
-  const sleepState = { lastActivity: act.at, lastTick: Date.now() };
+  const sleepState = { lastActivity: activeAt, lastTick: Date.now() };
   const watch = setInterval(() => {
     const slow = [...inFlight.values()].some(({ name }) => /^(Task|Agent)$/.test(name));
-    if (act.at > sleepState.lastActivity) sleepState.lastActivity = act.at;
+    if (activeAt > sleepState.lastActivity) sleepState.lastActivity = activeAt;
     const lease = leaseHeld();
     if (lease) sleepState.lastActivity = Date.now(); // a measurement holds the host (src/bench.ts): quiet is expected
     if (lease?.paused.includes(proc.pid)) pausedMs += 30_000; // only time this agent was actually stopped moves its deadline
     const quiet = stallCheck(sleepState, Date.now(), 30_000, stallMs);
-    act.at = sleepState.lastActivity;
+    activeAt = sleepState.lastActivity;
     if (!slow && quiet) { stalled = true; proc.kill(); }
   }, 30_000);
   const [raw, err] = await Promise.all([read(proc.stdout, json, true), read(proc.stderr, false)]);
@@ -873,24 +872,15 @@ function repairJson(json: string): string {
   return out;
 }
 
-/** The models that route each owner message, fastest first: a choice made within seconds, not a judgement.
- * `[router] cli/model` in config.toml puts one first; the others are fallbacks when its CLI is missing or fails. */
-const ROUTERS = [
-  { cli: "claude", model: "claude-haiku-5-5" },
-  { cli: "codex", model: "gpt-6-luna" },
-  { cli: "agy", model: AGY_FAST_MODEL },
-];
-
 /** One quick structured call for routing (the fastest model available); null when none answered.
  * Uses `onAccounts` so shared keys (Settings → Claude) and account failover apply here just as in chat and judge. */
 export async function quickAsk(prompt: string, cfg: Cfg, logFile: string): Promise<any> {
-  const own = isAgentCli(cfg.router?.cli) ? [{ cli: cfg.router.cli, model: String(cfg.router.model ?? "") }] : [];
   let log = "";
   let result: any = null;
-  for (const r of [...own, ...ROUTERS.filter((x) => x.cli !== own[0]?.cli)]) {
+  for (const r of resolveRouterChain(cfg)) {
     if (!Bun.which(r.cli)) continue;
     const isAgy = r.cli === "agy";
-    const model = r.model || (r.cli === "claude" ? "claude-haiku-5-5" : isAgy ? AGY_FAST_MODEL : "gpt-6-luna");
+    const model = r.model;
     result = await onAccounts(cfg, r.cli, async (a) => {
       const env = accountEnv(a);
       const cmd = r.cli === "claude"
@@ -922,17 +912,17 @@ export async function quickAsk(prompt: string, cfg: Cfg, logFile: string): Promi
  * returned nothing and each card reached the owner as a judge "error" (D-J0079 onward, 2026-11-27). When every account
  * of the configured CLI fails or hits quota, it falls back to another installed CLI rather than dropping the ruling. */
 export async function ask(prompt: string, cfg: Cfg, logFile: string): Promise<any> {
-  const primary = cfg.judge?.cli ?? "claude";
-  const fallbacks = ["claude", "agy", "codex"].filter((c) => c !== primary && Bun.which(c));
-  const clis = Bun.which(primary) || !fallbacks.length ? [primary, ...fallbacks] : fallbacks;
+  const order = judgeOrder(cfg);
+  const targets = order.map((id) => parseModelId(id) ?? { cli: id, model: undefined });
+  const installed = targets.filter(({ cli }) => Bun.which(cli));
   let log = "";
   let result: any = null;
-  for (const cli of clis) {
+  for (const target of installed.length ? installed : targets.slice(0, 1)) {
+    const { cli, model } = target;
     result = await onAccounts(cfg, cli, async (a) => {
       const env = accountEnv(a);
       const isAgy = cli === "agy";
-      const model = cli === primary ? cfg.judge?.model : undefined;
-      const effort = cli === primary ? claudeEffort(cfg.judge?.effort) : undefined;
+      const effort = target === targets[0] ? claudeEffort(cfg.judge?.effort) : undefined;
       const cmd = cli === "claude"
         ? ["claude", "-p", "--output-format", "text", "--model", model || "claude-opus-5-6", ...(effort ? ["--effort", effort] : []), "--tools", "", ...claudeAuthArgs(env)]
         : isAgy
