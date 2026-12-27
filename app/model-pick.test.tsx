@@ -11,9 +11,9 @@ const models = [usual, quick, deep, other];
 const running = { ...status.active[0], state: "active", started: ts(40) };
 const shop = { slug: "shop", name: "Shop", status: "active", goal: "", count: 0, refs: [], items: [], repos: [], notes: "", created: ts(4), last_activity: ts(52) };
 type Post = { text: string; model?: string; channel?: string; mode?: string; reply_to?: string };
-const network = (posts: Post[], chat = models, chatQuick = false) => ({
+const network = (posts: Post[], chat = models) => ({
   ...hub(posts),
-  [`GET ${URL}/api/status`]: { body: { ...status, active: [running], chat, chatQuick, hub: { online: true, seen: ts(60), asks: true, models: chatQuick } } },
+  [`GET ${URL}/api/status`]: { body: { ...status, active: [running], chat, hub: { online: true, seen: ts(60), asks: true } } },
   [`GET ${URL}/api/tasks/get?*`]: { body: running },
   [`GET ${URL}/api/channels`]: { body: { channels: [shop] } },
   [`GET ${URL}/api/channels/feed?*`]: { body: { events: [] } },
@@ -110,32 +110,26 @@ describe("model picker", () => {
     expect(again.accessibility("id:chat-model-filter-all")?.selected).toBe(true);
   });
 
-  test("a pinned speed preference leaves room for the list and gives way to search, the phone keyboard and sorting", async () => {
+  test("favorites and search fit on a narrow phone, including with the keyboard up", async () => {
     const storage = { ...STORAGE, "hub.model": deep.id, "hub.modelStars": JSON.stringify([deep.id, quick.id]) };
-    const app = await open("./App.tsx", { ...phone, storage, network: network([], models, true) });
+    const app = await open("./App.tsx", { ...phone, storage, network: network([]) });
     await go(app, "chat");
     await app.setViewport(320, 600);
     await app.press("id:chat-model");
-    await app.waitFor("id:chat-quick");
-    const option = app.layout("id:chat-quick")!, model = app.layout(`id:chat-model-${deep.id}`)!;
-    expect(model.y + model.height).toBeLessThanOrEqual(option.y);
-    expect(option.y + option.height).toBeLessThanOrEqual(app.layout("id:chat-model-search")!.y);
-    expect(option.x + option.width).toBeLessThanOrEqual(320);
-    await app.press("id:chat-quick");
-    expect(app.accessibility(`id:chat-model-${deep.id}`)?.name).toMatch(/Quick reply/);
+    const search = "id:chat-model-search", model = `id:chat-model-${deep.id}`;
+    await app.waitFor(model);
+    expect(app.layout(model)!.y + app.layout(model)!.height).toBeLessThanOrEqual(app.layout(search)!.y);
+    expect(app.layout(search)!.x + app.layout(search)!.width).toBeLessThanOrEqual(320);
+    expect(app.accessibility(model)?.name).toBe("GPT-6.3 Astra, Web search");
     await app.press("id:chat-model-edit");
-    expect(app.shows("id:chat-quick")).toBe(false);
     await app.press("id:chat-model-edit");
-    await app.waitFor("id:chat-quick");
     await app.setKeyboardHeight(280);
-    await app.waitUntil(() => !app.shows("id:chat-quick"));
-    await app.type("id:chat-model-search", "sonnet");
-    await app.setKeyboardHeight(0);
-    expect(app.shows("id:chat-quick")).toBe(false);
+    await app.type(search, "sonnet");
     await app.waitFor(`id:chat-model-${other.id}`);
-    await app.press("id:chat-model-filter-all");
-    await app.waitFor("id:chat-quick");
-    expect(app.accessibility(`id:chat-model-${other.id}`)?.name).toMatch(/Quick reply/);
+    expect(app.layout(search)!.y + app.layout(search)!.height).toBeLessThanOrEqual(320);
+    await app.setKeyboardHeight(0);
+    await app.press(`id:chat-model-${other.id}`);
+    await app.waitFor(`id:chat-model >> text:${other.name}`);
   });
 
   test("search supports arrows, Return, Escape and a single runner with stale favorites", async () => {
@@ -163,7 +157,7 @@ describe("model picker", () => {
     await go(app, "chat");
     await app.press("id:chat-model");
     const row = `id:chat-model-${usual.id}`, star = `${row}-star`;
-    expect(app.accessibility(row)?.name).toMatch(/Claude Haiku 5.5, Default, Quick reply/);
+    expect(app.accessibility(row)?.name).toBe("Claude Haiku 5.5, Default");
     expect(app.accessibility(row)?.selected).toBe(true);
     expect(app.layout(star)!.height).toBeGreaterThanOrEqual(48);
     expect(app.accessibility(star)?.name).toBe(`Favorite ${usual.name}`);

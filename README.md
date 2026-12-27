@@ -128,7 +128,7 @@ On a task's page you can ask about it at any time, and one press hands it what s
 
 In **Settings → Models & accounts**, choose the order for chat and planning, task execution, and automatic reviews separately. Chat and reviews run on the primary. Each machine tries its accounts in priority order within a runner. Open an account to see where it is signed in and when its quota returns.
 
-In a conversation, pick a model by provider or search, star your favorites and arrange them on this device. A task or project chat follows the main chat until you pick a different model there. **Prefer speed** limits a reply to one batch of lookups and turns off web search for that conversation. When you hand work over, you can pick a separate execution model. An explicit model on a retry applies only to that attempt.
+In a conversation, pick a model by provider or search, star your favorites and arrange them on this device. A task or project chat follows the main chat until you pick a different model there. Noob can look up independent items together and follow up when it needs more information. When you hand work over, you can pick a separate execution model. An explicit model on a retry applies only to that attempt.
 
 How much it does without asking is up to you, for everything or for a single automation or project:
 

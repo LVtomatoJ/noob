@@ -58,7 +58,7 @@ export type Event = {
   /** What the chat said to the owner's message with this id. */
   re?: string;
   /** Of such an answer: the model that gave it, when it is not the usual one, and the work a press on its button hands over. */
-  model?: string; do?: string; run_model?: string; quick?: boolean;
+  model?: string; do?: string; run_model?: string;
   /** Of the owner's message: "ask" only wants an answer, "do" is a press on that button. */
   mode?: ChatMode;
   /** In the owner's Briefing (src/briefing.ts): why this conclusion is worth reading. */
@@ -113,7 +113,7 @@ const enqueue = (r: Inbound) => queue([...pendingInbound(), r]);
 /** A chat message goes to the chat brain (src/brain.ts), which replies and acts through noob's tools. `reply`: the task
  * whose message the owner replied to ("T-0125"), or whose page they wrote on; `answered`: the decision the owner answered
  * moments ago (the message may change that answer); `sentAt`: when the owner sent it (for latency). */
-export type OwnerTask = (text: string, o: { message?: string; running?: boolean; reply?: string; answered?: string; sentAt?: string; thread?: boolean; channel?: string; mode?: ChatMode; model?: string; run_model?: string; quick?: boolean }) => Promise<void>;
+export type OwnerTask = (text: string, o: { message?: string; running?: boolean; reply?: string; answered?: string; sentAt?: string; thread?: boolean; channel?: string; mode?: ChatMode; model?: string; run_model?: string }) => Promise<void>;
 let ownerTask: OwnerTask | null = null;
 
 const today = () => new Date().toLocaleDateString("sv-SE");
@@ -418,7 +418,7 @@ export function status() {
     decisions: list(P("decisions", "open")).map((p) => { const m = readDoc(p).meta; return { id: m.id, kind: m.kind ?? "decision", question: m.question, held: !!m.held, task: m.task }; }),
     channels_revision: JSON.stringify(channels()),
     /** The models the owner may pick for the chat, the usual one first. */
-    chat: cfg ? chatChoices(cfg) : undefined, chatQuick: true,
+    chat: cfg ? chatChoices(cfg) : undefined,
     taskModels: cfg ? taskChoices(cfg) : undefined,
     taskOrders: cfg ? { ...cfg.clis?.areas, general: allowedClis({}, cfg) } : undefined,
     hosts: hostViews(active, others.filter((t) => t.state === "done" || t.state === "failed"), cfg, hosts),
@@ -703,7 +703,7 @@ const PASTED_MAX = 60_000;
 
 export async function handleOwnerMessage(
   text: string, reply_to?: string, noAmend = false,
-  att: { paths?: string[]; key?: string; fetch?: FetchAttachment; sentAt?: string; thread?: boolean; channel?: string; mode?: ChatMode; model?: string; run_model?: string; quick?: boolean } = {},
+  att: { paths?: string[]; key?: string; fetch?: FetchAttachment; sentAt?: string; thread?: boolean; channel?: string; mode?: ChatMode; model?: string; run_model?: string } = {},
 ) {
   const replyTask = reply_to && TASK_ID.test(reply_to) ? reply_to : undefined;
   const running = !!replyTask && existsSync(P("tasks", "active", `${replyTask}.md`));
@@ -728,7 +728,7 @@ export async function handleOwnerMessage(
     // everything else goes to the chat brain: it answers, looks things up, and creates or adjusts work through the tools
     const answered = !words && !noAmend && !replyTask && lastAnswer && Date.now() - lastAnswer.at < AMEND_MS ? lastAnswer.id : undefined;
     await ownerTask(words ? `${id} ${answer}` : text, { message: att.key, running, reply: replyTask, answered, sentAt: att.sentAt, thread: !!(att.thread && replyTask), ...(att.channel ? { channel: att.channel } : {}),
-      ...(att.mode && !id ? { mode: att.mode } : {}), ...(att.model ? { model: att.model } : {}), ...(!id && att.run_model ? { run_model: att.run_model } : {}), ...(!id && !handed && att.quick === true ? { quick: true } : {}) });
+      ...(att.mode && !id ? { mode: att.mode } : {}), ...(att.model ? { model: att.model } : {}), ...(!id && att.run_model ? { run_model: att.run_model } : {}) });
   }
 }
 
@@ -1177,7 +1177,7 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask, opts: { statusPush
         return event ? json(appendEvent(event as Event)) : json({ error: "expected a JSON object" }, 400);
       }
       if (url.pathname === "/api/messages" && req.method === "POST") {
-        const { text = "", reply_to, attachments, thread: inThread, client_id, channel: inChannel, mode, model, run_model, quick } = await readObject(req) ?? {};
+        const { text = "", reply_to, attachments, thread: inThread, client_id, channel: inChannel, mode, model, run_model } = await readObject(req) ?? {};
         if (typeof text !== "string" || (reply_to !== undefined && typeof reply_to !== "string")) return json({ error: "bad message" }, 400);
         const channel = typeof inChannel === "string" && inChannel ? channels().find((c) => c.slug === inChannel)?.slug : undefined;
         if (inChannel !== undefined && inChannel !== "" && !channel) return json({ error: "channel not found" }, 400);
@@ -1192,7 +1192,7 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask, opts: { statusPush
         if (files.some((p) => !existsSync(join(MEDIA, basename(p))))) return json({ error: "attachment not found" }, 400);
         if (!text.trim() && !files.length) return json({ error: "text required" }, 400);
         const thread = inThread === true && /^T-/.test(reply_to ?? "");
-        const how = chatFields(mode, model, run_model, quick);
+        const how = chatFields(mode, model, run_model);
         const ev = appendEvent({ from: "owner", kind: "owner", text, ref: reply_to, ...(client_id ? { client_id: client_id as string } : {}), ...(files.length ? { attachments: files } : {}), ...(thread ? { thread } : {}), ...(channel ? { channel } : {}), ...how });
         await handleOwnerMessage(text, reply_to, false, { paths: files, key: ev.id, sentAt: ev.ts, thread, channel: ev.channel, ...how });
         return json(ev);

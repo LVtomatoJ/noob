@@ -87,8 +87,11 @@ test("how a message is to be answered, and what an answer offers, come through t
   } finally { server.stop(true); }
 
   const h = await localHub();
-  const ev = (await h.owner("/api/messages", { body: { text: "why?", mode: "ask", model: "claude:claude-opus-5-6" } })).json;
-  expect((await h.machine("/api/host/inbox?after=0")).json.items.find((i: any) => i.event?.id === ev.id).event).toMatchObject({ mode: "ask", model: "claude:claude-opus-5-6" });
+  const ev = (await h.owner("/api/messages", { body: { text: "why?", mode: "ask", model: "claude:claude-opus-5-6", quick: true } })).json;
+  expect(ev).not.toHaveProperty("quick");
+  const queued = (await h.machine("/api/host/inbox?after=0")).json.items.find((i: any) => i.event?.id === ev.id).event;
+  expect(queued).not.toHaveProperty("quick");
+  expect(queued).toMatchObject({ mode: "ask", model: "claude:claude-opus-5-6" });
   const answer = { id: "e-1", ts: new Date().toISOString(), from: "Noob", kind: "system", text: "Because.", re: ev.id, do: "Cut the fonts down", model: "Opus 5.6" };
   await h.machine("/api/events", { body: answer });
   expect((await h.owner("/api/feed")).json.events.find((e: any) => e.id === "e-1")).toMatchObject(answer);
@@ -96,18 +99,19 @@ test("how a message is to be answered, and what an answer offers, come through t
   expect((await h.owner("/api/messages", { body: { text: "x", mode: "run", model: "nope" } })).json).not.toHaveProperty("mode");
 });
 
-test("quick answers get at most one batch of lookups, never use a deep search prompt, and keep ask read-only", async () => {
-  const look = { calls: [{ tool: "get_feed", args: {} }, { tool: "list_tasks", args: {} }], reply: "" };
-  const { st, did } = store(), m = scripted([look, { ...look, calls: [...look.calls, { tool: "create_task", args: { title: "skip" } }], reply: "Here it is" }, look]);
-  const out = await think({ text: "How is it?", quick: true, mode: "ask" }, st, m, () => {}, true);
-  expect(out.rounds).toBe(2);
+test("a question can batch reads, follow up on results and still never change a task", async () => {
+  const { st, did } = store(), m = scripted([
+    { calls: [{ tool: "get_feed", args: {} }, { tool: "list_tasks", args: {} }] },
+    { calls: [{ tool: "get_task", args: { id: "T-0001" } }, { tool: "create_task", args: { title: "skip" } }] },
+    { reply: "Here it is" },
+  ]);
+  const out = await think({ text: "How is it?", mode: "ask" }, st, m, () => {}, true);
+  expect(out.rounds).toBe(3);
   expect(out.reply).toBe("Here it is");
-  expect(out.calls.map((c) => c.tool)).toEqual(["get_feed", "list_tasks"]);
+  expect(out.calls.map((c) => c.tool)).toEqual(["get_feed", "list_tasks", "get_task", "create_task"]);
+  expect(out.calls.at(-1)?.ok).toBe(false);
   expect(did).toHaveLength(0);
-  expect(m.seen[0]).toContain("one batch of lookups");
-  expect(m.seen[0]).not.toContain("Use your CLI's web search");
-  expect(m.seen[1]).toContain("Last turn");
-  expect(chatFields("do", chatFields("ask", "codex:test").model, null, true)).not.toHaveProperty("quick");
-  expect(chatFields("ask", undefined, null, "true")).not.toHaveProperty("quick");
-  expect(chatFields("ask", undefined, null, true)).toMatchObject({ quick: true });
+  expect(m.seen[0]).toContain("Use your CLI's web search");
+  expect(m.seen[1]).not.toContain("Last turn");
+  expect(m.seen[2]).toContain("only asks here");
 });

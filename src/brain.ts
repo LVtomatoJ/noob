@@ -594,12 +594,12 @@ export function chatChoices(cfg: Cfg, installed: (cli: string) => boolean = (c) 
   return chatMenu(settings.router, modelCatalog(settings), available);
 }
 /** A pick must still be in this machine's catalog. Only the established long-turn choices enable web tools. */
-export function pickedModel(cfg: Cfg, id: string | undefined, quick = false): (ChatChoice & { model: Model }) | null {
+export function pickedModel(cfg: Cfg, id: string | undefined): (ChatChoice & { model: Model }) | null {
   const t = parseModelId(id);
   if (!t) return null;
   const c = chatChoices(cfg).find((x) => x.id === id && (x.deep || x.fast));
   if (!c) return null;
-  const deep = !!c.deep && !quick;
+  const deep = !!c.deep;
   const timeout = deep ? DEEP_MS : (cfg.router?.timeout_seconds ?? 45) * 1000;
   const key = `${c.id}:${deep}:${timeout}`;
   let model = chosen.get(key);
@@ -735,8 +735,6 @@ After write calls only, you are done (they run after your reply is posted).`;
 export type BrainIn = {
   text: string;
   session?: ChatTurn;
-  /** Opt-in: one batch of read tools, followed by an answer, with the same write restrictions. */
-  quick?: boolean;
   onStage?: (stage: ChatStage, round?: number, nextModel?: string, lookup?: ChatLookup) => void;
   /** The task the owner replied to / wrote on (T-…). */
   replyTo?: string;
@@ -935,14 +933,14 @@ function readText(tool: string, data: any, room: number) {
 /** One owner message → reply + tool calls. `post` puts the reply in the channel (as soon as it is final, before the
  * writes run, so the owner sees it within seconds even when a write syncs the data repo). */
 export async function think(m: BrainIn, st: ToolStore, model: Model, post: (reply: string, ref?: string, work?: string) => void, deep = false): Promise<BrainOut> {
-  const t0 = Date.now(), rounds = m.quick ? 2 : deep ? DEEP_ROUNDS : MAX_ROUNDS, room = deep && !m.quick ? 24_000 : 6000;
+  const t0 = Date.now(), rounds = deep ? DEEP_ROUNDS : MAX_ROUNDS, room = deep ? 24_000 : 6000;
   // what a model wrote never answers a card, not even once the owner pressed it
   const refused = (tool: string) => (m.mode === "ask" ? "the owner only asks here, nothing may be changed: answer, and put the work into \"do\"" : m.mode === "do" && tool === "answer_decision" ? "only the owner answers a card" : null);
   const res: BrainOut = { reply: "", calls: [], rounds: 0, ms: { model: [], total: 0 } };
   let conv: ChatConnection | undefined, keep = false, clean = true, reviewing: ChatLookup | undefined;
   try {
     const prepared = Date.now();
-    let input = context(st, m, m.quick ? `\n\nQuick reply. Use the context if sufficient. You have one batch of lookups: request all independent reads together, then answer briefly. Say what you cannot verify.` : deep ? `\n\nUse your CLI's web search if needed. Never make a task only to look something up.` : ""), ends = false;
+    let input = context(st, m, deep ? `\n\nUse your CLI's web search if needed. Never make a task only to look something up.` : ""), ends = false;
     res.ms.context = Date.now() - prepared;
     const opening = Date.now();
     conv = await model.open(systemPrompt(), (stage, next) => m.onStage?.(stage, res.rounds || 1, next), m.session);
@@ -1093,7 +1091,7 @@ export function logBrain(m: BrainIn, out: BrainOut, receivedAt: number, thoughtA
       // and what it took to gather the conversation before the model was asked at all
       before_ms: thoughtAt - receivedAt, queue_ms: trace?.queued, prepare_ms: Math.max(0, thoughtAt - receivedAt - (trace?.queued ?? 0)), first_reply_ms: first,
       end_to_end_ms: Number.isFinite(sent) && first !== undefined ? thoughtAt - sent + first : undefined,
-      requested_model: trace?.model, last_model: trace?.current ?? trace?.model, quick: m.quick, first_output_ms: trace?.firstOutput !== undefined ? trace.firstOutput - thoughtAt : undefined,
+      requested_model: trace?.model, last_model: trace?.current ?? trace?.model, first_output_ms: trace?.firstOutput !== undefined ? trace.firstOutput - thoughtAt : undefined,
       continuity: out.continuity, open_ms: out.ms.open, context_ms: out.ms.context, tools_ms: out.ms.tools, retry_ms: trace?.retry,
       model_ms: out.ms.model, total_ms: trace ? Date.now() - thoughtAt : out.ms.total, rounds: out.rounds, fallback: trace?.fallback || out.fallback,
       calls: out.calls.map((c) => ({ tool: c.tool, ok: c.ok, ...(c.error ? { error: c.error } : {}) })),

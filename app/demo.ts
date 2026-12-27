@@ -287,7 +287,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       recent: tasks.filter((t) => t.state !== "active" && t.state !== "cancelled" && !t.quiet).sort((a, b) => String(b.updated).localeCompare(String(a.updated))),
       decisions: cards.filter((c) => c.open).map(({ id, kind, question, held, task }) => ({ id, kind, question, held, ...(task ? { task } : {}) })),
       hosts: [host("studio", "macos", "arm64", ["claude", "codex", "agy"], true), host("linux-box", "linux", "x64", ["claude", "codex"], false)],
-      update, skills: skills.status(), chat: chat(), chatQuick: true, taskModels: modelCatalog(routing()), taskOrders: routing().orders,
+      update, skills: skills.status(), chat: chat(), taskModels: modelCatalog(routing()), taskOrders: routing().orders,
       hub: { online: true, seen: iso(0), asks: true, models: true },
     };
   }
@@ -395,7 +395,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       return later(900, () => say({ from: "hub", kind: "notice", re: owner.id, ...(owner.channel ? { channel: owner.channel } : {}), text: L("Hi! This is the Noob demo. Ask for anything, for example \"check the website for broken links\", and watch it work.", "你好！这是 Noob 演示。随便交代一件事，比如「检查一下网站有没有死链」，看看它怎么干活。") }));
     }
     if (owner.mode !== "do" && isQuestion(text)) {
-      const ms = owner.model && !owner.quick ? 4000 : 1400;
+      const ms = owner.model ? 4000 : 1400;
       const stage = (stage: string, round: number, tasks?: number) => push({ $chat: {
         id: owner.id, stage, round, model: speaker?.id, ...(tasks ? { lookup: "tasks", count: tasks } : {}),
       } });
@@ -461,7 +461,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         const prior = b.client_id ? events.find((e) => e.client_id === b.client_id) : undefined;
         if (prior) return ok(prior);
         const ev = say({ from: "owner", kind: "owner", text, ...(b.reply_to ? { ref: String(b.reply_to) } : {}), ...(b.client_id ? { client_id: String(b.client_id) } : {}),
-          ...(Array.isArray(b.attachments) && b.attachments.length ? { attachments: b.attachments as string[] } : {}), ...(b.thread ? { thread: true } : {}), ...(b.channel ? { channel: String(b.channel) } : {}), ...(b.mode === "ask" || b.mode === "do" ? { mode: b.mode } : {}), ...(b.mode !== "do" && b.quick === true ? { quick: true } : {}), ...(typeof b.run_model === "string" && b.mode !== "ask" && parseModelId(b.run_model) ? { run_model: b.run_model } : {}), ...(chat().some((c) => c.id === b.model) ? { model: String(b.model) } : {}) });
+          ...(Array.isArray(b.attachments) && b.attachments.length ? { attachments: b.attachments as string[] } : {}), ...(b.thread ? { thread: true } : {}), ...(b.channel ? { channel: String(b.channel) } : {}), ...(b.mode === "ask" || b.mode === "do" ? { mode: b.mode } : {}), ...(typeof b.run_model === "string" && b.mode !== "ask" && parseModelId(b.run_model) ? { run_model: b.run_model } : {}), ...(chat().some((c) => c.id === b.model) ? { model: String(b.model) } : {}) });
         work(ev);
         return ok(ev);
       }

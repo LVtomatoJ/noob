@@ -22,17 +22,6 @@ export function pickModel(c: ChatChoice) {
   void Storage.setItem(KEYS.model, untracked(chatModel)).catch(() => {});
 }
 
-/** Keep response speed per conversation on this device, independent of shared routing and other hubs. */
-const QUICK = "hub.quickChats", quickChats = signal<string[]>([]);
-const chatKey = (url: string, box = "") => JSON.stringify([url, box]);
-export const quickChat = (url: string, box?: string) => quickChats().includes(chatKey(url, box));
-export function setQuickChat(url: string, box: string | undefined, on: boolean) {
-  const key = chatKey(url, box);
-  const rest = untracked(quickChats).filter((k) => k !== key);
-  quickChats.set(on ? [key, ...rest].slice(0, KEEP_PICKS) : rest);
-  void Storage.setItem(QUICK, JSON.stringify(untracked(quickChats))).catch(() => {});
-}
-
 /** The latest explicit project and task picks on this device. An absent pick follows the main chat.
  * Keep the actual id even for the first model: the main chat might have picked a different one. */
 type BoxPick = { url: string; box: string; id: string };
@@ -81,10 +70,6 @@ export async function loadConfig(): Promise<Boot> {
   lang.set(saved === "en" || saved === "zh" ? saved : /^zh\b/i.test(localeSettings().languages[0] ?? "") ? "zh" : "en");
   revealed.set((await Storage.getItem(PRIVATE_KEY)) === "1");
   chatModel.set((await Storage.getItem(KEYS.model)) ?? "");
-  try {
-    const keys = JSON.parse((await Storage.getItem(QUICK)) ?? "[]");
-    quickChats.set(Array.isArray(keys) ? keys.filter((k) => typeof k === "string").slice(0, KEEP_PICKS) : []);
-  } catch { quickChats.set([]); }
   try {
     const saved = JSON.parse((await Storage.getItem(PICKS)) ?? "[]");
     if (Array.isArray(saved)) picks.set(saved.filter((p) => typeof p?.url === "string" && typeof p.box === "string" && typeof p.id === "string").slice(0, KEEP_PICKS));
@@ -337,7 +322,7 @@ export function createHub(cfg: Config) {
     return ((await r.json()) as { url: string }).url;
   }
 
-  async function send(text: string, replyTo: string | null, files: Attachment[] = [], thread = false, clientId?: string, channel?: string, how: Pick<HubEvent, "mode" | "model" | "run_model" | "quick"> = {}) {
+  async function send(text: string, replyTo: string | null, files: Attachment[] = [], thread = false, clientId?: string, channel?: string, how: Pick<HubEvent, "mode" | "model" | "run_model"> = {}) {
     const attachments: string[] = [];
     for (const f of files) attachments.push(await upload(f));
     const r = await hubFetch(`${cfg.url}/api/messages`, {

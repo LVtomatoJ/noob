@@ -1,8 +1,7 @@
 // The caller supplies the available models in order. Stars are a local view of that list, never a change to routing.
-import { computed, keyboardFrame, signal, Storage, untracked, type JSX, type ScrollRef, type ViewRef, windowSize } from "nsh";
-import { ChatOptions } from "./chat-options";
-import { boxModel, modelNow, pickBoxModel, pickModel, quickChat } from "./connect";
-import { canAsk, canQuick, cliName } from "./hub";
+import { computed, signal, Storage, untracked, type ScrollRef, type ViewRef, windowSize } from "nsh";
+import { boxModel, modelNow, pickBoxModel, pickModel } from "./connect";
+import { canAsk, cliName } from "./hub";
 import { L } from "./i18n";
 import type { Hub } from "./look";
 import type { ModelChoice } from "./models";
@@ -41,8 +40,6 @@ type PickerOptions = {
   defaultId?: string;
   compact?: boolean;
   prominent?: boolean;
-  quick?: boolean;
-  options?: JSX.Element;
   /** Overrides the trigger's text, e.g. an inherited model. */
   label?: string;
   title?: string;
@@ -89,8 +86,7 @@ export function ModelPicker(props: ModelPickerProps) {
   const detail = (c: ModelChoice) => {
     const cli = runner(c.id);
     if (!props.chat) return cliName(cli);
-    if (props.quick || !c.deep) return L("Quick reply", "快速回答");
-    return cli === "claude" || cli === "codex" ? L("Detailed answer · Web search", "深入回答 · 可搜索网页") : L("Detailed answer", "深入回答");
+    return c.deep && (cli === "claude" || cli === "codex") ? L("Web search", "可搜索网页") : undefined;
   };
   const reset = () => props.onReset && !editing() && !words().length && (active().id === "all" || active().id === "favorites");
   const resetLabel = () => props.resetLabel ?? L("Use default", "使用默认模型");
@@ -146,7 +142,7 @@ export function ModelPicker(props: ModelPickerProps) {
     rows.get(next)?.reveal({ vertical: "nearest", animated: false });
   };
   const height = () => {
-    const n = props.choices.length + (props.onReset ? 1 : 0) + (props.options ? 2 : 0);
+    const n = props.choices.length + (props.onReset ? 1 : 0);
     return touch ? Math.min(420, Math.max(208, filters().length * 49, 42 + n * 62)) : Math.min(354, Math.max(176, filters().length * 39, 36 + n * 50));
   };
   return (
@@ -157,7 +153,6 @@ export function ModelPicker(props: ModelPickerProps) {
         foot={<ModelSearch testID={`${id()}-search`} value={query()} placeholder={L("Find a model", "搜索模型或厂商")} clearLabel={L("Clear search", "清除搜索")}
           onChange={search} onSubmit={submit} step={step} />}>
         <ModelList testID={id()} filters={filters()} active={words().length ? "" : active().id} onFilter={show}
-          options={!editing() && !words().length && !keyboardFrame().height ? props.options : undefined}
           editLabel={sortable() ? editing() ? L("Done", "完成") : L("Edit", "编辑") : undefined}
           editTitle={editing() ? L("Done editing favorites", "完成收藏排序") : L("Edit favorites order", "编辑收藏顺序")}
           onEdit={() => { cursor.set(undefined); edit.set(!editing()); }}
@@ -203,9 +198,8 @@ export function ModelPick(props: PickerOptions & { hub: Hub; box?: string; onPic
   const reset = () => { if (props.box) pickBoxModel(url, props.box); };
   const title = () => props.box?.startsWith("task:") ? L("Task chat model", "任务对话模型") : L("Project chat model", "项目对话模型");
   return (
-    <If when={all().length > 1 || (all().length && canQuick(s()))}>
-      <ModelPicker {...props} choices={all()} chat quick={canQuick(s()) && quickChat(url, props.box)}
-        options={canQuick(s()) ? <ChatOptions url={url} box={props.box} /> : undefined}
+    <If when={all().length > 1}>
+      <ModelPicker {...props} choices={all()} chat
         testID={props.testID ?? "chat-model"} defaultId={props.defaultId ?? all()[0]?.id}
         title={props.title ?? (props.box ? title() : undefined)} label={props.label ?? (props.box && !pin() ? main()?.name : undefined)}
         selected={props.selected ?? (props.box ? pin()?.id : props.onReset ? undefined : main()?.id)} onPick={props.onPick ?? pick}

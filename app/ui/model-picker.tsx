@@ -53,7 +53,7 @@ type Filter = { id: string; label: string; cli?: string; favorite?: boolean };
 /** A fixed rail and a list that can each scroll, including with a phone keyboard on screen. */
 export function ModelList(props: {
   filters: Filter[]; active: string; onFilter: (id: string) => void; heading: string; count: number; testID: string;
-  height: number; listRef: (v: ScrollRef) => void; children: JSX.Element; options?: JSX.Element;
+  height: number; listRef: (v: ScrollRef) => void; children: JSX.Element;
   editLabel?: string; editTitle: string; onEdit: () => void;
 }) {
   return (
@@ -84,7 +84,6 @@ export function ModelList(props: {
         <Scroll ref={props.listRef} keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentStyle={{ gap: 2, paddingRight: touch ? 0 : 6 }}>
           {props.children}
         </Scroll>
-        <If when={props.options}><View style={{ flexShrink: 0, paddingTop: 6, paddingHorizontal: 4 }}>{props.options}</View></If>
       </View>
     </View>
   );

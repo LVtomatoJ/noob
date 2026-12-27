@@ -1898,13 +1898,13 @@ async function daemon(cfg: Cfg) {
       chatBrain = createChatModel(latest);
       routerKey = key;
     }
-    const brain = chatBrain, picked = o.mode === "do" ? null : pickedModel(latest, o.model, o.quick);
+    const brain = chatBrain, picked = o.mode === "do" ? null : pickedModel(latest, o.model);
     const where = o.thread && o.reply ? `task:${o.reply}` : `project:${o.channel ?? ""}`;
     const turn = enqueueChat(where, (wait) => answer(text, o, picked, brain, got, wait, where),
       () => { if (o.message) chatProgress({ id: o.message, stage: "queued" }); });
     void track(turn.catch((e) => console.error(`chat: ${e}`)));
   });
-  async function answer(text: string, { reply, answered, sentAt, thread, channel, message, running, mode, run_model, quick }: Parameters<OwnerTask>[1],
+  async function answer(text: string, { reply, answered, sentAt, thread, channel, message, running, mode, run_model }: Parameters<OwnerTask>[1],
     picked: ReturnType<typeof pickedModel>, brain: ReturnType<typeof createChatModel>, got: number, queued: number, where: string) {
     const model = picked ? brain.prefer(picked.model) : brain.model;
     const trace: NonNullable<Parameters<typeof logBrain>[4]> = { queued, model: picked?.id ?? modelId(brain.chain[0]) };
@@ -1924,7 +1924,7 @@ async function daemon(cfg: Cfg) {
     onStage("preparing");
     const room = channel ? channels().find((c) => c.slug === channel) : undefined;
     const events = recentChatRows(text, { channel, message, thread: thread ? reply : undefined });
-    const m = { text, replyTo: reply, answered, mode, quick, onStage, chat: events.map(e => e.line), sentAt, ...(room ? { channel: { slug: room.slug, name: room.name, goal: room.goal, ...(room.due ? { due: room.due } : {}) } } : {}) };
+    const m = { text, replyTo: reply, answered, mode, onStage, chat: events.map(e => e.line), sentAt, ...(room ? { channel: { slug: room.slug, name: room.name, goal: room.goal, ...(room.due ? { due: room.due } : {}) } } : {}) };
     // "hub" + "system" is what the app draws as a small grey note. An answer reads like one; about a task it stays a note
     // until the app knows `re`, or its page would take it for the task's result
     const post = (r: string, ref?: string, work?: string, by?: string) => {
@@ -1943,7 +1943,7 @@ async function daemon(cfg: Cfg) {
     const here = { message, text, chat: m.chat, reply, thread, channel: room?.slug, run_model };
     const thought = Date.now();
     const session = conversational ? sessions.turn(where,
-      JSON.stringify([trace.model, !!picked?.deep, !!quick, mode, channel, reply, thread, brain.chain]), { message, events }) : undefined;
+      JSON.stringify([trace.model, !!picked?.deep, mode, channel, reply, thread, brain.chain]), { message, events }) : undefined;
     let out: BrainOut;
     try {
       out = await chatNow.run(here, () => think({ ...m, session }, store, model, (r, ref, work) => {

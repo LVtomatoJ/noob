@@ -26,7 +26,6 @@ export type HubEvent = {
   model?: string;
   /** A separate preference for the work itself, independent of the conversational model. */
   run_model?: string;
-  quick?: boolean;
   /** Of the owner's message: "ask" only wants an answer and changes nothing, "do" hands over a line Noob wrote. */
   mode?: "ask" | "do";
   options?: string[];
@@ -221,7 +220,6 @@ export type Status = {
   skills?: { rev: number; mode: "review" | "auto"; pending: number };
   /** The models the owner may pick for the chat, the usual one first. Absent on an older primary. */
   chat?: ChatChoice[];
-  chatQuick?: boolean;
   taskModels?: ModelChoice[];
   taskOrders?: ModelSettings["orders"];
   /** The server's view of the primary; it is what pushes everything above. `asks`: it passes on what a message says about how to answer it. */
@@ -230,8 +228,6 @@ export type Status = {
 export type ChatChoice = ModelChoice;
 /** The fleet knows a message that only asks, a press that hands work over, and the owner's pick of a model. An older one takes every message as it always did. */
 export const canAsk = (s: Status | null): boolean => !!s?.chat?.length && (!s.hub || !!s.hub.asks);
-
-export const canQuick = (s: Status | null) => !!s?.chatQuick && (!s.hub || !!s.hub.models);
 
 /** So long the chat may take for an answer: the usual model, and one that was picked (`DEEP_LOOK_MS` in src/brain.ts, and its turns). */
 const THINKS_MS = 2 * 60_000, THINKS_DEEP_MS = 8 * 60_000;

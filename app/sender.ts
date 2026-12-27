@@ -3,8 +3,8 @@
 import { cleanup, computed, effect, lifecycle, platform, signal, untracked } from "nsh";
 import { Haptics } from "nsh/mobile";
 import { saidTo } from "./answers";
-import { modelNow, quickChat } from "./connect";
-import { answeredIds, type Attachment, canAsk, canQuick, type HubEvent, ITEM_ID, sentAt } from "./hub";
+import { modelNow } from "./connect";
+import { answeredIds, type Attachment, canAsk, type HubEvent, ITEM_ID, sentAt } from "./hub";
 import type { Hub } from "./look";
 import { markSent, type Outgoing } from "./message";
 import { clearNotification } from "./push";
@@ -44,7 +44,7 @@ export function createSender(hub: Hub, putBack: (o: Outgoing) => void) {
     if (!o || o.state === "sending") return;
     outbox.update((l) => l.map((x) => (x.id === id ? { ...x, state: "sending" } : x)));
     try {
-      markSent(await hub.send(o.text, o.ref, o.files, o.box?.startsWith("task:"), id, o.channel, { ...(o.mode ? { mode: o.mode } : {}), ...(o.model ? { model: o.model } : {}), ...(o.run_model ? { run_model: o.run_model } : {}), ...(o.quick ? { quick: true } : {}) }));
+      markSent(await hub.send(o.text, o.ref, o.files, o.box?.startsWith("task:"), id, o.channel, { ...(o.mode ? { mode: o.mode } : {}), ...(o.model ? { model: o.model } : {}), ...(o.run_model ? { run_model: o.run_model } : {}) }));
       delivered.update((d) => [...d.slice(-50), o]);
       outbox.update((l) => l.filter((x) => x.id !== id));
     } catch {
@@ -59,8 +59,7 @@ export function createSender(hub: Hub, putBack: (o: Outgoing) => void) {
   function send(m: Message): string {
     const id = `local:${crypto.randomUUID()}`;
     const s = untracked(hub.status), now = canAsk(s) && talk(m), model = now ? untracked(() => modelNow(s, hub.cfg.url, m.box)) : undefined;
-    const quick = now && canQuick(s) && untracked(() => quickChat(hub.cfg.url, m.box));
-    outbox.update((l) => [...l, { id, ts: sentAt(untracked(hub.events)), text: m.text, ref: m.ref ?? null, files: m.files ?? [], state: "held", channel: m.channel, box: m.box, mode: m.mode, run_model: m.run_model, pressed: m.pressed, ...(quick ? { quick: true } : {}), ...(model?.deep || model?.fast ? { model: model.id } : {}) }]);
+    outbox.update((l) => [...l, { id, ts: sentAt(untracked(hub.events)), text: m.text, ref: m.ref ?? null, files: m.files ?? [], state: "held", channel: m.channel, box: m.box, mode: m.mode, run_model: m.run_model, pressed: m.pressed, ...(model?.deep || model?.fast ? { model: model.id } : {}) }]);
     if (now) leaves(id);
     else holds.set(id, setTimeout(() => { holds.delete(id); leaves(id); }, UNDO_MS));
     return id;
@@ -75,7 +74,7 @@ export function createSender(hub: Hub, putBack: (o: Outgoing) => void) {
     if (returns(o)) putBack(o);
     return true;
   }
-  const asEvent = (o: Outgoing): HubEvent => ({ id: o.id, ts: o.ts, from: "owner", kind: "owner", text: o.text, ref: o.ref ?? undefined, channel: o.channel, thread: o.box?.startsWith("task:"), mode: o.mode, model: o.model, run_model: o.run_model, quick: o.quick, attachments: o.files.length ? o.files.map((f) => f.preview) : undefined });
+  const asEvent = (o: Outgoing): HubEvent => ({ id: o.id, ts: o.ts, from: "owner", kind: "owner", text: o.text, ref: o.ref ?? undefined, channel: o.channel, thread: o.box?.startsWith("task:"), mode: o.mode, model: o.model, run_model: o.run_model, attachments: o.files.length ? o.files.map((f) => f.preview) : undefined });
   return {
     outbox, send, undo, flush,
     resend: leaves,

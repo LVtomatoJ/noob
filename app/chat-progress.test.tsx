@@ -10,21 +10,21 @@ const network = (posts: any[], modern = true) => ({
   [`GET ${URL}/api/tasks/get?*`]: { body: { ...status.active[0], state: "active" } },
 });
 
-describe("chat options", () => {
-  test("speed is local to the conversation, survives reopening, and is not sent to old hubs", async () => {
+describe("chat progress", () => {
+  test("a legacy speed preference has no effect on model selection, main chat or task questions", async () => {
     const posts: any[] = [];
-    const app = await open("./App.tsx", { ...phone, storage: STORAGE, network: network(posts) });
+    const app = await open("./App.tsx", { ...phone, storage: { ...STORAGE, "hub.quickChats": JSON.stringify(["", "task:T-0007"].map(box => JSON.stringify([URL, box]))) }, network: network(posts) });
     await go(app, "chat");
     await app.press("id:chat-model");
     const quick = "id:chat-quick", model = "id:chat-model-" + chat[1].id;
     expect(app.accessibility(model)?.name).toMatch(/Web search/);
-    await app.press(quick);
-    expect(app.accessibility(model)?.name).toMatch(/Quick reply/);
+    expect(app.shows(quick)).toBe(false);
     await app.press(model);
     await app.type("id:composer", "How is it?");
     await app.press("id:send");
     await app.waitUntil(() => posts.length === 1);
-    expect(posts[0]).toMatchObject({ quick: true, model: chat[1].id });
+    expect(posts[0].model).toBe(chat[1].id);
+    expect(posts[0].quick).toBeUndefined();
     const storage = app.storage();
     const next = await open("./App.tsx", { ...phone, storage, network: network(posts) });
     await next.press("id:running-T-0007");
@@ -35,8 +35,7 @@ describe("chat options", () => {
     expect(posts[1].quick).toBeUndefined();
     await go(next, "chat");
     await next.press("id:chat-model");
-    expect(next.accessibility(model)?.name).toMatch(/Quick reply/);
-    await next.press(quick);
+    expect(next.shows(quick)).toBe(false);
     expect(next.accessibility(model)?.name).toMatch(/Web search/);
     const old = await open("./App.tsx", { ...phone, storage, network: network(posts, false) });
     await go(old, "chat");
@@ -54,7 +53,8 @@ describe("chat options", () => {
     const frames: any[] = [];
     server.connect((data) => frames.push(JSON.parse(data)));
     const ev = (await server.handle("POST", "/api/messages", { text: "What is happening?", model: chat[1].id, quick: true })).data as any;
-    expect(ev.quick).toBe(true);
+    expect(ev.quick).toBeUndefined();
+    expect("chatQuick" in server.status()).toBe(false);
     expect(frames.filter((f) => f.$chat?.id === ev.id).map((f) => f.$chat.stage)).toEqual(["model", "tools", "model", "responding"]);
     const list = (await server.handle("GET", "/api/feed")).data as any;
     expect(list.events.filter((e: any) => e.re === ev.id)).toHaveLength(1);

@@ -11,8 +11,7 @@ export async function readObject(source: Request | string): Promise<Record<strin
 /** Of an owner's message: "ask" only wants an answer and changes nothing; "do" is a press on the button that hands work over. */
 export type ChatMode = "ask" | "do";
 /** What a message says about how it is to be answered. Anything else in these fields is as if it were not there. */
-export const chatFields = (mode: unknown, model: unknown, run?: unknown, quick?: unknown): { mode?: ChatMode; model?: string; run_model?: string; quick?: boolean } => ({
-  ...(quick === true && mode !== "do" ? { quick: true } : {}),
+export const chatFields = (mode: unknown, model: unknown, run?: unknown): { mode?: ChatMode; model?: string; run_model?: string } => ({
   ...(mode !== "ask" && typeof run === "string" && parseModelId(run) ? { run_model: run } : {}),
   ...(mode === "ask" || mode === "do" ? { mode } : {}),
   ...(typeof model === "string" && parseModelId(model) ? { model } : {}),

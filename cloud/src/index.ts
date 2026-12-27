@@ -1095,7 +1095,7 @@ export class Hub extends DurableObject<Env> {
 
     if (p === "/api/messages" && m === "POST") { // the owner's words answer cards: a run that finds the machine key cannot speak for them
       if (who === "machine") return json({ error: "forbidden" }, 403);
-      const { text = "", reply_to, attachments, thread, client_id, channel, mode, model, run_model, quick } = await readObject(req) ?? {};
+      const { text = "", reply_to, attachments, thread, client_id, channel, mode, model, run_model } = await readObject(req) ?? {};
       if (typeof text !== "string" || (reply_to !== undefined && typeof reply_to !== "string")) return json({ error: "bad message" }, 400);
       const room = typeof channel === "string" && channel ? [...listChannelRows(this.mcp.store()), ...this.newChannels()].find((c) => c.slug === channel)?.slug : undefined;
       if (channel !== undefined && channel !== "" && !room) return json({ error: "channel not found" }, 400);
@@ -1106,7 +1106,7 @@ export class Hub extends DurableObject<Env> {
       if (files.some((f) => !this.sql.exec("SELECT 1 FROM media WHERE id = ? LIMIT 1", f.slice(7)).toArray().length))
         return json({ error: "attachment not found" }, 400);
       if (!text.trim() && !files.length) return json({ error: "text required" }, 400);
-      return json(this.ownerMessage(text, reply_to, files, thread === true && /^T-/.test(reply_to ?? ""), client_id as string | undefined, room, chatFields(mode, model, run_model, quick)));
+      return json(this.ownerMessage(text, reply_to, files, thread === true && /^T-/.test(reply_to ?? ""), client_id as string | undefined, room, chatFields(mode, model, run_model)));
     }
 
     // The owner's images for a message (paste / drop / pick in the app): images only, ≤ 10 MB, kept with the media.
