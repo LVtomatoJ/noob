@@ -1,13 +1,12 @@
 // The small window at the tray icon: what waits, the first of it answered right there, what runs with its step, and a
 // field to hand over a job. It shows the running app's own data; tray.ts opens and places it.
-import { effect, keymap, platform, Scroll, signal, untracked, View } from "nsh";
-import { readBlocks } from "./blocks";
+import { computed, effect, keymap, platform, Scroll, signal, untracked, View } from "nsh";
 import type { Desk, Route, Waiting } from "./desk";
 import { doing, isQueued } from "./hub";
 import { L } from "./i18n";
 import { answersHere, type Outgoing } from "./message";
 import { isStopped, until } from "./offline";
-import { asks, change, claim, type Compare, figure, skillLine } from "./pages/today";
+import { asks, cardProof, change, checkLine, figure, skillLine } from "./pages/today";
 import { since } from "./parts";
 import { headline, problems } from "./today";
 import type { TrayFrame } from "./tray";
@@ -105,7 +104,7 @@ export function TrayPanel(props: { desk: Desk; frame: TrayFrame; says: (o: Outgo
         </Scroll>
         <H gap={8} style={{ height: FOOT, paddingHorizontal: 10, paddingTop: 6, paddingBottom: 10 }}>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Input testID="tray-field" autoComplete="off" value={box.text()} onChange={(v) => box.text.set(v)} onSubmit={send} placeholder={L("Hand over a job…", "交代一件事…")} style={{ minHeight: 38, height: 38, borderRadius: 19, paddingLeft: 16, paddingRight: 44 }} />
+            <Input testID="tray-field" autoComplete="off" autoCorrect value={box.text()} onChange={(v) => box.text.set(v)} onSubmit={send} placeholder={L("Hand over a job…", "交代一件事…")} style={{ minHeight: 38, height: 38, borderRadius: 19, paddingLeft: 16, paddingRight: 44 }} />
             <View role="button" testID="tray-send" accessibilityLabel={L("Send", "发送")} accessibilityState={box.text().trim() ? undefined : { disabled: true }} onPress={send} activeStyle={{ opacity: 0.7 }} focusStyle={focusRing()}
               style={{ position: "absolute", right: 4, top: 4, width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center", cursor: "default", ...soft() }}><Icon name="arrow-up" size={16} weight={2.4} tint={box.text().trim() ? colors.text : colors.faint} /></View>
           </View>
@@ -119,22 +118,31 @@ export function TrayPanel(props: { desk: Desk; frame: TrayFrame; says: (o: Outgo
 /** The first card, opened up: the question, its figure, and its answers with the number that picks each. */
 function Lead(props: { w: Waiting; /** No connection: an answer would not leave. */ off: boolean; onOpen: () => void; onAnswer: (n: number) => void }) {
   const a = () => asks(props.w);
-  const proof = () => { const b = readBlocks(props.w.event?.blocks).blocks.find((b): b is Compare => b.type === "compare"); return b && { now: figure(b.rows[0].to, b.rows[0].unit), before: `${b.from} ${figure(b.rows[0].from).n}` }; };
+  const proof = computed(() => {
+    const b = cardProof(props.w.event?.blocks);
+    if (!b || b.type === "checks") return { sub: b ? checkLine(b) : a().sub };
+    if (b.type === "stats") {
+      const x = b.items[0];
+      return { figure: { now: figure(x.value, x.unit), label: x.label } };
+    }
+    const r = b.rows[0];
+    return { figure: { now: figure(r.to, r.unit), label: `${b.from} ${figure(r.from).n}` } };
+  });
   return (
     <V gap={12} testID={`tray-first-${props.w.id}`} style={{ padding: 14 }}>
       <View role="button" testID="tray-first-open" onPress={props.onOpen} activeStyle={{ opacity: 0.8 }} focusStyle={focusRing(2)} style={{ flexDirection: "row", gap: 14, cursor: "default" }}>
         <V gap={3} style={{ flex: 1 }}>
           <T c={colors.onYou} lines={4} style={{ fontSize: 17, lineHeight: 23, fontWeight: 700 }}>{a().title}</T>
-          <If when={proof() ? claim() : a().sub}>{(sub) => <T t="subh" c={colors.onYou} lines={3}>{sub()}</T>}</If>
+          <If when={proof().sub}>{(sub) => <T t="subh" c={colors.onYou} lines={3}>{sub()}</T>}</If>
         </V>
-        <If when={proof()}>
+        <If when={proof().figure}>
           {(p) => (
             <V style={{ alignItems: "flex-end", flexShrink: 0, maxWidth: "45%" }}>
               <H gap={5} style={{ alignItems: "baseline" }}>
                 <T c={colors.onYou} num lines={1} style={{ fontSize: 30, lineHeight: 34, fontWeight: 700, letterSpacing: -0.8 }}>{p().now.n}</T>
                 <If when={p().now.rest}><T c={colors.onYou} num lines={1} style={{ fontSize: 15, lineHeight: 20, fontWeight: 500 }}>{p().now.rest}</T></If>
               </H>
-              <T t="cap" c={colors.onYou} num lines={1}>{p().before}</T>
+              <T t="cap" c={colors.onYou} num lines={1}>{p().label}</T>
             </V>
           )}
         </If>

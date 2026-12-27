@@ -255,6 +255,17 @@ test("a task page lists its reports and files under Outputs, newest first, and o
   expect(app.shows("id:done-T-0005")).toBe(true);
 });
 
+test("a page among a task's outputs opens beside the task", async () => {
+  const app = await open("./App.tsx", { ...wide, network: {
+    ...hub([], [notice(5, "Done", { attachments: ["/media/1762650000000-cost.html"] })]), [get]: { body: done }, [`GET ${URL}/media/*`]: { body: "<title>Costs</title><p>1</p>" },
+  } });
+  await see(app, "done-T-0005");
+  await app.waitFor("id:task-output >> text:cost");
+  await app.press("id:task-output");
+  await app.waitFor("id:task-reader >> id:web-page");
+  await app.waitUntil(() => app.texts("id:doc-title")[0] === "Costs");
+});
+
 test("a report on a task page opens in a dialog that belongs to that page", async () => {
   const r = notice(9, "Findings", { thread: true, attachments: ["/media/task-report.md"] });
   const app = await open("./App.tsx", { ...wide, platform: "linux", network: { ...hub([], [r]), [get]: { body: done }, [`GET ${URL}/media/*`]: { body: "# Task findings" } } });
@@ -371,6 +382,9 @@ test("a finished task pairs the comparison and open question with its changed fi
   await see(app, "done-T-0116");
   await app.waitFor("id:task-compare >> text:45");
   expect(app.shows("id:task-compare >> text:50")).toBe(true);
+  expect(app.shows("id:task-compare >> text:CI 通过次数")).toBe(true);
+  expect(app.shows("text:/Noob 报告的结果/")).toBe(false);
+  expect(app.count("id:task-page >> id:block-timeline")).toBe(1);
   expect(app.shows("id:task-changes >> text:+11")).toBe(true);
   expect(app.shows("id:task-pull >> text:website #42 · 待合并")).toBe(true);
   expect(app.shows("id:task-waiting >> text:等你决定")).toBe(true);

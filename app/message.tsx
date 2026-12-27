@@ -424,6 +424,8 @@ export function Message(props: {
   onDo?: (text: string, ref?: string) => void;
   /** On a task's page: what is handed over there goes on with that task, and its suggestions stand at the head of the page. */
   goesOn?: boolean;
+  /** The drawings in this message already stand at the head of the task. */
+  proofShown?: boolean;
   selection?: Map<string, Signal<Set<string>>>;
   /** Unread on this device; the word under the message and the action beside it. */
   unread?: () => boolean;
@@ -470,7 +472,7 @@ export function Message(props: {
   );
   const extras = () => (
     <>
-      <If when={e.blocks}><Blocks event={e} ask={ask} onTask={(id) => taskLink(id)} handed={handed}
+      <If when={e.blocks}><Blocks event={e} ask={ask} proofShown={props.proofShown} onTask={(id) => taskLink(id)} handed={handed}
         onDo={replyable && props.onDo && !props.goesOn && latest() ? (text) => props.onDo!(text, e.ref) : undefined} onSay={replyable && !props.onDo && props.onSay && latest() ? (text) => props.onSay!(e.ref!, text, firstLine(e.text)) : undefined} /></If>
       <If when={e.re && e.do && props.onDo && Date.now() - Date.parse(e.ts) < DO_MS && !asking() ? e.do : null}>{(line) => (
         <Card testID={`do-${e.id}`} style={{ maxWidth: 560 }}><V gap={10} style={{ paddingHorizontal: dense() ? 14 : 16, paddingTop: dense() ? 11 : 13, paddingBottom: 12, alignItems: "flex-start" }}>

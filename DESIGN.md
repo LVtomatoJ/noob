@@ -7,7 +7,7 @@ How Noob looks and why. [`app/ui/README.md`](app/ui/README.md) covers the compon
 - The surfaces are calm and lit from above: a card is a little lighter at its top edge and casts a soft shadow, a field is sunk in. `raise`, `soft`, `well`, `float`, `slab`, `key` and `sheet` in `app/ui/theme.ts` are all the surfaces there are.
 - **Red means one thing: it is the owner's turn.** A decision, a proposal, a change to a skill, a sign-in. Nothing else is red: errors are amber, a deletion is asked about in words, unread counts are neutral. Whoever sees red knows there is something to answer; whoever sees none knows there is not.
 - The main action of a screen is the black key (white in the dark). At most one per screen, and none where there is a red answer.
-- What an agent drew under its words (`app/blocks-view.tsx`) keeps plain colours: it is the agent's claim, not something the system measured.
+- What an agent drew under its words (`app/blocks-view.tsx`) keeps plain colours because the claims are the agent's. No line of text says so.
 - Green and red as added and removed appear only in a diff.
 
 ## Words first
@@ -42,6 +42,7 @@ How Noob looks and why. [`app/ui/README.md`](app/ui/README.md) covers the compon
 
 - Things that are happening move: a turning ring, a step whose words breathe. Nothing else moves by itself, except the propeller when the sign-in page opens.
 - What the system asks for as "less movement" is respected everywhere.
+- A trend's rule, label and value follow the pointer, a sideways drag or the arrow keys together, instantly even with reduced motion. A vertical swipe scrolls the page.
 - In Automations the time ruler follows a horizontal drag. A tap or release settles on a start with the `move` spring, instantly with reduced motion. Each stop has the same room, even a minute apart. The time, count and rows change together at the stop. Only live runs get the ring and breathing step. The usual row press, hover and keyboard focus apply.
 - The model picker opens and closes with the usual phone sheet or window dialog. The trigger, provider buttons, rows and stars use the same press, hover and keyboard focus as other controls. A filter or search updates the list in place and returns it to the top. The check marks the current model. Starring a model changes only the star and the Favorites list. Reduced motion skips the transitions.
 

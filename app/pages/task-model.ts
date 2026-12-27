@@ -1,11 +1,11 @@
 // The status knows what is happening now. Only the task itself has the earlier conversation, runs and log.
 import { cleanup, computed, effect, lifecycle, signal, untracked } from "nsh";
 import { isQuestion } from "../answers";
-import { readBlocks } from "../blocks";
+import { isProof, readBlocks } from "../blocks";
 import type { Desk } from "../desk";
 import { attachmentName, isImage } from "../files";
 import {
-  answeredIds, answerOf, asksOf, type Attachment, canAsk, choicesOf, type HubEvent, isHub, isVideo, merge, taskConversation, type TaskInfo,
+  answeredIds, answerOf, asksOf, type Attachment, canAsk, choicesOf, type HubEvent, isAsk, isHub, isVideo, merge, taskConversation, type TaskInfo,
 } from "../hub";
 import { L } from "../i18n";
 import { answerText, askLine, IGNORE, optionName, optionWords, shortGitHubRefs } from "../message";
@@ -124,6 +124,15 @@ export function taskModel(d: Desk, id: string) {
   });
   const settled = computed(() => new Set([...d.answered(), ...answeredIds(talk()), ...(state() === "cancelled" ? cards() : [])]));
   const waiting = computed(() => d.waiting().filter((w) => cards().has(w.id) && !settled().has(w.id)));
+  // Show the latest result's proof once, above the conversation. Sometimes it came with the question about that result.
+  const proof = computed(() => {
+    if (state() !== "done") return;
+    const result = talk().findLast((e) => e.ref === id && !e.re && e.from !== "owner" && !isHub(e.from));
+    for (const e of [result, ...waiting().map((w) => w.event)]) if (e) {
+      const blocks = readBlocks(e.blocks, isAsk(e)).blocks.filter(isProof);
+      if (blocks.length) return { id: e.id, blocks };
+    }
+  });
   const pulls = computed(() => (task()?.pulls ?? []).flatMap((p) => {
     const match = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/i.exec(p.url);
     if (!match) return [];
@@ -159,6 +168,6 @@ export function taskModel(d: Desk, id: string) {
     }
     return out;
   });
-  return { d, id, box, task, state, active, plan, log, steps, error, read, act, busy, away, note, noRetry, noRestore, talk, conversation, settled, waiting, decisions, asking, suggestions, say, outputs, pulls };
+  return { d, id, box, task, state, active, plan, log, steps, error, read, act, busy, away, note, noRetry, noRestore, talk, conversation, settled, waiting, proof, decisions, asking, suggestions, say, outputs, pulls };
 }
 export type TaskModel = ReturnType<typeof taskModel>;

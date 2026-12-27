@@ -1,12 +1,13 @@
 // What the task made and the choices behind it. Only an owner's press opens a link or hands over a suggestion.
 import { computed, openUrl, signal, View } from "nsh";
 import { type Block, readBlocks } from "../blocks";
-import { Next as Suggestion } from "../blocks-view";
-import { attachmentName, isDoc } from "../files";
+import { Next as Suggestion, ProofBlock } from "../blocks-view";
+import { attachmentName, isDoc, isPage } from "../files";
 import { automationOf, automationTitle, canAsk, cliName, isAsk, isHub, mediaUrl, type Pull, skillsOf, taskTitle } from "../hub";
 import { L } from "../i18n";
 import { roomOf, shortGitHubRefs } from "../message";
 import { clock } from "../parts";
+import { opensHere } from "../reader";
 import { Badge, Big, Card, colors, dense, Group, H, Icon, Row, T, Tries, V } from "../ui";
 import type { TaskModel } from "./task-model";
 import { asks } from "./today";
@@ -46,24 +47,20 @@ function Figures(props: { block: Compare }) {
             </H>
           }</Each>
         </If>
-        <T t="foot" c={colors.muted}>{L(`${row.label} · Reported by Noob`, `${row.label} · Noob 报告的结果`)}</T>
+        <T t="foot" c={colors.muted}>{row.label}</T>
       </V>
+      <If when={props.block.rows.length > 1}>
+        <ProofBlock block={{ ...props.block, rows: props.block.rows.slice(1) }} />
+      </If>
     </Card>
   );
 }
 
-/** The latest result may have the figures in its message, or on the question about it. */
 export function Proof(props: { m: TaskModel }) {
-  const m = props.m;
-  const compare = computed(() => {
-    const result = m.talk().findLast((e) => e.ref === m.id && e.from !== "owner" && !isHub(e.from));
-    const sources = [result, ...m.waiting().map((w) => w.event)];
-    for (const e of sources) if (e) {
-      const c = readBlocks(e.blocks, isAsk(e)).blocks.find((b) => b.type === "compare");
-      if (c) return c;
-    }
-  });
-  return <If when={compare()}>{(c) => <Each of={[c()]} key={(b) => JSON.stringify(b)}>{(b) => <Figures block={b()} />}</Each>}</If>;
+  return <Each of={props.m.proof()?.blocks ?? []} key={(b, i) => `${i}:${JSON.stringify(b)}`}>{(block) => {
+    const b = block();
+    return b.type === "compare" ? <Figures block={b} /> : <Card><ProofBlock block={b} detail /></Card>;
+  }}</Each>;
 }
 
 /** What could follow, as Noob suggested it. `go` hands a line over; an older fleet gets it in the box (`write`). */
@@ -105,8 +102,8 @@ export function Products(props: { m: TaskModel }) {
       <Group testID="task-outputs" title={L("Outputs", "产物")}>
         <Each of={shown()}>{(p) => {
           const name = attachmentName(p()), src = mediaUrl(d.hub.cfg.url, d.hub.cfg.token, p());
-          return <Row testID="task-output" icon={isDoc(name) ? "document" : "download"} title={docName(name.replace(/\.(md|markdown)$/i, ""))} lines={2} go label={L(`Open ${name}`, `打开 ${name}`)}
-            onPress={() => isDoc(name) ? d.read({ src, name, beside: true }) : void openUrl(src).catch(() => d.settings.toast.show(L("Couldn’t open the file", "文件没能打开")))} />;
+          return <Row testID="task-output" icon={isPage(name) ? "sliders" : isDoc(name) ? "document" : "download"} title={docName(name.replace(/\.(md|markdown|html?)$/i, ""))} sub={isPage(name) ? L("Interactive page", "互动页面") : undefined} lines={2} go label={L(`Open ${name}`, `打开 ${name}`)}
+            onPress={() => opensHere(name) ? d.read({ src, name, beside: true }) : void openUrl(src).catch(() => d.settings.toast.show(L("Couldn’t open the file", "文件没能打开")))} />;
         }}</Each>
         <If when={!all() && m.outputs().length > 3}>
           <Row testID="task-outputs-more" icon="chevron-down" title={L(`Show all ${m.outputs().length} files`, `显示全部 ${m.outputs().length} 个文件`)} onPress={() => all.set(true)} />

@@ -5,11 +5,10 @@ import {
   untracked, View, windowSize,
 } from "nsh";
 import { Menu } from "nsh/base";
-import { isAvailable as hasWindow, titleBar } from "nsh/desktop";
-import * as nshDesktop from "nsh/desktop";
+import { FileDialog, isAvailable as hasWindow, titleBar } from "nsh/desktop";
 import { hubFetch } from "./demo";
 import type { Desk } from "./desk";
-import { attachmentName, docTitle, isDoc } from "./files";
+import { attachmentName, docTitle, isDoc, isPage, pageHtml, pageTitle } from "./files";
 import {
   cardText, clock, type DataFile, dayKey, dayRangeLabel, dateTimeOf, groupByDay, type HubEvent, mediaUrl, stripFrontMatter, timeOf,
 } from "./hub";
@@ -21,6 +20,7 @@ import {
   Button, colors, corner, float, focusRing, Frame, Group, H, hovered, Icon, IconButton, type IconName,
   isDark, menuBox, menuEnter, MenuPanel, menuPopup, MenuRow, Nothing, raise, Row, Screen, size, T, touch, V, well,
 } from "./ui";
+import { showsPages, WebPage } from "./web-page";
 
 /** A report reference: either an uploaded `/media/*.md` URL or a hub `reports/*.md` file. */
 export type DocRef = {
@@ -107,7 +107,7 @@ function loadDoc(doc: DocRef, body: Signal<DocBody>, hub?: Hub) {
     .then(async (r) => {
       if (!r.ok) return body.set({ text: null, error: r.status === 404 ? missing(doc.src, true) : L(`Couldn’t load (${r.status})`, `读取失败（${r.status}）`) });
       const text = stripFrontMatter(await r.text());
-      noteTitle(doc.src, docTitle(text));
+      noteTitle(doc.src, isPage(doc.name) ? pageTitle(text) : docTitle(text));
       body.set({ text, error: "" });
     })
     .catch(() => {
@@ -153,7 +153,7 @@ function retryDoc(doc: DocRef, body: Signal<DocBody>, hub?: Hub) {
 
 // ---------------------------------------------------------------- pure report parsing & helpers
 
-const stem = (name: string) => name.replace(/\.(md|markdown)$/i, "");
+const stem = (name: string) => name.replace(/\.(md|markdown|html?)$/i, "");
 /** Links as words: "[Fix it](…)" its text, a pull request or an issue "app#42". */
 const shortLinks = (text: string) => text.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/https:\/\/github\.com\/[\w.-]+\/([\w.-]+)\/(?:pull|issues)\/(\d+)\/?/g, "$1#$2");
 /** Without the id of the task or the card in front. */
@@ -326,16 +326,23 @@ export function PastedDoc(props: { name: string; size: number }) {
   );
 }
 
-/** A Markdown report attached to a message: opens the report in the reader dialog or sheet. */
+/** Whether a file opens in the reader: a report, and a page where there is an engine to show it. */
+export const opensHere = (name: string) => isDoc(name) || (isPage(name) && showsPages());
+
+/** A Markdown report or a page attached to a message: opens it in the reader dialog or sheet. */
 export function DocAttachment(props: { src: string; name: string; testID?: string }) {
   const active = () => reading()?.src === props.src && reading()?.at === readerAt();
+  const page = isPage(props.name);
   return (
     <View
       testID={props.testID ?? "doc-attachment"}
       role="button"
       accessibilityLabel={L(`Open ${props.name}`, `打开 ${props.name}`)}
       accessibilityState={{ selected: active() }}
-      onPress={() => reading.set(active() ? null : { src: props.src, name: props.name, at: readerAt() })}
+      onPress={() => {
+        if (!opensHere(props.name)) return void openUrl(props.src).catch(() => {});
+        reading.set(active() ? null : { src: props.src, name: props.name, at: readerAt() });
+      }}
       hoverStyle={active() ? undefined : hovered()}
       activeStyle={{ opacity: 0.8 }}
       focusStyle={focusRing()}
@@ -345,11 +352,12 @@ export function DocAttachment(props: { src: string; name: string; testID?: strin
         cursor: "pointer", ...(active() ? { backgroundColor: colors.selected } : raise()),
       }}
     >
-      <Icon name="document" size={18} tint={colors.text} />
+      <Icon name={page ? "sliders" : "document"} size={18} tint={colors.text} />
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <T t="row" w={600} lines={2}>{stem(props.name)}</T>
+        <T t="row" w={600} lines={2}>{(page && titleOf(props.src)) || stem(props.name)}</T>
         <T t="cap" w={400} c={colors.muted} lines={1}>
-          {active() ? L("Markdown · Reading", "Markdown · 正在阅读") : L("Markdown · Report", "Markdown · 报告")}
+          {page ? (active() ? L("Interactive page · Open", "互动页面 · 已打开") : L("Interactive page", "互动页面"))
+            : active() ? L("Markdown · Reading", "Markdown · 正在阅读") : L("Markdown · Report", "Markdown · 报告")}
         </T>
       </View>
       <Icon name="chevron" size={14} weight={2.2} tint={colors.faint} />
@@ -432,10 +440,8 @@ const DOC_LIST_MIN_PANE = 560;
 const docListShut = signal(false);
 
 async function saveTextFile(name: string, text: string): Promise<"saved" | "cancelled" | "failed"> {
-  const pick = (nshDesktop as { pickSavePath?: (o: { fileName?: string }) => Promise<string | null> }).pickSavePath;
-  if (!pick) return "failed";
   try {
-    const path = await pick({ fileName: name });
+    const path = await FileDialog.saveFile({ fileName: name });
     if (!path) return "cancelled";
     await fs.writeFile(path, text);
     return "saved";
@@ -443,6 +449,9 @@ async function saveTextFile(name: string, text: string): Promise<"saved" | "canc
     return "failed";
   }
 }
+
+/** What a phone's reader stands on, down to the edge of the screen. */
+export const readerGround = () => (isDark() ? colors.window : colors.surface);
 
 export type DocPaneProps = {
   doc: DocRef;
@@ -458,11 +467,14 @@ export type DocPaneProps = {
   onPick?: (d: DocRef) => void;
   /** The pane's width when known from the caller. */
   width?: number;
+  /** Something of the app lies over the pane. */
+  covered?: boolean;
 };
 
 /**
  * The report reader: hero title, reading minutes, Markdown through `desk.rich(…, true)`, large numeric tables,
  * copy full text, download, zoom, full window, close, and a Try again state when loading fails.
+ * An agent's HTML page takes the whole pane instead of the text, without what only a text has (zoom, copy).
  */
 export function DocPane(props: DocPaneProps) {
   const others = () => props.docs ?? [];
@@ -501,6 +513,16 @@ export function DocPane(props: DocPaneProps) {
     cleanup(() => clearTimeout(t));
   });
   const ready = () => shown() === props.doc.src && body().text !== null;
+
+  const page = () => isPage(props.doc.name);
+  // made once for each page: a new theme would load it anew and lose what was entered
+  const html = computed(() => (page() && ready() ? pageHtml(body().text!, untracked(isDark)) : null));
+  // WebView2 is a window of its own that stays above whatever the app draws over it
+  const webPage = (text: () => string) => (
+    <View style={{ flex: 1, display: platform.os === "windows" && props.covered ? "none" : "flex" }}>
+      <WebPage html={text()} onFail={() => { showsPages.set(false); props.onClose?.(); void openUrl(props.doc.src).catch(() => {}); }} />
+    </View>
+  );
 
   // Match the open doc back to an event when ts/task were not passed (e.g. opened from a message attachment).
   const inferred = computed(() => {
@@ -653,9 +675,8 @@ export function DocPane(props: DocPaneProps) {
 
   // ---------------- phone layout (P-Report) ----------------
   if (!props.wide) {
-    const phoneBg = () => (isDark() ? colors.window : colors.surface);
     return (
-      <View testID="doc-reader" style={{ flex: 1, minWidth: 0, backgroundColor: phoneBg() }}>
+      <View testID="doc-reader" style={{ flex: 1, minWidth: 0, backgroundColor: readerGround() }}>
         <View
           style={{
             height: 56, flexShrink: 0, flexDirection: "row", alignItems: "center", justifyContent: "space-between",
@@ -670,10 +691,10 @@ export function DocPane(props: DocPaneProps) {
               <IconButton testID="doc-close" icon="close" label={L("Close reader", "关闭阅读栏")} variant="float" onPress={props.onClose!} />
             </If>
           </View>
-          <T t="head" lines={1} testID={props.mode === "page" ? "page-title" : "doc-title"}>{L("Report", "报告")}</T>
+          <T t="head" lines={1} testID={props.mode === "page" ? "page-title" : "doc-title"} style={{ flexShrink: 1 }}>{page() ? nameOf(props.doc) : L("Report", "报告")}</T>
           <View style={{ flex: 1, flexDirection: "row", justifyContent: "flex-end" }}>
             <View style={{ flexDirection: "row", borderRadius: 22, borderCurve: "continuous", ...float() }}>
-              <View
+              <If when={!page()}><View
                 role="button"
                 testID="doc-text-size"
                 accessibilityLabel={L("Text size", "文字大小")}
@@ -685,7 +706,7 @@ export function DocPane(props: DocPaneProps) {
               >
                 <T w={600} style={{ fontSize: 14, lineHeight: 22 }}>A</T>
                 <T w={600} style={{ fontSize: 20, lineHeight: 22 }}>A</T>
-              </View>
+              </View></If>
               <Menu
                 align="end"
                 offset={6}
@@ -707,7 +728,7 @@ export function DocPane(props: DocPaneProps) {
                 }
               >
                 <MenuPanel>
-                  <MenuRow testID="doc-copy" icon="copy" label={L("Copy full text", "复制全文")} disabled={!body().text} onSelect={() => void copyAll()} />
+                  <If when={!page()}><MenuRow testID="doc-copy" icon="copy" label={L("Copy full text", "复制全文")} disabled={!body().text} onSelect={() => void copyAll()} /></If>
                   <MenuRow testID="doc-download" icon="download" label={L("Download", "下载")} onSelect={() => void downloadDoc()} />
                 </MenuPanel>
               </Menu>
@@ -715,12 +736,14 @@ export function DocPane(props: DocPaneProps) {
           </View>
         </View>
 
-        <Scroll style={{ flex: 1 }} onTouchStartCapture={releaseKeyboard}>
-          <View selectable style={{ width: "100%", maxWidth: 760, alignSelf: "center", paddingHorizontal: 16, paddingTop: 22, paddingBottom: 64, gap: 28 }}>
-            {articleBody()}
-            {relatedFooter()}
-          </View>
-        </Scroll>
+        <If when={html()} else={
+          <Scroll style={{ flex: 1 }} onTouchStartCapture={releaseKeyboard}>
+            <View selectable style={{ width: "100%", maxWidth: 760, alignSelf: "center", paddingHorizontal: 16, paddingTop: 22, paddingBottom: 64, gap: 28 }}>
+              {articleBody()}
+              {relatedFooter()}
+            </View>
+          </Scroll>
+        }>{(text) => webPage(text)}</If>
 
         <If when={sizeOpen()}>
           <View
@@ -801,7 +824,7 @@ export function DocPane(props: DocPaneProps) {
         <If when={props.onBack}>
           {btn({ id: "back", icon: "back", label: L("Back", "返回"), onPress: props.onBack! })}
         </If>
-        <If when={listable()} else={<Icon name="document" size={16} tint={colors.muted} />}>
+        <If when={listable()} else={<Icon name={page() ? "sliders" : "document"} size={16} tint={colors.muted} />}>
           {btn({ id: "doc-list-toggle", icon: "contents", label: docListShut() ? L("Show report list", "显示报告列表") : L("Hide report list", "隐藏报告列表"), onPress: () => docListShut.set(!docListShut()) })}
         </If>
         <If
@@ -857,10 +880,12 @@ export function DocPane(props: DocPaneProps) {
           {btn({ id: "doc-newer", icon: "chevron-up", label: L("Newer report", "较新的报告"), disabled: at() <= 0, onPress: () => go(-1) })}
           {btn({ id: "doc-older", icon: "chevron-down", label: L("Older report", "较早的报告"), disabled: at() < 0 || at() >= others().length - 1, onPress: () => go(1) })}
         </If>
-        {btn({ id: "doc-zoom-out", icon: "zoom-out", label: L("Smaller text", "缩小文字"), disabled: step() === 0, onPress: () => step.set(Math.max(0, step() - 1)) })}
-        <T testID="doc-scale" t="cap" c={colors.muted} num align="center" style={{ width: 38 }}>{`${Math.round(scale() * 100)}%`}</T>
-        {btn({ id: "doc-zoom-in", icon: "zoom-in", label: L("Larger text", "放大文字"), disabled: step() === DOC_SCALES.length - 1, onPress: () => step.set(Math.min(DOC_SCALES.length - 1, step() + 1)) })}
-        {btn({ id: "doc-copy", icon: "copy", label: L("Copy full text", "复制全文"), disabled: !body().text, onPress: () => void copyAll() })}
+        <If when={!page()}>
+          {btn({ id: "doc-zoom-out", icon: "zoom-out", label: L("Smaller text", "缩小文字"), disabled: step() === 0, onPress: () => step.set(Math.max(0, step() - 1)) })}
+          <T testID="doc-scale" t="cap" c={colors.muted} num align="center" style={{ width: 38 }}>{`${Math.round(scale() * 100)}%`}</T>
+          {btn({ id: "doc-zoom-in", icon: "zoom-in", label: L("Larger text", "放大文字"), disabled: step() === DOC_SCALES.length - 1, onPress: () => step.set(Math.min(DOC_SCALES.length - 1, step() + 1)) })}
+          {btn({ id: "doc-copy", icon: "copy", label: L("Copy full text", "复制全文"), disabled: !body().text, onPress: () => void copyAll() })}
+        </If>
         {btn({ id: "doc-download", icon: "download", label: L("Download", "下载"), onPress: () => void downloadDoc() })}
         <If when={props.mode !== "page" && props.onExpand}>
           {btn({ id: "doc-expand", icon: props.expanded ? "minimize" : "maximize", label: props.expanded ? L("Restore reader", "还原阅读栏") : L("Maximize reader", "放大阅读栏"), on: props.expanded, onPress: () => props.onExpand?.() })}
@@ -920,14 +945,16 @@ export function DocPane(props: DocPaneProps) {
           </Scroll>
         </If>
 
-        <Scroll style={{ flex: 1 }} onTouchStartCapture={releaseKeyboard}>
-          <View selectable style={{ width: "100%", maxWidth: 760, alignSelf: "center", padding: 20, paddingBottom: 40, gap: 16 }}>
-            <View style={{ ...raise(), borderRadius: 16, borderCurve: "continuous", paddingHorizontal: 32, paddingTop: 28, paddingBottom: 34 }}>
-              {articleBody()}
+        <If when={html()} else={
+          <Scroll style={{ flex: 1 }} onTouchStartCapture={releaseKeyboard}>
+            <View selectable style={{ width: "100%", maxWidth: 760, alignSelf: "center", padding: 20, paddingBottom: 40, gap: 16 }}>
+              <View style={{ ...raise(), borderRadius: 16, borderCurve: "continuous", paddingHorizontal: 32, paddingTop: 28, paddingBottom: 34 }}>
+                {articleBody()}
+              </View>
+              {relatedFooter()}
             </View>
-            {relatedFooter()}
-          </View>
-        </Scroll>
+          </Scroll>
+        }>{(text) => webPage(text)}</If>
       </View>
 
       <If when={copied()}>

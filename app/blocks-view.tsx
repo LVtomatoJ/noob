@@ -1,9 +1,10 @@
 // What the agent drew under its words. Figures and links are data, never Markdown or answers.
-import { type JSX, openUrl, View } from "nsh";
-import { amount, type Block, change, readBlocks, siteOf } from "./blocks";
+import { type JSX, openUrl, signal, View } from "nsh";
+import { Area, Grid, Line, Plot } from "nsh/base/plot";
+import { amount, type Block, change, checkCounts, isProof, type Proof, readBlocks, siteOf } from "./blocks";
 import type { HubEvent } from "./hub";
 import { L } from "./i18n";
-import { alpha, Big, Button, Card, colors, dense, H, Icon, isWide, Para, Row, RowLine, T, Tries, V } from "./ui";
+import { alpha, Big, Button, Card, colors, dense, focusRing, H, Icon, isWide, Meter, Para, Row, RowLine, Story, T, Tries, V } from "./ui";
 
 type Of<T extends Block["type"]> = Extract<Block, { type: T }>;
 const shown = (v: string | number, unit?: string) => typeof v === "number" ? amount(v, unit) : v;
@@ -84,6 +85,123 @@ function Bars(props: { block: Of<"bars"> }) {
   );
 }
 
+function Stats(props: { block: Of<"stats">; detail?: boolean }) {
+  const b = props.block;
+  const columns = () => Math.min(b.items.length, props.detail && isWide() ? 4 : 2);
+  const before = (x: typeof b.items[number]) => {
+    if (x.before === undefined) return "";
+    const by = change(x.before, x.value, x.unit, L("points", "个百分点"));
+    return [`${b.from || L("Before", "之前")} ${amount(x.before)}`, by].filter(Boolean).join(L(", ", "，"));
+  };
+  return (
+    <Para>
+      <V testID="block-stats" gap={10}>
+        <If when={b.title}><T t="head" header>{b.title}</T></If>
+        <H style={{ flexWrap: "wrap", alignItems: "flex-start", rowGap: 14, marginHorizontal: -6 }}>
+          <Each of={b.items}>{(item) => {
+            const x = item(), unit = x.max ? `/ ${amount(x.max, x.unit)}` : x.unit;
+            return (
+              <V gap={5} style={{ width: `${100 / columns()}%`, paddingHorizontal: 6 }}>
+                <Big label={x.label} n={shown(x.value)} unit={unit} wrap />
+                <If when={x.before !== undefined}><T t="foot" c={colors.muted} num>{before(x)}</T></If>
+                <If when={x.max}>{(max) => <Meter label={x.label} pct={Number(x.value) / max() * 100} />}</If>
+              </V>
+            );
+          }}</Each>
+        </H>
+      </V>
+    </Para>
+  );
+}
+
+function Trend(props: { block: Of<"trend"> }) {
+  const b = props.block, points = b.points, first = points[0], last = points[points.length - 1];
+  const low = points.reduce((a, p) => p.value < a.value ? p : a), high = points.reduce((a, p) => p.value > a.value ? p : a);
+  const bottom = Math.min(0, low.value, b.limit ?? low.value), top = Math.max(high.value, b.limit ?? high.value);
+  const describe = (p: typeof first) => `${p.label} ${amount(p.value, b.unit)}`;
+  const alternative = () => [b.title, `${L("First", "最初")} ${describe(first)}`, `${L("Last", "最后")} ${describe(last)}`,
+    `${L("Lowest", "最低")} ${describe(low)}`, `${L("Highest", "最高")} ${describe(high)}`].join(L(", ", "，"));
+  // Plot takes only horizontal drags and reports the same index for a finger, pointer, arrow keys and screen reader.
+  const hover = signal<number | null>(null);
+  const point = () => points[hover() ?? points.length - 1];
+  return (
+    <Para>
+      <V testID="block-trend" gap={6}>
+        <H gap={12} style={{ alignItems: "baseline" }}>
+          <T t="head" header style={{ flex: 1 }}>{b.title}</T>
+          <T testID="trend-label" t="subh" c={colors.muted} num align="right" style={{ maxWidth: "45%" }}>{point().label}</T>
+        </H>
+        <H gap={10} style={{ flexWrap: "wrap", alignItems: "baseline" }}>
+          <T testID="trend-value" t="large" num style={{ maxWidth: "100%" }}>{amount(point().value, b.unit)}</T>
+          <T t="subh" c={colors.muted} num>{change(first.value, point().value, b.unit, L("points", "个百分点")) || L("no change", "没有变化")}</T>
+        </H>
+        <Plot testID="trend-plot" data={points} y="value" yScale={{ type: "linear", domain: [bottom, top + (top - bottom || 1) * 0.06] }}
+          accessibilityLabel={alternative()} accessibilityValue={{ text: describe(point()) }} focusVisibleStyle={focusRing()}
+          onHoverChange={({ index }) => hover.set(index)} style={{ height: 124 }}
+          crossLineStyle={{ width: 1, height: "100%", backgroundColor: colors.muted }}>
+          <Area curve="linear" style={{ fill: alpha(colors.text, 0.08) }} />
+          <Grid y={[bottom]} style={{ stroke: colors.line }} />
+          <If when={b.limit !== undefined}><Grid y={[b.limit!]} style={{ stroke: colors.muted, strokeDasharray: "4 3" }} /></If>
+          <Line curve="linear" style={{ stroke: colors.text, strokeWidth: 2 }} />
+        </Plot>
+        <H gap={12} style={{ alignItems: "flex-start" }}>
+          <T t="foot" c={colors.muted} num style={{ flex: 1 }}>{first.label}</T>
+          <T t="foot" c={colors.muted} num align="right" style={{ flex: 1 }}>{last.label}</T>
+        </H>
+        <If when={b.limit !== undefined}><T t="foot" c={colors.muted} num>{`${b.limit_label || L("Limit", "参考值")} ${amount(b.limit!, b.unit)}`}</T></If>
+      </V>
+    </Para>
+  );
+}
+
+function Checks(props: { block: Of<"checks"> }) {
+  const b = props.block, n = checkCounts(b);
+  return (
+    <Para>
+      <V testID="block-checks" gap={9}>
+        <H gap={10} style={{ alignItems: "baseline" }}>
+          <T t="head" header style={{ flex: 1 }}>{b.title || L("Checks", "检查")}</T>
+          <T t="subh" num c={colors.muted}>{`${n.passed} / ${b.items.length} ${L("passed", "通过")}`}</T>
+        </H>
+        <Each of={b.items}>{(item) => {
+          const x = item(), failed = x.state === "failed", passed = x.state === "passed";
+          return (
+            <H gap={9} style={{ alignItems: "flex-start", paddingTop: 9 }}>
+              <RowLine />
+              <Icon name={failed ? "warning" : passed ? "check" : "minus"} size={dense() ? 17 : 20} tint={failed ? colors.warn : passed ? colors.muted : colors.faint} />
+              <V gap={3} style={{ flex: 1 }}>
+                <T t="row">{x.label}</T>
+                <If when={x.note}><T t="subh" c={colors.muted}>{x.note}</T></If>
+              </V>
+              <T t="subh" c={colors.muted}>{failed ? L("Failed", "没过") : passed ? L("Passed", "通过") : L("Skipped", "没测")}</T>
+            </H>
+          );
+        }}</Each>
+      </V>
+    </Para>
+  );
+}
+
+/** Proof has the same order and look in a message and at the head of the task. */
+export function ProofBlock(props: { block: Proof; detail?: boolean; card?: boolean }) {
+  const b = props.block;
+  switch (b.type) {
+    case "compare": return <Compare block={b} detail={props.detail} />;
+    case "bars": return <Bars block={b} />;
+    case "stats": return <Stats block={b} detail={props.detail} />;
+    case "trend": return <Trend block={b} />;
+    case "checks": return <Checks block={b} />;
+    case "timeline": return (
+      <Para>
+        <V testID="block-timeline" gap={10}>
+          <If when={b.title || props.card}><T t="head" header>{b.title || L("What happened", "发生了什么")}</T></If>
+          <Story items={b.items} />
+        </V>
+      </Para>
+    );
+  }
+}
+
 type Links = { onTask: (id: string) => void; onCard?: (id: string) => void };
 function Sources(props: Links & { block: Of<"sources">; detail?: boolean }) {
   return (
@@ -110,23 +228,23 @@ export const Next = (props: { line: string; handed: boolean; disabled?: boolean;
 );
 
 /** A suggestion hands itself over (`onDo`); where the fleet does not know that, it fills the message box (`onSay`). The card page can add its own rows to the evidence. */
-export function Blocks(props: Links & { event: HubEvent; ask: boolean; detail?: boolean; onDo?: (text: string) => void; handed?: (text: string) => boolean; onSay?: (text: string) => void; rows?: () => JSX.Element }) {
+export function Blocks(props: Links & { event: HubEvent; ask: boolean; detail?: boolean; proofShown?: boolean; onDo?: (text: string) => void; handed?: (text: string) => boolean; onSay?: (text: string) => void; rows?: () => JSX.Element }) {
   const { blocks, dropped } = readBlocks(props.event.blocks, props.ask);
-  const proof = blocks.filter((b) => b.type === "bars" || b.type === "compare"), links = blocks.filter((b) => b.type === "sources");
-  const figures = () => <Each of={proof}>{(b) => b().type === "compare" ? <Compare block={b() as Of<"compare">} detail={props.detail} /> : <Bars block={b() as Of<"bars">} />}</Each>;
+  const proof = blocks.filter(isProof), links = blocks.filter((b) => b.type === "sources"), next = blocks.filter((b) => b.type === "next");
+  const show = () => proof.length && !props.proofShown;
+  const figures = () => <If when={show()}><Each of={proof}>{(b) => <ProofBlock block={b()} detail={props.detail} card={props.detail && props.ask} />}</Each></If>;
   const sources = () => <><Each of={links}>{(b) => <Sources block={b()} onTask={props.onTask} onCard={props.onCard} detail={props.detail} />}</Each>{props.rows?.()}</>;
-  return (
+  return <If when={show() || links.length || props.rows || dropped || next.length && (props.onDo || props.onSay)}>
     <V testID={`blocks-${props.event.id}`} gap={8} style={{ maxWidth: props.detail ? undefined : 560 }}>
-      <If when={props.detail && isWide()} else={<If when={proof.length || links.length || props.rows}><Card>{figures()}{sources()}</Card></If>}>
+      <If when={props.detail && isWide()} else={<If when={show() || links.length || props.rows}><Card>{figures()}{sources()}</Card></If>}>
         <V gap={20}>
-          <If when={proof.length}><Card>{figures()}</Card></If>
+          <If when={show()}><Card>{figures()}</Card></If>
           <If when={links.length || props.rows}><Card>{sources()}</Card></If>
         </V>
       </If>
-      <If when={proof.length || links.length}><T testID="blocks-claim" t="foot" c={colors.muted}>{L("The agent supplied these details. They haven’t been verified.", "这些内容由 Noob 填写，未经核对。")}</T></If>
       <If when={dropped}><T testID="blocks-dropped" t="foot" c={colors.muted}>{L("Part of this message can’t be shown", "有一部分没能显示")}</T></If>
       <If when={props.onDo}>
-        <Each of={blocks.filter((b) => b.type === "next")}>{(b) => (
+        <Each of={next}>{(b) => (
           <V testID="block-next" gap={2}>
             <T t="foot" w={600} c={colors.muted}>{L("Could follow", "接着做")}</T>
             <Each of={b().items}>{(text) => (
@@ -136,7 +254,7 @@ export function Blocks(props: Links & { event: HubEvent; ask: boolean; detail?: 
         )}</Each>
       </If>
       <If when={props.onSay}>
-        <Each of={blocks.filter((b) => b.type === "next")}>{(b) => (
+        <Each of={next}>{(b) => (
           <V testID="block-next" gap={6}>
             <T t="foot" c={colors.muted}>{L("Tap to add to your draft", "点一下填入输入框，由你发送")}</T>
             <H gap={8} style={{ flexWrap: "wrap" }}><Each of={b().items}>{(text) => <Button size={dense() ? "sm" : "md"} testID="next-say" label={text()} onPress={() => props.onSay?.(text())} />}</Each></H>
@@ -144,5 +262,5 @@ export function Blocks(props: Links & { event: HubEvent; ask: boolean; detail?: 
         )}</Each>
       </If>
     </V>
-  );
+  </If>;
 }

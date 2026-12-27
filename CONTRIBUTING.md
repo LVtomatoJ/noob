@@ -46,7 +46,7 @@ cd cloud/test && bunx wrangler dev --port 8799
 bun cloud/test/run.ts http://127.0.0.1:8799      # from the repository root
 ```
 
-The client: CI tests and packages it with the NSH release in the repository variable `NSH_VERSION`, or `v0.10.0` when that is not set. Use the same one. `nsh.json` is at the repository root and names the entry `app/App.tsx`, so run `nsh run` and `nsh test` from the root. `app/build-web.sh` builds the web client into `app/dist`, which is not in git; `wrangler dev` needs that build. A machine keeps a local build instead of downloading the release's. Look and layout: [DESIGN.md](DESIGN.md) and [app/ui/README.md](app/ui/README.md).
+The client: CI tests and packages it with the NSH release in the repository variable `NSH_VERSION`, or `v0.11.1` when that is not set. Use the same one. `nsh.json` is at the repository root and names the entry `app/App.tsx`, so run `nsh run` and `nsh test` from the root. `app/build-web.sh` builds the web client into `app/dist`, which is not in git; `wrangler dev` needs that build. A machine keeps a local build instead of downloading the release's. Look and layout: [DESIGN.md](DESIGN.md) and [app/ui/README.md](app/ui/README.md).
 
 `bun run demo` serves the app's demo over HTTP for work on the network path; sign in with any email, code `DEMO2026` and 2FA `000000`.
 

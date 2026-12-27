@@ -53,5 +53,15 @@ elif args.channel == 'testflight':
     if none not in text:
         parser.error(f'{source} has no line "{none}"')
     source.write_text(text.replace(none, 'import { Push as native } from "nsh-extra";\nexport const Push: NativePush | null = native;'))
+# The Linux package goes without WebKitGTK, which NSH links in as soon as the app can make a web view: there an agent's
+# page is opened as a file. Installed Linux apps also run the update package, where `WebView.available()` says no.
+if args.target == 'linux':
+    source = args.app / 'web-page.tsx'
+    if '<WebView' not in source.read_text():
+        parser.error(f'{source} makes no web view: this step has to follow it to where it is made')
+    source.write_text('''import { signal } from "nsh";
+export const showsPages = signal(false);
+export const WebPage = (_: { html: string; onFail: () => void }) => null;
+''')
 path.write_text(json.dumps(config, indent=2) + '\n')
 (args.app / 'version.ts').write_text(f'export const CLIENT_VERSION = "{args.version}";\n')

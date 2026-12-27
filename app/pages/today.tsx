@@ -2,7 +2,7 @@
 // page; in a window the list beside what is picked in it.
 import { computed, effect, platform, untracked, View } from "nsh";
 import { BigCap } from "../big-cap";
-import { amount, type Block, readBlocks } from "../blocks";
+import { amount, type Block, checkCounts, readBlocks } from "../blocks";
 import { Composer, composerNow } from "../composer";
 import type { Desk, Route, Waiting } from "../desk";
 import { automationTitle, cardText, cliName, dateTimeOf, dayKey, doing, everyLabel, isQueued, type TaskInfo, timeOf, weekday } from "../hub";
@@ -60,7 +60,17 @@ const WAITING: Route = { name: "tasks", state: "waiting" };
 
 // ---------------------------------------------------------------- a phone
 
-export type Compare = Extract<Block, { type: "compare" }>;
+/** Only what fits above an answer, in Today and the tray. */
+export function cardProof(raw: unknown) {
+  const { blocks } = readBlocks(raw, true);
+  return blocks.find((b) => b.type === "compare") ?? blocks.find((b) => b.type === "stats") ?? blocks.find((b) => b.type === "checks");
+}
+export function checkLine(checks: Extract<Block, { type: "checks" }>) {
+  const n = checkCounts(checks);
+  if (n.failed) return L(`${n.failed} failed`, `${n.failed} 项没过`);
+  if (n.skipped) return L(`${n.skipped} skipped`, `${n.skipped} 项没测`);
+  return L(n.passed === 1 ? "1 passed" : `All ${n.passed} passed`, `${n.passed} 项都通过`);
+}
 /** The first thing that waits, opened up: the question large, the proof as figures, the answer under the thumb. `settled`: it has stood there long enough for a press to be meant for it. */
 function First(props: { desk: Desk; w: Waiting; settled: () => boolean }) {
   const d = props.desk, a = () => asks(props.w);
@@ -69,7 +79,7 @@ function First(props: { desk: Desk; w: Waiting; settled: () => boolean }) {
   const best = () => answers().find((a) => a.best);
   const button = (a: () => ReturnType<typeof answersHere>[number], testID: string) => <Button testID={testID} size={a().id === answers()[0]?.id ? "lg" : "md"} variant={a().best ? "onYou" : "youLine"} grow label={a().label} accessibilityLabel={[a().whole, a().best ? L("Recommended", "推荐") : ""].filter(Boolean).join(L(", ", "，"))}
     onPress={() => { if (props.settled() && d.card(props.w.id)?.id === e()?.id && !d.answered().has(props.w.id)) d.answer(props.w.id, a().id); }} />;
-  const figures = () => readBlocks(e()?.blocks).blocks.find((b): b is Compare => b.type === "compare");
+  const figures = computed(() => cardProof(e()?.blocks));
   const route = (): Route => ({ name: "card", id: props.w.id });
   return (
     <View testID={`first-${props.w.id}`} style={{ gap: 14, paddingTop: 18, paddingHorizontal: 16, paddingBottom: 16 }}>
@@ -90,24 +100,27 @@ function First(props: { desk: Desk; w: Waiting; settled: () => boolean }) {
     </View>
   );
 }
-/** Said beside an agent's figures wherever an answer stands under them. */
-export const claim = () => L("Supplied by the agent, not verified", "由 Noob 填写，未经核对");
 /** "50 / 50" as the number to show large and what follows it. */
 export const figure = (v: string | number, unit?: string) => { const text = typeof v === "number" ? amount(v) : v, [, n, rest] = text.match(/^([\d.,%+-]+)\s*(.*)$/) ?? ["", text, ""]; return { n, rest: [rest, unit].filter(Boolean).join(" ") }; };
-/** The first row of a comparison, its numbers large. */
-function Figures(props: { of: Compare }) {
-  const r = props.of.rows[0], cut = (v: string | number) => figure(v, r.unit);
-  const one = (v: string | number, label: string, dim?: boolean) => (
-    <H gap={7} style={{ alignItems: "baseline", flexShrink: 1 }}>
-      <T w={700} num lines={1} c={colors.onYou} style={{ fontSize: 40, lineHeight: 44, letterSpacing: -1, opacity: dim ? 0.86 : 1 }}>{cut(v).n}</T>
-      <T t="subh" c={colors.onYou} lines={1} style={{ flexShrink: 1 }}>{[cut(v).rest, label].filter(Boolean).join(" ")}</T>
-    </H>
-  );
+function Figures(props: { of: NonNullable<ReturnType<typeof cardProof>> }) {
+  const b = props.of;
+  if (b.type === "checks") return <T t="subh" c={colors.onYou}>{checkLine(b)}</T>;
+  const one = (v: string | number, label: string, unit?: string, dim?: boolean) => {
+    const f = figure(v, unit);
+    return (
+      <H gap={7} style={{ alignItems: "baseline", flexShrink: 1, maxWidth: "100%" }}>
+        <T w={700} num lines={1} fit c={colors.onYou} style={{ fontSize: 40, lineHeight: 44, letterSpacing: -1, opacity: dim ? 0.86 : 1, maxWidth: "75%" }}>{f.n}</T>
+        <T t="subh" c={colors.onYou} lines={1} style={{ flexShrink: 1 }}>{[f.rest, label].filter(Boolean).join(" ")}</T>
+      </H>
+    );
+  };
+  const title = b.type === "compare" ? [b.title, b.rows[0].label].filter(Boolean).join(" · ") : b.title;
   return (
     <V gap={4}>
-      <H style={{ alignItems: "baseline", flexWrap: "wrap", columnGap: 24, rowGap: 4 }}>{one(r.from, props.of.from, true)}{one(r.to, props.of.to)}</H>
-      <T t="subh" c={colors.onYou}>{[props.of.title, r.label].filter(Boolean).join(" · ")}</T>
-      <T t="foot" c={colors.onYou}>{claim()}</T>
+      <H style={{ alignItems: "baseline", flexWrap: "wrap", columnGap: 24, rowGap: 4 }}>
+        {b.type === "stats" ? b.items.slice(0, 2).map((x) => one(x.value, x.label, x.unit)) : <>{one(b.rows[0].from, b.from, b.rows[0].unit, true)}{one(b.rows[0].to, b.to, b.rows[0].unit)}</>}
+      </H>
+      <If when={title}><T t="subh" c={colors.onYou}>{title}</T></If>
     </V>
   );
 }

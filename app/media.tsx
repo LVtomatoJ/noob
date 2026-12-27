@@ -1,17 +1,15 @@
 // Pictures, films, sound and files that came with a message, and the viewer they open in.
 import fs from "fs/promises";
-// pickSavePath through the namespace: runtimes older than it lack the export, and a missing named import would fail to link
-import * as nshDesktop from "nsh/desktop";
 import {
   Clipboard, openUrl, signal, type ViewStyle, View, Video, Image, AudioPlayer, cleanup, platform, effect,
   type ScrollRef, untracked, Scroll,
 } from "nsh";
 import { Dialog, ContextMenu, Carousel, CarouselContent, CarouselItem, CarouselPrevious, CarouselNext } from "nsh/base";
-import { isImage, isDoc, attachmentName } from "./files";
+import { isImage, isDoc, isPage, attachmentName } from "./files";
 import { mediaUrl, isVideo, isAudio } from "./hub";
 import { L } from "./i18n";
 import type { Hub } from "./look";
-import { isAvailable as hasWindow } from "nsh/desktop";
+import { FileDialog, isAvailable as hasWindow } from "nsh/desktop";
 import { showAlert, dialogLayer } from "./parts";
 import { DocAttachment } from "./reader";
 import { alpha, colors, corner, dense, focusRing, H, hovered, Icon, IconButton, key, menuBox, menuEnter, MenuPanel, MenuRow, raise, T, touch } from "./ui";
@@ -41,14 +39,12 @@ async function copyImage(src: string): Promise<void> {
 }
 
 /**
- * Saves an image (by URL) where the user picks in the system's save dialog. Runtimes without `pickSavePath` open the
- * image's link instead, which the browser or the default app downloads; so does a dialog or a write that failed.
+ * Saves an image (by URL) where the user picks in the system's save dialog. When the dialog or the write fails,
+ * it opens the image's link instead, which the browser or the default app downloads.
  */
 async function saveImage(src: string, name: string): Promise<void> {
-  const pick = (nshDesktop as { pickSavePath?: (o: { fileName?: string }) => Promise<string | null> }).pickSavePath;
   try {
-    if (!pick) throw new Error("no save dialog");
-    const path = await pick({ fileName: name });
+    const path = await FileDialog.saveFile({ fileName: name });
     if (!path) return;
     const r = await fetch(src);
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -66,7 +62,7 @@ function Media(props: { hub: Hub; path: string; /** Every attachment of its mess
   const frame: ViewStyle = { borderRadius: 14, borderCurve: "continuous", backgroundColor: colors.inset, boxShadow: `0 0 0 0.75px ${colors.line}` }; // a white picture ends on a white page
   const compact = (props.siblings ?? []).filter((path) => isImage(path) || isVideo(path)).length > 1;
   const tile = { width: 144, height: 108 };
-  if (isDoc(props.path)) return <DocAttachment src={src} name={attachmentName(props.path)} />;
+  if (isDoc(props.path) || isPage(props.path)) return <DocAttachment src={src} name={attachmentName(props.path)} />;
   if (isAudio(props.path)) return <AudioAttachment src={src} name={attachmentName(props.path)} />;
   // a log, a patch, a pptx: the image decoder can only fail on it, which reads as an expired image
   if (!isImage(props.path) && !isVideo(props.path)) return <FileAttachment src={src} name={attachmentName(props.path)} />;

@@ -24,6 +24,7 @@ on:
       - nsh.json
       - app/build-web.sh
       - app/native-push.ts
+      - app/web-page.tsx
       - native/**
   workflow_dispatch:
 
@@ -35,12 +36,12 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # The NSH release Noob is packaged with: the repository variable NSH_VERSION (`v0.10.0`, `nightly`, or a commit to
-  # build from source), so switching needs no commit: `gh variable set NSH_VERSION -R LVtomatoJ/noob -b v0.10.0`.
+  # The NSH release Noob is packaged with: the repository variable NSH_VERSION (`v0.11.1`, `nightly`, or a commit to
+  # build from source), so switching needs no commit: `gh variable set NSH_VERSION -R LVtomatoJ/noob -b v0.11.1`.
   # A release tag reuses that release's prebuilt CLI and runtimes, so a release does not compile NSH.
   # Every job resolves it the same way, so all client runtimes and the OTA package share one commit.
   # native/push-answers/Cargo.toml names the same release (`nsh-core`): change them together.
-  NSH_REF: ${{ vars.NSH_VERSION || 'v0.10.0' }}
+  NSH_REF: ${{ vars.NSH_VERSION || 'v0.11.1' }}
   # Installed apps refuse a build older than any they ran, across reinstalls too, and upstream's builds are in the
   # hundreds: this fork's start above them.
   BUILD_BASE: 1000
@@ -112,7 +113,7 @@ jobs:
             exit 0
           fi
           [ "$TARGET.$CHANNEL" != windows.store ] || args+=(--format msix)
-          # NSH 0.10 signs a macOS app only with --sign; ad hoc keeps the signature and the update archive.
+          # NSH signs a macOS app only with --sign; ad hoc keeps the signature and the update archive.
           [ "$TARGET" != macos ] || args+=(--arch arm64 --sign -)
           nsh package --target "$TARGET" -o "$out" "${args[@]}"
           case "$TARGET" in

@@ -38,7 +38,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-nsh
         with:
-          ref: ${{ vars.NSH_VERSION || 'v0.10.0' }}
+          ref: ${{ vars.NSH_VERSION || 'v0.11.1' }}
           target: linux
       - run: nsh check
       - run: nsh test

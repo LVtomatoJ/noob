@@ -253,12 +253,13 @@ function SystemTabs<P extends string>(props: TabsProps<P>) {
 
 function DrawnTabs<P extends string>(props: TabsProps<P>) {
   const bottom = () => (docked ? safeArea().bottom : Math.max(14, safeArea().bottom - 9));
-  effect(() => tabRoom.set(62 + bottom() + (docked ? 0 : 8)));
+  const tall = docked ? 63 : 62; // the line above a docked bar takes up to a whole point of it
+  effect(() => tabRoom.set(tall + bottom() + (docked ? 0 : 8)));
   const around = docked ? 48 : 62;
   return (
     <View style={{ position: "absolute", left: 0, right: 0, bottom: 0, pointerEvents: "box-none" }}>
       <If when={!docked}><Fade height={62 + bottom() + 40} /></If>
-      <View role="tablist" style={{ flexDirection: "row", ...(docked ? { height: 62 + bottom(), paddingBottom: bottom(), paddingHorizontal: 8, alignItems: "center", gap: 4, ...barGround(), borderBottomWidth: 0, borderTopWidth: 0.5, borderTopColor: colors.line } : { marginHorizontal: 21, marginBottom: bottom(), gap: 10, pointerEvents: "box-none" }) }}>
+      <View role="tablist" style={{ flexDirection: "row", ...(docked ? { height: tall + bottom(), paddingBottom: bottom(), paddingHorizontal: 8, alignItems: "center", gap: 4, ...barGround(), borderBottomWidth: 0, borderTopWidth: 0.5, borderTopColor: colors.line } : { marginHorizontal: 21, marginBottom: bottom(), gap: 10, pointerEvents: "box-none" }) }}>
         <View style={{ flex: 1, height: 62, padding: 4, flexDirection: "row", ...(docked ? {} : { borderRadius: 31, ...float() }) }}>
           <Each of={props.items} key={(i) => i.id}>
             {(i) => {
