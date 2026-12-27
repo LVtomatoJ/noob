@@ -149,7 +149,11 @@ export function beforeTurn(recent: Event[], message?: string) {
 }
 /** The channel's last few hours as plain lines, oldest first: what a new chat message ("不行", "这个细节记下来") refers to.
  * The message being handled (the owner's last event, `text`) is left out. */
-export function recentChat(text = "", opts: { hours?: number; channel?: string; thread?: string; message?: string } = {}): string[] {
+type ChatWindow = { hours?: number; channel?: string; thread?: string; message?: string };
+export function recentChat(text = "", opts: ChatWindow = {}): string[] {
+  return recentChatRows(text, opts).map(row => row.line);
+}
+export function recentChatRows(text = "", opts: ChatWindow = {}) {
   const since = new Date(Date.now() - (opts.hours ?? 6) * 3600_000).toISOString(), talk = (e: Event) => e.from === "owner" || !!e.re;
   const recent = feed(new Date(Date.now() - 24 * 3600_000).toISOString(), 2000), st = taskStore();
   const all = beforeTurn(recent, opts.message).filter((e) => e.kind !== "login" && e.text?.trim() && (opts.thread ? e.ref === opts.thread : !e.thread));
@@ -168,7 +172,8 @@ export function recentChat(text = "", opts: { hours?: number; channel?: string; 
   evs = [...evs.filter((e) => kept.has(e)), ...far.slice(0, 5).map((t): Event => ({ id: t.id, ts: new Date(t.finished!).toISOString(), from: `Noob@${t.host}`, kind: "system", ref: t.id, text: `${t.title}\n${t.summary}` }))].sort((x, y) => x.ts.localeCompare(y.ts));
   return evs.map((e) => {
     const most = talk(e) ? TALK_LINE : 700, t = e.text.length > most ? `${e.text.slice(0, most)}…` : e.text;
-    return `[${hm(e.ts)}] ${e.from}${e.ref ? ` (${e.ref})` : ""}: ${t.replace(/\n+/g, " ⏎ ")}${e.do ? ` ⏎ (button under it: ${e.do})` : ""}`;
+    const line = `[${hm(e.ts)}] ${e.from}${e.ref ? ` (${e.ref})` : ""}: ${t.replace(/\n+/g, " ⏎ ")}${e.do ? ` ⏎ (button under it: ${e.do})` : ""}`;
+    return { id: e.id, re: e.re, line };
   });
 }
 

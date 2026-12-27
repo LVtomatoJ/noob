@@ -67,7 +67,7 @@ test("the cloud relays only whitelisted stage fields from host sockets, with no 
   const legacy = { send: (d: string) => other.push(d) };
   hub.ctx.getWebSockets = (tag: string) => tag === "host" ? [host] : tag === "chat" ? [chat] : [chat, legacy];
   const original = (await owner("/api/feed")).json;
-  const stage = { id: "e-1", stage: "tools", round: 2 };
+  const stage = { id: "e-1", stage: "tools", round: 2, lookup: "tasks", count: 3 };
   const data = JSON.stringify({ $chat: { ...stage, text: "private", args: { repo: "secret" } } });
   hub.webSocketMessage(chat, data);
   hub.webSocketMessage(host, "no json");
@@ -77,6 +77,15 @@ test("the cloud relays only whitelisted stage fields from host sockets, with no 
   expect(frames).toHaveLength(0);
   hub.webSocketMessage(host, data);
   expect(frames).toEqual([{ $chat: stage }]);
+  const clean = { id: stage.id, stage: stage.stage, round: stage.round };
+  for (const extra of [{ lookup: "private", count: 2 }, { lookup: { name: "tasks" }, count: 3 }, { count: 1 }]) {
+    hub.webSocketMessage(host, JSON.stringify({ $chat: { ...clean, ...extra } }));
+    expect(frames.at(-1)).toEqual({ $chat: clean });
+  }
+  hub.webSocketMessage(host, JSON.stringify({ $chat: { ...stage, stage: "model", count: 9.99 } }));
+  expect(frames.at(-1)).toEqual({ $chat: { ...clean, stage: "model", lookup: "tasks" } });
+  hub.webSocketMessage(host, JSON.stringify({ $chat: { ...stage, stage: "queued" } }));
+  expect(frames.at(-1)).toEqual({ $chat: { ...clean, stage: "queued" } });
   expect(other).toHaveLength(0);
   expect((await owner("/api/feed")).json).toEqual(original);
   expect(hub.today().routes.ws.slice(1)).toEqual([0, 0]);

@@ -41,10 +41,11 @@ import { prMergeCmd, pushCmd } from "./merge";
 import { sharedSecrets } from "./secrets";
 import { doctor, visual } from "./visual";
 import { chatQueue } from "./chat-queue";
-import type { ChatStage } from "../app/chat-progress";
+import { ChatSessions } from "./chat-sessions";
+import type { ChatLookup, ChatStage } from "../app/chat-progress";
 import { modelChoice, modelId, parseModelId, validModelId } from "../app/models";
-import { type OwnerTask, ackInbound, beforeTurn, chatProgress, chatStatus, answerFromChat, appendEvent, cancelTask, feed, forwardEvent, handleOwnerMessage, mediaDays, wordsToAnsweredCard, pendingInbound, pruneMedia, recentChat, routineTitle, setApplyOp, setCancelTask, setRestoreTask, setRetryTask, setUpdateFleet, setRunRoutine, onSettingsSaved, startServer, status as hubStatus, uploadMedia } from "./server";
-import { addFollowUp, hasFollowUp, isAck, pickedModel, type Model, hearsWhileRunning, reopenTask, replyWhileRunning, routeWithoutModel, type BrainOut, createChatModel, systemPrompt, dataActs, localStore, githubItem, logBrain, think, warmLines } from "./brain";
+import { type OwnerTask, ackInbound, beforeTurn, chatProgress, chatStatus, answerFromChat, appendEvent, cancelTask, feed, forwardEvent, handleOwnerMessage, mediaDays, wordsToAnsweredCard, pendingInbound, pruneMedia, recentChatRows, routineTitle, setApplyOp, setCancelTask, setRestoreTask, setRetryTask, setUpdateFleet, setRunRoutine, onSettingsSaved, startServer, status as hubStatus, uploadMedia } from "./server";
+import { addFollowUp, hasFollowUp, isAck, pickedModel, type Model, hearsWhileRunning, reopenTask, replyWhileRunning, routeWithoutModel, type BrainOut, createChatModel, closeChatSpares, systemPrompt, dataActs, localStore, githubItem, logBrain, think, warmLines } from "./brain";
 import { TASK_ID, isWrite, parseTaskBody, readRunLog, restoreTarget, runLogPath, runTool, type ToolStore } from "../cloud/src/tools";
 import { cloudDeploy, lastDeployError, startCloudBridge } from "./cloud";
 import { adoptCloudUrl, clockSkewMs, readHubToml } from "./sync";
@@ -1808,10 +1809,13 @@ const talking = new Map<string, Promise<void>>();
 
 async function daemon(cfg: Cfg) {
   const host = hostName(cfg);
+  const sessions = new ChatSessions();
   const every = (cfg.host?.tick_seconds ?? 60) * 1000;
   try { resetAgents(); } catch {} // the previous daemon's agents are gone; their pids may be anything now
   console.log(`noob daemon on ${host} caps=${hostCaps(cfg).join(",")} tick=${every / 1000}s parallel≤${cfg.host?.max_parallel ?? "cores/3"}`);
   onSettingsSaved((summary) => locked(async () => {
+    sessions.clear();
+    closeChatSpares();
     await _pull();
     journal(host, `⚙️ owner changed settings: ${summary}`);
     await _commitPush(`[${host}] settings: ${summary.slice(0, 60)}`);
@@ -1884,25 +1888,28 @@ async function daemon(cfg: Cfg) {
   let chatBrain = createChatModel(cfg), routerKey = JSON.stringify(cfg.router);
   if (isPrimary(cfg, host)) chatBrain.warm(systemPrompt());
   const enqueueChat = chatQueue();
+  process.once("exit", () => { sessions.clear(); closeChatSpares(); });
   if (isPrimary(cfg, host)) startServer(cfg, async (text, o) => {
     const got = Date.now(), latest = loadConfig(), key = JSON.stringify(latest.router);
     // Keep the warm process until the owner changes routing. Already started turns keep their own model.
     if (key !== routerKey) {
+      sessions.clear();
+      closeChatSpares();
       chatBrain = createChatModel(latest);
       routerKey = key;
     }
     const brain = chatBrain, picked = o.mode === "do" ? null : pickedModel(latest, o.model, o.quick);
     const where = o.thread && o.reply ? `task:${o.reply}` : `project:${o.channel ?? ""}`;
-    const turn = enqueueChat(where, (wait) => answer(text, o, picked, brain, got, wait),
+    const turn = enqueueChat(where, (wait) => answer(text, o, picked, brain, got, wait, where),
       () => { if (o.message) chatProgress({ id: o.message, stage: "queued" }); });
     void track(turn.catch((e) => console.error(`chat: ${e}`)));
   });
   async function answer(text: string, { reply, answered, sentAt, thread, channel, message, running, mode, run_model, quick }: Parameters<OwnerTask>[1],
-    picked: ReturnType<typeof pickedModel>, brain: ReturnType<typeof createChatModel>, got: number, queued: number) {
+    picked: ReturnType<typeof pickedModel>, brain: ReturnType<typeof createChatModel>, got: number, queued: number, where: string) {
     const model = picked ? brain.prefer(picked.model) : brain.model;
     const trace: NonNullable<Parameters<typeof logBrain>[4]> = { queued, model: picked?.id ?? modelId(brain.chain[0]) };
     let frames = 0, lastStage = "";
-    const onStage = (stage: ChatStage, round?: number, next?: string) => {
+    const onStage = (stage: ChatStage, round?: number, next?: string, lookup?: ChatLookup) => {
       if (stage === "responding") trace.firstOutput ??= Date.now();
       if (stage === "fallback") {
         trace.fallback = true;
@@ -1912,11 +1919,12 @@ async function daemon(cfg: Cfg) {
       if (!message || mode === "do" || trace.posted || frames >= 31 || lastStage === key) return;
       lastStage = key;
       frames++;
-      chatProgress({ id: message, stage, round, ...(parseModelId(current) ? { model: current } : {}) });
+      chatProgress({ id: message, stage, round, ...(parseModelId(current) ? { model: current } : {}), ...lookup });
     };
     onStage("preparing");
     const room = channel ? channels().find((c) => c.slug === channel) : undefined;
-    const m = { text, replyTo: reply, answered, mode, quick, onStage, chat: recentChat(text, { channel, message, thread: thread ? reply : undefined }), sentAt, ...(room ? { channel: { slug: room.slug, name: room.name, goal: room.goal, ...(room.due ? { due: room.due } : {}) } } : {}) };
+    const events = recentChatRows(text, { channel, message, thread: thread ? reply : undefined });
+    const m = { text, replyTo: reply, answered, mode, quick, onStage, chat: events.map(e => e.line), sentAt, ...(room ? { channel: { slug: room.slug, name: room.name, goal: room.goal, ...(room.due ? { due: room.due } : {}) } } : {}) };
     // "hub" + "system" is what the app draws as a small grey note. An answer reads like one; about a task it stays a note
     // until the app knows `re`, or its page would take it for the task's result
     const post = (r: string, ref?: string, work?: string, by?: string) => {
@@ -1924,6 +1932,8 @@ async function daemon(cfg: Cfg) {
       return appendEvent({ from: ref ? "hub" : "Noob", kind: "system", text: r.slice(0, 20_000), ...(message ? { re: message } : {}), ...(ref ? { ref } : {}), ...(thread ? { thread } : {}), ...(room ? { channel: room.slug } : {}), ...(work ? { do: work } : {}), ...(by ? { model: by } : {}) });
     };
     const task = reply && TASK_ID.test(reply) ? reply : undefined;
+    const conversational = !!message && mode !== "do" && !(task && !mode);
+    if (!conversational) sessions.forget(where);
     if (task && mode === "do") {
       const hears = hearsWhileRunning(store, task);
       if (await track(appendFollowUp(cfg, task, text, { message, running, sentAt, handed: true, run_model }))) return void post(!running ? L("On it.", "好，接着做。") : hears ? L("Passed on to the agent at work on it.", "已转给正在干活的 Agent。") : L("Noted. It gets to it when this run ends.", "记下了，这一轮跑完就处理。"), task);
@@ -1932,9 +1942,11 @@ async function daemon(cfg: Cfg) {
     if (task && !mode && await track(messageToRunning(cfg, task, text, { message, running, sentAt, chat: m.chat }, store, model, post))) return; // tracked: a stop waits until the words are on the task
     const here = { message, text, chat: m.chat, reply, thread, channel: room?.slug, run_model };
     const thought = Date.now();
+    const session = conversational ? sessions.turn(where,
+      JSON.stringify([trace.model, !!picked?.deep, !!quick, mode, channel, reply, thread, brain.chain]), { message, events }) : undefined;
     let out: BrainOut;
     try {
-      out = await chatNow.run(here, () => think(m, store, model, (r, ref, work) => {
+      out = await chatNow.run(here, () => think({ ...m, session }, store, model, (r, ref, work) => {
         const used = trace.current ?? trace.model;
         const by = used && mode !== "do" ? modelChoice(used).name : undefined;
         const note = picked && trace.current

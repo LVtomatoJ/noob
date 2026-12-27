@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { AgyModel, ClaudeModel, createChatModel } from "../src/brain";
+import { AgyModel, ClaudeModel, closeChatSpares, createChatModel } from "../src/brain";
+import { ChatSessions, type ModelProgress } from "../src/chat-sessions";
 import { HOME_DIR } from "../src/core";
 
 // Isolate both the CLI lookup and account cooldowns from other tests in this process.
@@ -19,6 +20,7 @@ async function withCli(script: string, run: (path: string) => Promise<void>) {
     process.env.PATH = bin;
     await run(cli);
   } finally {
+    closeChatSpares();
     for (const [key, value] of Object.entries(oldEnv)) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
@@ -123,4 +125,63 @@ for await (const _ of Bun.stdin.stream()) {
       expect(stages).toEqual(["responding", "responding"]);
     } finally { session.close(); }
   }
+}));
+
+test.skipIf(process.platform === "win32")("a deep chat also prepares a blank CLI for the next conversation", () => withCli(`
+import { readdirSync, writeFileSync } from "node:fs";
+writeFileSync(process.env.HOME+"/ready-"+process.pid, "");
+for await (const line of console) {
+  const ready=()=>readdirSync(process.env.HOME).filter(name=>name.startsWith("ready-")).length;
+  for(let i=0;i<2000 && ready()<2;i++) await Bun.sleep(5);
+  console.log(JSON.stringify({ event:"result",result: { response:ready()>=2?"ready":"cold" } }));
+}
+`, async (cli) => {
+  const model = new AgyModel("neon", cli, 15000, true);
+  const first = await model.open("system");
+  try { expect(await first.send("hello")).toBe("ready"); }
+  finally { first.close(); }
+}));
+
+test.skipIf(process.platform === "win32")("streaming chats refresh the progress listener and never reuse a previous model or mode", () => withCli(`
+let count = 0;
+for await (const line of console) {
+  console.log(JSON.stringify({ event:"step_update", step_update:{ step_type:"agent_response", text_delta:"stream" } }));
+  console.log(JSON.stringify({ event:"result", result:{ response:String(++count) } }));
+}
+`, async (cli) => {
+  const pool = new ChatSessions(), stages: string[] = [];
+  const ask = async (model: string, listener: ModelProgress, deep = true) => {
+    const turn = pool.turn("main", "ask");
+    const conn = await new AgyModel(model, cli, 10_000, deep).open("system", listener, turn);
+    try { return await conn.send("test"); }
+    finally { turn.finish(true); conn.close(); }
+  };
+  const listener = (id: string) => () => stages.push(id);
+  try {
+    expect(await ask("one", listener("a"))).toBe("1");
+    expect(await ask("one", listener("b"))).toBe("2");
+    expect(await ask("two", listener("c"))).toBe("1");
+    expect(await ask("two", listener("d"), false)).toBe("1");
+    expect(stages).toEqual(["a", "b", "c", "d"]);
+  } finally { pool.clear(); }
+}));
+
+test.skipIf(process.platform === "win32")("Codex replays limited in-memory evidence and keeps ephemeral read-only execution", () => withCli(`
+const input = await Bun.stdin.text();
+if (!["--ignore-user-config", "--ignore-rules", "--ephemeral", "read-only"].every(flag => process.argv.includes(flag))) process.exit(2);
+const text = String(input.split("prior evidence").length - 1);
+console.log(JSON.stringify({type:"item.completed", item:{type:"agent_message", text}}));
+console.log(JSON.stringify({type:"turn.completed"}));
+`, async () => {
+  const pool = new ChatSessions();
+  try {
+    for (let i = 0; i < 5; i++) {
+      const turn = pool.turn("main", "ask");
+      const conn = await codex().open("system", undefined, turn);
+      try {
+        expect(await conn.send(i === 0 ? "prior evidence" : "follow up")).toBe(i < 4 ? "1" : "0");
+        expect(turn.continuity).toBe(i > 0 && i < 4 ? "history" : "fresh");
+      } finally { turn.finish(true); conn.close(); }
+    }
+  } finally { pool.clear(); }
 }));

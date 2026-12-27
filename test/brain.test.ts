@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type Model, addFollowUp, context, createChatModel, dataActs, localStamp, localStore, reopenTask, replyWhileRunning, parseTurn, think, warmLines } from "../src/brain";
 import { type Cfg, DATA, HOME_DIR, readDoc } from "../src/core";
+import { ChatSessions } from "../src/chat-sessions";
 import { claudeDisallowed } from "../src/gates";
 import { runTool, taskInfo, toolsFor, TOOLS, type WriteOp, listRoutines } from "../cloud/src/tools";
 
@@ -100,8 +101,44 @@ test("edit_memory corrects or deletes exactly one entry", async () => {
 /** A model that plays back scripted turns and records what it was sent. */
 function scripted(turns: string[]): Model & { seen: string[] } {
   const seen: string[] = [];
-  return { seen, open: async () => ({ send: async (t: string) => { seen.push(t); return turns.shift() ?? "{}"; }, close() {} }) };
+  const create = async () => ({ send: async (t: string) => { seen.push(t); return turns.shift() ?? "{}"; }, close() {} });
+  return { seen, open: async (_, __, turn) => turn ? turn.open("script", create) : create() };
 }
+
+test("task follow-ups keep the ask-only rule and send only new records or changed task data", async () => {
+  const { st, did } = store(), pool = new ChatSessions();
+  const saved = st.read, fakeTask = "tasks/done/T-0100.md";
+  let body = "Initial task details";
+  st.read = (path) => path === fakeTask ? { ...saved(path)!, text: body } : saved(path);
+  const model = scripted(['{"reply":"ok"}', '{"reply":"ok"}',
+    '{"calls":[{"tool":"cancel_task","args":{"id":"T-0184"}}]}', '{"reply":"unchanged"}', '{"reply":"ok"}']);
+  const events: { id: string; re?: string; line: string }[] = [];
+  const send = async (text: string) => {
+    const session = pool.turn("task:T-0100", "ask", { events, message: text });
+    const out = await think({ text, chat: events.map(e => e.line), session, mode: "ask", replyTo: "T-0100" }, st, model, () => {});
+    events.push({ id: text, line: text }, { id: "r-" + text, re: text, line: "reply to " + text });
+    return out;
+  };
+  try {
+    await send("first-question");
+    events.push({ id: "project", line: "new run reported" });
+    await send("second-question");
+    expect(model.seen[0]).toContain("Initial task details");
+    expect(model.seen[1]).not.toContain("Initial task details");
+    expect(model.seen[1]).not.toContain("first-question");
+    expect(model.seen[1]).toContain("new run reported");
+    expect(model.seen[1]).toContain("no write tools");
+    body = "New task evidence";
+    const attempted = await send("change-request");
+    expect(model.seen[2]).toContain(body);
+    expect(model.seen[2]).not.toContain("new run reported");
+    expect(attempted.calls[0].ok).toBe(false);
+    expect(did).toEqual([]);
+    // Even a rejected write ends reuse. Another question gets the full record.
+    expect((await send("another-question")).continuity).toBe("fresh");
+    expect(model.seen[4]).toContain(body);
+  } finally { pool.clear(); }
+});
 
 test("brain: reads, then answers; writes run after the reply is posted", async () => {
   const { st, did } = store();
@@ -139,6 +176,25 @@ test("independent reads overlap within a limit, stay in order, and never run a p
   expect(out.calls.map((c) => c.ok)).toEqual([true, false, true, true]);
   expect(m.seen[1]).toMatch(/repo#1.*\n.*repo#2.*unavailable.*\n.*repo#3.*\n.*repo#4/);
   expect(did).toEqual([]);
+});
+
+test("live progress counts distinct task reads, excludes failed results and never names a target", async () => {
+  const { st } = store(), progress: unknown[] = [];
+  const calls = ["T-0184", "T-0184", "T-0190", "T-0999"].map(id => ({ tool: "get_task", args: { id } }));
+  const model = scripted([
+    JSON.stringify({ calls }),
+    JSON.stringify({ calls: [calls[0], { tool: "get_status", args: {} }] }),
+    '{"reply":"done"}',
+  ]);
+  await think({ text: "check", onStage: (stage, round, _, lookup) => {
+    if (lookup) progress.push({ stage, round, ...lookup });
+  } }, st, model, () => {});
+  expect(progress).toEqual([
+    { stage: "tools", round: 1, lookup: "tasks", count: 3 },
+    { stage: "model", round: 2, lookup: "tasks", count: 2 },
+    { stage: "tools", round: 2, lookup: "records" },
+    { stage: "model", round: 3, lookup: "records" },
+  ]);
 });
 
 test("a message to a running task is answered from its heartbeat; only a question the answer settles stays off the task", async () => {

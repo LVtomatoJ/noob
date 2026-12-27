@@ -76,8 +76,8 @@ describe("chat options", () => {
     await go(app, "chat");
     await app.type("id:composer", "How are the projects doing?");
     await app.press("id:send");
-    await app.waitFor("id:thinking >> text:/Looking up information/");
-    await app.waitFor("id:thinking >> text:/Round 2/");
+    await app.waitFor("id:thinking >> text:/Looking up 3 tasks/");
+    await app.waitFor("id:thinking >> text:/Reviewing 3 tasks.*Round 2/");
     await app.waitUntil(() => !app.shows("id:thinking"));
     expect(app.shows("text:/I can only make something up/")).toBe(true);
   });

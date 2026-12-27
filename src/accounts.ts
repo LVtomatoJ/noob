@@ -236,7 +236,7 @@ function usesGateway(a: Account): boolean {
 }
 
 /** When the CLI's login was last written: a new login (another account) changes it. */
-function credStamp(a: Account): number {
+export function credStamp(a: Account): number {
   if (a.cli === "agy") {
     const dir = a.default ? join(homedir(), ".gemini", "antigravity-cli") : a.dir;
     let best = 0;

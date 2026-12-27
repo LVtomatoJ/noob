@@ -40,6 +40,7 @@ if (process.argv.includes("exec")) {
     emit({ type: "turn.completed" });
   }
 } else {
+  let seenLookup = false;
   for await (const line of console) {
     const input = JSON.parse(line).message.content;
     const message = text(input);
@@ -49,7 +50,12 @@ if (process.argv.includes("exec")) {
       continue;
     }
     emit({ event: "step_update", step_update: { step_type: "agent_response", text_delta: "private draft" } });
-    const turn = message === "lookup" ? { calls: [{ tool: "get_task", args: { id: "T-0001" } }] }
+    if (input.startsWith("Tool results:") && input.includes("fixture evidence")) seenLookup = true;
+    const turn = message === "follow" ? { reply: !seenLookup ? "fresh"
+      : input.includes("Recently finished:") || input.includes(model + ":found") ? "repeated" : "still here" }
+      : message === "changed" ? { reply: input.includes("T-0001 changed since the last get_task") ? "refresh" : "stale" }
+      : message === "after login" ? { reply: !seenLookup && input.includes("Recently finished:") ? "reset" : "stale" }
+      : message === "lookup" ? { calls: [{ tool: "get_task", args: { id: "T-0001" } }] }
       : { reply: model + ":" + (input.startsWith("Tool results:") && input.includes("fixture evidence") ? "found" : message) };
     emit({ event: "result", result: { response: JSON.stringify(turn) } });
   }
@@ -163,12 +169,30 @@ globalThis.fetch = async () => { throw new Error("offline fixture"); };
     const lookup = await send("lookup", undefined, "agy:gemini-4-neon-high");
     expect((await reply(lookup)).text).toBe("gemini-4-neon-high:found");
     expect(stages(lookup)).toEqual(["preparing", "model", "responding", "tools", "model", "responding"]);
+    expect(current.frames.map(f => f.$chat).filter(p => p?.id === lookup.id && p.lookup)
+      .map(({ stage, round, lookup, count }) => [stage, round, lookup, count])).toEqual([
+        ["tools", 1, "tasks", 1], ["model", 2, "tasks", 1],
+      ]);
     // The first reply arrived after the next message was sent. It still belongs to that conversation,
     // unlike a later owner message and a reply from a different task. Neither task is part of main chat.
     const seen = (name: string) => JSON.parse(readFileSync(join(root, name + ".json"), "utf8"));
     for (const name of ["next", "next-tools"]) expect(seen(name)).toEqual({ priorReply: true, futureMessage: false, otherReply: false });
     expect(seen("other").futureMessage).toBe(false);
     expect(seen("lookup")).toEqual({ priorReply: false, futureMessage: false, otherReply: false });
+
+    const follow = await send("follow", undefined, lookup.model);
+    expect((await reply(follow)).text).toBe("still here");
+    expect(stages(follow)).toEqual(["preparing", "model", "responding"]);
+    const separate = await send("follow", "T-0002", lookup.model);
+    expect((await reply(separate)).text).toBe("fresh");
+    writeFileSync(join(data, "tasks", "done", "T-0001.md"), "---\nid: T-0001\ntitle: fixture\n---\nnew evidence\n");
+    const changed = await send("changed", undefined, lookup.model);
+    expect((await reply(changed)).text).toBe("refresh");
+    const login = join(root, ".gemini", "antigravity-cli");
+    mkdirSync(login, { recursive: true });
+    writeFileSync(join(login, "jetski_state.pbtxt"), "new login");
+    const fresh = await send("after login", undefined, lookup.model);
+    expect((await reply(fresh)).text).toBe("reset");
 
     const retry = await send("retry pick", undefined, "codex:gpt-6.3-astra");
     expect((await reply(retry)).text).toEndWith("gemini-4-carbon-low:retry pick");
@@ -188,15 +212,18 @@ globalThis.fetch = async () => { throw new Error("offline fixture"); };
     expect(JSON.stringify(current.frames)).not.toContain("private draft");
     const feed = (await api("feed")).events;
     expect(feed.some((f: any) => f.$chat)).toBe(false);
-    expect(feed.filter((f: any) => f.re).map((f: any) => f.re)).toEqual([other, held, next, future, lookup, retry, last, quick].map((m) => m.id));
+    expect(feed.filter((f: any) => f.re).map((f: any) => f.re)).toEqual([other, held, next, future, lookup, follow, separate, changed, fresh, retry, last, quick].map((m) => m.id));
     const logs = readFileSync(join(root, "brain.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
-    expect(logs).toHaveLength(8);
+    expect(logs).toHaveLength(12);
     const row = (message: any) => logs.find((r) => r.text === message.text);
     expect(row(held).first_output_ms).toBeLessThan(row(held).first_reply_ms);
     expect(row(next).queue_ms).toBeGreaterThan(0);
     expect(row(next).calls).toEqual([{ tool: "get_task", ok: true }]);
     expect(row(other).requested_model).toBe(order[0]);
     expect(row(lookup)).toMatchObject({ rounds: 2, requested_model: lookup.model, calls: [{ tool: "get_task", ok: true }] });
+    expect(row(follow).continuity).toBe("process");
+    expect(row(fresh).continuity).toBe("fresh");
+    expect(row(future).continuity).toBe("history");
     expect(row(retry)).toMatchObject({ fallback: true, requested_model: retry.model, last_model: order[0] });
     expect(row(last)).toMatchObject({ fallback: true, requested_model: order[0], last_model: order[1] });
     expect(row(quick)).toMatchObject({ quick: true, requested_model: quick.model, last_model: quick.model });

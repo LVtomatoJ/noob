@@ -396,10 +396,12 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
     }
     if (owner.mode !== "do" && isQuestion(text)) {
       const ms = owner.model && !owner.quick ? 4000 : 1400;
-      const stage = (stage: string, round: number) => push({ $chat: { id: owner.id, stage, round, model: speaker?.id } });
+      const stage = (stage: string, round: number, tasks?: number) => push({ $chat: {
+        id: owner.id, stage, round, model: speaker?.id, ...(tasks ? { lookup: "tasks", count: tasks } : {}),
+      } });
       later(100, () => stage("model", 1));
-      later(ms * 0.3, () => stage("tools", 1));
-      later(ms * 0.6, () => stage("model", 2));
+      later(ms * 0.3, () => stage("tools", 1, 3));
+      later(ms * 0.6, () => stage("model", 2, 3));
       later(ms * 0.85, () => stage("responding", 2));
       return reply(ms, L("I can only make something up here, because this is the demo. On your own server I answer from your projects, your notes and the web, and say what I would do.\n\nIf you want it done, I can look into it and report back.",
       "这里是演示，我只能编。连上你自己的服务器后，我会看你的项目、笔记和网上的资料来回答，并说说我会怎么做。\n\n要查的话，我可以专门去查一遍再告诉你。"), { do: L(`Look into this and report back: ${text}`, `查清楚再告诉我：${text}`) });
