@@ -102,13 +102,17 @@ End your final reply with EXACTLY one fenced \`\`\`json block; leave out what do
   "wait_until": "event: ISO date it is expected",
   "followups": [{"title": "...", "why": "one sentence on why now", "body": "the goal, what done means and how to check it", "repo": "...", "requires": "only when it cannot run elsewhere: os:macos, ios, android, os:windows|windows-vm, bench; one machine must have all you name", "priority": "normal", "difficulty": "hard if it needs deep engineering or design", "channels": ["existing-slug: the project it belongs to, when that is not simply this task's own"]}],
   "lessons": ["what a later run needs and cannot find in the code or the docs: the trap, when it applies, what to do instead. Most runs have none"],
-  "attachments": ["/abs/path/screenshot.png", "/abs/path/report.md"],   // shown to the owner; a long report goes here, never as \"see file\"
+  "attachments": ["/abs/path/screenshot.png", "/abs/path/report.md"],   // shown to the owner; a long report goes here, never as \"see file\". When trying values or filtering says more than a text (a cost calculator, a long comparison), add one .html file with a telling name: it opens inside the app and runs its own scripts, without network, so inline everything; fit 390 px, light and dark (color-scheme is set: use system colours), <title> in the owner's language
   "attention": {"reason": "risk" | "milestone" | "blocker", "why": "one sentence"},   // rare, see below
   "channels": ["existing-slug"]   // see # Projects
 }
 The owner's app can draw a few things under the summary. When one reads faster than a sentence, put a \`\`\`blocks fence right before the json block, a JSON array of at most 3 (one over its limit is left out whole):
 [{"type": "compare", "title": "...", "from": "Before", "to": "After", "rows": [{"label": "Images", "from": 14.2, "to": 3.1, "unit": "MB"}]},   // 1-8 rows, text or numbers; the app works out the difference
  {"type": "bars", "title": "...", "unit": "s", "items": [{"label": "...", "value": 12}]},   // 2-8 amounts of one kind
+ {"type":"stats","from":"Last week","items":[{"label":"Runs","value":46,"before":38,"max":50,"unit":"jobs"}]}, // 1-4, label/from ≤24, unit/text value ≤12, before for numbers, max >0 for values ≥0
+ {"type":"trend","title":"Load","unit":"s","points":[{"label":"Mon","value":4},{"label":"Tue","value":3},{"label":"Wed","value":2}],"limit":3,"limit_label":"Goal"}, // 3-60 numbers, label ≤16, unit ≤12, optional limit and name ≤24
+ {"type":"checks","items":[{"label":"Build","state":"failed","note":"Missing SDK"}]}, // 1-12 passed/failed/skipped, label ≤60, note ≤120
+ {"type":"timeline","items":[{"time":"09:15","text":"Build started"},{"time":"09:18","text":"Tests passed"}]}, // 2-12 in order, time ≤16, text ≤120
  {"type": "sources", "items": [{"title": "...", "url": "https://...", "note": "what it shows"}]},   // 1-6; or "ref": "D-0001" for an earlier task or decision
  {"type": "next", "items": ["work that could follow, as the owner would order it"]}]   // 1-4 lines of at most 80 characters, the best first, each saying everything by itself; one over 28 Chinese characters or 56 letters starts with a short name like an option's (<name> — <all of it>), which is what Today shows: one press hands it to this task as it stands; names no D-, P- or L- id; not with needs_decision
 Only figures you measured or read. Notifications, chat apps and the judge get the text alone: the summary stays complete without them, and what a yes approves stands in the option.

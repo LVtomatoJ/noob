@@ -242,8 +242,8 @@ Mac 和 iPhone 客户端已经改名为 Noob。Mac 版在打包和签名前统�
 
 这个分支改过 `nsh.lock`。如果 CI 用的打包工具和锁文件的版本不一致，合并后的第一个 `v*` 发布就可能失败。合并前核对一遍，打标签前再看一次第 1 项：
 
-1. **打包用的 NSH 版本。** `release.yml` 里是 `NSH_REF: ${{ vars.NSH_VERSION || 'v0.10.0' }}`。运行 `gh variable list -R LVtomatoJ/noob`，如果有 `NSH_VERSION`，以它为准。
-2. **它不能低于 `nsh.json` 的 `minRuntime`**，并且要和 `nsh.lock` 里 `nsh-extra` 的版本相配。写这份文档时，三处都是 0.10.0。
+1. **打包用的 NSH 版本。** `release.yml` 里是 `NSH_REF: ${{ vars.NSH_VERSION || 'v0.11.1' }}`。运行 `gh variable list -R LVtomatoJ/noob`，如果有 `NSH_VERSION`，以它为准。
+2. **它不能低于 `nsh.json` 的 `minRuntime`**，并且要和 `nsh.lock` 里 `nsh-extra` 的版本相配。三处现在是 0.11（打包用 0.11.1）。
 3. **`nsh.json` 的依赖和 `nsh.lock` 要一致。** 改了一个没改另一个，就用同一版本的 NSH 重新生成锁文件。
 4. **看这个分支的 PR。** 它改了 `nsh.json`，所以会触发 `release` 工作流，只打包、不发布。各个 `package` 任务和 `ios` 都通过了再合并。`ci` 里的 `app` 任务用同一版本的 NSH 跑客户端测试，也要通过。合并后想再验一遍，运行 `gh workflow run release --ref main -R LVtomatoJ/noob`，同样只打包、不发布。
 

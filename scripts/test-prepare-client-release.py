@@ -7,6 +7,7 @@ import unittest
 SCRIPT = Path(__file__).with_name('prepare-client-release.py')
 CONFIG = SCRIPT.parent.parent / 'nsh.json'
 PUSH = CONFIG.parent / 'app' / 'native-push.ts'
+PAGE = CONFIG.parent / 'app' / 'web-page.tsx'
 
 class ReleaseMetadataTest(unittest.TestCase):
     def test_channels_preserve_capabilities_and_trust(self):
@@ -37,6 +38,8 @@ class ReleaseMetadataTest(unittest.TestCase):
             path = Path(directory) / 'nsh.json'
             for target in ('macos', 'windows', 'linux', 'web'):
                 path.write_text(json.dumps(original))
+                page = Path(directory) / 'web-page.tsx'
+                page.write_text(PAGE.read_text())
                 subprocess.run(['python3', str(SCRIPT), '--app', directory, '--config', str(path),
                                 '--version', '1.2.3', '--build', '1005', '--target', target], check=True)
                 config = json.loads(path.read_text())
@@ -46,6 +49,10 @@ class ReleaseMetadataTest(unittest.TestCase):
                 self.assertEqual(config['capabilities'], original['capabilities'])
                 self.assertEqual(config['dependencies'], original['dependencies'])
                 self.assertNotIn('rust', config)
+                # WebKitGTK is no part of the Linux package; every name the app imports is still there
+                self.assertEqual('WebView' in page.read_text(), target != 'linux')
+                for name in ('showsPages', 'WebPage'):
+                    self.assertIn(f'export const {name} =', page.read_text())
 
     def test_testflight_is_its_own_app_without_an_updater(self):
         with tempfile.TemporaryDirectory() as directory:

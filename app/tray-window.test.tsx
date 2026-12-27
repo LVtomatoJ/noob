@@ -12,6 +12,22 @@ const start = async (posts: Post[], over: object = {}) => {
 const said = (posts: Post[]) => posts.map((p) => p.text);
 
 describe("the small window at the tray icon", () => {
+  const checks = { type: "checks", items: [{ label: "Lint", state: "skipped" }, { label: "Build", state: "failed" }] };
+  const stats = { type: "stats", items: [{ label: "Traffic", value: 46, unit: "GB" }, { label: "Errors", value: 32 }] };
+  const compare = { type: "compare", from: "Before", to: "Now", rows: [{ label: "Size", from: 38, to: 19 }] };
+  for (const [blocks, label, absent] of [
+    [[checks, stats, compare], "Before 38", "Traffic|failed"],
+    [[checks, stats], "Traffic", "Errors|failed"],
+    [[checks], "1 failed", "skipped|Lint"],
+  ] as const) test(`the first card shows only the shortest proof, ${label}`, async () => {
+    const event = { ...branch, ref: "D-0001", blocks };
+    const app = await start([], { network: { ...hub([]), [`GET ${URL}/api/feed`]: { body: { events: [event] } } } });
+    await app.keyboard.press("f12");
+    await app.waitFor(`id:tray-first-open >> text:${label}`);
+    expect(app.shows(`id:tray-first-open >> text:/not verified|${absent}/`)).toBe(false);
+    if (label === "Traffic") expect(app.shows("id:tray-first-open >> text:46")).toBe(true);
+  });
+
   test("shows what waits and what runs, under the icon; a number answers the first card there, not the one the main window has open", async () => {
     const posts: Post[] = [], app = await start(posts);
     await go(app, "chat"); // the keys of the conversation act on its newest card, D-0009
@@ -122,13 +138,13 @@ describe("the small window at the tray icon", () => {
   });
 
   test("its sizes are a small window's, however narrow the main one is", async () => {
-    const app = await start([]);
-    await app.keyboard.press("f12");
-    const size = () => [app.spanStyle("id:tray-under-way >> text:Under way").fontSize, app.layout("id:tray-T-0007")!.height];
-    const wide = size();
-    await app.setViewport(700, 800); // a phone's layout and sizes over there
-    expect(app.shows("id:tab-noob")).toBe(true);
-    expect(size()).toEqual(wide);
+    const size = async (width: number) => {
+      const app = await start([], { width });
+      await app.keyboard.press("f12");
+      expect(app.shows("id:tab-noob")).toBe(width === 700); // a phone's layout and sizes over there
+      return [app.spanStyle("id:tray-under-way >> text:Under way").fontSize, app.layout("id:tray-T-0007")!.height];
+    };
+    expect(await size(700)).toEqual(await size(1280));
   });
 
   test("where the system does not say where the icon is, or the app may not open it, a press brings up the main window", async () => {

@@ -7,9 +7,26 @@ const compare = { type: "compare", from: "之前", to: "之后", rows: [{ label:
 const bars = { type: "bars", title: "最大的图片", unit: "KB", items: [{ label: "team.jpg", value: 1412 }, { label: "map.png", value: 154 }] };
 const sources = { type: "sources", items: [{ title: "PR 42", url: "https://github.com/acme/app/pull/42", note: "改了等待" }] };
 const next = { type: "next", items: ["关于页也压一下", "每周查一次"] };
+const stats = { type: "stats", title: "本周构建情况", from: "前一周", items: [
+  { label: "构建次数", value: 46, before: 38, max: 50, unit: "次" }, { label: "一次通过率", value: 86, before: 80, unit: "%" },
+  { label: "平均耗时", value: 12, unit: "秒" }, { label: "最后一次构建", value: "运行中" },
+] };
+const trend = { type: "trend", title: "首页加载时间", unit: "秒", limit: 2, limit_label: "目标", points: [
+  { label: "星期一", value: 4 }, { label: "星期二", value: 3 }, { label: "星期三", value: 5 }, { label: "星期四", value: 1 }, { label: "星期五", value: 2 },
+] };
+const checks = { type: "checks", passed: 4, items: [
+  { label: "编译桌面端", state: "passed" },
+  { label: "真机测试", state: "skipped", note: "需要接入一台测试用的手机。" },
+  { label: "登录后立即切换到另一个项目，检查首页是否仍然显示上一个项目的数据", state: "failed", note: "切换项目后，首页短暂显示了之前的统计数字。刷新后恢复正常。复现时使用了两组独立的测试数据，只有在前一个项目的请求比新请求更晚返回时，才会看到旧数字。" },
+  { label: "断网后重新连接", state: "failed" },
+] };
+const timeline = { type: "timeline", title: "排查记录", items: [
+  { time: "09:23", text: "第一次复现了切换项目时缓存没有清空的问题。" }, { time: "09:56", text: "给缓存键加上项目编号，重新跑了测试。" },
+] };
+const zh = { ...STORAGE, "hub.lang": "zh" };
 const said = (id: string, blocks: unknown, extra: object = {}) => ({ id, ts: ts(20), from: "dev@linux-box", kind: "notice", ref: "T-0005", text: "图片压好了", blocks, ...extra });
 
-for (const [width, height, platform] of [[1200, 900, "macos"], [390, 844, "ios"]] as const) describe(platform, () => {
+for (const [width, height, platform] of [[1280, 900, "macos"], [402, 874, "ios"]] as const) describe(platform, () => {
   test("the blocks stand under the words", async () => {
     const app = await open("./App.tsx", { storage: STORAGE, network: hub([], [said("b1", [compare, bars, sources])]), width, height, platform });
     await go(app, "chat");
@@ -18,7 +35,8 @@ for (const [width, height, platform] of [[1200, 900, "macos"], [390, 844, "ios"]
     expect(app.shows("id:block-compare >> text:14.2 MB")).toBe(true);
     expect(app.shows("id:block-bars >> text:1,412 KB")).toBe(true);
     expect(app.shows("id:block-sources >> text:github.com")).toBe(true);
-    expect(app.shows("id:blocks-claim")).toBe(true);
+    expect(app.shows("id:blocks-claim")).toBe(false);
+    expect(app.shows("text:/haven’t been verified/")).toBe(false);
     expect(app.shows("id:blocks-dropped")).toBe(false);
     // on one scale from zero, and inside the message
     const [box, table] = [app.layout("id:block-bars")!, app.layout("id:block-compare")!];
@@ -27,6 +45,101 @@ for (const [width, height, platform] of [[1200, 900, "macos"], [390, 844, "ios"]
     await app.press("id:block-sources >> text:PR 42");
     expect(app.openedUrls()).toEqual(["https://github.com/acme/app/pull/42"]);
   });
+
+  test("checks are read-only, exceptions first, followed by the story", async () => {
+    const app = await open("./App.tsx", { storage: zh, network: hub([], [said("built", [checks, timeline])]), width, height, platform });
+    await go(app, "chat");
+    await app.waitFor("id:block-checks >> text:1 / 4 通过");
+    expect(app.shows("id:block-checks >> text:检查")).toBe(true);
+    expect(app.count("id:block-checks >> text:没过")).toBe(2);
+    expect(app.count("id:block-checks >> role:button")).toBe(0);
+    const ys = [2, 3, 1, 0].map((i) => app.layout(`id:block-checks >> text:${checks.items[i].label}`)!.y);
+    expect(ys[0] < ys[1] && ys[1] < ys[2] && ys[2] < ys[3]).toBe(true);
+    expect(app.layout("id:block-timeline")!.y).toBeGreaterThan(ys[3]);
+    expect(app.shows("id:block-timeline >> text:09:56")).toBe(true);
+    const note = app.layout(`id:block-checks >> text:${checks.items[2].note}`)!;
+    expect(note.x + note.width).toBeLessThanOrEqual(width);
+    expect(note.y + note.height).toBeLessThanOrEqual(ys[1]);
+  });
+
+  test("read a trend by pointer or finger without taking over the page", async () => {
+    const app = await open("./App.tsx", { storage: zh, network: hub([], [said("week", [trend])]), width, height, platform });
+    await go(app, "chat");
+    await app.waitFor("id:block-trend >> text:2 秒");
+    expect(app.shows("id:block-trend >> text:−50%")).toBe(true);
+    expect(app.shows("id:block-trend >> text:目标 2 秒")).toBe(true);
+    expect(app.shows("label:/最初 星期一 4 秒，最后 星期五 2 秒，最低 星期四 1 秒，最高 星期三 5 秒/")).toBe(true);
+    if (platform === "macos") {
+      await app.hover("id:trend-plot");
+      await app.waitFor("id:block-trend >> text:5 秒");
+      expect(app.texts("id:trend-label")).toEqual(["星期三"]);
+      expect(app.accessibility("id:trend-plot")!.value).toBe("星期三 5 秒");
+      expect(app.shows("id:block-trend >> text:+25%")).toBe(true);
+      await app.hover("id:trend-label");
+    } else {
+      const plot = app.layout("id:trend-plot")!;
+      await app.dragAndHold("id:trend-plot", { x: -plot.width / 4, y: 3 });
+      try {
+        expect(app.texts("id:trend-value")).toEqual(["3 秒"]);
+        expect(app.texts("id:trend-label")).toEqual(["星期二"]);
+      } finally { await app.drop(); }
+      await app.drag("id:trend-plot", { x: 2, y: 120 });
+      expect(app.layout("id:trend-plot")!.y).toBeGreaterThan(plot.y + 40);
+    }
+    await app.waitFor("id:block-trend >> text:2 秒");
+  });
+
+  test("a finished task leads with its proof once, in order, and computes the changes", async () => {
+    const events = [said("result", [stats, compare, bars]), said("reply", [timeline], { ts: ts(21), re: "a", text: "这是当时的排查记录。" })];
+    const network = { ...hub([]), [`GET ${URL}/api/tasks/get?*`]: { body: { ...status.recent[0], decisions: [], events } } };
+    const app = await open("./App.tsx", { storage: zh, network, width, height: 1500, platform });
+    await app.press("id:done-T-0005");
+    await app.waitFor("id:task-page >> id:block-stats");
+    expect(app.shows("id:block-stats >> text:前一周 38，+21%")).toBe(true);
+    expect(app.shows("id:block-stats >> text:前一周 80，+6 个百分点")).toBe(true);
+    expect(app.shows("id:block-stats >> text:/^\\/ 50 次$/")).toBe(true);
+    expect(app.count("id:block-stats >> role:progressbar")).toBe(1);
+    const labels = stats.items.map((x) => app.layout(`id:block-stats >> text:${x.label}`)!);
+    expect(labels[1].y).toBe(labels[0].y);
+    expect(labels[2].y > labels[0].y).toBe(platform === "ios");
+    expect(labels[3].x + labels[3].width).toBeLessThanOrEqual(width);
+    expect(app.layout("id:task-compare")!.y).toBeGreaterThan(labels[3].y);
+    expect(app.layout("id:block-bars")!.y).toBeGreaterThan(app.layout("id:task-compare")!.y);
+    expect(app.shows("id:task-compare >> text:CI")).toBe(true);
+    expect(app.shows("id:task-page >> text:/报告的结果|未经核对/")).toBe(false);
+    expect(app.count("id:task-page >> id:block-stats")).toBe(1);
+    expect(app.count("id:task-page >> id:block-bars")).toBe(1);
+    expect(app.shows("id:blocks-result")).toBe(false);
+    expect(app.shows("id:blocks-reply >> id:block-timeline")).toBe(true);
+  });
+});
+
+test("the keyboard can reach the trend and step through it with the arrows", async () => {
+  const app = await open("./App.tsx", { storage: zh, network: hub([], [said("week", [trend])]), width: 1280, height: 900, platform: "macos", reducedMotion: true });
+  await go(app, "chat");
+  await app.waitFor("id:trend-plot");
+  const value = () => app.accessibility("id:trend-plot")!.value;
+  // How many links and controls come before the plot depends on the conversation.
+  for (let i = 0; i < 40 && value() !== "星期一 4 秒"; i++) {
+    await app.keyboard.press("tab");
+    await app.keyboard.press("right");
+  }
+  expect(value()).toBe("星期一 4 秒");
+  await app.keyboard.press("right");
+  expect(value()).toBe("星期二 3 秒");
+  await app.keyboard.press("left");
+  expect(value()).toBe("星期一 4 秒");
+});
+
+test("only proof moves out of its message, links and missing parts stay", async () => {
+  const events = [said("result", [trend, sources, null])];
+  const network = { ...hub([]), [`GET ${URL}/api/tasks/get?*`]: { body: { ...status.recent[0], decisions: [], events } } };
+  const app = await open("./App.tsx", { storage: STORAGE, network, width: 1280, height: 1050, platform: "macos" });
+  await app.press("id:done-T-0005");
+  await app.waitFor("id:blocks-result >> id:block-sources");
+  expect(app.shows("id:blocks-result >> id:blocks-dropped")).toBe(true);
+  expect(app.shows("id:blocks-result >> id:block-trend")).toBe(false);
+  expect(app.count("id:task-page >> id:block-trend")).toBe(1);
 });
 
 test("a suggestion goes into the box, under what stands there, and is not sent", async () => {

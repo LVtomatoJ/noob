@@ -399,7 +399,7 @@ export function Shell(props: { hub: Hub; boxes: Boxes; openRef?: string | null; 
     if (beside() && !layers().length) cleanup(keymap.bind(here({ escape: () => reading.set(null) }), { when: "notEditing" }));
   });
   keymap.bind(here({ "shift+escape": () => { if (!touch && untracked(doc)) enlarge(); } }), { when: "always" });
-  const pane = () => <If when={doc()}>{(d) => <DocPane desk={desk} mode="dialog" doc={d()} wide={!touch} expanded={large()} onExpand={enlarge} onClose={() => reading.set(null)} />}</If>;
+  const pane = () => <If when={doc()}>{(d) => <DocPane desk={desk} mode="dialog" doc={d()} wide={!touch} covered={layers().length > (beside() ? 0 : 1)} expanded={large()} onExpand={enlarge} onClose={() => reading.set(null)} />}</If>;
 
   // ---- the pages
   const Root = () => (

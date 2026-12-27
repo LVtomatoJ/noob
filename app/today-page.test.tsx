@@ -99,12 +99,29 @@ describe("today", () => {
     await full.app.waitFor("id:card-D-0003");
   });
 
-  test("the figures on the first card are rounded, named, and said to be the agent's", async () => {
-    const blocks = [{ type: "compare", title: "Monthly cost", from: "Before", to: "After", rows: [{ label: "Hosting", from: 1234567.891, to: 99.5, unit: "USD" }] }];
-    const app = await open("./App.tsx", { ...phone, network: { ...hub([]), [`GET ${URL}/api/feed`]: { body: { events: [{ id: "c", ts: ts(9), from: "hub", kind: "decision", ref: "D-0001", text: "Move?", options: ["A: Yes"], blocks }] } } } });
+  const stats = { type: "stats", items: [{ label: "Storage", value: 46 }, { label: "Requests", value: 1200 }, { label: "Errors", value: 33 }] };
+  const checks = (...states: string[]) => ({ type: "checks", items: states.map((state, i) => ({ label: `Test ${i}`, state })) });
+  const first = (blocks: object[], lang = "en") => open("./App.tsx", { ...phone, width: 402, storage: { ...STORAGE, "hub.lang": lang },
+    network: { ...hub([]), [`GET ${URL}/api/feed`]: { body: { events: [{ id: "c", ts: ts(9), from: "hub", kind: "decision", ref: "D-0001", text: "Move?", options: ["A: Yes"], blocks }] } } } });
+
+  test("the first card prefers a named, rounded comparison and has no verification line", async () => {
+    const app = await first([stats, { type: "compare", title: "Monthly cost", from: "Before", to: "After", rows: [{ label: "Hosting", from: 1234567.891, to: 99.5, unit: "USD" }] }]);
     await app.waitFor("id:first-D-0001 >> text:1,234,567.89");
     await app.waitFor("id:first-D-0001 >> text:/Monthly cost · Hosting/");
-    await app.waitFor("id:first-D-0001 >> text:/not verified/");
+    expect(app.shows("id:first-D-0001 >> text:/not verified|Storage/")).toBe(false);
+  });
+
+  test("two figures fit above the answers, ahead of checks", async () => {
+    const app = await first([checks("failed"), stats]);
+    await app.waitFor("id:first-open >> text:46");
+    expect(app.shows("id:first-open >> text:1,200")).toBe(true);
+    expect(app.shows("id:first-open >> text:/Errors|failed|not verified/")).toBe(false);
+  });
+
+  for (const [line, states] of [["2 项没过", ["passed", "failed", "skipped", "failed"]], ["1 项没测", ["passed", "skipped"]], ["6 项都通过", Array(6).fill("passed")]] as const) test(`only one line for checks, ${line}`, async () => {
+    const app = await first([checks(...states)], "zh");
+    await app.waitFor(`id:first-open >> text:${line}`);
+    expect(app.shows("id:first-open >> text:/未经核对|Test/")).toBe(false);
   });
 
   test("a window opens with what waits, and a row of the list takes its place", async () => {

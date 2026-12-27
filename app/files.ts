@@ -1,5 +1,15 @@
 /** A Markdown document (an agent's report) rather than an image: shown as a file card, opened in a reader. */
 export const isDoc = (url: string) => /\.(md|markdown)(\?|$)/i.test(url);
+/** An HTML page an agent made, to use rather than to read: opened inside the app, with nothing it could reach. */
+export const isPage = (url: string) => /\.html?(\?|$)/i.test(url);
+/** What a page may do: run what it came with. It loads and sends nothing. */
+const PAGE_CSP = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'";
+/** A page as the app shows it. The policy stands in front, where the page cannot take it back; the rest is where its own rules win. */
+export const pageHtml = (text: string, dark: boolean) =>
+  `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${PAGE_CSP}"><meta name="viewport" content="width=device-width,initial-scale=1"><style>:root{color-scheme:${dark ? "dark" : "light"};font:16px/1.5 system-ui,sans-serif}</style>${text}`;
+/** What a page calls itself. */
+export const pageTitle = (text: string): string | null =>
+  /<title[^>]*>([^<]*)<\/title>/i.exec(text)?.[1].replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim().slice(0, 80) || null;
 /** A file the client can decode as an image: the types the server serves inline as images (cloud/src/uploads.ts).
  *  Anything else — a log, a patch, a pptx, an svg the server sends as a download — is a file card; sending it to the image
  *  decoder only ever fails, and a failed load reads as "the image expired" while the file is perfectly fine.

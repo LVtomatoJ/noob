@@ -7,7 +7,7 @@ import { EDITABLE, readable, validPath } from "./file-paths";
 import { isAck, isQuestion, settles } from "./answers";
 import type { Block } from "./blocks";
 import { L } from "./i18n";
-import { type Automation, type HubEvent, type Status, type TaskInfo, settingsShown, type SettingsView } from "./hub";
+import { type Automation, type HubEvent, type Status, type TaskInfo, settingsShown, type SettingsView, timeOf } from "./hub";
 import { type Channel, channelDigest, slugify } from "./channels";
 import { createDemoSkills } from "./demo-skills";
 
@@ -153,6 +153,36 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
     docs.set("/media/flaky-login-test.md", L(
       "# Flaky login test\n\n**Cause:** the test clicked *Sign in* before the session cookie was written, so one run in ten saw no session.\n\n**Fix:** wait for the cookie before navigating (PR #42).\n\n| Runs | Before | After |\n|---|---|---|\n| CI | 45 / 50 | 50 / 50 |\n",
       "# 登录测试不稳定\n\n**原因：**测试在 session cookie 写入前就点了「登录」，所以十次里有一次拿不到 session。\n\n**修复：**跳转前先等 cookie（PR #42）。\n\n| 运行 | 修复前 | 修复后 |\n|---|---|---|\n| CI | 45 / 50 | 50 / 50 |\n"));
+    docs.set("/media/picture-service-cost.html", `<title>${L("What the picture service costs", "图片服务每月多少钱")}</title>
+<style>
+body{margin:0 auto;max-width:560px;padding:24px 20px}
+h1{font-size:20px;margin:0 0 4px}
+p{margin:0;opacity:.65;font-size:14px}
+output{font-variant-numeric:tabular-nums}
+#sum{display:block;font-size:48px;font-weight:700;line-height:1.2;margin-top:20px}
+label{display:flex;justify-content:space-between;margin-top:24px}
+input{width:100%;margin:10px 0 0;accent-color:CanvasText}
+</style>
+<h1>${L("What the picture service costs", "图片服务每月多少钱")}</h1>
+<p>${L("Starts at today's traffic", "一开始是现在的访问量")}</p>
+<output id="sum"></output>
+<p id="how"></p>
+<label>${L("Visits a day", "每天访问")}<output id="v"></output></label>
+<input id="visits" type="range" min="1000" max="50000" step="1000" value="3000" aria-label="${L("Visits a day", "每天访问")}">
+<label>${L("Pictures per visit", "每次访问的图片")}<output id="m"></output></label>
+<input id="mb" type="range" min="0.2" max="3" step="0.1" value="0.8" aria-label="${L("Pictures per visit", "每次访问的图片")}">
+<script>
+const $ = (id) => document.getElementById(id);
+function show() {
+  const visits = +$("visits").value, mb = +$("mb").value, gb = visits * mb * 30 / 1000;
+  $("v").textContent = visits.toLocaleString("en-US");
+  $("m").textContent = mb.toFixed(1) + " MB";
+  $("sum").textContent = "$" + (0.4 + gb * 0.05).toFixed(2);
+  $("how").textContent = Math.round(gb) + " GB × $0.05 + $0.40 ${L("storage", "存储费")}";
+}
+$("visits").oninput = $("mb").oninput = show;
+show();
+</script>`);
     files.set("memory/preferences.md", { updated: iso(60 * 30), content: L(
       "# Preferences\n\n- Small PRs, one change each.\n- Ask before merging anything that touches billing.\n- Reports in plain words, no raw logs.\n",
       "# 偏好\n\n- PR 要小，一个 PR 一件事。\n- 涉及计费的改动，合并前先问我。\n- 报告用大白话，不要贴原始日志。\n") });
@@ -230,7 +260,19 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
     const at = (ago: number) => ({ ts: iso(ago) });
     emit({ ...at(60 * 26), from: "owner", kind: "owner", text: L("Summarise this week's issues for me", "帮我汇总一下本周的 issue") });
     emit({ ...at(60 * 26 - 1), from: "hub", kind: "notice", ref: "T-0114", text: L("On it: T-0114 Summarise this week's issues.", "收到，已建任务 T-0114：汇总本周 issue。") });
-    emit({ ...at(60 * 22), from: "noob@studio", kind: "notice", ref: "T-0114", blocks: [{ type: "next", items: [L("Fix the 2 urgent bugs, one pull request each", "把 2 个紧急的 bug 修掉，各开一个 PR"), L("Sort the feature ideas by how many people asked", "把功能建议按提的人数排个序")] }] satisfies Block[], text: L("Done: 23 new issues, 4 are bugs (2 urgent), the rest are feature ideas. Full list in reports/2026-weekly.md.", "完成：本周新增 23 个 issue，4 个是 bug（2 个紧急），其余是功能建议。详见 reports/2026-weekly.md。") });
+    emit({ ...at(60 * 22), from: "noob@studio", kind: "notice", ref: "T-0114", blocks: [
+      { type: "stats", from: L("Last week", "前一周"), items: [
+        { label: L("New issues", "新增 issue"), value: 23, before: 19 },
+        { label: L("Feature ideas", "功能建议"), value: 19, before: 13 },
+        { label: L("Bugs", "缺陷"), value: 4, before: 6 },
+        { label: L("Urgent bugs", "紧急缺陷"), value: 2, max: 4 },
+      ] },
+      { type: "trend", title: L("New issues per week", "每周新增 issue"), points: [
+        { label: L("4 weeks ago", "四周前"), value: 14 }, { label: L("3 weeks ago", "三周前"), value: 21 },
+        { label: L("2 weeks ago", "两周前"), value: 16 }, { label: L("Last week", "前一周"), value: 19 }, { label: L("This week", "本周"), value: 23 },
+      ] },
+      { type: "next", items: [L("Fix the 2 urgent bugs, one pull request each", "把 2 个紧急的 bug 修掉，各开一个 PR"), L("Sort the feature ideas by how many people asked", "把功能建议按提的人数排个序")] },
+    ] satisfies Block[], text: L("Done: 23 new issues, 4 are bugs (2 urgent), the rest are feature ideas. Full list in reports/2026-weekly.md.", "完成：本周新增 23 个 issue，4 个是 bug（2 个紧急），其余是功能建议。详见 reports/2026-weekly.md。") });
     emit({ ...at(190), from: "owner", kind: "owner", channel: "website", text: L("The homepage feels slow on phones", "首页在手机上有点慢") });
     emit({ ...at(180), from: "noob@studio", kind: "notice", ref: "T-0115", text: L("Compressed 38 images (14.2 MB → 3.1 MB). The homepage now loads in 1.1 s on 4G. It took 3.4 s before. The three largest pictures left are on the About page.", "压缩了 38 张图片（14.2 MB → 3.1 MB），首页在 4G 下 1.1 秒打开。之前要 3.4 秒。剩下最大的三张都在「关于」页。"), blocks: [
       { type: "compare", from: L("Before", "之前"), to: L("After", "之后"), rows: [
@@ -247,14 +289,25 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
     emit({ ...at(39), from: "hub", kind: "decision", ref: d.id, text: L(`${d.question}\n\nThe fix is small and CI is green: 50 of 50 runs passed, 45 of 50 before.\n\nRecommended: *A*`, `${d.question}\n\n改动很小，CI 全绿：连跑 50 次都过，之前 50 次里过 45 次。\n\n建议：*A*`), options: d.options,
       similar: [{ id: "D-0038", question: L("Merge the fix of the flaky checkout test?", "合并结账测试的修复吗？"), answer: L("B: Close it and look for the cause", "B: 关掉，先找原因"), at: iso(60 * 24 * 4) }], blocks: [
       { type: "compare", from: L("Before", "修复前"), to: L("After", "修复后"), rows: [{ label: L("CI runs passed", "CI 通过次数"), from: "45 / 50", to: "50 / 50" }] },
+      { type: "timeline", items: [
+        { time: timeOf(iso(66)), text: L("5 of 50 runs failed.", "跑了 50 次，失败 5 次。") },
+        { time: timeOf(iso(57)), text: L("The test opened the next page before the session cookie was saved.", "测试在会话 cookie 写入前就跳到了下一页。") },
+        { time: timeOf(iso(44)), text: L("Waited for the cookie and all 50 runs passed.", "改为等 cookie 写入后再跳转，50 次全过。") },
+      ] },
       { type: "sources", items: [
         { title: "PR #42", url: "https://github.com/acme/website/pull/42", note: L("Waits for the session cookie before navigating", "跳转前先等 session cookie 写好") },
         { title: L("The task that found the cause", "查出原因的任务"), ref: "T-0116" },
       ] },
     ] satisfies Block[] });
     const move = cards[2];
-    emit({ ...at(30), from: "hub", kind: "decision", ref: move.id, options: move.options, text: L(`${move.question}\n\nThe repository holds 412 pictures, 96 MB in all, and every release copies them again. The service costs about $4 a month at today's traffic. I tried it with 10 pictures on a test page: they load in 0.3 s instead of 0.9 s.\n\nRecommended: *A*`,
-      `${move.question}\n\n仓库里有 412 张图，共 96 MB，每次发布都要重新拷一遍。按现在的访问量，图片服务每月约 4 美元。我在测试页上试了 10 张：打开时间从 0.9 秒降到 0.3 秒。\n\n建议：*A*`) });
+    emit({ ...at(30), from: "hub", kind: "decision", ref: move.id, options: move.options, attachments: ["/media/picture-service-cost.html"], text: L(`${move.question}\n\nThe repository holds 412 pictures, 96 MB in all, and every release copies them again. The service costs about $4 a month at today's traffic. I tried it with 10 pictures on a test page: they load in 0.3 s instead of 0.9 s.\n\nRecommended: *A*`,
+      `${move.question}\n\n仓库里有 412 张图，共 96 MB，每次发布都要重新拷一遍。按现在的访问量，图片服务每月约 4 美元。我在测试页上试了 10 张：打开时间从 0.9 秒降到 0.3 秒。\n\n建议：*A*`), blocks: [
+      { type: "checks", title: L("Image service trial", "图片服务试用"), items: [
+        { label: L("Load all 10 pictures", "加载全部 10 张图片"), state: "passed" },
+        { label: L("Load faster than the original page", "打开速度快于原页面"), state: "passed", note: L("0.3 s, down from 0.9 s", "从 0.9 秒降到 0.3 秒") },
+        { label: L("Redirect the old addresses", "旧地址跳转"), state: "skipped", note: L("Only the test page uses the service.", "只有测试页接入了图片服务。") },
+      ] },
+    ] satisfies Block[] });
     emit({ ...at(20), from: "hub", kind: "proposals", ref: "P-0007", text: L("Automations I could set up. Pick the ones to approve:\n1. Check broken links on the website every day\n2. Post a Friday summary of finished work", "这些事我可以自动做，选你要批准的：\n1. 每天检查网站死链\n2. 每周五总结完成的工作"), options: cards[1].options, items: [
       { n: 1, title: L("Check broken links on the website every day", "每天检查网站死链"), why: L("Two links broke this month and stayed broken for days", "这个月断过两个链接，都过了好几天才发现"), project: "website", every: "daily 08:00", automation: "links" },
       { n: 2, title: L("Post a Friday summary of finished work", "每周五总结完成的工作"), why: L("You asked for one by hand on the last two Fridays", "最近两个周五你都手动要过一次"), every: "weekly FRI 17:00" },

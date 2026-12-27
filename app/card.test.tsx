@@ -171,7 +171,10 @@ test("the phone shows the answer, Undo and its sources without leaving the page"
   const app = await open("./App.tsx", { ...phone, storage: demo });
   await app.press("id:first-open");
   await app.waitFor("id:block-compare");
-  expect(app.shows("id:blocks-claim")).toBe(true);
+  expect(app.shows("id:blocks-claim")).toBe(false);
+  expect(app.shows("text:/未经核对/")).toBe(false);
+  expect(app.shows("id:block-timeline >> text:发生了什么")).toBe(true);
+  await app.scroll("id:card-D-0041", 260);
   await app.press("id:block-sources >> text:PR #42");
   expect(app.openedUrls()).toEqual(["https://github.com/acme/website/pull/42"]);
   await app.press("id:opt-D-0041-A");

@@ -24,13 +24,13 @@ export function Cap(props: { size?: number }) {
 export const Dot = (props: { c: string; size?: number }) => <View style={{ width: props.size ?? 8, height: props.size ?? 8, borderRadius: 8, flexShrink: 0, backgroundColor: props.c }} />;
 
 /** A large figure under what it counts. */
-export function Big(props: { n: string; unit?: string; label: string; c?: string; testID?: string }) {
+export function Big(props: { n: string; unit?: string; label: string; c?: string; testID?: string; wrap?: boolean }) {
   return (
     <View testID={props.testID} accessibilityLabel={`${props.label} ${props.n}${props.unit ? ` ${props.unit}` : ""}`} style={{ gap: 2, minWidth: 0 }}>
-      <T t="subh" c={colors.muted} lines={1}>{props.label}</T>
-      <View style={{ flexDirection: "row", alignItems: "baseline", gap: 5 }}>
-        <T w={700} num c={props.c} style={{ fontSize: dense() ? 34 : 38, lineHeight: 44, letterSpacing: -1 }}>{props.n}</T>
-        <If when={props.unit}><T w={500} c={colors.muted} style={{ fontSize: 17, lineHeight: 24 }}>{props.unit!}</T></If>
+      <T t="subh" c={colors.muted} lines={props.wrap ? undefined : 1}>{props.label}</T>
+      <View style={{ flexDirection: "row", alignItems: "baseline", columnGap: 5, flexWrap: props.wrap ? "wrap" : "nowrap" }}>
+        <T w={700} num fit={props.wrap} lines={props.wrap ? 1 : undefined} c={props.c} style={{ fontSize: dense() ? 34 : 38, lineHeight: 44, letterSpacing: -1, maxWidth: props.wrap ? "100%" : undefined }}>{props.n}</T>
+        <If when={props.unit}><T w={500} c={colors.muted} style={{ fontSize: 17, lineHeight: 24, maxWidth: props.wrap ? "100%" : undefined }}>{props.unit!}</T></If>
       </View>
     </View>
   );

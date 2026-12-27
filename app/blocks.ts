@@ -5,8 +5,20 @@
 export type Block =
   | { type: "compare"; title?: string; from: string; to: string; rows: { label: string; from: string | number; to: string | number; unit?: string }[] }
   | { type: "bars"; title?: string; unit?: string; items: { label: string; value: number }[] }
+  | { type: "stats"; title?: string; from?: string; items: { label: string; value: number | string; unit?: string; before?: number; max?: number }[] }
+  | { type: "trend"; title: string; unit?: string; points: { label: string; value: number }[]; limit?: number; limit_label?: string }
+  | { type: "checks"; title?: string; items: { label: string; state: "passed" | "failed" | "skipped"; note?: string }[] }
+  | { type: "timeline"; title?: string; items: { time: string; text: string }[] }
   | { type: "sources"; title?: string; items: { title: string; note?: string; url?: string; ref?: string }[] }
   | { type: "next"; items: string[] };
+
+export type Proof = Exclude<Block, { type: "sources" | "next" }>;
+export const isProof = (b: Block): b is Proof => b.type !== "sources" && b.type !== "next";
+export function checkCounts(b: Extract<Block, { type: "checks" }>) {
+  const n = { failed: 0, skipped: 0, passed: 0 };
+  for (const item of b.items) n[item.state]++;
+  return n;
+}
 
 const MAX_BLOCKS = 3, MAX_ROWS = 8;
 /** Of all blocks of a message together, as JSON: a machine's queue to the server stops at an event it refuses. */
@@ -27,7 +39,7 @@ export const siteOf = (url: string): string | null => /^https?:\/\/([a-z0-9.-]+(
 /** Every row of a list, or null when one is not usable: a block is shown whole or not at all, never with a row missing. */
 function rows<T>(v: unknown, min: number, max: number, read: (x: unknown) => T | null): T[] | null {
   if (!Array.isArray(v) || v.length < min || v.length > max) return null;
-  const out = v.map(read);
+  const out = Array.from(v, read);
   return out.every((x) => x !== null) ? (out as T[]) : null;
 }
 
@@ -44,6 +56,42 @@ function readBlock(v: unknown, ask: boolean): Block | null {
   if (b.type === "bars") {
     const items = rows(b.items, 2, MAX_ROWS, (x) => { const r = obj(x), label = line(r.label, 40); return label && number(r.value) && r.value >= 0 ? { label, value: r.value } : null; });
     return items?.some((x) => x.value > 0) ? { type: "bars", title, unit: line(b.unit, 12) || undefined, items } : null;
+  }
+  if (b.type === "stats") {
+    const items = rows(b.items, 1, 4, (x) => {
+      const r = obj(x), label = line(r.label, 24), value = number(r.value) ? r.value : typeof r.value === "string" ? line(r.value, 12) : "";
+      const { before, max } = r;
+      if (!label || value === "") return null;
+      if (before !== undefined && (!number(before) || !number(value))) return null;
+      if (max !== undefined && (!number(max) || max <= 0 || !number(value) || value < 0)) return null;
+      return { label, value, unit: line(r.unit, 12) || undefined, before, max };
+    });
+    return items ? { type: "stats", title, from: line(b.from, 24) || undefined, items } : null;
+  }
+  if (b.type === "trend") {
+    const limit = b.limit;
+    if (!title || limit !== undefined && !number(limit)) return null;
+    const points = rows(b.points, 3, 60, (x) => {
+      const r = obj(x), label = line(r.label, 16);
+      return label && number(r.value) ? { label, value: r.value } : null;
+    });
+    return points ? { type: "trend", title, unit: line(b.unit, 12) || undefined, points, limit, limit_label: line(b.limit_label, 24) || undefined } : null;
+  }
+  if (b.type === "checks") {
+    const order = { failed: 0, skipped: 1, passed: 2 };
+    const items = rows(b.items, 1, 12, (x) => {
+      const r = obj(x), label = line(r.label, 60), state = r.state;
+      if (!label || (state !== "failed" && state !== "skipped" && state !== "passed")) return null;
+      return { label, state, note: line(r.note, 120) || undefined } as const;
+    });
+    return items ? { type: "checks", title, items: items.sort((a, b) => order[a.state] - order[b.state]) } : null;
+  }
+  if (b.type === "timeline") {
+    const items = rows(b.items, 2, 12, (x) => {
+      const r = obj(x), time = line(r.time, 16), text = line(r.text, 120);
+      return time && text ? { time, text } : null;
+    });
+    return items ? { type: "timeline", title, items } : null;
   }
   if (b.type === "sources") {
     const items = rows(b.items, 1, 6, (x) => {
