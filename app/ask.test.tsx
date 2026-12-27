@@ -81,6 +81,9 @@ describe("chat", () => {
     const at = Date.parse(ts(60)), said = (e: object = {}) => ({ id: "m", ts: ts(60), from: "owner", kind: "owner", text: "Which one is faster?", ...e }) as HubEvent;
     const waits = (e: HubEvent, min: number, events: object[] = [], s: object = able) => !!unanswered([e], events as HubEvent[], s as Status, at + min * 60_000);
     expect([waits(said(), 1), waits(said(), 3)]).toEqual([true, false]);
+    const long = { ...able, chat: [{ ...usual, routeEffort: "high" }] };
+    expect([waits(said(), 3, [], long), waits(said(), 9, [], long)]).toEqual([true, false]);
+    expect(waits(said(), 3, [], { ...able, chat: [{ ...usual, defaultEffort: "high" }] })).toBe(false);
     expect([waits(said({ model: deep.id }), 7), waits(said({ model: deep.id }), 9)]).toEqual([true, false]);
     expect(waits(said(), 1, [{ id: "a", re: "m" }])).toBe(false);
     expect(waits(said({ text: "ok" }), 1)).toBe(false);

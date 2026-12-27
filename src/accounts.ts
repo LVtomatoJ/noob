@@ -154,6 +154,22 @@ export function agyApiEnv(shared: Record<string, string> = cachedSecrets(), env:
   return {};
 }
 
+export function claudeSettingsPath(env: Record<string, string | undefined> = process.env): string {
+  // HOME does not exist on Windows unless a POSIX shell set it (a daemon started from PowerShell has none):
+  // `${undefined}/.claude` is no file, the gateway env was silently dropped and the brain could not log in
+  return join(env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), ".claude"), "settings.json");
+}
+/** `--setting-sources ""` also drops the `env` block of ~/.claude/settings.json, where an API gateway
+ *  (ANTHROPIC_BASE_URL / ANTHROPIC_API_KEY) is configured; without it the brain falls back to the OAuth login
+ *  and fails with "Not logged in" while every task run works. Pass that env through explicitly. */
+export function userSettingsEnv(path = claudeSettingsPath()): Record<string, string> {
+  try {
+    const env = JSON.parse(readFileSync(path, "utf8"))?.env;
+    if (!env || typeof env !== "object") return {};
+    return Object.fromEntries(Object.entries(env).filter(([, v]) => typeof v === "string")) as Record<string, string>;
+  } catch { return {}; }
+}
+
 /** Claude API credentials, in order: the team's shared keys set once in Noob's Settings → Keys (every machine), then
  *  this machine's ~/.claude/settings.json, where underscore-prefixed entries are the owner's parked fallback.
  *  A shared key always comes with its own base URL (or none): a machine's gateway URL never pairs with a shared key. */

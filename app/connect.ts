@@ -2,7 +2,8 @@
 import { computed, host, localeSettings, setColorScheme, Storage, signal, untracked, effect, lifecycle } from "nsh";
 import { type ChatProgress, readProgress } from "./chat-progress";
 import { isDemo, DEMO_URL, DEMO_TOKEN, type Socket, hubFetch, openSocket } from "./demo";
-import { asksOf, type ChatChoice, normalizeUrl, tidyTitles, type HubEvent, type Status, merge, wsUrl, type Attachment, type SettingsView } from "./hub";
+import { asksOf, type ChatChoice, type ModelSelection, normalizeUrl, tidyTitles, type HubEvent, type Status, merge, wsUrl, type Attachment, type SettingsView } from "./hub";
+import { type ChatFields, findModel, isEffort } from "./models";
 import { LANG_KEY, lang, L } from "./i18n";
 import { themePref } from "./look";
 import { failure } from "./parts";
@@ -15,30 +16,37 @@ export type Config = { url: string; token: string };
 /** `token` holds the login session (sent as `Bearer`, and `?token=` on the WebSocket and media URLs). */
 export const KEYS = { url: "hub.url", token: "hub.token", email: "hub.email", theme: "hub.theme", seen: "hub.lastSeen", notifyOff: "hub.notifyOff", draft: "hub.draft", drafts: "hub.drafts", home: "hub.home", model: "hub.model" };
 
-/** The model the owner picked for the chat on this device, "" for the usual one. */
-export const chatModel = signal("");
+/** Keep the plain id for older clients. Only restore an effort together with the model it belongs to. */
+const EFFORT = "hub.modelEffort";
+const chatModel = signal<ModelSelection>({ id: "" });
+let writing = Promise.resolve();
 export function pickModel(c: ChatChoice) {
-  chatModel.set(c.deep || c.fast ? c.id : "");
-  void Storage.setItem(KEYS.model, untracked(chatModel)).catch(() => {});
+  const pick = { id: c.deep || c.fast || c.effort ? c.id : "", effort: c.effort };
+  chatModel.set(pick);
+  writing = writing.then(async () => {
+    await Storage.setItem(KEYS.model, pick.id);
+    if (pick.effort) await Storage.setItem(EFFORT, JSON.stringify(pick));
+    else await Storage.removeItem(EFFORT);
+  }).catch(() => {});
 }
 
 /** The latest explicit project and task picks on this device. An absent pick follows the main chat.
  * Keep the actual id even for the first model: the main chat might have picked a different one. */
-type BoxPick = { url: string; box: string; id: string };
+type BoxPick = ModelSelection & { url: string; box: string };
 const PICKS = "hub.modelPicks", KEEP_PICKS = 128, picks = signal<BoxPick[]>([]);
 export function pickBoxModel(url: string, box: string, c?: ChatChoice) {
   const rest = untracked(picks).filter((p) => p.url !== url || p.box !== box);
-  picks.set(c ? [{ url, box, id: c.id }, ...rest].slice(0, KEEP_PICKS) : rest);
+  picks.set(c ? [{ url, box, id: c.id, effort: c.effort }, ...rest].slice(0, KEEP_PICKS) : rest);
   void Storage.setItem(PICKS, JSON.stringify(untracked(picks))).catch(() => {});
 }
 export function boxModel(s: Status | null, url: string, box?: string) {
   if (!box) return;
-  const id = picks().find((p) => p.url === url && p.box === box)?.id;
-  return s?.chat?.find((c) => c.id === id);
+  const pick = picks().find((p) => p.url === url && p.box === box);
+  return pick && findModel(s?.chat ?? [], pick.id, pick.effort);
 }
 /** The sender and the picker use the same fallback when this machine loses a model. */
 export const modelNow = (s: Status | null, url = "", box?: string): ChatChoice | undefined =>
-  boxModel(s, url, box) ?? s?.chat?.find((c) => c.id === chatModel()) ?? s?.chat?.[0];
+  boxModel(s, url, box) ?? findModel(s?.chat ?? [], chatModel().id, chatModel().effort) ?? s?.chat?.[0];
 
 // ---------------------------------------------------------------- settings & connection
 
@@ -69,7 +77,12 @@ export async function loadConfig(): Promise<Boot> {
   const saved = await Storage.getItem(LANG_KEY);
   lang.set(saved === "en" || saved === "zh" ? saved : /^zh\b/i.test(localeSettings().languages[0] ?? "") ? "zh" : "en");
   revealed.set((await Storage.getItem(PRIVATE_KEY)) === "1");
-  chatModel.set((await Storage.getItem(KEYS.model)) ?? "");
+  const id = (await Storage.getItem(KEYS.model)) ?? "";
+  chatModel.set({ id });
+  try {
+    const pick = JSON.parse((await Storage.getItem(EFFORT)) ?? "null");
+    if (id && pick?.id === id && isEffort(pick.effort)) chatModel.set({ id, effort: pick.effort });
+  } catch { /* An unreadable effort never drops the saved model. */ }
   try {
     const saved = JSON.parse((await Storage.getItem(PICKS)) ?? "[]");
     if (Array.isArray(saved)) picks.set(saved.filter((p) => typeof p?.url === "string" && typeof p.box === "string" && typeof p.id === "string").slice(0, KEEP_PICKS));
@@ -219,8 +232,14 @@ export function createHub(cfg: Config) {
     return (feedInFlight = run);
   }
 
-  // a Worker no primary has reported to yet leaves these out
-  const showStatus = (s: Status) => status.set({ ...s, tasks: s.tasks ?? { proposed: 0, inbox: 0, active: 0, blocked: 0, failed: 0, done: 0 }, active: s.active ?? [], decisions: s.decisions ?? [], hosts: s.hosts ?? [] });
+  const showStatus = (s: Status) => {
+    // An older Worker can pass on the primary's full catalog, but drops effort from messages and retries.
+    const choices = (list?: ChatChoice[]) => s.hub && !s.hub.effort
+      ? list?.map(({ id, name, fast, deep }) => ({ id, name, fast, deep })) : list;
+    status.set({ ...s, chat: choices(s.chat), taskModels: choices(s.taskModels),
+      // A Worker no primary has reported to yet leaves these out.
+      tasks: s.tasks ?? { proposed: 0, inbox: 0, active: 0, blocked: 0, failed: 0, done: 0 }, active: s.active ?? [], decisions: s.decisions ?? [], hosts: s.hosts ?? [] });
+  };
   const setStatus = (s: Status) => {
     statusAt = Date.now();
     hear();
@@ -322,7 +341,7 @@ export function createHub(cfg: Config) {
     return ((await r.json()) as { url: string }).url;
   }
 
-  async function send(text: string, replyTo: string | null, files: Attachment[] = [], thread = false, clientId?: string, channel?: string, how: Pick<HubEvent, "mode" | "model" | "run_model"> = {}) {
+  async function send(text: string, replyTo: string | null, files: Attachment[] = [], thread = false, clientId?: string, channel?: string, how: ChatFields = {}) {
     const attachments: string[] = [];
     for (const f of files) attachments.push(await upload(f));
     const r = await hubFetch(`${cfg.url}/api/messages`, {

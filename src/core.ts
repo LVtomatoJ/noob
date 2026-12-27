@@ -204,7 +204,7 @@ export type TaskOpts = {
   /** The projects whose autonomy level counts (kept as `gate_channels`), where that is not simply the task's: a run may file its follow-up under any project, not start it under that one's level. */
   gate?: string;
   propose?: boolean;
-  extra?: Record<string, string>;
+  extra?: Record<string, string | undefined>;
 };
 
 export { AGENT_CLIS, type AgentCli, isAgentCli } from "../app/models";

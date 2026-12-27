@@ -1,11 +1,12 @@
 // The picker and the routing list share these marks. Only the artwork has colour of its own.
 import { cleanup, effect, keymap, platform, reduceMotion, Scroll, signal, View, type JSX, type ScrollRef, type TextStyle, type ViewRef, type ViewStyle } from "nsh";
-import { Input } from "nsh/base";
+import { Input, Menu } from "nsh/base";
 import { Icon as Glyph } from "nsh-icon";
 import { Badge, Button, IconButton, Kbd, SearchField } from "./controls";
 import { Icon } from "./icons";
 import { H, T } from "./list";
-import { colors, fieldFocus, focusRing, hovered, well } from "./theme";
+import { menuBox, menuEnter, MenuPanel, MenuRow } from "./menu";
+import { colors, fieldFocus, focusRing, hovered, soft, well } from "./theme";
 import { corner, dense, duration, press, touch } from "./tokens";
 import { Tooltip } from "./tooltip";
 
@@ -49,6 +50,33 @@ export function ModelTrigger(props: { testID: string; label: string; name: strin
 }
 
 type Filter = { id: string; label: string; cli?: string; favorite?: boolean };
+
+/** A separate value for the model in use. Long option lists scroll in the native menu. */
+export function ModelEffort(props: {
+  testID: string; title: string; model: string; value: string; selected: string; compact?: boolean;
+  options: { id: string; label: string }[]; onChange: (level: string) => void;
+}) {
+  return <Menu align="end" offset={5} margin={8} popupStyle={reduceMotion() ? { ...menuBox(), transitionDuration: 0 } : menuBox()}
+    popupStartingStyle={reduceMotion() ? {} : menuEnter("top")}
+    trigger={<View role="button" testID={props.testID} accessibilityLabel={`${props.model} · ${props.title} · ${props.value}`}
+      hoverStyle={hover()} activeStyle={active(press.control)} focusVisibleStyle={focusRing(-2)}
+      style={{ ...feedback(), ...(props.compact ? {} : soft()), minHeight: square, flexDirection: "row", alignItems: "center",
+        borderRadius: corner.item, gap: 6, paddingHorizontal: props.compact ? 4 : 12, paddingVertical: props.compact ? 0 : 5 }}>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <T t={props.compact ? "foot" : "row"} c={props.compact ? colors.muted : colors.text} lines={1}>{props.title}</T>
+        <If when={!props.compact}><T t="cap" c={colors.muted} lines={1}>{props.model}</T></If>
+      </View>
+      <T t={props.compact ? "foot" : "subh"} c={colors.muted} lines={1} style={{ maxWidth: "53%" }}>{props.value}</T>
+      <Icon name="updown" size={dense() ? 13 : 15} weight={2.4} tint={colors.muted} />
+    </View>}>
+    <MenuPanel>
+      <Each of={props.options} key={(o) => o.id}>{(o) =>
+        <MenuRow testID={`${props.testID}-${o().id}`} label={o().label} checked={o().id === props.selected}
+          onSelect={() => { if (o().id !== props.selected) props.onChange(o().id); }} />
+      }</Each>
+    </MenuPanel>
+  </Menu>;
+}
 
 /** A fixed rail and a list that can each scroll, including with a phone keyboard on screen. */
 export function ModelList(props: {

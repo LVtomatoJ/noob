@@ -8,7 +8,8 @@
 // owner messages reach this daemon over the existing owner→fleet inbox, and the
 // reply goes back as a normal feed event.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { type Account, accountEnv, accounts, authMode, claudeAuthArgs, classify, credStamp, reportFailure, sharedKeyId, usable } from "./accounts";
+import { type Account, accountEnv, accounts, authMode, claudeAuthArgs, claudeSettingsPath, classify, credStamp, reportFailure, sharedKeyId, usable, userSettingsEnv } from "./accounts";
+export { claudeSettingsPath, userSettingsEnv } from "./accounts";
 import { AGY_FAST_MODEL, agyError, agyResult, agySettingsJson, agyTextDelta, agyUserMessage } from "./agy-output";
 import { codexExec, codexMessage, codexTurnError } from "./codex-output";
 import { messageMark } from "./steer";
@@ -19,12 +20,12 @@ import type { ChatLookup, ChatStage } from "../app/chat-progress";
 import type { ChatMode } from "../cloud/src/request";
 import { isAck, isQuestion } from "../app/answers";
 export { isAck, isQuestion };
-import { modelSettings, resolveRouterChain, type RouterTarget } from "./model-routing";
+import { codexOverride, configuredRouterChain, modelSettings, resolveRouterChain, type RouterTarget } from "./model-routing";
 export { resolveRouterChain, type RouterTarget } from "./model-routing";
-import { chatMenu, modelCatalog, modelId, parseModelId, type ModelChoice } from "../app/models";
+import { chatMenu, findModel, longEffort, modelCatalog, modelId, parseModelId, resolveSelection, type Effort, type ModelChoice } from "../app/models";
 import { skillStore } from "./skills";
 import { readFile, stat, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { restoreCliPin } from "./work";
 import { join, relative } from "node:path";
 import { type AgentCli, type Cfg, DATA, HOME_DIR, L, P, cliName, loadConfig, _commitPush, _pull, journal, localTimeZone, locked, now, promptStdin, readDoc, today, unshim, writeDoc } from "./core";
 import { type CardLine, type Ev, type FileRow, type TaskLine, type ToolStore, type WriteOp, LINES_VERSION, TASK_ID, cardLine, taskLine, isWrite, listDecisions, isNoChangeRoutine, parseDoc, parseTaskBody, listRoutines, listTasks, taskHistory, similarOpenTasks, editMemoryEntry, runTool, toolsFor, writeOp } from "../cloud/src/tools";
@@ -174,12 +175,9 @@ async function ghJson(args: string[]): Promise<any | null> {
 }
 
 /** A task is one conversation: the owner's message on a finished task puts it back in the queue, same id, its runs as context. */
-export function reopenTask(file: string, text: string, preference: Record<string, string> = {}) {
+export function reopenTask(file: string, text: string, preference: Record<string, string | undefined> = {}) {
   const { meta, body } = readDoc(file);
-  const pin = meta.cli_restore !== undefined
-    ? { cli: meta.cli_restore === "auto" ? undefined : meta.cli_restore, cli_restore: undefined, retry_model: undefined }
-    : {};
-  writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, ...pin, ...preference, claimed_by: undefined, status: undefined, finished: undefined, wake_at: undefined, decision: undefined, attempt: undefined, killed_runs: undefined, resumed: "yes" },
+  writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, ...restoreCliPin(meta), ...preference, claimed_by: undefined, status: undefined, finished: undefined, wake_at: undefined, decision: undefined, attempt: undefined, killed_runs: undefined, resumed: "yes" },
     `${body}\n\n## Owner follow-up ${now()}\n> ${text.replace(/\n/g, "\n> ")}\n\nReopened by the owner's message above: the earlier runs are your context, act on it now.\n`);
   unlinkSync(file);
 }
@@ -192,7 +190,7 @@ export const hasFollowUp = (body: string, text: string, message: string) =>
 /** The owner added to an open task: a queued or running one gets it on top of its request (a running one reruns if it missed it),
  * a waiting one is woken to act on it now. Their words never open a gate: only an answered card does (decisions.ts), and an
  * approval a card already gave stays (gates.ts). */
-export function addFollowUp(file: string, text: string, waiting: boolean, message?: string, preference: Record<string, string> = {}) {
+export function addFollowUp(file: string, text: string, waiting: boolean, message?: string, preference: Record<string, string | undefined> = {}) {
   const { meta, body } = readDoc(file);
   Object.assign(meta, preference);
   const mark = message && /^[\w:-]{1,100}$/.test(message) ? messageMark(message) : "";
@@ -259,7 +257,8 @@ const BRAIN_DIR = join(HOME_DIR, "brain"); // empty cwd for the chat CLIs
 // A new login, gateway or account directory also invalidates a process started ahead of time.
 // Only opaque identities stay in the local pool. Never log the environment or its fingerprint.
 function chatAccount(a: Account) {
-  const env = accountEnv(a), settings = a.cli === "claude" ? userSettingsEnv() : undefined;
+  const env = accountEnv(a);
+  const settings = a.cli === "claude" ? userSettingsEnv(claudeSettingsPath({ ...process.env, ...env })) : undefined;
   // Agy selects a name in its common login store. The other CLIs can override the default directory.
   const home = a.cli === "codex" ? process.env.CODEX_HOME : a.cli === "claude" ? process.env.CLAUDE_CONFIG_DIR : undefined;
   const store = a.cli === "agy" ? { ...a, default: true } : a.default && home ? { ...a, default: false, dir: home } : a;
@@ -268,7 +267,7 @@ function chatAccount(a: Account) {
 }
 type ChatLogin = ReturnType<typeof chatAccount>;
 
-function openChatAccounts(cfg: Cfg, cli: AgentCli, profile: [string, string, boolean, number], system: string, onStage: ModelProgress | undefined, turn: ChatTurn | undefined,
+function openChatAccounts(cfg: Cfg, cli: AgentCli, profile: [string, string, boolean, number, Effort?], system: string, onStage: ModelProgress | undefined, turn: ChatTurn | undefined,
   open: (login: ChatLogin, system: string) => Promise<ChatConnection>) {
   const models: Model[] = accounts(cfg, cli).filter(usable).map((account) => ({
     open: async (prompt, _, lease) => {
@@ -420,12 +419,12 @@ function starter(cli: StreamingCli, key: bigint, spawn: () => ReturnType<typeof 
 
 /** Only the launcher is common. The two wire protocols and the allowed tools still differ. */
 abstract class StreamModel implements Model {
-  constructor(private family: StreamingCli, protected model: string, protected cli: string, private timeoutMs: number, protected deep: boolean) {}
+  constructor(private family: StreamingCli, protected model: string, protected cli: string, private timeoutMs: number, protected deep: boolean, protected effort?: Effort) {}
   protected abstract spawn(system: string, login: ChatLogin): ReturnType<typeof Bun.spawn>;
   protected abstract encoder(system: string): (text: string) => string;
 
   private process(login: ChatLogin, system: string, take: boolean) {
-    const key = Bun.hash(JSON.stringify([this.cli, this.model, this.deep, login.key, system]));
+    const key = Bun.hash(JSON.stringify([this.cli, this.model, this.deep, this.effort, login.key, system]));
     return starter(this.family, key, () => {
       mkdirSync(BRAIN_DIR, { recursive: true });
       return this.spawn(system, login);
@@ -443,18 +442,18 @@ abstract class StreamModel implements Model {
   async open(system: string, onStage?: ModelProgress, turn?: ChatTurn) {
     const cfg = loadConfig();
     await sharedSecrets(cfg).catch(() => {});
-    return openChatAccounts(cfg, this.family, [this.cli, this.model, this.deep, this.timeoutMs], system, onStage, turn, async (login, prompt) =>
+    return openChatAccounts(cfg, this.family, [this.cli, this.model, this.deep, this.timeoutMs, this.effort], system, onStage, turn, async (login, prompt) =>
       streamChat(this.process(login, prompt, true), this.family, this.encoder(prompt), this.timeoutMs));
   }
 }
 
 export class ClaudeModel extends StreamModel {
-  constructor(model = "claude-haiku-5-5", cli = "claude", timeoutMs = 45_000, deep = false) {
-    super("claude", model, cli, timeoutMs, deep);
+  constructor(model = "claude-haiku-5-5", cli = "claude", timeoutMs = 45_000, deep = false, effort?: Effort) {
+    super("claude", model, cli, timeoutMs, deep, effort);
   }
   protected spawn(system: string, { env: authEnv, settings }: ChatLogin) {
     return Bun.spawn([this.cli, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-      "--model", this.model, ...(this.deep ? ["--tools", "WebSearch", "--allowedTools", "WebSearch"] : ["--tools", ""]), "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands",
+      "--model", this.model, ...(this.effort ? ["--effort", this.effort] : []), ...(this.deep ? ["--tools", "WebSearch", "--allowedTools", "WebSearch"] : ["--tools", ""]), "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands",
       "--no-session-persistence", "--system-prompt", system, ...claudeAuthArgs(authEnv)], { cwd: BRAIN_DIR, stdin: "pipe", stdout: "pipe", stderr: "ignore", env: { ...process.env, ...settings, ...authEnv } });
   }
   protected encoder() {
@@ -463,12 +462,12 @@ export class ClaudeModel extends StreamModel {
 }
 
 export class AgyModel extends StreamModel {
-  constructor(model = AGY_FAST_MODEL, cli = "agy", timeoutMs = 45_000, deep = false) {
-    super("agy", model, cli, timeoutMs, deep);
+  constructor(model = AGY_FAST_MODEL, cli = "agy", timeoutMs = 45_000, deep = false, effort?: Effort) {
+    super("agy", model, cli, timeoutMs, deep, effort);
   }
   protected spawn(_system: string, { env: authEnv }: ChatLogin) {
     return Bun.spawn([this.cli, "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands",
-      "--model", this.model, "--settings", agySettingsJson([], { readOnly: true, apiKey: authEnv.NOOB_AGY_AUTH === "api" })],
+      "--model", this.model, ...(this.effort ? ["--effort", this.effort] : []), "--settings", agySettingsJson([], { readOnly: true, apiKey: authEnv.NOOB_AGY_AUTH === "api" })],
       { cwd: BRAIN_DIR, stdin: "pipe", stdout: "pipe", stderr: "ignore", env: { ...process.env, ...authEnv } });
   }
   protected encoder(system: string) {
@@ -483,11 +482,11 @@ export class AgyModel extends StreamModel {
 
 /** Codex exec is one-shot. Keep the short chat turn history in memory, including Noob's tool results. */
 class CodexModel implements Model {
-  constructor(private model: string, private timeoutMs: number, private deep = false) {}
+  constructor(private model: string, private timeoutMs: number, private deep = false, private effort?: Effort) {}
 
   async open(system: string, onStage?: ModelProgress, turn?: ChatTurn) {
     const cfg = loadConfig();
-    return openChatAccounts(cfg, "codex", ["codex", this.model, this.deep, this.timeoutMs], system, onStage, turn, async (login, prompt) => {
+    return openChatAccounts(cfg, "codex", ["codex", this.model, this.deep, this.timeoutMs, this.effort], system, onStage, turn, async (login, prompt) => {
       const history: string[] = [];
       const controller = new AbortController();
       const env = { ...process.env, ...login.env };
@@ -508,7 +507,7 @@ class CodexModel implements Model {
     if (signal.aborted) throw new Error("closed");
     mkdirSync(BRAIN_DIR, { recursive: true });
     // The CLI uses the account's login. Noob supplies and runs the chat tools.
-    const cmd = unshim([...codexExec(cfg, this.deep ? "medium" : "low"), "--json", "--ephemeral", "--ignore-user-config", "--ignore-rules",
+    const cmd = unshim([...codexExec(cfg, this.deep ? "medium" : "low", { model: this.model, effort: this.effort }), "--json", "--ephemeral", "--ignore-user-config", "--ignore-rules",
       "--sandbox", "read-only", "--model", this.model,
       "--disable", "shell_tool", "--disable", "apps", "--disable", "plugins", "--disable", "hooks",
       "--disable", "multi_agent", "--disable", "multi_agent_v2", "--disable", "image_generation", "--disable", "view_image",
@@ -574,15 +573,23 @@ class CodexModel implements Model {
 }
 
 function chatModel(target: RouterTarget, timeoutMs: number, deep = false) {
-  const { cli, model } = target;
-  const adapter = cli === "agy" ? new AgyModel(model, "agy", timeoutMs, deep)
-    : cli === "claude" ? new ClaudeModel(model, "claude", timeoutMs, deep) : new CodexModel(model, timeoutMs, deep);
+  const { cli, model, effort } = target;
+  const adapter = cli === "agy" ? new AgyModel(model, "agy", timeoutMs, deep, effort)
+    : cli === "claude" ? new ClaudeModel(model, "claude", timeoutMs, deep, effort) : new CodexModel(model, timeoutMs, deep, effort);
   return Object.assign(adapter, { id: modelId(target) });
 }
 
 /** A model the owner may talk to. `deep`: it takes its time, and can search the web where its CLI does. */
 export type ChatChoice = ModelChoice;
 const DEEP_MS = 180_000, chosen = new Map<string, Model>();
+/** A long reasoning setting needs time to finish a single generation. It never grants extra rounds or tools. */
+export function chatTimeoutMs(cfg: Cfg, effort?: Effort, deep = false): number {
+  if (deep && !effort) return DEEP_MS; // unchanged for the existing automatic long-turn choices
+  const seconds = cfg.router?.timeout_seconds;
+  if (seconds != null) return seconds * 1000;
+  return deep || longEffort(effort) ? DEEP_MS : 45_000;
+}
+
 /** Chat can use only runners installed and enabled on the primary. Never echo arbitrary task or judge parameters. */
 export function chatChoices(cfg: Cfg, installed: (cli: string) => boolean = (c) => !!Bun.which(c)): ChatChoice[] {
   const enabled = new Map<AgentCli, boolean>();
@@ -590,31 +597,41 @@ export function chatChoices(cfg: Cfg, installed: (cli: string) => boolean = (c) 
     if (!enabled.has(cli)) enabled.set(cli, installed(cli) && accounts(cfg, cli).some(usable));
     return enabled.get(cli)!;
   };
-  const settings = modelSettings(cfg, resolveRouterChain(cfg, installed));
-  return chatMenu(settings.router, modelCatalog(settings), available);
+  const settings = modelSettings(cfg, configuredRouterChain(cfg, installed));
+  const choices = chatMenu(settings.router, modelCatalog(settings), available, settings.routerEfforts);
+  if (!cfg.clis?.codex?.reasoning_effort) return choices;
+  return choices.map(c => {
+    const target = parseModelId(c.id);
+    const level = !c.routeEffort && target?.cli === "codex" && codexOverride(cfg, target.model);
+    return level ? { ...c, routeEffort: level, defaultEffort: level } : c;
+  });
 }
 /** A pick must still be in this machine's catalog. Only the established long-turn choices enable web tools. */
-export function pickedModel(cfg: Cfg, id: string | undefined): (ChatChoice & { model: Model }) | null {
-  const t = parseModelId(id);
+export function pickedModel(cfg: Cfg, id: string | undefined, effort?: Effort): (ChatChoice & { model: Model }) | null {
+  if (!id || !parseModelId(id)) return null;
+  const choices = chatChoices(cfg);
+  const c = findModel(choices, id, effort);
+  // An explicit effort can override the usual model's setting without changing its tools or privileges.
+  if (!c || (!c.deep && !c.fast && !c.effort)) return null;
+  const requested = c.effort ?? cfg.router?.efforts?.[id];
+  const selected = resolveSelection(choices, id, requested);
+  const t = selected ?? resolveSelection(choices, id);
   if (!t) return null;
-  const c = chatChoices(cfg).find((x) => x.id === id && (x.deep || x.fast));
-  if (!c) return null;
-  const deep = !!c.deep;
-  const timeout = deep ? DEEP_MS : (cfg.router?.timeout_seconds ?? 45) * 1000;
-  const key = `${c.id}:${deep}:${timeout}`;
+  const deep = !!c.deep, level = (selected ? requested : undefined) ?? c.routeEffort;
+  const timeout = chatTimeoutMs(cfg, level, deep);
+  const key = `${modelId(t)}:${t.effort ?? ""}:${deep}:${timeout}`;
   let model = chosen.get(key);
   if (!model) {
     if (chosen.size >= 32) chosen.delete(chosen.keys().next().value!);
     chosen.set(key, (model = chatModel(t, timeout, deep)));
   }
-  return { ...c, deep, model };
+  return { ...c, id: modelId(t), effort: level, deep, model };
 }
 
 /** Build the chat brain's FallbackModel from `[router]` config. */
 export function createChatModel(cfg: Cfg, installed: (cli: string) => boolean = (c) => !!Bun.which(c)) {
-  const timeoutMs = (cfg.router?.timeout_seconds ?? 45) * 1000;
   const chain = resolveRouterChain(cfg, installed);
-  const instances = chain.map((target) => chatModel(target, timeoutMs));
+  const instances = chain.map((target) => chatModel(target, chatTimeoutMs(cfg, target.effort ?? target.variantEffort)));
   const sequence = (choices: Model[]) => new FallbackModel(choices, (from, err) => {
     console.error(`chat brain: model ${choices[from].id ?? from} failed (${err}); trying the next one`);
   });
@@ -1079,7 +1096,7 @@ export async function routeWithoutModel(st: ToolStore, o: { text: string; reply?
 
 /** Latency log (one JSON line per message): ~/.noob/brain.jsonl, local to this machine. */
 export function logBrain(m: BrainIn, out: BrainOut, receivedAt: number, thoughtAt = receivedAt,
-  trace?: { queued: number; model: string; current?: string; retry?: number; fallback?: boolean; posted?: number; firstOutput?: number }) {
+  trace?: { queued: number; model: string; effort?: Effort; current?: string; retry?: number; fallback?: boolean; posted?: number; firstOutput?: number }) {
   try {
     mkdirSync(HOME_DIR, { recursive: true });
     const sent = m.sentAt ? Date.parse(m.sentAt) : NaN;
@@ -1091,26 +1108,10 @@ export function logBrain(m: BrainIn, out: BrainOut, receivedAt: number, thoughtA
       // and what it took to gather the conversation before the model was asked at all
       before_ms: thoughtAt - receivedAt, queue_ms: trace?.queued, prepare_ms: Math.max(0, thoughtAt - receivedAt - (trace?.queued ?? 0)), first_reply_ms: first,
       end_to_end_ms: Number.isFinite(sent) && first !== undefined ? thoughtAt - sent + first : undefined,
-      requested_model: trace?.model, last_model: trace?.current ?? trace?.model, first_output_ms: trace?.firstOutput !== undefined ? trace.firstOutput - thoughtAt : undefined,
+      requested_model: trace?.model, requested_effort: trace?.effort, last_model: trace?.current ?? trace?.model, first_output_ms: trace?.firstOutput !== undefined ? trace.firstOutput - thoughtAt : undefined,
       continuity: out.continuity, open_ms: out.ms.open, context_ms: out.ms.context, tools_ms: out.ms.tools, retry_ms: trace?.retry,
       model_ms: out.ms.model, total_ms: trace ? Date.now() - thoughtAt : out.ms.total, rounds: out.rounds, fallback: trace?.fallback || out.fallback,
       calls: out.calls.map((c) => ({ tool: c.tool, ok: c.ok, ...(c.error ? { error: c.error } : {}) })),
     }) + "\n");
   } catch {}
-}
-
-export function claudeSettingsPath(env: Record<string, string | undefined> = process.env): string {
-  // HOME does not exist on Windows unless a POSIX shell set it (a daemon started from PowerShell has none):
-  // `${undefined}/.claude` is no file, the gateway env was silently dropped and the brain could not log in
-  return join(env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), ".claude"), "settings.json");
-}
-/** `--setting-sources ""` also drops the `env` block of ~/.claude/settings.json, where an API gateway
- *  (ANTHROPIC_BASE_URL / ANTHROPIC_API_KEY) is configured; without it the brain falls back to the OAuth login
- *  and fails with "Not logged in" while every task run works. Pass that env through explicitly. */
-export function userSettingsEnv(path = claudeSettingsPath()): Record<string, string> {
-  try {
-    const env = JSON.parse(readFileSync(path, "utf8"))?.env;
-    if (!env || typeof env !== "object") return {};
-    return Object.fromEntries(Object.entries(env).filter(([, v]) => typeof v === "string")) as Record<string, string>;
-  } catch { return {}; }
 }

@@ -39,11 +39,13 @@ import { medic } from "./medic";
 import { githubStarved, refreshOpenPulls, taskPulls } from "./github";
 import { prMergeCmd, pushCmd } from "./merge";
 import { sharedSecrets } from "./secrets";
+import { currentCatalog, pendingCatalog, refreshCatalog } from "./model-discovery";
+import { modelSettings, readyForEffort, resolveRouterChain } from "./model-routing";
 import { doctor, visual } from "./visual";
 import { chatQueue } from "./chat-queue";
 import { ChatSessions } from "./chat-sessions";
 import type { ChatLookup, ChatStage } from "../app/chat-progress";
-import { modelChoice, modelId, parseModelId, validModelId } from "../app/models";
+import { type Effort, findModel, isEffort, modelCatalog, modelChoice, modelId, parseModelId, validModelId, withModelFallbacks } from "../app/models";
 import { type OwnerTask, ackInbound, beforeTurn, chatProgress, chatStatus, answerFromChat, appendEvent, cancelTask, feed, forwardEvent, handleOwnerMessage, mediaDays, wordsToAnsweredCard, pendingInbound, pruneMedia, recentChatRows, routineTitle, setApplyOp, setCancelTask, setRestoreTask, setRetryTask, setUpdateFleet, setRunRoutine, onSettingsSaved, startServer, status as hubStatus, uploadMedia } from "./server";
 import { addFollowUp, hasFollowUp, isAck, pickedModel, type Model, hearsWhileRunning, reopenTask, replyWhileRunning, routeWithoutModel, type BrainOut, createChatModel, closeChatSpares, systemPrompt, dataActs, localStore, githubItem, logBrain, think, warmLines } from "./brain";
 import { TASK_ID, isWrite, parseTaskBody, readRunLog, restoreTarget, runLogPath, runTool, type ToolStore } from "../cloud/src/tools";
@@ -57,7 +59,7 @@ import { migrate } from "./migrate";
 import { recall, remember, trimExperience } from "./recall";
 import { cardOffers, proposal } from "./proposals";
 import { due, scheduleBase, validEvery } from "./schedule";
-import { AGENT, areaOf, clisFor, routineOf } from "./work";
+import { AGENT, areaOf, clisFor, restoreCliPin, routineOf, scopedModel } from "./work";
 import { editRule, guardRules } from "./guard";
 import { learningDigest } from "./learning";
 import { offerShipped, skillCmd, skillSet, skillsUsed } from "./skills";
@@ -273,6 +275,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   const answered = new Set<string>();
   for (let hop = 0; ; hop++) { // quota / login trouble: switch account or CLI on this host instead of waiting it out
     cli = acct.cli;
+    if (isAgentCli(cli) && scopedModel(meta, cfg, cli)?.effort) await readyForEffort(cfg, undefined, cli);
     const attempt = taskRunConfig(cfg, meta, cli);
     const account = accountEnv(acct);
     const command = isAgentCli(cli) || Array.isArray(attempt.clis?.[cli]?.command) ? cliCommand(cli, attempt) : [];
@@ -541,12 +544,6 @@ async function processTask(path: string, cfg: Cfg, host: string) {
     }
   }
   });
-}
-
-/** Undo a one-run CLI pin (`retryTask`) once that run has finished. */
-function restoreCliPin(meta: Record<string, string>): Record<string, string | undefined> {
-  if (meta.cli_restore === undefined) return {};
-  return { cli: meta.cli_restore === "auto" ? undefined : meta.cli_restore, cli_restore: undefined, retry_model: undefined };
 }
 
 /** Collect worktree diff counts and confirmed GitHub PRs once a run ends (outside the sync lock). */
@@ -1626,13 +1623,16 @@ const CARD_CANCEL_NOTE = /\n## Closed \(owner\)\nTask [^\n]+ was cancelled by th
 
 /** The owner asked to retry a failed task: back to the queue with its notes, pinned for this one run if a known runner
  *  was named. A retry is never an approval: gate_override is cleared and open questions stay as they are. */
-export const retryTask = (host: string, tid: string, cli?: string, model?: string) => locked(async (): Promise<"ok" | "not failed"> => {
+export const retryTask = (host: string, tid: string, cli?: string, model?: string, effort?: Effort) => locked(async (): Promise<"ok" | "not failed"> => {
   await _pull();
   const f = P("tasks", "failed", `${tid}.md`);
   if (!existsSync(f)) return "not failed";
   const { meta, body } = readDoc(f);
   const runner = isAgentCli(cli) ? cli : undefined;
-  const pin = runner ? { cli: runner, cli_restore: meta.cli_restore ?? meta.cli ?? "auto", retry_model: validModelId(model) ? model : undefined } : restoreCliPin(meta);
+  const pin = runner ? {
+    cli: runner, cli_restore: meta.cli_restore ?? meta.cli ?? "auto",
+    retry_model: validModelId(model) ? model : undefined, retry_effort: validModelId(model) && isEffort(effort) ? effort : undefined,
+  } : restoreCliPin(meta);
   const attempt = String((Number(meta.attempt ?? 1) || 1) + 1);
   writeDoc(P("tasks", "inbox", `${tid}.md`), {
     ...meta,
@@ -1746,15 +1746,16 @@ export const restoreTask = (host: string, tid: string) => locked(async (): Promi
 });
 
 /** Only the owner's dedicated execution choice may prefer a model for a job. Chat picks never pin work. */
-export function taskPick(id?: string): Record<string, string> {
+export function taskPick(id?: string, effort?: Effort): Record<string, string | undefined> {
   const picked = parseModelId(id);
-  return picked ? { cli_preferred: picked.cli, [`model_${picked.cli}`]: picked.model } : {};
+  // Leave an explicit undefined in the patch so a new pick with default effort clears an earlier override.
+  return picked ? { cli_preferred: picked.cli, [`model_${picked.cli}`]: picked.model, [`effort_${picked.cli}`]: isEffort(effort) ? effort : undefined } : {};
 }
 
 /** A reply to a running task skips the chat model and all its tools. A card that opens while
  * the message is in transit keeps waiting for its own answer, with the request on the task. */
 export const appendFollowUp = (cfg: Cfg, tid: string, text: string,
-  opts: { run_model?: string; message?: string; channel?: string; direct?: boolean; running?: boolean; sentAt?: string; /** A line a model wrote and the owner pressed: it never answers a card. */ handed?: boolean } = {}) => locked(async () => {
+  opts: { run_model?: string; run_effort?: Effort; message?: string; channel?: string; direct?: boolean; running?: boolean; sentAt?: string; /** A line a model wrote and the owner pressed: it never answers a card. */ handed?: boolean } = {}) => locked(async () => {
   const host = hostName(cfg), file = (dir: string) => P("tasks", dir, `${tid}.md`);
   let running = opts.running || existsSync(file("active"));
   if (!opts.direct || running || existsSync(file("inbox"))) await _pull();
@@ -1772,13 +1773,13 @@ export const appendFollowUp = (cfg: Cfg, tid: string, text: string,
       return title;
     }
     if ((dir === "blocked" && !running) || dir === "done" || dir === "failed") {
-      reopenTask(f, text, taskPick(opts.run_model));
+      reopenTask(f, text, taskPick(opts.run_model, opts.run_effort));
       journal(host, `💬 ${tid} reopened by owner: ${text.slice(0, 80)}`);
       await _commitPush(`[${host}] reopen ${tid}`);
       planNewWork(host);
       return title;
     }
-    addFollowUp(f, text, dir === "waiting", running ? opts.message : undefined, dir === "active" ? {} : taskPick(opts.run_model));
+    addFollowUp(f, text, dir === "waiting", running ? opts.message : undefined, dir === "active" ? {} : taskPick(opts.run_model, opts.run_effort));
     journal(host, `💬 ${tid} owner added${dir === "waiting" ? " (woken from waiting)" : ""}: ${text.slice(0, 80)}`);
     // A racing result can replace the edited claim on a 409. Follow the task to its new folder.
     if (await _commitPush(`[${host}] chat follow-up ${tid}`) || dir !== "active" || !opts.message) return title;
@@ -1820,6 +1821,11 @@ async function daemon(cfg: Cfg) {
     journal(host, `⚙️ owner changed settings: ${summary}`);
     await _commitPush(`[${host}] settings: ${summary.slice(0, 60)}`);
   }));
+  // Resolve shared accounts once at startup. Subsequent ticks reuse the existing account cache.
+  // Local model discovery runs outside the fleet lock and never delays the first status response.
+  const accountsReady = sharedSecrets(cfg).then(() => {}, () => {});
+  const discover = (c: Cfg) => void accountsReady.then(() => refreshCatalog(c)).catch(() => {});
+  discover(cfg);
   if (isPrimary(cfg, host)) startCloudBridge(cfg, warmLines().catch((e) => console.error(`warm lines: ${e}`)));
   // optional Slack watch (Settings → Slack): one Socket Mode connection, no AI until a message concerns the owner (src/slack.ts)
   if (isPrimary(cfg, host)) superviseSlack(host, (fn) => locked(async () => { await _pull(); if (fn() !== null) await _commitPush(`[${host}] slack batch`); }));
@@ -1835,12 +1841,12 @@ async function daemon(cfg: Cfg) {
     return onlineHosts(cfg).length;
   }));
   setCancelTask((tid, done) => closeTask(host, tid, done));
-  setRetryTask((tid, cli, model) => retryTask(host, tid, cli, model));
+  setRetryTask((tid, cli, model, effort) => retryTask(host, tid, cli, model, effort));
   setRestoreTask((tid) => restoreTask(host, tid));
   // A new task from the owner's chat (created by the chat brain, or by create_task over MCP). It carries the channel's
   // recent conversation and the task it continues, so terse follow-ups ("不行，…", "这个细节记下来") keep their meaning.
   // the owner message the brain is handling, per message: the app's own connection can bring a second one while the first is thought about
-  const chatNow = new AsyncLocalStorage<{ run_model?: string; message?: string; text: string; chat: string[]; reply?: string; thread?: boolean; channel?: string }>();
+  const chatNow = new AsyncLocalStorage<{ run_model?: string; run_effort?: Effort; message?: string; text: string; chat: string[]; reply?: string; thread?: boolean; channel?: string }>();
   const createOwnerTask = (op: { title: string; details?: string; repo?: string; follows?: string; channels?: unknown[] }) => locked(async () => {
     await _pull();
     const m = chatNow.getStore();
@@ -1855,7 +1861,7 @@ async function daemon(cfg: Cfg) {
     // said inside a channel: the task belongs to it and its results go back there
     const assignedChannels = [...new Set([...(m?.channel ? [m.channel] : []), ...resolveChannels(op.channels)])].join(",");
     const id = newTask(op.title.slice(0, 80), `${asked}${op.details ? `\n## What the chat understood\n${op.details}\n` : ""}${op.repo ? `\nRepo: ${op.repo}\n` : ""}${context}${cont}\nFind the intent behind the words, then come back with the result (what was done, links, screenshots) or, when it is theirs to decide, a choice with your recommendation. No status chatter and no "should I start?".`,
-      { source: m ? "owner@chat" : "owner@mcp", priority: "high", extra: { origin: "owner", ...taskPick(m?.run_model), ...(assignedChannels ? { channels: assignedChannels } : {}), ...(op.repo ? { repo: op.repo } : {}), ...(prevFile && prev ? { follows: prev } : {}), ...(m?.message ? { message: m.message } : {}) } });
+      { source: m ? "owner@chat" : "owner@mcp", priority: "high", extra: { origin: "owner", ...taskPick(m?.run_model, m?.run_effort), ...(assignedChannels ? { channels: assignedChannels } : {}), ...(op.repo ? { repo: op.repo } : {}), ...(prevFile && prev ? { follows: prev } : {}), ...(m?.message ? { message: m.message } : {}) } });
     journal(host, `💬 ${id} from owner ${m ? "chat" : "MCP"}${prevFile ? ` (follows ${prev})` : ""}: ${op.title.slice(0, 80)}`);
     await _commitPush(`[${host}] chat ${id}`);
     // plan it now and wake the loop, so an idle machine starts it within seconds instead of after the next tick or two
@@ -1885,29 +1891,43 @@ async function daemon(cfg: Cfg) {
   setApplyOp((op) => runTool(store, op?.tool, op));
   // the chat model, then fallbacks (`[router]` cli/model/fallback): configurable across Claude, Agy, and Codex, with cross-CLI
   // fallback so a cooldown on one provider no longer drops the owner into "chat assistant unavailable"
-  let chatBrain = createChatModel(cfg), routerKey = JSON.stringify(cfg.router);
+  // A cached brain can predate startup discovery. An effort may now resolve to a different command.
+  const routingKey = (c: Cfg) => JSON.stringify([c.router, (c.router?.efforts || c.clis?.codex?.reasoning_effort) && resolveRouterChain(c)]);
+  let chatBrain = createChatModel(cfg), routerKey = routingKey(cfg);
   if (isPrimary(cfg, host)) chatBrain.warm(systemPrompt());
   const enqueueChat = chatQueue();
   process.once("exit", () => { sessions.clear(); closeChatSpares(); });
   if (isPrimary(cfg, host)) startServer(cfg, async (text, o) => {
-    const got = Date.now(), latest = loadConfig(), key = JSON.stringify(latest.router);
-    // Keep the warm process until the owner changes routing. Already started turns keep their own model.
-    if (key !== routerKey) {
-      sessions.clear();
-      closeChatSpares();
-      chatBrain = createChatModel(latest);
-      routerKey = key;
-    }
-    const brain = chatBrain, picked = o.mode === "do" ? null : pickedModel(latest, o.model);
+    const got = Date.now(), latest = loadConfig();
     const where = o.thread && o.reply ? `task:${o.reply}` : `project:${o.channel ?? ""}`;
-    const turn = enqueueChat(where, (wait) => answer(text, o, picked, brain, got, wait, where),
-      () => { if (o.message) chatProgress({ id: o.message, stage: "queued" }); });
+    const turn = enqueueChat(where, async (wait) => {
+      // Join the queue first. A later turn in this thread must not overtake a cold-start effort choice.
+      const selected = o.mode === "do" ? undefined : parseModelId(o.model);
+      if (selected || latest.router?.efforts) {
+        await accountsReady;
+        // A device can remember a model not in the built-ins before the local catalog has arrived.
+        const missing = selected && pendingCatalog(selected.cli) && !findModel(modelCatalog(modelSettings(latest)), o.model);
+        await readyForEffort(latest, "router", o.effort || missing ? selected?.cli : undefined);
+      }
+      const key = routingKey(latest);
+      if (key !== routerKey) {
+        sessions.clear();
+        closeChatSpares();
+        chatBrain = createChatModel(latest);
+        routerKey = key;
+      }
+      const picked = o.mode === "do" ? null : pickedModel(latest, o.model, o.effort);
+      return answer(latest, text, o, picked, chatBrain, got, wait, where);
+    }, () => { if (o.message) chatProgress({ id: o.message, stage: "queued" }); });
     void track(turn.catch((e) => console.error(`chat: ${e}`)));
   });
-  async function answer(text: string, { reply, answered, sentAt, thread, channel, message, running, mode, run_model }: Parameters<OwnerTask>[1],
+  async function answer(cfg: Cfg, text: string, { reply, answered, sentAt, thread, channel, message, running, mode, run_model, run_effort }: Parameters<OwnerTask>[1],
     picked: ReturnType<typeof pickedModel>, brain: ReturnType<typeof createChatModel>, got: number, queued: number, where: string) {
     const model = picked ? brain.prefer(picked.model) : brain.model;
-    const trace: NonNullable<Parameters<typeof logBrain>[4]> = { queued, model: picked?.id ?? modelId(brain.chain[0]) };
+    const first = brain.chain[0];
+    const trace: NonNullable<Parameters<typeof logBrain>[4]> = {
+      queued, model: picked?.id ?? modelId(first), effort: picked ? picked.effort : first.effort ?? first.variantEffort,
+    };
     let frames = 0, lastStage = "";
     const onStage = (stage: ChatStage, round?: number, next?: string, lookup?: ChatLookup) => {
       if (stage === "responding") trace.firstOutput ??= Date.now();
@@ -1936,19 +1956,19 @@ async function daemon(cfg: Cfg) {
     if (!conversational) sessions.forget(where);
     if (task && mode === "do") {
       const hears = hearsWhileRunning(store, task);
-      if (await track(appendFollowUp(cfg, task, text, { message, running, sentAt, handed: true, run_model }))) return void post(!running ? L("On it.", "好，接着做。") : hears ? L("Passed on to the agent at work on it.", "已转给正在干活的 Agent。") : L("Noted. It gets to it when this run ends.", "记下了，这一轮跑完就处理。"), task);
+      if (await track(appendFollowUp(cfg, task, text, { message, running, sentAt, handed: true, run_model, run_effort }))) return void post(!running ? L("On it.", "好，接着做。") : hears ? L("Passed on to the agent at work on it.", "已转给正在干活的 Agent。") : L("Noted. It gets to it when this run ends.", "记下了，这一轮跑完就处理。"), task);
       if (existsSync(P("tasks", "blocked", `${task}.md`))) return void post(L("It waits for your answer to its card first.", "它在等你先回答那张卡片。"), task);
     }
     if (task && !mode && await track(messageToRunning(cfg, task, text, { message, running, sentAt, chat: m.chat }, store, model, post))) return; // tracked: a stop waits until the words are on the task
-    const here = { message, text, chat: m.chat, reply, thread, channel: room?.slug, run_model };
+    const here = { message, text, chat: m.chat, reply, thread, channel: room?.slug, run_model, run_effort };
     const thought = Date.now();
     const session = conversational ? sessions.turn(where,
-      JSON.stringify([trace.model, !!picked?.deep, mode, channel, reply, thread, brain.chain]), { message, events }) : undefined;
+      JSON.stringify([trace.model, trace.effort, !!picked?.deep, mode, channel, reply, thread, brain.chain]), { message, events }) : undefined;
     let out: BrainOut;
     try {
       out = await chatNow.run(here, () => think({ ...m, session }, store, model, (r, ref, work) => {
         const used = trace.current ?? trace.model;
-        const by = used && mode !== "do" ? modelChoice(used).name : undefined;
+        const by = used && mode !== "do" ? (findModel(withModelFallbacks(currentCatalog(cfg)), used) ?? modelChoice(used)).name : undefined;
         const note = picked && trace.current
           ? L(`(${picked.name} is unavailable. ${by} answered instead.)\n\n`, `（${picked.name} 暂时用不了，这次由 ${by} 回答。）\n\n`) : "";
         post(note + r, ref, work, by);
@@ -2005,6 +2025,7 @@ async function daemon(cfg: Cfg) {
     const started = Date.now();
     await locked(guardRules); // before this tick reads them
     const c = loadConfig();
+    discover(c);
     // restore the sleep block if its helper was killed; report only a change, never every tick
     const was = awake;
     awake = await stayAwake();

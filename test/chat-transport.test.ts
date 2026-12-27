@@ -185,3 +185,26 @@ console.log(JSON.stringify({type:"turn.completed"}));
     }
   } finally { pool.clear(); }
 }));
+
+test.skipIf(process.platform === "win32")("a Claude effort change discards both a parked conversation and a spare process", () => withCli(`
+let count = 0;
+const i = process.argv.indexOf("--effort");
+const level = i < 0 ? "default" : process.argv[i + 1];
+for await (const _ of console) {
+  console.log(JSON.stringify({ type:"result", result: level + "-" + ++count }));
+}
+`, async (cli) => {
+  const pool = new ChatSessions();
+  const ask = async (level?: "low" | "high") => {
+    const turn = pool.turn("main", "ask");
+    const conn = await new ClaudeModel("same", cli, 10_000, false, level).open("system", undefined, turn);
+    try { return await conn.send("hi"); }
+    finally { turn.finish(true); conn.close(); }
+  };
+  try {
+    expect(await ask("low")).toBe("low-1");
+    expect(await ask("low")).toBe("low-2");
+    expect(await ask("high")).toBe("high-1");
+    expect(await ask()).toBe("default-1");
+  } finally { pool.clear(); }
+}));

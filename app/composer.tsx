@@ -10,7 +10,7 @@ import { KEYS } from "./connect";
 import type { Desk } from "./desk";
 import {
   type Attachment, textDocName, imageType, attachProblem, filePath, ATTACH_MAX_COUNT, ATTACH_MAX_BYTES, pasteAsFile,
-  insertText, type CommandItem, commandItems, slashQuery,
+  insertText, type CommandItem, type ModelSelection, commandItems, slashQuery,
 } from "./hub";
 import { L } from "./i18n";
 import { ImagePager, viewerDialog } from "./media";
@@ -91,7 +91,7 @@ export type Box = {
   key: string;
   text: Signal<string>;
   /** A one-job override on this draft. Not saved across accounts or app restarts. */
-  runModel: Signal<string>;
+  runModel: Signal<ModelSelection | undefined>;
   /** What it answers, and the words of that for the chip over the field. */
   ref: Signal<string | null>;
   note: Signal<string | null>;
@@ -103,7 +103,7 @@ export function createBoxes() {
   const all = new Map<string, Box>();
   const of = (key: string): Box => {
     let b = all.get(key);
-    if (!b) all.set(key, (b = { key, text: signal(""), runModel: signal(""), ref: signal<string | null>(null), note: signal<string | null>(null), files: createAttachments() }));
+    if (!b) all.set(key, (b = { key, text: signal(""), runModel: signal<ModelSelection | undefined>(undefined), ref: signal<string | null>(null), note: signal<string | null>(null), files: createAttachments() }));
     return b;
   };
   // what stood here when an update restarted the app
@@ -126,11 +126,11 @@ export function createBoxes() {
     /** What had not left when the last session ended, the last of it: its words stand in its box again, and the next session shows it. */
     unsent: null as Outgoing | null,
     /** Empties one: it was sent. */
-    clear(b: Box) { b.text.set(""); b.runModel.set(""); b.ref.set(null); b.note.set(null); b.files.list.set([]); b.files.note.set(null); },
+    clear(b: Box) { b.text.set(""); b.runModel.set(undefined); b.ref.set(null); b.note.set(null); b.files.list.set([]); b.files.note.set(null); },
     /** A message taken back returns to where it was written. What is being written there goes on answering what it answers. */
     putBack(o: Outgoing) {
       const b = of(o.box ?? "");
-      if (o.run_model && !written(b) && !b.runModel()) b.runModel.set(o.run_model);
+      if (o.run_model && !written(b) && !b.runModel()) b.runModel.set({ id: o.run_model, effort: o.run_effort });
       b.text.update((now) => [o.text, now].filter(Boolean).join("\n"));
       if (!b.ref() && !o.box?.endsWith(`:${o.ref}`)) { b.ref.set(o.ref); b.note.set(null); }
       b.files.list.update((a) => [...o.files, ...a]);
@@ -242,7 +242,7 @@ export function Composer(props: {
   /** To hand over a job: large words and room for them. On a phone a card of its own, in a window the whole of its dialog. */
   large?: boolean;
   autoFocus?: boolean;
-  runModel?: string;
+  runModel?: ModelSelection;
   /** Beside the buttons under the field (a project to pick). */
   tools?: JSX.Element;
   /** `large`, in a window: between the field and the buttons, where the commands take its place. */
@@ -285,15 +285,15 @@ export function Composer(props: {
   const listed = () => query() != null && frame.top() && layers().length <= over;
   function run(c: CommandItem) {
     const model = props.runModel; // a saved command can be the job being handed over
-    if (untracked(asked)) { asked.set(false); box.runModel.set(""); }
+    if (untracked(asked)) { asked.set(false); box.runModel.set(undefined); }
     else d.boxes.clear(box);
     if (c.action === "update-fleet") d.fleetUpdate.run();
     else if (c.text) return deliver(c.text, [], model);
     props.onAction?.(c);
   }
-  function deliver(text: string, attached: Attachment[], run_model = props.runModel) {
+  function deliver(text: string, attached: Attachment[], model = props.runModel) {
     if (props.send) return props.send(text, attached);
-    const id = d.sender.send({ text, files: attached, run_model, ref: untracked(box.ref) ?? props.about, channel: props.channel, box: props.box });
+    const id = d.sender.send({ text, files: attached, run_model: model?.id, run_effort: model?.effort, ref: untracked(box.ref) ?? props.about, channel: props.channel, box: props.box });
     props.onSent?.(id);
   }
   function submit() {

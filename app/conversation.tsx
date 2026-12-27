@@ -11,6 +11,7 @@ import { answeredIds, asksOf, canAsk, dayLabel, type HubEvent, isAsk, merge, off
 import { L } from "./i18n";
 import type { Hub } from "./look";
 import { IGNORE, Message, OwnerBubble, under as addLine } from "./message";
+import { findModel } from "./models";
 import { Problem } from "./parts";
 import { isRead } from "./read";
 import { releaseKeyboard } from "./reader";
@@ -61,7 +62,7 @@ export function thinking(hub: Hub, said: () => HubEvent[]) {
     const e = last();
     if (!e) return "";
     const p = hub.progress?.().find((x) => x.id === e.id);
-    const model = p?.model ?? e.model, name = model && hub.status()?.chat?.find((c) => c.id === model)?.name;
+    const name = findModel(hub.status()?.chat ?? [], p?.model ?? e.model)?.name;
     const elapsed = Math.max(0, Math.floor((now() - Date.parse(e.ts)) / 1000));
     const detail = p && lookupLabel(p);
     const label = p ? {

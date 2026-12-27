@@ -1,12 +1,16 @@
 import type { Cfg } from "./core";
+import type { Effort } from "../app/models";
+import { codexOverride, nativeEffort } from "./model-routing";
 
 /** Override only the settings the owner pinned for Noob. Otherwise Codex keeps its own
  *  preferences, except for the low effort used by the quick router. */
-export function codexExec(cfg: Cfg, defaultEffort?: "low" | "medium"): string[] {
-  const { service_tier: tier, reasoning_effort: effort } = cfg.clis?.codex ?? {};
+export function codexExec(cfg: Cfg, defaultEffort?: "low" | "medium", target?: { model?: string; effort?: Effort }): string[] {
+  const tier = cfg.clis?.codex?.service_tier;
   const cmd = ["codex", "exec", "--skip-git-repo-check"];
   if (tier === "default" || tier === "fast") cmd.push("-c", `service_tier=${tier}`);
-  const level = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"].includes(effort) ? effort : defaultEffort;
+  const model = target ? target.model : cfg.clis?.codex?.model;
+  const level = nativeEffort(cfg, "codex", model, target?.effort) ?? codexOverride(cfg, model)
+    ?? nativeEffort(cfg, "codex", model, defaultEffort);
   if (level) cmd.push("-c", `model_reasoning_effort="${level}"`);
   return cmd;
 }

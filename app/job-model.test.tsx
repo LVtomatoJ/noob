@@ -15,7 +15,7 @@ const worker = { ...status.hosts[0], clis: ["claude", "codex"] };
 const scheduler = { ...worker, host: "scheduler", worker_disabled: true, clis: ["agy"] };
 const features = { online: true, seen: ts(60), asks: true, models: true };
 const storage = { ...STORAGE, "hub.model": codex.id };
-type Post = { text: string; channel?: string; run_model?: string; model?: string };
+type Post = { text: string; channel?: string; run_model?: string; run_effort?: string; model?: string; effort?: string };
 type App = Awaited<ReturnType<typeof open>>;
 const network = (posts: Post[], patch = {}, retries: unknown[] = []) => ({
   ...hub(posts), [`GET ${URL}/api/feed`]: { body: { events: [] } },
@@ -42,6 +42,55 @@ async function pick(app: App, where: string, choice: { id: string }) {
 }
 
 describe("execution models", () => {
+  const choices = { taskModels: [claude, { ...codex, efforts: ["low", "medium", "high", "persistent"], defaultEffort: "medium" }],
+    hub: { ...features, effort: true } };
+  test("a one-job effort survives undo, applies to only that job, and is independent of chat", async () => {
+    const posts: Post[] = [];
+    const app = await open("./App.tsx", { ...phone, storage, clock: {}, network: network(posts, choices) });
+    await ask(app);
+    await pick(app, "ask", codex);
+    await app.press("id:ask-model");
+    await app.press("id:ask-model-effort");
+    await app.press("id:ask-model-effort-persistent");
+    await app.type("id:ask >> id:composer", "Investigate the intermittent tests.");
+    await app.press("id:ask >> id:send");
+    await app.press("id:ask-undo");
+    expect(app.accessibility("id:ask-model")?.name).toContain("Persistent");
+    await app.press("id:ask >> id:send");
+    await app.press("id:ask-again");
+    await app.clock!.runFor(6000);
+    expect(posts[0]).toMatchObject({ run_model: codex.id, run_effort: "persistent" });
+    expect(posts[0].effort).toBeUndefined();
+    expect(posts[0].model).toBeUndefined();
+    await pick(app, "ask", claude);
+    await app.type("id:ask >> id:composer", "Check the logs.");
+    await app.press("id:ask >> id:send");
+    await app.clock!.runFor(6000);
+    expect(posts[1].run_model).toBe(claude.id);
+    expect(posts[1].run_effort).toBeUndefined();
+  });
+
+  test("a retry sends a separate effort only after confirmation and only with a supporting Worker", async () => {
+    for (const modern of [true, false]) {
+      const retries: unknown[] = [];
+      const mock = { ...choices, recent: [failed], hub: { ...features, effort: modern } };
+      const app = await open("./App.tsx", { ...phone, storage, clock: {}, network: network([], mock, retries) });
+      await app.press("id:problem-T-0005");
+      await app.press("id:retry-other");
+      await pick(app, "retry", codex);
+      expect(app.shows("id:retry-model-effort")).toBe(modern);
+      if (modern) {
+        await app.press("id:retry-model-effort");
+        await app.press("id:retry-model-effort-high");
+      }
+      expect(retries).toEqual([]);
+      await app.press("id:retry-selected");
+      await app.waitUntil(() => retries.length === 1);
+      expect(retries).toEqual([{ id: failed.id, cli: "codex", model: "gpt-6.3-astra", ...(modern ? { effort: "high" } : {}) }]);
+      app.dispose();
+    }
+  });
+
   test("a retry lists its automation or project's order before other explicit alternatives", () => {
     const hosts = [{ host: "worker", caps: ["cli:claude", "cli:codex", "cli:agy"] }];
     const fleet = { ...status, hosts, taskOrders: { general: ["agy", "claude"], site: ["codex"], audit: ["claude", "agy"] } };

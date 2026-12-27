@@ -7,9 +7,9 @@ import type { Desk } from "../desk";
 import { activityLine, automationOf, canAsk, cliName, dayLabel, doing, isQueued, needsWords, type Row as TalkRow, rows, type HubEvent, type TaskInfo, whyFailed } from "../hub";
 import { L } from "../i18n";
 import { askLine, Message, OwnerBubble, roomOf, shortGitHubRefs, under } from "../message";
-import { ModelPick, ModelPicker } from "../model-pick";
+import { EffortPick, ModelPick, ModelPicker } from "../model-pick";
 import { jobModels, jobRunners } from "../job-model";
-import { parseModelId } from "../models";
+import { type Effort, type ModelChoice, findModel, parseModelId } from "../models";
 import { ago, clock, stateText } from "../parts";
 import { releaseKeyboard } from "../reader";
 import {
@@ -57,8 +57,8 @@ function controls(m: TaskModel) {
   const phoneRun = () => !m.d.wide() && m.active();
   const alternatives = () => jobRunners(m.d.hub.status(), undefined, m.task()).filter((cli) => cli !== runner(m));
   const available = computed(() => jobModels(m.d.hub.status(), undefined, m.task()));
-  const retryModel = signal("");
-  const selected = () => parseModelId(available().find((x) => x.id === retryModel())?.id);
+  const retryModel = signal<ModelChoice | undefined>(undefined);
+  const selected = computed(() => findModel(available(), retryModel()?.id, retryModel()?.effort));
   const other = () => failed() && !m.noRetry() && !!(alternatives().length || available().length);
   effect(() => {
     if (!frame.top()) details.set(false);
@@ -82,9 +82,9 @@ function controls(m: TaskModel) {
     // A machine may have started it while the question was open: the owner's word still holds.
     if (await confirmEndTask(m.id, done, m.active(), !done && failed()) && canEnd()) await m.act("cancel", done ? { done: true } : {});
   }
-  async function retry(cli?: string, model?: string) {
+  async function retry(cli?: string, model?: string, effort?: Effort) {
     choose.set(false);
-    if (failed() && !m.noRetry()) await m.act("retry", cli ? { cli, model } : {});
+    if (failed() && !m.noRetry()) await m.act("retry", cli ? { cli, model, effort } : {});
   }
   const restore = () => void m.act("restore");
   return { m, tab, writing, choose, details, log, brief, raw, sent, failed, canEnd, hasLog, phoneRun, alternatives, available, retryModel, selected, other, write, onSent, end, retry, restore };
@@ -117,9 +117,15 @@ export function TaskPage(props: { desk: Desk; id: string }) {
           <V gap={10}>
             <T t="subh" c={colors.muted}>{L("Choose a model for this run only. The next run uses the task’s settings again.", "只为这次重试选模型，之后继续跟随任务设置。")}</T>
             <H gap={8}>
-              <H style={{ flex: 1 }}><ModelPicker testID="retry-model" choices={c.available()} selected={c.retryModel()} onPick={(x) => c.retryModel.set(x.id)} /></H>
-              <Button testID="retry-selected" label={retryLabel()} variant="primary" disabled={!c.selected() || m.busy()} onPress={() => { const t = c.selected(); if (t) void c.retry(t.cli, t.model); }} />
+              <H style={{ flex: 1 }}><ModelPicker testID="retry-model" separateEffort choices={c.available()} selected={c.selected()?.id} effort={c.selected()?.effort} onPick={c.retryModel.set} /></H>
+              <Button testID="retry-selected" label={retryLabel()} variant="primary" disabled={!c.selected() || m.busy()} onPress={() => {
+                const t = parseModelId(c.selected()?.id);
+                if (t) void c.retry(t.cli, t.model, c.selected()?.effort);
+              }} />
             </H>
+            <If when={c.selected()}>{(pick) =>
+              <EffortPick testID="retry-model-effort" compact choice={pick()} onPick={(effort) => c.retryModel.set({ ...pick(), effort })} />
+            }</If>
           </V>
         </If>
         <Group title={c.available().length && c.alternatives().length ? L("Use a runner’s default", "用运行器的默认模型") : undefined}><Each of={c.alternatives()}>{(cli) =>

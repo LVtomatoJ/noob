@@ -1,4 +1,5 @@
 import { describe, expect, open, test } from "nsh/test";
+import type { ModelChoice } from "./models";
 import { go, hub, status, STORAGE, ts, URL } from "./testing";
 
 const phone = { width: 402, height: 874, platform: "ios" as const };
@@ -10,16 +11,173 @@ const other = { id: "claude:sonnet", name: "Sonnet 5.6", deep: true };
 const models = [usual, quick, deep, other];
 const running = { ...status.active[0], state: "active", started: ts(40) };
 const shop = { slug: "shop", name: "Shop", status: "active", goal: "", count: 0, refs: [], items: [], repos: [], notes: "", created: ts(4), last_activity: ts(52) };
-type Post = { text: string; model?: string; channel?: string; mode?: string; reply_to?: string };
-const network = (posts: Post[], chat = models) => ({
+type Post = { text: string; model?: string; effort?: string; channel?: string; mode?: string; reply_to?: string };
+const network = (posts: Post[], chat: ModelChoice[] = models, effort?: boolean) => ({
   ...hub(posts),
-  [`GET ${URL}/api/status`]: { body: { ...status, active: [running], chat, hub: { online: true, seen: ts(60), asks: true } } },
+  [`GET ${URL}/api/status`]: { body: { ...status, active: [running], chat, hub: { online: true, seen: ts(60), asks: true, effort } } },
   [`GET ${URL}/api/tasks/get?*`]: { body: running },
   [`GET ${URL}/api/channels`]: { body: { channels: [shop] } },
   [`GET ${URL}/api/channels/feed?*`]: { body: { events: [] } },
 });
 
 describe("model picker", () => {
+  const astra: ModelChoice = { ...deep, efforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"], defaultEffort: "medium" };
+  const carbon: ModelChoice = { ...quick, name: "Gemini 4 Carbon", defaultEffort: "low", efforts: ["low", "medium", "high"],
+    variants: { low: "gemini-4-carbon-low", medium: "gemini-4-carbon-medium", high: "gemini-4-carbon-high" } };
+  const level = "id:chat-model-effort";
+  test("reasoning belongs to the selected model, even on the usual model, with no extra speed setting", async () => {
+    const posts: Post[] = [];
+    const chat: ModelChoice[] = [{ ...usual, efforts: ["low", "high"], defaultEffort: "low" }, astra, other];
+    const app = await open("./App.tsx", { ...phone, storage: { ...STORAGE, "hub.lang": "zh" }, network: network(posts, chat, true) });
+    await go(app, "chat");
+    await app.press("id:chat-model");
+    expect(app.accessibility(level)?.name).toBe("Haiku 5.5 · 思考强度 · 默认");
+    expect(app.layout(level)!.height).toBeGreaterThanOrEqual(44);
+    expect(app.shows("id:chat-quick")).toBe(false);
+    await app.press(level);
+    expect(app.shows(level + "-persistent")).toBe(false);
+    await app.press(level + "-high");
+    await app.waitUntil(() => !app.shows("id:chat-model-panel"));
+    await app.type("id:composer", "What changed?");
+    await app.press("id:send");
+    await app.waitUntil(() => posts.length === 1);
+    expect(posts[0]).toMatchObject({ model: usual.id, effort: "high" });
+    await app.press("id:chat-model");
+    await app.press(`id:chat-model-${deep.id}`);
+    await app.press("id:chat-model");
+    expect(app.accessibility(level)?.name).toBe("GPT-6.3 Astra · 思考强度 · 默认");
+    await app.press(level);
+    await app.press(level + "-persistent");
+    await app.waitUntil(() => app.storage()["hub.modelEffort"]?.includes("persistent"));
+    const storage = app.storage();
+    expect(storage["hub.model"]).toBe(deep.id);
+    app.dispose();
+    const again = await open("./App.tsx", { ...wide, storage, network: network(posts, chat, true) });
+    await go(again, "chat");
+    await again.type("id:composer", "Use the saved setting.");
+    await again.press("id:send");
+    await again.waitUntil(() => posts.length === 2);
+    expect(posts[1]).toMatchObject({ model: deep.id, effort: "persistent" });
+    await again.press("id:chat-model");
+    await again.press(level);
+    await again.press(level + "-default");
+    await again.type("id:composer", "Use the default.");
+    await again.press("id:send");
+    await again.waitUntil(() => posts.length === 3);
+    expect(posts[2].model).toBe(deep.id);
+    expect(posts[2].effort).toBeUndefined();
+    await again.press("id:chat-model");
+    await again.press(`id:chat-model-${other.id}`);
+    await again.press("id:chat-model");
+    expect(again.shows(level)).toBe(false);
+  });
+
+  test("a narrow phone distinguishes generations and runners and leaves room for the keyboard", async () => {
+    const chat = [usual, astra, { ...astra, id: "codex:gpt-6.2-astra", name: "GPT-6.2 Astra" },
+      { ...carbon, id: "agy:claude-opus-5-5-low", name: "Claude Opus 5.5" }, { ...other, id: "claude:claude-opus-5-5", name: "Opus 5.5" }];
+    const app = await open("./App.tsx", { ...phone, storage: { ...STORAGE, "hub.model": deep.id }, network: network([], chat, true) });
+    await go(app, "chat");
+    await app.setViewport(320, 640);
+    await app.waitFor("id:chat-model >> text:6.3 Astra");
+    await app.press("id:chat-model");
+    expect(app.accessibility(`id:chat-model-${chat[3].id}`)?.name).toContain("Antigravity");
+    expect(app.layout(level)!.y + app.layout(level)!.height).toBeLessThanOrEqual(app.layout("id:chat-model-search")!.y);
+    await app.press("id:chat-model-filter-claude");
+    expect(app.shows(level)).toBe(false);
+    await app.press("id:chat-model-filter-codex");
+    expect(app.shows(level)).toBe(true);
+    await app.setKeyboardHeight(300);
+    await app.type("id:chat-model-search", "6.2");
+    expect(app.shows(level)).toBe(false);
+    expect(app.layout("id:chat-model-search")!.y + app.layout("id:chat-model-search")!.height).toBeLessThanOrEqual(340);
+    await app.setKeyboardHeight(0);
+    await app.press("id:chat-model-codex:gpt-6.2-astra");
+    await app.waitFor("id:chat-model >> text:6.2 Astra");
+    expect(app.accessibility("id:chat-model")?.name).toContain("GPT-6.2 Astra");
+  });
+
+  test("the pending reply names the model even when the runner reports a concrete variant", async () => {
+    const pending = { id: "progress", ts: ts(60), from: "owner", kind: "owner", text: "What happened?", model: "agy:gemini-4-carbon-high" };
+    const app = await open("./App.tsx", { ...phone, storage: STORAGE, network: {
+      ...hub([], [pending]),
+      [`GET ${URL}/api/status`]: { body: { ...status, chat: [usual, carbon], hub: { online: true, asks: true, effort: true } } },
+    } });
+    await go(app, "chat");
+    await app.waitFor("id:thinking >> text:/Gemini 4 Carbon is thinking/");
+  });
+
+  test("a selection at the end of a long catalog is visible above the effort control", async () => {
+    const more = Array.from({ length: 30 }, (_, i) => ({ ...other, id: `claude:local-${i}`, name: `Local model ${i}` }));
+    const storage = { ...STORAGE, "hub.model": deep.id };
+    const app = await open("./App.tsx", { ...phone, storage, network: network([], [usual, ...more, { ...astra, routeEffort: "low" }], true) });
+    await go(app, "chat");
+    await app.press("id:chat-model");
+    const row = app.layout(`id:chat-model-${deep.id}`)!;
+    expect(row.y).toBeGreaterThan(0);
+    expect(row.y + row.height).toBeLessThanOrEqual(app.layout(level)!.y);
+    expect(app.accessibility(level)?.name).toContain("Default · Low");
+  });
+
+  test("one model can still offer effort, and a project can override it without changing main chat", async () => {
+    const posts: Post[] = [], chat = [astra];
+    const storage = { ...STORAGE, "hub.model": deep.id, "hub.modelEffort": JSON.stringify({ id: deep.id, effort: "high" }) };
+    const app = await open("./App.tsx", { ...phone, storage, network: network(posts, chat, true) });
+    await go(app, "projects");
+    await app.press("id:project-shop");
+    await app.press("id:chat-model");
+    expect(app.accessibility(level)?.name).toContain("High");
+    await app.press(level);
+    await app.press(level + "-low");
+    await app.type("id:composer", "Read the latest results.");
+    await app.press("id:send");
+    await app.waitUntil(() => posts.length === 1);
+    expect(posts[0]).toMatchObject({ channel: "shop", model: deep.id, effort: "low" });
+    expect(app.storage()["hub.modelEffort"]).toBe(storage["hub.modelEffort"]);
+    await app.press("id:chat-model");
+    await app.press("id:chat-model-reset");
+    await app.type("id:composer", "Follow main chat.");
+    await app.press("id:send");
+    await app.waitUntil(() => posts.length === 2);
+    expect(posts[1]).toMatchObject({ channel: "shop", model: deep.id, effort: "high" });
+  });
+
+  test("an existing Gemini variant and its favorites map to one model with the original effort", async () => {
+    const old = "agy:gemini-4-carbon-medium", posts: Post[] = [];
+    const storage = { ...STORAGE, "hub.model": old, "hub.modelStars": JSON.stringify([old, carbon.id, deep.id]) };
+    const app = await open("./App.tsx", { ...phone, storage, network: network(posts, [usual, carbon, astra], true) });
+    await go(app, "chat");
+    await app.press("id:chat-model");
+    expect(app.accessibility("id:chat-model-filter-favorites")?.selected).toBe(true);
+    expect(app.accessibility(`id:chat-model-${carbon.id}`)?.selected).toBe(true);
+    expect(app.shows(`id:chat-model-${old}`)).toBe(false);
+    expect(app.accessibility(level)?.name).toContain("Medium");
+    await app.press(`id:chat-model-${carbon.id}-star`);
+    await app.waitUntil(() => app.storage()["hub.modelStars"] === JSON.stringify([deep.id]));
+    await app.press("id:chat-model-panel-close");
+    await app.type("id:composer", "Where did we leave off?");
+    await app.press("id:send");
+    await app.waitUntil(() => posts.length === 1);
+    expect(posts[0]).toMatchObject({ model: carbon.id, effort: "medium" });
+  });
+
+  test("an older Worker cannot offer unsupported reasoning, and saved effort never leaks to another model", async () => {
+    for (const modern of [false, true]) {
+      const posts: Post[] = [];
+      const storage = { ...STORAGE, "hub.model": deep.id, "hub.modelEffort": JSON.stringify({ id: modern ? quick.id : deep.id, effort: "high" }) };
+      const app = await open("./App.tsx", { ...phone, storage, network: network(posts, [usual, astra], modern) });
+      await go(app, "chat");
+      await app.press("id:chat-model");
+      expect(app.shows(level)).toBe(modern);
+      await app.press("id:chat-model-panel-close");
+      await app.type("id:composer", "What changed?");
+      await app.press("id:send");
+      await app.waitUntil(() => posts.length === 1);
+      expect(posts[0].model).toBe(deep.id);
+      expect(posts[0].effort).toBeUndefined();
+      app.dispose();
+    }
+  });
+
   test("a star is local and never switches models, and a provider and search only show available choices", async () => {
     const app = await open("./App.tsx", { ...phone, storage: { ...STORAGE, "hub.lang": "zh" }, network: network([]) });
     await go(app, "chat");

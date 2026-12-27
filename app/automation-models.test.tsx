@@ -2,7 +2,7 @@
 import { describe, expect, open, test } from "nsh/test";
 import { go, hub, STORAGE, URL } from "./testing";
 
-function network(puts: unknown[], current: Record<string, unknown> = {}, pin = "claude") {
+function network(puts: unknown[], current: Record<string, unknown> = {}, pin = "claude", models = {}) {
   const effective = {
     autonomy: "assisted", clis: ["claude", "agy"],
     routines: [{
@@ -13,6 +13,7 @@ function network(puts: unknown[], current: Record<string, unknown> = {}, pin = "
       router: ["claude:claude-haiku-5-5"], judge: ["claude"],
       defaults: { claude: "claude-opus-5-6", agy: "gemini-4-neon-high" },
       orders: { web: ["agy", "codex"], legacy: ["codex"] }, areas: { web: { agy: "gemini-4-carbon-low" } },
+      ...models,
     },
   };
   const view = () => ({ current, effective, options: { clis: [["claude"], ["codex"]], autonomy: [] } });
@@ -38,6 +39,38 @@ const button = "id:runners-legacy";
 const wide = { storage: STORAGE, width: 1280, height: 860, platform: "macos" } as const;
 
 describe("automation task models", () => {
+  test("an automation can pin its inherited model with a different effort and return to the project", async () => {
+    const puts: unknown[] = [];
+    const models = {
+      catalog: [{ id: "agy:gemini-4-carbon-low", name: "Gemini 4 Carbon", efforts: ["low", "medium", "high"], defaultEffort: "low",
+        variants: { low: "gemini-4-carbon-low", medium: "gemini-4-carbon-medium", high: "gemini-4-carbon-high" } }],
+      efforts: { web: { agy: "medium" } },
+    };
+    const app = await open("./App.tsx", { ...wide, network: network(puts, {}, "agy", models) });
+    await go(app, "automations");
+    await app.waitFor(button);
+    await app.press(button);
+    const effort = button + "-agy-effort";
+    expect(app.accessibility(effort)?.name).toContain("Medium");
+    await app.press(effort);
+    await app.press(effort + "-high");
+    await app.press(button + "-save");
+    await app.waitUntil(() => puts.length === 1);
+    expect(puts[0]).toEqual({ clis: {
+      models: { legacy: { agy: "gemini-4-carbon-low" } }, efforts: { legacy: { agy: "high" } },
+    } });
+    expect(app.accessibility(button)?.name).toContain("Gemini 4 Carbon · High");
+    await app.press(button);
+    await app.press(button + "-inherit");
+    expect(app.accessibility(effort)?.name).toContain("Medium");
+    await app.press(button + "-save");
+    await app.waitUntil(() => puts.length === 2);
+    expect(puts[1]).toEqual({ routines: { legacy: { cli: "auto" } }, clis: {
+      areas: { legacy: null }, models: { legacy: { agy: null } }, efforts: { legacy: { agy: null } },
+    } });
+    expect(app.accessibility(button)?.name).toContain("Gemini 4 Carbon · Medium");
+  });
+
   test("model changes keep a pin, a new order releases it, and resetting content leaves the order alone", async () => {
     const puts: unknown[] = [];
     const app = await open("./App.tsx", { ...wide, network: network(puts, { routines: { legacy: { prompt: "Edited" } } }) });
