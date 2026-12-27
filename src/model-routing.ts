@@ -4,7 +4,7 @@ import {
   isEffort, modelId, parseModelId, resolveSelection, runnerEffort, validModelId, withModelFallbacks, type AgentCli, type Effort, type ModelSettings, type ModelTarget,
 } from "../app/models";
 import { currentCatalog, pendingCatalog } from "./model-discovery";
-import { readIf, type Cfg } from "./core";
+import { readIf, type Cfg, which } from "./core";
 import { join } from "node:path";
 import { homedir } from "node:os";
 
@@ -73,7 +73,7 @@ function parseRouterTarget(entry: unknown, defaultCli: AgentCli): RouterTarget |
  *  - `router.model`: primary model, defaulting to the CLI's fast model above
  *  - `router.fallback`: list of `"model"`, `"cli:model"`, `"cli"`, or `{ cli, model }`.
  *    When omitted, tries the primary CLI's alternate model where applicable, then the other installed CLIs. */
-export function configuredRouterChain(cfg: Cfg, installed: (cli: string) => boolean = (c) => !!Bun.which(c)): RouterTarget[] {
+export function configuredRouterChain(cfg: Cfg, installed: (cli: string) => boolean = which): RouterTarget[] {
   const configuredCli: unknown = cfg.router?.cli;
   const cli = isAgentCli(configuredCli) ? configuredCli : "claude";
   const primary: RouterTarget = {

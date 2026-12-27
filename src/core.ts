@@ -265,7 +265,7 @@ export function detectedTags(): string[] {
  *  and the owner's tags for it; "-tag" in the owner's list removes a detected one that is wrong. */
 export function hostCaps(cfg: Cfg): string[] {
   const os = process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : "linux";
-  const clis = [...AGENT_CLIS, "gh", "cargo", "bun", "node"].filter((c) => Bun.which(c)).map((c) => `cli:${c}`);
+  const clis = [...AGENT_CLIS, "gh", "cargo", "bun", "node"].filter(which).map((c) => `cli:${c}`);
   const owner = ownerTags(cfg, hostName(cfg));
   const hidden = owner.filter((t) => t.startsWith("-")).map((t) => t.slice(1));
   const extra = [...detectedTags(), ...(cfg.host?.caps ?? []), ...owner.filter((t) => !t.startsWith("-"))].filter((t) => !hidden.includes(t));
@@ -343,12 +343,15 @@ export function newTask(title: string, body = "", o: TaskOpts = {}): string {
   return id;
 }
 
-export const which = (bin: string) => Bun.which(bin) !== null;
+// Bun.which defaults to the startup PATH. Discovery and execution must see the same
+// current PATH as the child processes the daemon launches.
+const findBin = (bin: string) => Bun.which(bin, { PATH: process.env.PATH ?? "" });
+export const which = (bin: string) => findBin(bin) !== null;
 
 /** The argv to spawn for `cmd`. On Windows an npm-installed CLI (`codex`) is a `.cmd` shim, and Bun refuses to pass an
  *  argument holding `"` (the TOML strings of `-c approval_policy="never"` or an MCP server) through cmd.exe, so every
  *  Codex run crashed before it started. Run the shim's Node entry point directly instead; anything else is unchanged. */
-export function unshim(cmd: string[], platform: string = process.platform, find: (bin: string) => string | null = Bun.which): string[] {
+export function unshim(cmd: string[], platform: string = process.platform, find: (bin: string) => string | null = findBin): string[] {
   if (platform !== "win32" || !cmd.length) return cmd;
   const bin = find(cmd[0]!);
   if (!bin || !/\.(cmd|bat)$/i.test(bin)) return cmd;

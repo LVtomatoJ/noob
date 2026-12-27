@@ -15,7 +15,7 @@ import { codexExec, codexMessage, codexTurnError } from "./codex-output";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import {
-  type Cfg, type PlanItem, HOME_DIR, WORK_DIR, L, P, ROOT, agentActivity, isAgentCli, isMemoryArchive, list, readDoc, readPolicies, unshim, signature, promptStdin,
+  type Cfg, type PlanItem, HOME_DIR, WORK_DIR, L, P, ROOT, agentActivity, isAgentCli, isMemoryArchive, list, readDoc, readPolicies, unshim, which, signature, promptStdin,
 } from "./core";
 import { agyDenied, claudeDisallowed } from "./gates";
 import { mergePrompt } from "./merge";
@@ -881,7 +881,7 @@ export async function quickAsk(prompt: string, cfg: Cfg, logFile: string): Promi
   let result: any = null;
   await readyForEffort(cfg, "router");
   for (const r of resolveRouterChain(cfg)) {
-    if (!Bun.which(r.cli)) continue;
+    if (!which(r.cli)) continue;
     const isAgy = r.cli === "agy";
     const model = r.model, effort = nativeEffort(cfg, r.cli, model, r.effort);
     result = await onAccounts(cfg, r.cli, async (a) => {
@@ -920,7 +920,7 @@ export async function ask(prompt: string, cfg: Cfg, logFile: string): Promise<an
     const target = parseModelId(id);
     return target ? executionTarget(cfg, { ...target, effort: cfg.judge?.efforts?.[id] }) : { cli: id, model: undefined, effort: undefined };
   });
-  const installed = targets.filter(({ cli }) => Bun.which(cli));
+  const installed = targets.filter(({ cli }) => which(cli));
   let log = "";
   let result: any = null;
   for (const target of installed.length ? installed : targets.slice(0, 1)) {

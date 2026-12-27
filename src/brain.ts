@@ -27,7 +27,7 @@ import { skillStore } from "./skills";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { restoreCliPin } from "./work";
 import { join, relative } from "node:path";
-import { type AgentCli, type Cfg, DATA, HOME_DIR, L, P, cliName, loadConfig, _commitPush, _pull, journal, localTimeZone, locked, now, promptStdin, readDoc, today, unshim, writeDoc } from "./core";
+import { type AgentCli, type Cfg, DATA, HOME_DIR, L, P, cliName, loadConfig, _commitPush, _pull, journal, localTimeZone, locked, now, promptStdin, readDoc, today, unshim, which, writeDoc } from "./core";
 import { type CardLine, type Ev, type FileRow, type TaskLine, type ToolStore, type WriteOp, LINES_VERSION, TASK_ID, cardLine, taskLine, isWrite, listDecisions, isNoChangeRoutine, parseDoc, parseTaskBody, listRoutines, listTasks, taskHistory, similarOpenTasks, editMemoryEntry, runTool, toolsFor, writeOp } from "../cloud/src/tools";
 
 // ---------------------------------------------------------------- the local tool store (the data repo on this machine)
@@ -591,7 +591,7 @@ export function chatTimeoutMs(cfg: Cfg, effort?: Effort, deep = false): number {
 }
 
 /** Chat can use only runners installed and enabled on the primary. Never echo arbitrary task or judge parameters. */
-export function chatChoices(cfg: Cfg, installed: (cli: string) => boolean = (c) => !!Bun.which(c)): ChatChoice[] {
+export function chatChoices(cfg: Cfg, installed: (cli: string) => boolean = which): ChatChoice[] {
   const enabled = new Map<AgentCli, boolean>();
   const available = (cli: AgentCli) => {
     if (!enabled.has(cli)) enabled.set(cli, installed(cli) && accounts(cfg, cli).some(usable));
@@ -629,7 +629,7 @@ export function pickedModel(cfg: Cfg, id: string | undefined, effort?: Effort): 
 }
 
 /** Build the chat brain's FallbackModel from `[router]` config. */
-export function createChatModel(cfg: Cfg, installed: (cli: string) => boolean = (c) => !!Bun.which(c)) {
+export function createChatModel(cfg: Cfg, installed: (cli: string) => boolean = which) {
   const chain = resolveRouterChain(cfg, installed);
   const instances = chain.map((target) => chatModel(target, chatTimeoutMs(cfg, target.effort ?? target.variantEffort)));
   const sequence = (choices: Model[]) => new FallbackModel(choices, (from, err) => {

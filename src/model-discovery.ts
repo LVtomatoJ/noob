@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { AGENT_CLIS, AGY_DEFAULT_MODEL, AGY_FAST_MODEL, EFFORTS, isEffort, modelChoice, runnerEffort, validModelId,
   type AgentCli, type Effort, type ModelChoice } from "../app/models";
 import { accountEnv, claudeAuthArgs, claudeSettingsPath, credStamp, pickAccount, userSettingsEnv } from "./accounts";
-import { type Cfg, unshim } from "./core";
+import { type Cfg, unshim, which } from "./core";
 
 const LIMIT = 128, MAX_BYTES = 1024 * 1024;
 const TIMEOUT = 20_000, CHECK_LOGIN = 60_000, REFRESH = 6 * 3600_000;
@@ -193,7 +193,7 @@ function refresh(cfg: Cfg, cli: AgentCli) {
   if (prev?.scope === key && now < prev.checkAt) return prev.pending;
   const entry: Snapshot = { scope: key, rows: [], checkAt: now + CHECK_LOGIN, refreshAt: 0, failures: 0 };
   snapshots.set(cli, entry);
-  if (Array.isArray(cfg.clis?.[cli]?.command) || !Bun.which(cli)) return;
+  if (Array.isArray(cfg.clis?.[cli]?.command) || !which(cli)) return;
   const a = pickAccount(cfg, [cli]);
   if (!a) return;
   const auth = accountEnv(a);

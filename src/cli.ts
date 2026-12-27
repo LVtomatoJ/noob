@@ -14,7 +14,7 @@ import {
   fleetClis, guardMemory, heartbeat, hostCaps, hostName, idTagFor, isAgentCli, isBench, isCloudDeployHost, isExclusive, isPrimary,
   journal, knownHostCaps, knownWorkers, lastSeen, list, loadConfig, locked, matches, newTask, normalizeRequires, now, onlineHosts,
   onlineWorkers, optText, pickTask, pull, readDoc, runningRev, setApprovalGate, setBeforeSync, setIdTag, setUpdateState,
-  unrunnableReason, updateState, whyUnservable, workerDisabled, writeDoc,
+  unrunnableReason, updateState, which, whyUnservable, workerDisabled, writeDoc,
 } from "./core";
 import { amendDecision, closeDecision, IGNORE, ignoreDecision, judge, nameOptions, openDecision, overrideJudge, ownerPickedMenu, recentJudgeIds, routeDecision } from "./decisions";
 import { notify, openDecisionIds, pollReplies } from "./notify";
@@ -251,9 +251,8 @@ async function processTask(path: string, cfg: Cfg, host: string) {
     }
   };
   const route = { ...meta }; // preserve the picker's CLI policy across hops, even if planning fills channels below
-  const installed = (c: string) => !!Bun.which(c);
   await sharedSecrets(cfg); // shared Claude keys decide which accounts exist
-  const first = taskAccount(cfg, route, installed);
+  const first = taskAccount(cfg, route);
   const from = `${agentName(AGENT)}@${host}`;
   if (!first) { // an account parked between the pick and now → put it back, don't fail it
     await locked(() => requeue(`[${host}] requeue ${meta.id} (no AI account available)`));
@@ -381,7 +380,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
     const failure = res.status === "failed" ? classify(out) : null;
     if (!failure) break;
     await reportFailure(acct, failure, out, cfg); // puts this account on cooldown / needs-login
-    const next: typeof first | null = hop < 4 ? taskAccount(cfg, route, installed, acct) : null;
+    const next: typeof first | null = hop < 4 ? taskAccount(cfg, route, which, acct) : null;
     if (next) {
       const was = `${acct.cli}/${acct.name}`;
       await locked(async () => {
@@ -1374,7 +1373,7 @@ export async function tick(cfg: Cfg, background = false, refresh?: () => Cfg) {
     const s = sample(cfg);
     const max = allowedParallel(s, cfg, running);
     if (running >= max) { stall = `${L("resources", "资源")}: ${running} running, ${max} allowed (mem free ${s.memFreePct}%, disk ${s.diskFreeGB}GB, load ${s.load1}/${s.cores})`; break; }
-    if (!pickAccount(cfg, [...AGENT_CLIS].filter((c) => Bun.which(c)))) { stall = L("no usable AI account", "没有可用的 AI 账户"); break; }
+    if (!pickAccount(cfg, [...AGENT_CLIS].filter(which))) { stall = L("no usable AI account", "没有可用的 AI 账户"); break; }
     if ((await githubStarved(cfg)).starved && list(P("tasks", "inbox"), /^T-.*\.md$/).every((p) => { const d = readDoc(p); return usesGitHub(d.meta, d.body); })) { stall = L("GitHub quota too low for the queued tasks", "GitHub 配额过低，排队的任务都要用到"); break; }
     const excl = running > 0 ? exclusiveRunning(host, runningIds) : null;
     if (excl) { stall = L(`exclusive task ${excl} running`, `独占任务 ${excl} 运行中`); break; }

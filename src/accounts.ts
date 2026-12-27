@@ -7,7 +7,7 @@
 import { existsSync, statSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { AGENT_CLIS, type Cfg, L, P, allowedClis, cliName, failoverAllowed, hm, hostName, journal, setBeatAccounts, HOME_DIR, isEnglish } from "./core";
+import { AGENT_CLIS, type Cfg, L, P, allowedClis, cliName, failoverAllowed, hm, hostName, journal, setBeatAccounts, HOME_DIR, isEnglish, which } from "./core";
 import { accountModel } from "./model-routing";
 import { clisFor, defaultClis } from "./work";
 import { notify } from "./notify";
@@ -334,7 +334,7 @@ export function pickAccount(cfg: Cfg, clis: string[]): Account | null {
 
 /** After `failed` hit a quota/login wall (or nothing in `wanted` is usable when failed is null):
  *  another account of the same CLI first, then the work's own order, then the fleet preference, all within policy. */
-export function failoverAccount(cfg: Cfg, failed: Account | null, wanted: string[], installed: (cli: string) => boolean = (c) => !!Bun.which(c), crossOk: (cli: string) => boolean = () => true): Account | null {
+export function failoverAccount(cfg: Cfg, failed: Account | null, wanted: string[], installed: (cli: string) => boolean = which, crossOk: (cli: string) => boolean = () => true): Account | null {
   const same = failed ? [failed.cli] : wanted;
   const first = same.filter(installed);
   for (const cli of first) for (const a of accounts(cfg, cli)) if (usable(a) && !(failed && key(a) === key(failed))) return a;
@@ -348,7 +348,7 @@ export function failoverAccount(cfg: Cfg, failed: Account | null, wanted: string
  *  rule. Before they shared it the picker only checked that the CLI was installed: a Claude-only task with every
  *  Claude account cooling, on a host whose Codex was usable, was claimed, found unrunnable and put back on every
  *  tick — T-J0506 went inbox ↔ active over 4,100 times in an evening, ~95% of the Durable Object's rows written. */
-export function taskAccount(cfg: Cfg, meta: Record<string, string>, installed: (cli: string) => boolean = (c) => !!Bun.which(c), failed: Account | null = null): Account | null {
+export function taskAccount(cfg: Cfg, meta: Record<string, string>, installed: (cli: string) => boolean = which, failed: Account | null = null): Account | null {
   const wanted = allowedClis(meta, cfg);
   // A legacy --cli pin picks the first runner only. Its fallback still follows the area's order. A retry pin is strict.
   const order = meta.cli && meta.cli !== "auto" && meta.cli_restore === undefined
@@ -525,7 +525,7 @@ export async function reportFailure(a: Account, kind: Failure, output: string, c
     if (st.told !== st.cooldown_until) {
       st.told = st.cooldown_until;
       const same = accounts(cfg, a.cli).filter((other) => key(other) !== key(a) && usable(other)).map((other) => `${other.cli}/${other.name}`);
-      const others = [...same, ...defaultClis(cfg).filter((c) => c !== a.cli && Bun.which(c) && accounts(cfg, c).some(usable))];
+      const others = [...same, ...defaultClis(cfg).filter((c) => c !== a.cli && which(c) && accounts(cfg, c).some(usable))];
       // the machine's zone is rarely the owner's: Chinese texts give Beijing time, as the Worker's alerts do, English ones name the zone
       const until = new Date(st.cooldown_until), loc = L("en-US", "zh-CN"), zone = isEnglish() ? {} : { timeZone: "Asia/Shanghai" };
       const dayOf = (d: Date) => d.toLocaleDateString(loc, { month: "short", day: "numeric", ...zone });
@@ -615,7 +615,7 @@ export async function reportNetworkBlock(cfg: Cfg, host: string) {
 
 async function alertIfAllExhausted(cfg: Cfg) {
   const clis: string[] = cfg.clis?.preference ?? [...AGENT_CLIS];
-  const installed = clis.filter((c) => Bun.which(c));
+  const installed = clis.filter(which);
   if (pickAccount(cfg, installed)) return;
   // every account switched off is the owner's own pause, not an outage to report
   const on = installed.flatMap((c) => accounts(cfg, c));
@@ -762,7 +762,7 @@ export async function retryLogins(cfg: Cfg) {
   const s = load();
   for (const cli of ["claude", "codex"]) for (const a of accounts(cfg, cli)) { // agy has no headless login to retry
     const st = s.accounts[key(a)];
-    if (!st?.needs_login || pending.size || !Bun.which(cli)) continue;
+    if (!st?.needs_login || pending.size || !which(cli)) continue;
     if (sharedKeyId(a)) continue; // a shared token is replaced in Settings → Keys, a login here cannot
 
     if (usesGateway(a)) {
@@ -827,7 +827,7 @@ export type AccountInfo = { cli: string; name: string; label?: string; priority?
 export function accountsInfo(cfg: Cfg): AccountInfo[] {
   const s = load();
   const modes = authModes();
-  return [...AGENT_CLIS].filter((c) => Bun.which(c)).flatMap((c) => {
+  return [...AGENT_CLIS].filter(which).flatMap((c) => {
     const mode = authMode(cfg, c, modes);
     const using = accounts(cfg, c).find(usable);
     return allAccounts(cfg, c).map((a): AccountInfo => {
@@ -852,7 +852,7 @@ export function clearCooldown(cfg: Cfg, cli: string, mode: AuthMode) {
 
 export function accountsStatus(cfg: Cfg): string[] {
   const s = load();
-  return [...AGENT_CLIS].filter((c) => Bun.which(c)).flatMap((c) => allAccounts(cfg, c)).map((a) => {
+  return [...AGENT_CLIS].filter(which).flatMap((c) => allAccounts(cfg, c)).map((a) => {
     const st = s.accounts[key(a)] ?? {};
     const state = !enabled(a, cfg) ? "off" : st.needs_login ? "needs login" : st.cooldown_until && Date.parse(st.cooldown_until) > Date.now()
       ? `cooldown → ${new Date(st.cooldown_until).toLocaleTimeString()}` : "ok";

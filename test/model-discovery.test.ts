@@ -27,6 +27,36 @@ ${code}`, { mode: 0o700 });
   }
 };
 
+test.skipIf(process.platform === "win32")("discovery finds a runner added to PATH after Bun started", () =>
+  fixture(async (cfg, bin, dir) => {
+    bin("agy", 'console.log("gemini-4-carbon-low\\tGemini Carbon (Low)")');
+    // The developer machine may have all three runners installed. Start with none,
+    // then expose just this fixture, as a service loading its environment does.
+    const empty = join(dir, "empty");
+    mkdirSync(empty);
+    const child = Bun.spawn([process.execPath, "-e", `
+      import { refreshCatalog, currentCatalog } from "./src/model-discovery";
+      import { chatChoices } from "./src/brain";
+      import { accountsInfo, taskAccount } from "./src/accounts";
+      process.env.PATH = process.env.HOME;
+      const cfg = ${JSON.stringify(cfg)};
+      await refreshCatalog(cfg, "agy");
+      console.log(JSON.stringify({
+        models: currentCatalog(cfg).map(c => c.id),
+        chat: chatChoices(cfg).map(c => c.id),
+        accounts: accountsInfo(cfg).map(a => a.cli),
+        task: taskAccount(cfg, {cli:"agy"})?.cli,
+      }));
+    `], { cwd: join(import.meta.dir, ".."), env: { ...process.env, PATH: empty }, stdout: "pipe" });
+    const result = await new Response(child.stdout).text();
+    expect(await child.exited).toBe(0);
+    const info = JSON.parse(result);
+    expect(info.models).toEqual(["agy:gemini-4-carbon-low"]);
+    expect(info.chat).toContain("agy:gemini-4-carbon-low");
+    expect(info.accounts).toEqual(["agy"]);
+    expect(info.task).toBe("agy");
+  }));
+
 test.skipIf(process.platform === "win32")("lists model metadata without sending a prompt, choosing a session or sharing CLI account data", () =>
   fixture(async (cfg, bin, dir) => {
     bin("claude", `
