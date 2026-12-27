@@ -450,6 +450,9 @@ async function saveTextFile(name: string, text: string): Promise<"saved" | "canc
   }
 }
 
+/** What a phone's reader stands on, down to the edge of the screen. */
+export const readerGround = () => (isDark() ? colors.window : colors.surface);
+
 export type DocPaneProps = {
   doc: DocRef;
   wide: boolean;
@@ -672,9 +675,8 @@ export function DocPane(props: DocPaneProps) {
 
   // ---------------- phone layout (P-Report) ----------------
   if (!props.wide) {
-    const phoneBg = () => (isDark() ? colors.window : colors.surface);
     return (
-      <View testID="doc-reader" style={{ flex: 1, minWidth: 0, backgroundColor: phoneBg() }}>
+      <View testID="doc-reader" style={{ flex: 1, minWidth: 0, backgroundColor: readerGround() }}>
         <View
           style={{
             height: 56, flexShrink: 0, flexDirection: "row", alignItems: "center", justifyContent: "space-between",

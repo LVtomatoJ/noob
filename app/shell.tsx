@@ -27,7 +27,7 @@ import { NoobPage } from "./pages/noob";
 import { closeSearch, openSearch, SearchPanel } from "./pages/search";
 import { asks, change } from "./pages/today";
 import { clearNotification, closeNotification, createPush, setBadge, showing, systemNotifications } from "./push";
-import { clearDocCache, DocPane, reading, readerAt, releaseKeyboard } from "./reader";
+import { clearDocCache, DocPane, reading, readerAt, readerGround, releaseKeyboard } from "./reader";
 import { createChannels, createFollowUps, createMessageReads } from "./reads";
 import { reposIn, Rich, setCardLink, setKnownRepos, setTaskLink, setTaskState } from "./rich";
 import { createSender, isAnswer } from "./sender";
@@ -468,7 +468,7 @@ export function Shell(props: { hub: Hub; boxes: Boxes; openRef?: string | null; 
       </If>
       <If when={touch}>
         <Sheet side="bottom" open={!!doc()} onOpenChange={({ open }) => { if (!open) reading.set(null); }} closeOnSwipe backdropClass="bg-scrim"
-          popupStyle={{ height: windowSize().height - safeArea().top - 8, paddingBottom: safeArea().bottom, overflow: "hidden", borderTopLeftRadius: corner.sheet, borderTopRightRadius: corner.sheet, borderCurve: "continuous", ...sheet() }}>
+          popupStyle={{ height: windowSize().height - safeArea().top - 8, paddingBottom: safeArea().bottom, overflow: "hidden", borderTopLeftRadius: corner.sheet, borderTopRightRadius: corner.sheet, borderCurve: "continuous", ...sheet(), backgroundImage: "none", backgroundColor: readerGround() }}>
           <View testID="doc-sheet" style={{ flex: 1 }}>{pane()}</View>
         </Sheet>
       </If>
