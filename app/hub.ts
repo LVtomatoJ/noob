@@ -1,11 +1,12 @@
 // noob: the server's shapes and the pure logic of the timeline (no UI, no I/O), shared by App.tsx and the tests.
-import { type AgentCli, type ModelChoice, type ModelPatch, type ModelSettings, modelsShown } from "./models";
+import { type AgentCli, type ChatFields, type ModelChoice, type ModelPatch, type ModelSettings, longEffort, modelsShown } from "./models";
 import { isAck, saidTo, settles } from "./answers";
 import { L } from "./i18n";
 
 export type Kind = "notice" | "decision" | "menu" | "proposals" | "login" | "owner" | "system";
 
-export type HubEvent = {
+/** An owner event keeps separate chat and job preferences. On an answer, model names the model that replied. */
+export type HubEvent = ChatFields & {
   id: string;
   client_id?: string;
   ts: string;
@@ -22,12 +23,6 @@ export type HubEvent = {
   re?: string;
   /** Of such an answer: the work a press on its button hands over. */
   do?: string;
-  /** Of such an answer, the name of the model that gave it, when it is not the usual one. Of the owner's message, the id of the one they picked. */
-  model?: string;
-  /** A separate preference for the work itself, independent of the conversational model. */
-  run_model?: string;
-  /** Of the owner's message: "ask" only wants an answer and changes nothing, "do" hands over a line Noob wrote. */
-  mode?: "ask" | "do";
   options?: string[];
   attachments?: string[];
   /** What the agent asked to have drawn under the text: anything at all until readBlocks (blocks.ts) has read it. */
@@ -223,18 +218,20 @@ export type Status = {
   taskModels?: ModelChoice[];
   taskOrders?: ModelSettings["orders"];
   /** The server's view of the primary; it is what pushes everything above. `asks`: it passes on what a message says about how to answer it. */
-  hub?: { online: boolean; seen?: string; asks?: boolean; models?: boolean };
+  hub?: { online: boolean; seen?: string; asks?: boolean; models?: boolean; effort?: boolean };
 };
 export type ChatChoice = ModelChoice;
+export type ModelSelection = Pick<ModelChoice, "id" | "effort">;
 /** The fleet knows a message that only asks, a press that hands work over, and the owner's pick of a model. An older one takes every message as it always did. */
 export const canAsk = (s: Status | null): boolean => !!s?.chat?.length && (!s.hub || !!s.hub.asks);
 
-/** So long the chat may take for an answer: the usual model, and one that was picked (`DEEP_LOOK_MS` in src/brain.ts, and its turns). */
+/** The usual route has a longer generation window only with an explicit high reasoning setting. */
 const THINKS_MS = 2 * 60_000, THINKS_DEEP_MS = 8 * 60_000;
 /** The last of the owner's messages in `said` that still waits for the chat's answer among `events`. */
 export function unanswered(said: HubEvent[], events: HubEvent[], s: Status | null, now = Date.now()): HubEvent | undefined {
   if (!canAsk(s) || s?.hub?.online === false) return;
-  return said.findLast((e) => e.kind === "owner" && e.mode !== "do" && now - Date.parse(e.ts) < (e.model ? THINKS_DEEP_MS : THINKS_MS) && !(isAck(e.text) && !e.attachments?.length)
+  const longRoute = longEffort(s?.chat?.[0]?.routeEffort);
+  return said.findLast((e) => e.kind === "owner" && e.mode !== "do" && now - Date.parse(e.ts) < (e.model || longRoute ? THINKS_DEEP_MS : THINKS_MS) && !(isAck(e.text) && !e.attachments?.length)
     && !ITEM_ID.test(saidTo(e)?.ref ?? "") && !events.some((x) => x.re === e.id));
 }
 

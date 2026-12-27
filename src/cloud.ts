@@ -20,7 +20,7 @@ import { type Event, MEDIA, appendEvent, applyOp, handleOwnerMessage, saveSettin
 
 /** Inbox item types this primary handles beyond the baseline set, reported on PUT /api/host/state so a newer Worker can
  *  tell whether the primary understands a new button (and answer 404 instead of silently dropping it on an older machine). */
-export const HOST_INBOX = ["retry", "restore", "run_queued", "task_models"] as const;
+export const HOST_INBOX = ["retry", "restore", "run_queued", "task_models", "model_effort"] as const;
 
 const base = (cfg: Cfg) => String(cfg.cloud?.url ?? "").replace(/\/$/, "");
 const headers = (cfg: Cfg) => ({ Authorization: `Bearer ${cfg.server?.token}`, "Content-Type": "application/json" });
@@ -140,13 +140,13 @@ export function startCloudBridge(cfg: Cfg, ready: Promise<unknown> = Promise.res
       after = it.seq; saveCursor(); // before handling, so a restart mid-message doesn't replay it
       if (!fresh) return;
       appendEvent(e, { mirror: false }); // keep the local record (learning reads it); the cloud already has it
-      await handleOwnerMessage(e.text, e.ref, false, { paths: e.attachments, key: e.id, fetch: (p) => cloudMedia(cfg, p), sentAt: e.ts, thread: e.thread, channel: e.channel, mode: e.mode, model: e.model, run_model: e.run_model });
+      await handleOwnerMessage(e.text, e.ref, false, { paths: e.attachments, key: e.id, fetch: (p) => cloudMedia(cfg, p), sentAt: e.ts, thread: e.thread, channel: e.channel, mode: e.mode, model: e.model, effort: e.effort, run_model: e.run_model, run_effort: e.run_effort });
     } else if (it.type === "op" && it.op) {
       await applyOp(it.op);
     } else if (it.type === "cancel" && typeof it.id === "string") {
       await cancelTask(it.id, it.done === true);
     } else if (it.type === "retry" && typeof it.id === "string") {
-      await retryTask(it.id, typeof it.cli === "string" ? it.cli : undefined, it.model);
+      await retryTask(it.id, typeof it.cli === "string" ? it.cli : undefined, it.model, it.effort);
     } else if (it.type === "restore" && typeof it.id === "string") {
       await restoreTask(it.id);
     } else if (it.type === "channel" && typeof it.slug === "string") {

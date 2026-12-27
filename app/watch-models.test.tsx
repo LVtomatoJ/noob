@@ -2,7 +2,7 @@
 import { describe, expect, open, test } from "nsh/test";
 import { STORAGE, URL, go, hub } from "./testing";
 
-function network(puts: unknown[], old = false) {
+function network(puts: unknown[], old = false, extraModels = {}) {
   const common = { state: "connected", received: 25, replied: 8, waiting: 3 };
   const rules = { enabled: true, daily_limit: 10, signature: "" };
   const slack = { ...common, team: "Team", user: "owner", manifest: {}, rules: { ...rules, cli: "agy", channels: [] } };
@@ -12,6 +12,7 @@ function network(puts: unknown[], old = false) {
     defaults: { claude: "claude-opus-5-6", agy: "gemini-4-neon-high" },
     areas: { "slack-watch": { agy: "gemini-4-carbon-low" } },
     orders: { "slack-watch": ["codex", "claude"] },
+    ...extraModels,
   };
   const effective = { routines: [], autonomy: "onboarding", clis: ["claude", "codex"], slack, discord, models: old ? undefined : models };
   let current: Record<string, unknown> = {};
@@ -30,6 +31,23 @@ function network(puts: unknown[], old = false) {
 }
 
 describe("watch task models", () => {
+  test("the watcher previews the supported native variant without changing the saved model", async () => {
+    const puts: unknown[] = [];
+    const catalog = [{ id: "agy:gemini-4-carbon-low", name: "Gemini 4 Carbon", efforts: ["low", "high"], defaultEffort: "low",
+      variants: { low: "gemini-4-carbon-low", high: "gemini-4-carbon-high" } }];
+    const app = await open("./App.tsx", { storage: STORAGE, width: 1280, height: 820, platform: "macos", network: network(puts, false, { catalog }) });
+    await go(app, "settings");
+    await app.press("id:settings-tab-slack");
+    await app.press("id:slack-models");
+    expect(app.shows("id:slack-models-codex-effort")).toBe(false);
+    await app.press("id:slack-models-agy-effort");
+    await app.press("id:slack-models-agy-effort-high");
+    await app.press("id:slack-models-save");
+    await app.waitUntil(() => puts.length === 1);
+    expect(puts[0]).toEqual({ clis: { efforts: { "slack-watch": { agy: "high" } } } });
+    await app.waitFor("id:slack-signature-preview >> text:🤖 Noob · gemini-4-carbon-high acting for @owner");
+  });
+
   test("Slack keeps a legacy pin when choosing its model and retires it when replacing its order", async () => {
     const puts: unknown[] = [];
     const app = await open("./App.tsx", { storage: STORAGE, width: 1280, height: 820, platform: "macos", colorScheme: "dark", network: network(puts) });

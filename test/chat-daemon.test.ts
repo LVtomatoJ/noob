@@ -13,6 +13,29 @@ import { existsSync, writeFileSync } from "node:fs";
 const model = process.argv[process.argv.indexOf("--model") + 1];
 setTimeout(() => process.exit(1), 50_000).unref();
 const emit = (event) => console.log(JSON.stringify(event));
+if (process.argv.includes("app-server")) {
+  for await (const line of console) {
+    const { id, method } = JSON.parse(line);
+    if (method === "initialize") emit({id, result:{}});
+    if (method === "model/list") {
+      const data = ["gpt-6-luna", "gpt-6.3-astra"].map(model => ({ model,
+        supportedReasoningEfforts: ["low","medium","high","persistent"].map(reasoningEffort => ({reasoningEffort})),
+      }));
+      emit({id, result:{ data, nextCursor:null }});
+      break;
+    }
+  }
+  process.exit();
+}
+if (process.argv.includes("models")) {
+  while (existsSync(process.env.HOME) && !existsSync(process.env.HOME + "/list")) await Bun.sleep(10);
+  console.log("gemini-4-carbon-low\\tGemini Carbon (Low)");
+  console.log("gemini-4-carbon-medium\\tGemini Carbon (Medium)");
+  console.log("gemini-4-neon-high\\tGemini Neon (High)");
+  console.log("gemini-4-neon-low\\tGemini Neon (Low)");
+  console.log("gemini-helium-high\\tGemini Helium (High)");
+  process.exit();
+}
 const text = (prompt) => prompt.split("The owner's message:\\n").at(-1).split("\\n")[0];
 const observe = (message, input) => {
   if (["next", "next-tools", "other", "lookup"].includes(message)) writeFileSync(process.env.HOME + "/" + message + ".json", JSON.stringify({
@@ -25,6 +48,10 @@ if (process.argv.includes("exec")) {
   const input = await Bun.stdin.text(), message = text(input);
   const lookedUp = input.includes("Tool results:");
   observe(message === "next" && lookedUp ? "next-tools" : message, input);
+  if (message.startsWith("effort-")) writeFileSync(process.env.HOME + "/" + message + ".json", JSON.stringify({
+    settings: process.argv.filter(v => v.startsWith("model_reasoning_effort=")),
+    noWeb: process.argv.includes('web_search="disabled"'),
+  }));
   if (message === "speed") writeFileSync(process.env.HOME + "/speed.json", JSON.stringify({
     quick: input.includes("one batch of lookups"),
     noWeb: process.argv.includes('web_search="disabled"'),
@@ -40,6 +67,7 @@ if (process.argv.includes("exec")) {
     emit({ type: "turn.completed" });
   }
 } else {
+  if (process.argv.includes("--effort")) throw new Error("a native Agy variant must not set an additional effort");
   let seenLookup = false;
   for await (const line of console) {
     const input = JSON.parse(line).message.content;
@@ -144,6 +172,17 @@ globalThis.fetch = async () => { throw new Error("offline fixture"); };
       api("messages", { text, model, ...(reply_to ? { thread: true, mode: "ask", reply_to } : {}) });
     const reply = (owner: any) => current.find((f) => f.re === owner.id);
     const stages = (owner: any) => current.frames.filter((f) => f.$chat?.id === owner.id).map((f) => f.$chat.stage);
+    // An explicit effort from an already open client can arrive before the CLI has listed its variants.
+    // The next message must neither overtake it nor inherit the temporary low effort.
+    const neon = "agy:gemini-4-neon-high";
+    const remembered = await send("remembered", "T-0001", "agy:gemini-helium-high");
+    const cold = await api("messages", { text: "cold", thread: true, mode: "ask", reply_to: "T-0002", model: neon, effort: "low" });
+    const warm = await send("warm", "T-0002", neon);
+    await current.find((f) => f.$chat?.id === warm.id && f.$chat.stage === "queued");
+    writeFileSync(join(root, "list"), "now");
+    expect(await reply(remembered)).toMatchObject({ text: "gemini-helium-high:remembered", model: "Gemini Helium" });
+    expect(await reply(cold)).toMatchObject({ text: "gemini-4-neon-low:cold", model: "Gemini 4 Neon" });
+    expect((await reply(warm)).text).toBe("gemini-4-neon-high:warm");
     const held = await send("held", "T-0001");
     await current.find((f) => f.$chat?.id === held.id && f.$chat.stage === "responding");
     const next = await send("next", "T-0001");
@@ -157,7 +196,7 @@ globalThis.fetch = async () => { throw new Error("offline fixture"); };
     expect(saved.effective.models.router).toEqual(order);
     expect((await api("status")).chat.slice(0, 2).map((c: any) => c.id)).toEqual(order);
     const other = await send("other", "T-0002");
-    expect(await reply(other)).toMatchObject({ text: "gemini-4-carbon-low:other", model: "Gemini 4 Carbon Low" });
+    expect(await reply(other)).toMatchObject({ text: "gemini-4-carbon-low:other", model: "Gemini 4 Carbon" });
     expect(stages(next)).toEqual(["queued"]);
     expect(current.frames.some((f) => f.re === held.id)).toBe(false);
 
@@ -196,7 +235,7 @@ globalThis.fetch = async () => { throw new Error("offline fixture"); };
 
     const retry = await send("retry pick", undefined, "codex:gpt-6.3-astra");
     expect((await reply(retry)).text).toEndWith("gemini-4-carbon-low:retry pick");
-    expect((await reply(retry)).model).toBe("Gemini 4 Carbon Low");
+    expect((await reply(retry)).model).toBe("Gemini 4 Carbon");
     expect(stages(retry)).toContain("fallback");
     expect(current.frames.find((f) => f.$chat?.id === retry.id && f.$chat.stage === "fallback")?.$chat.model).toBe(order[0]);
     const last = await send("retry order");
@@ -213,10 +252,22 @@ globalThis.fetch = async () => { throw new Error("offline fixture"); };
     expect(JSON.stringify(current.frames)).not.toContain("private draft");
     const feed = (await api("feed")).events;
     expect(feed.some((f: any) => f.$chat)).toBe(false);
-    expect(feed.filter((f: any) => f.re).map((f: any) => f.re)).toEqual([other, held, next, future, lookup, follow, separate, changed, fresh, retry, last, quick].map((m) => m.id));
-    const logs = readFileSync(join(root, "brain.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
-    expect(logs).toHaveLength(12);
+    const replies = feed.filter((f: any) => f.re).map((f: any) => f.re);
+    expect(replies.slice(0, 3)).toContain(remembered.id);
+    expect(replies.filter((id: string) => id !== remembered.id)).toEqual([cold, warm, other, held, next, future, lookup, follow, separate, changed, fresh, retry, last, quick].map((m) => m.id));
+    // The reply travels before the daemon finishes the turn and appends its timing record.
+    const timingsThrough = async (text: string) => {
+      for (;;) {
+        const rows = readFileSync(join(root, "brain.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+        if (rows.at(-1)?.text === text) return rows;
+        await Bun.sleep(5);
+      }
+    };
+    const logs = await timingsThrough(quick.text);
+    expect(logs).toHaveLength(15);
     const row = (message: any) => logs.find((r) => r.text === message.text);
+    expect(row(cold)).toMatchObject({ requested_model: "agy:gemini-4-neon-low", requested_effort: "low" });
+    expect(row(warm)).toMatchObject({ requested_model: neon, continuity: "fresh" });
     expect(row(held).first_output_ms).toBeLessThan(row(held).first_reply_ms);
     expect(row(next).queue_ms).toBeGreaterThan(0);
     expect(row(next).calls).toEqual([{ tool: "get_task", ok: true }]);
@@ -230,6 +281,19 @@ globalThis.fetch = async () => { throw new Error("offline fixture"); };
     expect(row(quick)).not.toHaveProperty("quick");
     expect(row(quick)).toMatchObject({ requested_model: quick.model, last_model: quick.model });
     expect(row(retry).first_reply_ms).toBeGreaterThanOrEqual(row(retry).retry_ms);
+    // A saved per-model level and a one-turn override never grant tools to the default chat route.
+    const astra = "codex:gpt-6.3-astra";
+    const configured = await api("settings", { router: { cli: "codex", model: "gpt-6.3-astra", fallback: [], efforts: { [astra]: "high" } } });
+    expect(configured.effective.models.routerEfforts).toEqual({ [astra]: "high" });
+    expect((await api("status")).chat[0]).toMatchObject({ id: astra, defaultEffort: "high" });
+    for (const [label, level] of [["default", "high"], ["picked", "persistent"], ["repeat", "persistent"], ["reset", "high"]]) {
+      const text = "effort-" + label;
+      const event = await api("messages", { text, ...(level === "persistent" ? { model: astra, effort: level } : {}) });
+      expect((await reply(event)).text).toBe("gpt-6.3-astra:" + text);
+      expect(seen(text)).toEqual({ settings: ['model_reasoning_effort="' + level + '"'], noWeb: true });
+    }
+    const lastFour = (await timingsThrough("effort-reset")).slice(-4);
+    expect(lastFour.map(r => r.continuity)).toEqual(["fresh", "fresh", "history", "fresh"]);
     for (const r of logs) {
       expect(r.before_ms).toBe(r.queue_ms + r.prepare_ms);
       expect(r.total_ms).toBeGreaterThanOrEqual(r.first_reply_ms);

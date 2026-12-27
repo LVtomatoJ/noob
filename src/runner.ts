@@ -7,7 +7,7 @@ import { codexInput, serverLaunch } from "./codex-server";
 import { stallCheck } from "./stall";
 import { FLAGS_PER_DAY } from "./briefing";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { judgeOrder, resolveRouterChain, startModel } from "./model-routing";
+import { executionTarget, judgeOrder, nativeEffort, readyForEffort, resolveRouterChain, startModel } from "./model-routing";
 export { startModel } from "./model-routing";
 import { parseModelId } from "../app/models";
 import { AGY_DEFAULT_MODEL, agyEligibilityEOF, agyError, agyInitModel, agyMessages, agyResult, agySettingsJson, agyStartupDisconnect, agyTextDelta, agyToolStep, agyUserMessage } from "./agy-output";
@@ -15,13 +15,13 @@ import { codexExec, codexMessage, codexTurnError } from "./codex-output";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import {
-  type Cfg, type PlanItem, HOME_DIR, WORK_DIR, L, P, ROOT, agentActivity, isAgentCli, isMemoryArchive, list, readDoc, readPolicies, unshim, signature, promptStdin,
+  type Cfg, type PlanItem, HOME_DIR, WORK_DIR, L, P, ROOT, agentActivity, isAgentCli, isMemoryArchive, list, readDoc, readPolicies, unshim, which, signature, promptStdin,
 } from "./core";
 import { agyDenied, claudeDisallowed } from "./gates";
 import { mergePrompt } from "./merge";
 import { projectPrompt } from "./channels";
 import { recall } from "./recall";
-import { AGENT, scopedModels } from "./work";
+import { AGENT, scopedModel } from "./work";
 import type { Suggestion } from "./proposals";
 import { type Block, readBlocks } from "../app/blocks";
 import { type OAuthRoute, canSignIn, claudeMcpConfig, codexMcpLaunch, mcpServers, usableMcp, withOAuth } from "../app/mcp-servers";
@@ -240,15 +240,16 @@ export function sharedMcp(cfg: Cfg, env: Record<string, string | undefined> = pr
   return withOAuth(usableMcp(mcpServers(cfg.mcp_servers), env).use, env, route);
 }
 
-const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
-const claudeEffort = (v: unknown) => (typeof v === "string" && CLAUDE_EFFORTS.includes(v) ? v : undefined);
-
 /** Resolve afresh on each account hop, without changing another concurrent task's defaults. A custom command is literal. */
 export function taskRunConfig(cfg: Cfg, meta: Record<string, string | undefined>, cli: string): Cfg {
   if (!isAgentCli(cli) || Array.isArray(cfg.clis?.[cli]?.command)) return cfg;
-  const model = scopedModels(meta, cfg)[cli];
-  if (!model) return cfg;
-  return { ...cfg, clis: { ...cfg.clis, [cli]: { ...cfg.clis?.[cli], model } } };
+  const selected = scopedModel(meta, cfg, cli);
+  if (!selected) return cfg;
+  const { model, effort } = executionTarget(cfg, selected);
+  const runner = { ...cfg.clis?.[cli], model };
+  // A concrete Agy variant encodes its effort in --model. Clear any conflicting global flag.
+  if (selected.effort) runner[cli === "codex" ? "reasoning_effort" : "effort"] = effort;
+  return { ...cfg, clis: { ...cfg.clis, [cli]: runner } };
 }
 
 /** `mcpArgs`: the MCP flags of this run (see `mcpLaunch`); none when left out (status views, model lookups). */
@@ -258,7 +259,7 @@ export function cliCommand(cli: string, cfg: Cfg, gateOverride = false, mcpArgs:
   if (cli === "claude") {
     const cmd = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--replay-user-messages", "--verbose", "--permission-mode", c.permission_mode ?? "bypassPermissions"];
     cmd.push("--model", c.model ?? "claude-opus-5-6");
-    const effort = claudeEffort(c.effort);
+    const effort = nativeEffort(cfg, cli, c.model ?? "claude-opus-5-6", c.effort);
     if (effort) cmd.push("--effort", effort);
     // the agent signature is the only attribution; drop Claude Code's own "Generated with" / co-author lines. One
     // --settings for everything: Claude Code keeps only the last. Its default budget for the skill list stays: showing
@@ -286,7 +287,8 @@ export function cliCommand(cli: string, cfg: Cfg, gateOverride = false, mcpArgs:
     for (const dir of codexWritableDirs(homedir(), [...(cfg.resources?.work_dirs ?? []), ...(cfg.resources?.workspace_dir ? [cfg.resources.workspace_dir] : [])])) cmd.push("--add-dir", dir);
     if (extraEnv.TMPDIR) cmd.push("--add-dir", extraEnv.TMPDIR); // the task's own temp folder (src/tasktmp.ts); Codex allows $TMPDIR by itself
     cmd.push("--model", c.model ?? AGY_DEFAULT_MODEL);
-    if (c.effort) cmd.push("--effort", String(c.effort));
+    const effort = nativeEffort(cfg, cli, c.model ?? AGY_DEFAULT_MODEL, c.effort);
+    if (effort) cmd.push("--effort", effort);
     if (c.mode) cmd.push("--mode", String(c.mode));
     if (c.sandbox) cmd.push("--sandbox");
     cmd.push("--settings", agySettingsJson(agyDenied(cfg, gateOverride), { apiKey: extraEnv.NOOB_AGY_AUTH === "api" }));
@@ -877,17 +879,18 @@ function repairJson(json: string): string {
 export async function quickAsk(prompt: string, cfg: Cfg, logFile: string): Promise<any> {
   let log = "";
   let result: any = null;
+  await readyForEffort(cfg, "router");
   for (const r of resolveRouterChain(cfg)) {
-    if (!Bun.which(r.cli)) continue;
+    if (!which(r.cli)) continue;
     const isAgy = r.cli === "agy";
-    const model = r.model;
+    const model = r.model, effort = nativeEffort(cfg, r.cli, model, r.effort);
     result = await onAccounts(cfg, r.cli, async (a) => {
       const env = accountEnv(a);
       const cmd = r.cli === "claude"
-        ? ["claude", "-p", "--output-format", "text", "--tools", "", "--strict-mcp-config", ...(model ? ["--model", model] : []), ...claudeAuthArgs(env)]
+        ? ["claude", "-p", "--output-format", "text", "--tools", "", "--strict-mcp-config", ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...claudeAuthArgs(env)]
         : isAgy
-          ? ["agy", "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands", "--model", model, "--settings", agySettingsJson([], { readOnly: true, apiKey: env.NOOB_AGY_AUTH === "api" })]
-          : [...codexExec(cfg, "low"), "--sandbox", "read-only", ...(model ? ["-m", model] : []), "-"];
+          ? ["agy", "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands", "--model", model, ...(effort ? ["--effort", effort] : []), "--settings", agySettingsJson([], { readOnly: true, apiKey: env.NOOB_AGY_AUTH === "api" })]
+          : [...codexExec(cfg, "low", r), "--sandbox", "read-only", ...(model ? ["-m", model] : []), "-"];
       const input = promptStdin(isAgy ? agyUserMessage(prompt) : prompt);
       const proc = Bun.spawn(unshim(cmd), { cwd: ROOT, stdin: input.stdin, stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env } });
       input.done();
@@ -912,9 +915,12 @@ export async function quickAsk(prompt: string, cfg: Cfg, logFile: string): Promi
  * returned nothing and each card reached the owner as a judge "error" (D-J0079 onward, 2026-11-27). When every account
  * of the configured CLI fails or hits quota, it falls back to another installed CLI rather than dropping the ruling. */
 export async function ask(prompt: string, cfg: Cfg, logFile: string): Promise<any> {
-  const order = judgeOrder(cfg);
-  const targets = order.map((id) => parseModelId(id) ?? { cli: id, model: undefined });
-  const installed = targets.filter(({ cli }) => Bun.which(cli));
+  await readyForEffort(cfg, "judge");
+  const targets = judgeOrder(cfg).map((id) => {
+    const target = parseModelId(id);
+    return target ? executionTarget(cfg, { ...target, effort: cfg.judge?.efforts?.[id] }) : { cli: id, model: undefined, effort: undefined };
+  });
+  const installed = targets.filter(({ cli }) => which(cli));
   let log = "";
   let result: any = null;
   for (const target of installed.length ? installed : targets.slice(0, 1)) {
@@ -922,12 +928,13 @@ export async function ask(prompt: string, cfg: Cfg, logFile: string): Promise<an
     result = await onAccounts(cfg, cli, async (a) => {
       const env = accountEnv(a);
       const isAgy = cli === "agy";
-      const effort = target === targets[0] ? claudeEffort(cfg.judge?.effort) : undefined;
+      const legacy = cli === "claude" && target === targets[0] ? cfg.judge?.effort : undefined;
+      const effort = isAgentCli(cli) ? nativeEffort(cfg, cli, model ?? (cli === "claude" ? "claude-opus-5-6" : undefined), target.effort ?? legacy) : undefined;
       const cmd = cli === "claude"
         ? ["claude", "-p", "--output-format", "text", "--model", model || "claude-opus-5-6", ...(effort ? ["--effort", effort] : []), "--tools", "", ...claudeAuthArgs(env)]
         : isAgy
-          ? ["agy", "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands", "--model", model || AGY_DEFAULT_MODEL, "--settings", agySettingsJson([], { readOnly: true, apiKey: env.NOOB_AGY_AUTH === "api" })]
-          : [...codexExec(cfg), ...(model ? ["-m", model] : []), "-"];
+          ? ["agy", "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands", "--model", model || AGY_DEFAULT_MODEL, ...(effort ? ["--effort", effort] : []), "--settings", agySettingsJson([], { readOnly: true, apiKey: env.NOOB_AGY_AUTH === "api" })]
+          : [...codexExec(cfg, undefined, target), ...(model ? ["-m", model] : []), "-"];
       const input = promptStdin(isAgy ? agyUserMessage(prompt) : prompt);
       const proc = Bun.spawn(unshim(cmd), { cwd: ROOT, stdin: input.stdin, stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env } });
       input.done();

@@ -3,13 +3,14 @@ import { describe, expect, open, test } from "nsh/test";
 import { STORAGE, URL, go, hub, status } from "./testing";
 import { runnerOrders } from "./models";
 
-async function setup(width = 402, hosts: unknown[] = status.hosts) {
+async function setup(width = 402, hosts: unknown[] = status.hosts, patch: Record<string, unknown> = {}) {
   const saves: any[] = [], reveals: string[][] = [];
   const models = {
     router: ["claude:claude-haiku-5-5", "codex:gpt-6-luna", "agy:gemini-4-carbon-low"],
     judge: ["claude:claude-opus-5-6", "codex"],
     defaults: { claude: "claude-opus-5-6", agy: "gemini-4-neon-high" },
     orders: { general: ["claude", "codex"] }, areas: {},
+    ...patch,
   };
   let current: any = {};
   const view = () => ({
@@ -44,6 +45,71 @@ async function setup(width = 402, hosts: unknown[] = status.hosts) {
 }
 
 describe("Models and accounts", () => {
+  const carbon = { id: "agy:gemini-4-carbon-low", name: "Gemini 4 Carbon", defaultEffort: "low", efforts: ["low", "medium", "high"],
+    variants: { low: "gemini-4-carbon-low", medium: "gemini-4-carbon-medium", high: "gemini-4-carbon-high" } };
+  const opus = { id: "claude:claude-opus-5-6", name: "Opus 5.6", efforts: ["low", "medium", "high", "xhigh", "max"] };
+  const luna = { id: "codex:gpt-6-luna", name: "GPT-6 Luna", defaultEffort: "medium", efforts: ["low", "medium", "high"] };
+  const catalog = [carbon, opus, luna, { id: "claude:claude-haiku-5-5", name: "Haiku 5.5" }];
+
+  test("editing the chat order keeps a legacy variant's real id and moves its reasoning with it", async () => {
+    const prev = "agy:gemini-4-carbon-medium", first = "claude:claude-haiku-5-5";
+    const { app, saves } = await setup(402, undefined, { catalog, router: [first, prev, luna.id] });
+    const chat = "id:account-router", item = chat + "-" + prev;
+    await app.press(chat);
+    expect(app.shows(chat + "-" + first + "-effort")).toBe(false);
+    expect(app.accessibility(item + "-effort")?.name).toContain("默认 · 中");
+    expect(app.layout(item + "-effort")!.height).toBeGreaterThanOrEqual(44);
+    await app.press(chat + "-add");
+    expect(app.shows(chat + "-add-" + carbon.id)).toBe(false);
+    expect(app.shows(chat + "-add-" + prev)).toBe(false);
+    await app.press(chat + "-add-panel-close");
+    await app.press(item + "-effort");
+    await app.press(item + "-effort-high");
+    await app.press(item + "-up");
+    await app.press(chat + "-save");
+    await app.waitUntil(() => saves.length === 1);
+    expect(saves[0]).toEqual({ router: { cli: "agy", model: "gemini-4-carbon-medium", fallback: [first, luna.id], efforts: { [prev]: "high" } } });
+    expect(app.accessibility(chat)?.name).toContain("Gemini 4 Carbon · 高");
+    await app.press(chat);
+    await app.press(item + "-remove");
+    await app.press(chat + "-save");
+    await app.waitUntil(() => saves.length === 2);
+    expect(saves[1].router.efforts).toEqual({ [prev]: null });
+  });
+
+  test("resetting only a judge effort preserves the review model and a bare fallback", async () => {
+    const { app, saves } = await setup(1190, undefined, { catalog, judgeEfforts: { [opus.id]: "max" } });
+    const judge = "id:account-judge", effort = judge + "-" + opus.id + "-effort";
+    await app.press(judge);
+    expect(app.shows(judge + "-codex-effort")).toBe(false);
+    expect(app.accessibility(effort)?.name).toContain("最大");
+    await app.press(effort);
+    await app.press(effort + "-default");
+    await app.press(judge + "-save");
+    await app.waitUntil(() => saves.length === 1);
+    expect(saves[0]).toEqual({ judge: { efforts: { [opus.id]: null } } });
+    expect(app.accessibility(judge)?.name).toMatch(/Opus 5.6 → Codex/);
+  });
+
+  test("changing a task model drops only its old effort, retaining order and other runners", async () => {
+    const { app, saves } = await setup(320, undefined, { catalog });
+    const jobs = "id:account-runners", item = jobs + "-claude";
+    await app.press(jobs);
+    expect(app.shows(jobs + "-codex-effort")).toBe(false);
+    await app.press(item + "-effort");
+    await app.press(item + "-effort-xhigh");
+    await app.press(jobs + "-save");
+    await app.waitUntil(() => saves.length === 1);
+    expect(saves[0]).toEqual({ clis: { models: { general: { claude: "claude-opus-5-6" } }, efforts: { general: { claude: "xhigh" } } } });
+    await app.press(jobs);
+    await app.press(item + "-pick");
+    await app.press(item + "-pick-claude:claude-haiku-5-5");
+    expect(app.shows(item + "-effort")).toBe(false);
+    await app.press(jobs + "-save");
+    await app.waitUntil(() => saves.length === 2);
+    expect(saves[1]).toEqual({ clis: { models: { general: { claude: "claude-haiku-5-5" } }, efforts: { general: { claude: null } } } });
+  });
+
   test("separate defaults, editable fallback order and no credential fetch in the list", async () => {
     const { app, saves, reveals } = await setup();
     await app.waitFor("id:account-extra");

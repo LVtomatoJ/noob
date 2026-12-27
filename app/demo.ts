@@ -2,7 +2,7 @@
 // in-memory hub instead of a Worker: a small simulated fleet with tasks, cards, projects, automations, skills and files. Nothing leaves
 // the device, so it serves App Store review, screenshots and UI work without anyone's real server.
 // `scripts/demo-server.ts` serves the same hub over HTTP and WebSocket for local development of the real network path.
-import { chatMenu, modelCatalog, modelPatchProblem, parseModelId, runnerOrders, isAgentCli, validModelId } from "./models";
+import { type ModelChoice, chatFields, chatMenu, findModel, modelCatalog, modelChoice, modelPatchProblem, parseModelId, resolveSelection, retryModelProblem, runnerOrders, isAgentCli, isEffort } from "./models";
 import { EDITABLE, readable, validPath } from "./file-paths";
 import { isAck, isQuestion, settles } from "./answers";
 import type { Block } from "./blocks";
@@ -27,6 +27,20 @@ type Task = TaskInfo;
 type Card = { id: string; kind: string; question: string; held: boolean; task?: string; options: string[]; open: boolean };
 
 const MIN = 60_000;
+
+// Offline examples include different supported efforts and a runner with one ID per level.
+const demoCatalog: ModelChoice[] = [
+  ...["claude:claude-haiku-5-5", "claude:claude-sonnet-5-6", "claude:claude-opus-5-6"].map((id): ModelChoice => ({
+    ...modelChoice(id), efforts: ["low", "medium", "high", "xhigh", "max"],
+  })),
+  { ...modelChoice("codex:gpt-6.3-astra"), defaultEffort: "medium", efforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"] },
+  { ...modelChoice("codex:gpt-6-luna"), defaultEffort: "medium", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { id: "codex:gpt-6.2-sol", name: "GPT-6.2 Sol", fast: true, defaultEffort: "low", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] },
+  { id: "agy:gemini-4-carbon-low", name: "Gemini 4 Carbon", fast: true, defaultEffort: "low", efforts: ["low", "medium", "high"],
+    variants: { low: "gemini-4-carbon-low", medium: "gemini-4-carbon-medium", high: "gemini-4-carbon-high" } },
+  { id: "agy:gemini-4-neon-high", name: "Gemini 4 Neon", deep: true, defaultEffort: "high", efforts: ["low", "medium", "high", "xhigh"],
+    variants: { low: "gemini-4-neon-low", medium: "gemini-4-neon-medium", high: "gemini-4-neon-high", xhigh: "gemini-4-neon-xhigh" } },
+];
 
 /** A simulated hub: the Worker's owner API over in-memory state, plus a team that answers and works. */
 export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) {
@@ -177,7 +191,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       effective: {
         autonomy: "assisted",
         clis: ["claude", "codex"],
-        models: { router: ["claude:claude-haiku-5-5", "claude:claude-sonnet-5-6", "agy:gemini-4-carbon-low", "codex:gpt-6-luna"],
+        models: { catalog: demoCatalog, router: ["claude:claude-haiku-5-5", "claude:claude-sonnet-5-6", "agy:gemini-4-carbon-low", "codex:gpt-6-luna"],
           judge: ["claude:claude-opus-5-6", "agy", "codex"], defaults: { claude: "claude-opus-5-6", agy: "gemini-4-neon-high" },
           areas: {}, orders: { general: ["claude", "codex"], deps: ["codex", "claude"] } },
         routines: [
@@ -260,7 +274,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
   };
   const chat = () => {
     const models = routing();
-    return chatMenu(models.router, modelCatalog(models), (cli) => enabled(cli) || (cli === "claude" && enabled(cli, "backup") && now() >= Date.parse(backupUntil)));
+    return chatMenu(models.router, modelCatalog(models), (cli) => enabled(cli) || (cli === "claude" && enabled(cli, "backup") && now() >= Date.parse(backupUntil)), models.routerEfforts);
   };
   const modes = new Map<string, string>(), backupUntil = iso(-130);
   let update: { at: string; ts: string; state: string } | undefined;
@@ -288,7 +302,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       decisions: cards.filter((c) => c.open).map(({ id, kind, question, held, task }) => ({ id, kind, question, held, ...(task ? { task } : {}) })),
       hosts: [host("studio", "macos", "arm64", ["claude", "codex", "agy"], true), host("linux-box", "linux", "x64", ["claude", "codex"], false)],
       update, skills: skills.status(), chat: chat(), taskModels: modelCatalog(routing()), taskOrders: routing().orders,
-      hub: { online: true, seen: iso(0), asks: true, models: true },
+      hub: { online: true, seen: iso(0), asks: true, models: true, effort: true },
     };
   }
 
@@ -362,7 +376,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
   function work(owner: HubEvent) {
     const text = owner.text.trim();
     const choices = chat();
-    const speaker = owner.mode !== "do" ? choices.find((c) => c.id === owner.model) ?? choices[0] : undefined;
+    const speaker = owner.mode !== "do" ? findModel(choices, owner.model, owner.effort) ?? choices[0] : undefined;
     /** What the chat says to it, where it was said. */
     const reply = (ms: number, words: string, extra: Partial<HubEvent> = {}) => later(ms, () => say({ from: owner.ref ? "hub" : "Noob", kind: "system", re: owner.id, text: words, ...(owner.ref ? { ref: owner.ref } : {}),
       ...(owner.thread ? { thread: true } : {}), ...(owner.channel ? { channel: owner.channel } : {}), ...(speaker ? { model: speaker.name } : {}), ...extra }));
@@ -414,7 +428,11 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       const choice = parseModelId(owner.run_model), cli = choice && allowed.includes(choice.cli) ? choice.cli : allowed[0];
       if (isAgentCli(cli)) {
         t.cli = cli;
-        t.model = (choice?.cli === cli ? choice.model : undefined) ?? models.areas[owner.channel ?? "general"]?.[cli] ?? models.areas.general?.[cli] ?? models.defaults[cli] ?? undefined;
+        const area = owner.channel ?? "general";
+        const chosen = choice?.cli === cli ? choice.model : undefined;
+        const model = chosen ?? models.areas[area]?.[cli] ?? models.areas.general?.[cli] ?? models.defaults[cli];
+        const level = chosen ? owner.run_effort : models.efforts?.[area]?.[cli] ?? models.efforts?.general?.[cli];
+        if (model) t.model = resolveSelection(modelCatalog(models), cli + ":" + model, level ?? undefined)?.model ?? model;
       }
       say({ from: "hub", kind: "notice", re: owner.id, ref: t.id, ...(owner.channel ? { channel: owner.channel } : {}), text: L(`On it: ${t.id} ${title}.`, `收到，已建任务 ${t.id}：${title}。`) });
       pushStatus();
@@ -461,7 +479,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         const prior = b.client_id ? events.find((e) => e.client_id === b.client_id) : undefined;
         if (prior) return ok(prior);
         const ev = say({ from: "owner", kind: "owner", text, ...(b.reply_to ? { ref: String(b.reply_to) } : {}), ...(b.client_id ? { client_id: String(b.client_id) } : {}),
-          ...(Array.isArray(b.attachments) && b.attachments.length ? { attachments: b.attachments as string[] } : {}), ...(b.thread ? { thread: true } : {}), ...(b.channel ? { channel: String(b.channel) } : {}), ...(b.mode === "ask" || b.mode === "do" ? { mode: b.mode } : {}), ...(typeof b.run_model === "string" && b.mode !== "ask" && parseModelId(b.run_model) ? { run_model: b.run_model } : {}), ...(chat().some((c) => c.id === b.model) ? { model: String(b.model) } : {}) });
+          ...(Array.isArray(b.attachments) && b.attachments.length ? { attachments: b.attachments as string[] } : {}), ...(b.thread ? { thread: true } : {}), ...(b.channel ? { channel: String(b.channel) } : {}), ...chatFields(b.mode, typeof b.model === "string" && findModel(chat(), b.model) ? b.model : undefined, b.run_model, b.effort, b.run_effort) });
         work(ev);
         return ok(ev);
       }
@@ -542,10 +560,12 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         return ok({ ok: true, state: t.state });
       }
       case "POST /api/tasks/retry": {
-        if (b.model !== undefined && (!isAgentCli(b.cli) || !validModelId(b.model))) return { status: 400, data: { error: "invalid model" } };
+        const problem = retryModelProblem(b.cli, b.model, b.effort);
+        if (problem) return { status: 400, data: { error: problem } };
         const t = tasks.find((x) => x.id === b.id);
         if (!t || t.state !== "failed") return { status: 409, data: { error: "not failed" } };
-        Object.assign(t, { state: "active", started: iso(), updated: iso(), cli: isAgentCli(b.cli) ? b.cli : t.cli, ...(b.model ? { model: b.model } : {}), activity: { at: iso(), step: L("Reading what went wrong", "看上次哪里出了错"), steps: 1 } });
+        const picked = b.model && isAgentCli(b.cli) ? resolveSelection(modelCatalog(routing()), b.cli + ":" + b.model, isEffort(b.effort) ? b.effort : undefined) : undefined;
+        Object.assign(t, { state: "active", started: iso(), updated: iso(), cli: isAgentCli(b.cli) ? b.cli : t.cli, ...(b.model ? { model: picked?.model ?? b.model } : {}), activity: { at: iso(), step: L("Reading what went wrong", "看上次哪里出了错"), steps: 1 } });
         delete t.finished;
         later(200, pushStatus);
         return ok();

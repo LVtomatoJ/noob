@@ -1,9 +1,9 @@
 // Execution choices are scoped to a single request. The chat model and card answers do not set them.
 import { computed, type Signal } from "nsh";
-import { automationOf, type Status, type TaskInfo } from "./hub";
+import { automationOf, type ModelSelection, type Status, type TaskInfo } from "./hub";
 import { L } from "./i18n";
 import { ModelPicker } from "./model-pick";
-import { AGENT_CLIS, isAgentCli, parseModelId } from "./models";
+import { AGENT_CLIS, findModel, isAgentCli, parseModelId } from "./models";
 
 export function jobRunners(s: Status | null, area?: string, retry?: TaskInfo | null) {
   if (!s) return [];
@@ -36,18 +36,18 @@ export function jobModels(s: Status | null, area?: string, retry?: TaskInfo | nu
   return jobRunners(s, area, retry).flatMap((cli) => s.taskModels!.filter((c) => parseModelId(c.id)?.cli === cli));
 }
 
-export function jobModel(status: () => Status | null, picked: Signal<string>, area?: () => string | undefined) {
+export function jobModel(status: () => Status | null, picked: Signal<ModelSelection | undefined>, area?: () => string | undefined) {
   const choices = computed(() => jobModels(status(), area?.()));
-  const value = () => choices().find((c) => c.id === picked())?.id;
-  const clear = () => picked.set("");
+  const value = computed(() => findModel(choices(), picked()?.id, picked()?.effort));
+  const clear = () => picked.set(undefined);
   return { choices, picked, value, clear };
 }
 
 export function JobModelPick(props: { job: ReturnType<typeof jobModel>; testID: string }) {
   const job = props.job;
   return <If when={job.choices().length}>
-    <ModelPicker choices={job.choices()} testID={props.testID} compact selected={job.value()}
-      label={job.value() ? undefined : L("Auto", "自动选模")} onPick={(c) => job.picked.set(c.id)}
+    <ModelPicker choices={job.choices()} testID={props.testID} compact selected={job.value()?.id} effort={job.value()?.effort}
+      label={job.value() ? undefined : L("Auto", "自动选模")} onPick={(c) => job.picked.set({ id: c.id, effort: c.effort })}
       resetLabel={L("Follow task settings", "跟随任务设置")} onReset={job.clear} />
   </If>;
 }

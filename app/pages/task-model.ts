@@ -9,6 +9,7 @@ import {
 } from "../hub";
 import { L } from "../i18n";
 import { answerText, askLine, IGNORE, optionName, optionWords, shortGitHubRefs } from "../message";
+import type { Effort } from "../models";
 import { failure } from "../parts";
 import { Frame } from "../ui";
 
@@ -79,7 +80,7 @@ export function taskModel(d: Desk, id: string) {
     if (previous && previous !== now && now !== "active") refresh();
     previous = now;
   });
-  async function act(action: Action, options: { done?: true; cli?: string; model?: string } = {}) {
+  async function act(action: Action, options: { done?: true; cli?: string; model?: string; effort?: Effort } = {}) {
     if (busy() || gone) return;
     const before = listed()?.state, from = state();
     sending.set(true);

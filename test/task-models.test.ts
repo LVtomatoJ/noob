@@ -119,10 +119,10 @@ test("saved model scopes reach owner tasks, follow-ups and a one-run retry throu
     import { allowedClis, loadConfig, newTask, P, readDoc, writeDoc } from "./src/core";
     import { appendFollowUp, retryTask, taskPick } from "./src/cli";
     import { setRetryTask, startServer } from "./src/server";
-    import { taskModels } from "./src/work";
+    import { scopedModel, taskModels } from "./src/work";
     import { reopenTask } from "./src/brain";
     for (const dir of ["journal", "tasks/failed", "tasks/waiting"]) mkdirSync(P(dir), { recursive: true });
-    setRetryTask((id, cli, model) => retryTask("worker", id, cli, model));
+    setRetryTask((id, cli, model, effort) => retryTask("worker", id, cli, model, effort));
     const server = startServer({ server: { host: "127.0.0.1", port: 0, token: "test" } }, async () => {});
     const send = async (path, body, expected = 200) => {
       const res = await fetch("http://127.0.0.1:" + server.port + "/api/" + path, {
@@ -136,29 +136,37 @@ test("saved model scopes reach owner tasks, follow-ups and a one-run retry throu
     try {
       const areas = { site: ["agy", "codex"], sweep: ["codex", "agy"] };
       const models = { general: { codex: "default-x", agy: "default-a" }, site: { codex: "site-x" }, sweep: { codex: "sweep-x" } };
-      const saved = await send("settings", { clis: { areas, models } });
+      const efforts = { general: { codex: "low" }, site: { codex: "medium" }, sweep: { codex: "high" } };
+      const saved = await send("settings", { clis: { areas, models, efforts } });
+      assert.deepEqual(saved.effective.models.efforts, efforts);
       assert.deepEqual(saved.effective.models.areas, models);
       assert.deepEqual(saved.effective.models.orders, areas);
       const automation = { source: "approved:routine:sweep", channels: "site" };
       assert.equal(taskModels(automation, loadConfig()).codex, "sweep-x");
+      assert.equal(scopedModel(automation, loadConfig(), "codex").effort, "high");
       await send("settings", { clis: { models: { sweep: { codex: null } } } });
       assert.equal(taskModels(automation, loadConfig()).codex, "site-x");
+      assert.equal(scopedModel(automation, loadConfig(), "codex").effort, "medium");
       await send("settings", { clis: { models: { site: { codex: null } } } });
       await send("settings", { clis: { models: { site: { codex: "--oops" } } } }, 400);
       const cfg = loadConfig();
       assert.equal(taskModels(automation, cfg).codex, "default-x");
+      assert.equal(scopedModel(automation, cfg, "codex").effort, "low");
 
-      const id = newTask("Work", "Details", { source: "owner@chat", extra: { origin: "owner", channels: "site", ...taskPick("codex:selected-x") } });
+      const id = newTask("Work", "Details", { source: "owner@chat", extra: { origin: "owner", channels: "site", ...taskPick("codex:selected-x", "persistent") } });
       const file = (state) => P("tasks", state, id + ".md");
       const current = () => readDoc(file("inbox")).meta;
       assert.deepEqual(allowedClis(current(), cfg), ["codex", "agy"]);
       assert.equal(taskModels(current(), cfg).codex, "selected-x");
+      assert.equal(current().effort_codex, "persistent");
       assert.deepEqual(taskPick("codex:--oops"), {});
       writeDoc(file("inbox"), { ...current(), gate_override: "D-0010", model: "previous-run" }, "Details");
       renameSync(file("inbox"), file("failed"));
       await send("tasks/retry", { id, model: "retry-a" }, 400);
       await send("tasks/retry", { id, cli: "agy", model: "--bad" }, 400);
-      await send("tasks/retry", { id, cli: "agy", model: "retry-a" });
+      await send("tasks/retry", { id, cli: "agy", model: "retry-a", effort: "bad" }, 400);
+      await send("tasks/retry", { id, cli: "agy", model: "retry-a", effort: "low" });
+      assert.equal(current().retry_effort, "low");
       assert.equal(current().gate_override, undefined);
       assert.equal(current().cli_restore, "auto");
       assert.deepEqual(allowedClis(current(), cfg), ["agy"]);
@@ -167,16 +175,20 @@ test("saved model scopes reach owner tasks, follow-ups and a one-run retry throu
       renameSync(file("inbox"), file("failed"));
       reopenTask(file("failed"), "Continue");
       assert.equal(current().retry_model, undefined);
+      assert.equal(current().retry_effort, undefined);
+      assert.equal(current().effort_codex, "persistent");
       assert.deepEqual(allowedClis(current(), cfg), ["codex", "agy"]);
       assert.equal(taskModels(current(), cfg).agy, "default-a");
       assert.equal(taskModels(current(), cfg).codex, "selected-x");
-      await appendFollowUp(cfg, id, "Add the docs", { run_model: "agy:next-a" });
+      await appendFollowUp(cfg, id, "Add the docs", { run_model: "agy:next-a", run_effort: "medium" });
+      assert.equal(current().effort_agy, "medium");
       assert.deepEqual(allowedClis(current(), cfg), ["agy", "codex"]);
       assert.equal(taskModels(current(), cfg).agy, "next-a");
       renameSync(file("inbox"), file("waiting"));
       await appendFollowUp(cfg, id, "Do the last step", { run_model: "codex:next-x" });
       assert.deepEqual(allowedClis(current(), cfg), ["codex", "agy"]);
       assert.equal(taskModels(current(), cfg).codex, "next-x");
+      assert.equal(current().effort_codex, undefined); // fresh pick clears a previous explicit effort
     } finally { server.stop(true); }
   `], { cwd: resolve(import.meta.dir, ".."), stdout: "pipe", stderr: "pipe", timeout: 30_000 });
   expect(child.exitCode, child.stderr.toString()).toBe(0);
@@ -191,11 +203,19 @@ test("Worker queues the requested retry model only for a primary that can honor 
   const advertise = (inbox: readonly string[]) => machine("/api/host/state", { method: "PUT", body: { status: { active: [], recent: [] }, inbox } });
   await advertise(["retry"]);
   expect((await owner("/api/tasks/retry", { body })).status).toBe(404);
+  const withEffort = { ...body, effort: "high" };
+  await advertise(["retry", "task_models"]);
+  expect((await owner("/api/tasks/retry", { body: withEffort })).status).toBe(404);
   await advertise(HOST_INBOX);
   expect((await machine("/api/tasks/retry", { body })).status).toBe(403);
   expect((await owner("/api/tasks/retry", { body: { ...body, model: "--bad" } })).status).toBe(400);
+  expect((await owner("/api/tasks/retry", { body: { ...body, effort: "fast" } })).status).toBe(400);
+  expect((await owner("/api/tasks/retry", { body: { id, cli: "agy", effort: "low" } })).status).toBe(400);
   expect((await owner("/api/tasks/retry", { body })).status).toBe(200);
+  expect((await owner("/api/tasks/retry", { body: withEffort })).status).toBe(200);
   const items = (await machine("/api/host/inbox?after=0")).json.items;
-  expect(items).toHaveLength(1);
+  expect(items).toHaveLength(2);
   expect(items[0]).toMatchObject({ type: "retry", ...body });
+  expect(items[0]).not.toHaveProperty("effort");
+  expect(items[1]).toMatchObject({ type: "retry", ...withEffort });
 });

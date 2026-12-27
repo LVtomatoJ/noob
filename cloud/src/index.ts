@@ -19,7 +19,7 @@
 // MCP (Claude / ChatGPT connectors): /mcp + OAuth 2.1 at /oauth/* and /.well-known/oauth-* — see mcp.ts and docs/mcp.md.
 // Every other /api/* and /media/* needs Bearer <HUB_TOKEN|session> (or ?token= for WebSocket / <img>).
 import { readProgress } from "../../app/chat-progress";
-import { isAgentCli, modelPatchProblem, validModelId } from "../../app/models";
+import { isAgentCli, modelPatchProblem, retryModelProblem } from "../../app/models";
 import { chatFields, readObject } from "./request";
 import { DurableObject } from "cloudflare:workers";
 import { type CommittedFile, b64dec, b64enc, handleFiles, handleReadFiles, initFilesSchema, writeOwnerFile } from "./files";
@@ -275,7 +275,7 @@ export class Hub extends DurableObject<Env> {
     return (this.skillsMeta ??= { rev: skillsRev(this.sql), mode: learningMode(this.sql), pending: pendingSkills(this.sql) });
   }
   statusView() {
-    return { ...(this.get("status") ?? {}), hub: { online: this.hostOnline(), seen: this.get("host_seen"), asks: true, models: true }, // asks: it passes `mode` and `model` of a message on
+    return { ...(this.get("status") ?? {}), hub: { online: this.hostOnline(), seen: this.get("host_seen"), asks: true, models: true, effort: true },
       skills: { ...this.skillsSummary() } };
   }
 
@@ -1095,7 +1095,7 @@ export class Hub extends DurableObject<Env> {
 
     if (p === "/api/messages" && m === "POST") { // the owner's words answer cards: a run that finds the machine key cannot speak for them
       if (who === "machine") return json({ error: "forbidden" }, 403);
-      const { text = "", reply_to, attachments, thread, client_id, channel, mode, model, run_model } = await readObject(req) ?? {};
+      const { text = "", reply_to, attachments, thread, client_id, channel, mode, model, run_model, effort, run_effort } = await readObject(req) ?? {};
       if (typeof text !== "string" || (reply_to !== undefined && typeof reply_to !== "string")) return json({ error: "bad message" }, 400);
       const room = typeof channel === "string" && channel ? [...listChannelRows(this.mcp.store()), ...this.newChannels()].find((c) => c.slug === channel)?.slug : undefined;
       if (channel !== undefined && channel !== "" && !room) return json({ error: "channel not found" }, 400);
@@ -1106,7 +1106,7 @@ export class Hub extends DurableObject<Env> {
       if (files.some((f) => !this.sql.exec("SELECT 1 FROM media WHERE id = ? LIMIT 1", f.slice(7)).toArray().length))
         return json({ error: "attachment not found" }, 400);
       if (!text.trim() && !files.length) return json({ error: "text required" }, 400);
-      return json(this.ownerMessage(text, reply_to, files, thread === true && /^T-/.test(reply_to ?? ""), client_id as string | undefined, room, chatFields(mode, model, run_model)));
+      return json(this.ownerMessage(text, reply_to, files, thread === true && /^T-/.test(reply_to ?? ""), client_id as string | undefined, room, chatFields(mode, model, run_model, effort, run_effort)));
     }
 
     // The owner's images for a message (paste / drop / pick in the app): images only, ≤ 10 MB, kept with the media.
@@ -1229,15 +1229,17 @@ export class Hub extends DurableObject<Env> {
     }
     if (p === "/api/tasks/retry" && m === "POST") { // owner: retry a failed task; the primary host puts it back in the queue
       if (who === "machine") return json({ error: "forbidden" }, 403);
-      const { id, cli, model } = await readObject(req) ?? {};
+      const { id, cli, model, effort } = await readObject(req) ?? {};
       if (typeof id !== "string" || !TASK_ID.test(id)) return json({ error: "id required" }, 400);
       if (!this.hostSupports("retry"))
         return json({ error: L("The primary machine runs an older Noob and cannot retry tasks yet", "主控机还是旧版 Noob，还不支持重试任务") }, 404);
       const t = taskInfo(this.mcp.store(), id);
       if (!t || t.state !== "failed") return json({ error: "not failed" }, 409);
-      if (model !== undefined && (!isAgentCli(cli) || !validModelId(model))) return json({ error: "invalid model" }, 400);
+      const problem = retryModelProblem(cli, model, effort);
+      if (problem) return json({ error: problem }, 400);
       if (model !== undefined && !this.hostSupports("task_models")) return json({ error: "model selection unavailable" }, 404);
-      this.toInbox({ type: "retry", id, ...(isAgentCli(cli) ? { cli } : {}), ...(model ? { model } : {}) });
+      if (effort !== undefined && !this.hostSupports("model_effort")) return json({ error: "effort selection unavailable" }, 404);
+      this.toInbox({ type: "retry", id, ...(isAgentCli(cli) ? { cli } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
       return json({ ok: true });
     }
     if (p === "/api/tasks/restore" && m === "POST") { // owner: undo a cancel; the primary host puts the task back
@@ -1440,4 +1442,3 @@ export class Hub extends DurableObject<Env> {
     this.settle(0, "ws");
   }
 }
-

@@ -23,6 +23,25 @@ describe("demo server", () => {
     expect(frames.some((f) => f.includes("$status"))).toBe(true);
   });
 
+  test("the demo groups effort variants and applies independent defaults, conversation and task picks", async () => {
+    const hub = createDemoHub({ pace: 0 });
+    const model = "codex:gpt-6.3-astra", run_model = "agy:gemini-4-carbon-low";
+    expect(hub.status().chat?.filter(c => c.id.startsWith("agy:gemini-4-carbon")).length).toBe(1);
+    expect(hub.status().chat?.find(c => c.id === model)?.efforts).toContain("persistent");
+    const patch = { clis: { areas: { general: ["agy", "codex"] } }, router: { efforts: { [model]: "high" } } };
+    expect((await hub.handle("PUT", "/api/settings", patch)).status).toBe(200);
+    expect(hub.status().chat?.find(c => c.id === model)?.defaultEffort).toBe("high");
+    const fields = { model, effort: "persistent", run_model, run_effort: "medium" };
+    const res = await hub.handle("POST", "/api/messages", { text: "Prepare a rollout checklist", ...fields });
+    expect(res.data).toMatchObject(fields);
+    const list = await hub.handle("GET", "/api/tasks?q=rollout");
+    const row = (list.data as { tasks: { model?: string }[] }).tasks[0];
+    expect(row.model).toBe("gemini-4-carbon-medium");
+    const ask = await hub.handle("POST", "/api/messages", { text: "Where is it?", mode: "ask", ...fields });
+    expect((ask.data as { run_effort?: string }).run_effort).toBeUndefined();
+    expect((await hub.handle("POST", "/api/tasks/retry", { cli: "agy", effort: "low" })).status).toBe(400);
+  });
+
   test("answering the open decision closes it", async () => {
     const hub = createDemoHub({ pace: 0 });
     expect(hub.status().decisions.map((d) => d.id)).toEqual(["D-0041", "P-0007", "D-0042"]);

@@ -3,7 +3,7 @@ import { cleanup, effect, openUrl, signal, type JSX, View } from "nsh";
 import { keepsWriting } from "../desk";
 import { type DiscordView, type SlackView, type SettingsView, areaClis, cliName, patches } from "../hub";
 import { L } from "../i18n";
-import { AGENT_CLIS, type ModelPatch, inheritedModel, isAgentCli, modelChoice } from "../models";
+import { AGENT_CLIS, type ModelPatch, inheritedModel, isAgentCli, modelCatalog, modelChoice, resolveSelection } from "../models";
 import { Dropdown, Field, RunnerPick } from "../parts";
 import { Big, Button, colors, dense, H, Icon, Row, Segmented, Switch, T, touch, V } from "../ui";
 import { openSecret, SecretEditor } from "./secrets";
@@ -25,6 +25,8 @@ export function watchModel(view: SettingsView, id: Service): string | undefined 
   const cli = (watchOrder(view, id) ?? view.effective.clis ?? AGENT_CLIS)[0];
   if (!m || !isAgentCli(cli) || m.fixed?.includes(cli)) return;
   const model = m.areas[area]?.[cli] ?? inheritedModel(m, cli, area);
+  const effort = m.efforts?.[m.areas[area]?.[cli] ? area : "general"]?.[cli];
+  if (cli === "agy" && model && effort) return resolveSelection(modelCatalog(m), `agy:${model}`, effort)?.model ?? model;
   return model && cli === "claude" ? modelChoice(`claude:${model}`).name : model ?? undefined;
 }
 

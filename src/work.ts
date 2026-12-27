@@ -1,7 +1,7 @@
 // What used to hang on an agent's role, split into what it was: ability is skills (skills.ts), and here the rules an owner
-// sets per kind of work: CLI order (`[clis.areas]`), models (`[clis.models]`) and autonomy (`[autonomy.areas]`).
+// sets per kind of work: CLI order (`[clis.areas]`), model and effort (`[clis.models]`, `[clis.efforts]`) and autonomy (`[autonomy.areas]`).
 // An area is an automation (a routine's name) or a project (a channel's slug).
-import { AGENT_CLIS, type AgentCli, isAgentCli, validModelId } from "../app/models";
+import { AGENT_CLIS, type AgentCli, type ModelTarget, isAgentCli, isEffort, validModelId } from "../app/models";
 import type { Cfg } from "./core";
 
 /** Who runs every task. Records from before skills carry a role in `agent` (lead, reviewer, …); it stays as history. */
@@ -61,22 +61,33 @@ export function clisFor(meta: Meta, cfg: Cfg): string[] | undefined {
 
 type TaskModels = Partial<Record<AgentCli, string>>;
 
-/** Resolve each runner independently. An unset (or cleared) model inherits from the next area. A retry's model lives
- *  only as long as its CLI pin. `meta.model` records what ran last and never selects the next run's model. */
+/** A model and its effort come from the same scope. Otherwise an area's model would pick up a potentially
+ * incompatible setting from a different model. `meta.model` records what ran last and never selects the next run. */
+export function scopedModel(meta: Meta, cfg: Cfg, cli: AgentCli): ModelTarget | undefined {
+  const target = (model: string, effort: unknown) => ({ cli, model, ...(isEffort(effort) ? { effort } : {}) });
+  if (meta.cli_restore !== undefined && meta.cli === cli && validModelId(meta.retry_model)) return target(meta.retry_model, meta.retry_effort);
+  const own = meta[`model_${cli}`];
+  if (validModelId(own)) return target(own, meta[`effort_${cli}`]);
+  for (const area of [routineOf(meta.source), ...projects(meta), "general"]) {
+    if (!area) continue;
+    const model = cfg.clis?.models?.[area]?.[cli];
+    if (validModelId(model)) return target(model, cfg.clis?.efforts?.[area]?.[cli]);
+  }
+}
+
 export function scopedModels(meta: Meta, cfg: Cfg): TaskModels {
-  const areas = [routineOf(meta.source), ...projects(meta), "general"].filter(Boolean);
   const out: TaskModels = {};
   for (const cli of AGENT_CLIS) {
-    const retry = meta.cli_restore !== undefined && meta.cli === cli ? meta.retry_model : undefined;
-    const own = meta[`model_${cli}`];
-    if (validModelId(retry)) out[cli] = retry;
-    else if (validModelId(own)) out[cli] = own;
-    else for (const area of areas) {
-      const model = cfg.clis?.models?.[area]?.[cli];
-      if (validModelId(model)) { out[cli] = model; break; }
-    }
+    const selected = scopedModel(meta, cfg, cli);
+    if (selected) out[cli] = selected.model;
   }
   return out;
+}
+
+/** A retry pins one attempt only. Clear both parts on completion and whenever the task is reopened. */
+export function restoreCliPin(meta: Meta): Meta {
+  if (meta.cli_restore === undefined) return {};
+  return { cli: meta.cli_restore === "auto" ? undefined : meta.cli_restore, cli_restore: undefined, retry_model: undefined, retry_effort: undefined };
 }
 
 /** Configured models, including the original [clis.<cli>].model. CLI and account defaults apply at launch. */
