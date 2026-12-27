@@ -232,7 +232,23 @@ test('tabs switch with mouse and keyboard and copy the chosen command', async ({
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(primaryCommand);
 });
 
-for (const [width, height] of [[360, 640], [1440, 900]]) {
+for (const route of ['./', './zh-CN/']) {
+  test(`hero phone stays above the installation panel on ${route}`, async ({ page }) => {
+    await page.goto(route);
+    const phone = page.locator('.hero .phone img:visible');
+    await phone.evaluate((img: HTMLImageElement) => img.decode());
+    await page.evaluate(() => document.fonts.ready);
+    for (const [width, height] of [[701, 768], [768, 1024], [1000, 760], [1001, 650], [1280, 800], [1440, 900], [1920, 1080]]) {
+      await page.setViewportSize({ width, height });
+      const image = await phone.boundingBox();
+      const panel = await page.locator('#install').boundingBox();
+      expect(image!.y + image!.height + 16, `at ${width} × ${height}`).toBeLessThanOrEqual(panel!.y);
+      expect(image!.x + image!.width).toBeLessThanOrEqual(width);
+    }
+  });
+}
+
+for (const [width, height] of [[360, 640], [1280, 800], [1440, 900]]) {
   test(`installation follows hero in first viewport at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     for (const route of ['./', './zh-CN/']) {
