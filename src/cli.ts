@@ -901,7 +901,7 @@ async function drainAndExit(why: string, host: string) {
 
 function beat(cfg: Cfg) {
   const s = sample(cfg);
-  const blocked = draining || (running > 0 && !!exclusiveRunning(hostName(cfg), runningIds)) || !!leaseHeld();
+  const blocked = draining ? "draining" : running > 0 && exclusiveRunning(hostName(cfg), runningIds) ? "exclusive" : leaseHeld() ? "bench" : undefined;
   heartbeat(cfg, running, s, hostSlots(s, cfg, running, blocked));
 }
 
@@ -1812,7 +1812,7 @@ async function daemon(cfg: Cfg) {
   const sessions = new ChatSessions();
   const every = (cfg.host?.tick_seconds ?? 60) * 1000;
   try { resetAgents(); } catch {} // the previous daemon's agents are gone; their pids may be anything now
-  console.log(`noob daemon on ${host} caps=${hostCaps(cfg).join(",")} tick=${every / 1000}s parallel≤${cfg.host?.max_parallel ?? "cores/3"}`);
+  console.log(`noob daemon on ${host} caps=${hostCaps(cfg).join(",")} tick=${every / 1000}s parallel≤${cfg.host?.max_parallel ?? "auto"}`);
   onSettingsSaved((summary) => locked(async () => {
     sessions.clear();
     closeChatSpares();

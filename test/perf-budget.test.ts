@@ -334,7 +334,7 @@ describe("primary bridge and local server optimizations", () => {
     };
     const nextBeat = {
       ...base,
-      hosts: [{ ...base.hosts[0], seen: 61000, stats: { cpuBusyPct: 22, memFreePct: 68 } }],
+      hosts: [{ ...base.hosts[0], seen: 61000, stats: { cpuBusyPct: 22, memFreePct: 68 }, capacity: { source: "global", limit: null, reason: "cpu" } }],
       active: [{ id: "T-0001", activity: { at: "t2", step: "b" }, findings: [{ text: "y", at: "t2" }] }],
     };
     expect(statusShape(nextBeat)).toBe(statusShape(base));

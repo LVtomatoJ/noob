@@ -46,6 +46,12 @@ How Noob looks and why. [`app/ui/README.md`](app/ui/README.md) covers the compon
 - In Automations the time ruler follows a horizontal drag. A tap or release settles on a start with the `move` spring, instantly with reduced motion. Each stop has the same room, even a minute apart. The time, count and rows change together at the stop. Only live runs get the ring and breathing step. The usual row press, hover and keyboard focus apply.
 - The model picker opens and closes with the usual phone sheet or window dialog. The trigger, provider buttons, rows and stars use the same press, hover and keyboard focus as other controls. A filter or search updates the list in place and returns it to the top. The check marks the current model. Starring a model changes only the star and the Favorites list. Reduced motion skips the transitions.
 
+### Task assignment and advanced settings
+
+- Rows, menus, steppers and buttons reuse the usual hover and press feedback (`duration.quick`) and immediate keyboard focus. The assignment sheet follows a swipe and settles with the system sheet. A machine menu uses `menuEnter` and closes on selection or dismissal.
+- The selected tab moves with `Segmented` and switches use `motion.move`. Navigation and the save notice use the existing settings transitions. With reduced motion, change selection, show the destination and dismiss surfaces without travel.
+- Capacity, reasons, edit fields, errors and saving labels change in place in both modes. The user needs stable controls while typing and comparing machines. No new progress animation or drag gesture.
+
 ## The mark
 
 - A cap with a propeller, the beginner's hat: the app icon without its tile. It is drawn on an 18 unit grid, one unit per pixel at its smallest size, so its straight edges stay sharp there.

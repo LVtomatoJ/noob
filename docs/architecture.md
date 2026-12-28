@@ -33,6 +33,16 @@
 - The live channel `/api/stream?v=2&chat=1` includes short-lived `$chat` frames with the message ID, stage, optional round, model, lookup category and task count. The next model round shows the successful lookups it is reviewing. These fields travel on existing frames and leave no rows in the feed. Tool arguments, results and draft responses stay off this channel. Older clients can ignore the new fields.
 - To investigate a slow reply, read `brain.jsonl` in the primary's Noob home. Compare `transport_ms` with `before_ms` (queue and preparation) and `first_reply_ms` (start of processing to the posted reply). Their sum is `end_to_end_ms`. The model round times in `model_ms` include any fallback attempts. `first_output_ms` marks the first output signal a runner emitted, which can arrive before an answer is ready. For a chat turn, `continuity` shows how it started. `fresh` means full context, `process` means a live CLI and `history` means a replay from memory. The log includes the start of each owner message and stays on the primary.
 
+## Machine capacity
+
+In Machines → Assign tasks the fleet limit is automatic or a fixed 1–32 tasks per machine. In automatic mode each machine takes the smaller of its CPU and memory estimates, rounded down to a minimum of 1 task. The defaults are 3 cores and 6 GB per task. These estimates do not reserve memory. CPU, memory and disk pressure can still reduce intake under either mode.
+
+The shared `host.max_parallel` is a number or `null` for automatic. An entry in `fleet.host_parallel` is a number, `"auto"`, 0 to pause, or `null` to resume following the fleet. An explicit `[host] max_parallel` in `config.local.toml` wins on its machine. A pause leaves running work and the primary's coordination in place. Settings → Advanced settings edits shared resource thresholds, timeouts, retries and idle behavior. Changes apply as machines pick up the settings through the usual sync.
+
+The picker checks the peer's reported free slots before yielding to a higher priority. It subtracts any additional tasks already claimed since that heartbeat. Older peers without a free count use their resource readings. An owner pin or required capability still constrains placement.
+
+The machine reports the limit source and reason for throttling in its existing lazy heartbeat. For three machines this adds zero scheduled requests and zero extra rows written per day, including when nobody is watching. The app calculates previews from the last readings. One save reuses the existing owner settings request and inbox delivery.
+
 ## One agent, and its skills
 
 Every task is run by the same agent, Noob. What differs between tasks is what the run is given:

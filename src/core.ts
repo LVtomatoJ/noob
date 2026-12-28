@@ -7,6 +7,7 @@ import { machineName } from "./machine";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { AGENT, clisFor, defaultClis } from "./work";
 import { AGENT_CLIS, isAgentCli } from "../app/models";
+import { type Capacity, parallelFor, pressureOf } from "../app/execution";
 import * as sync from "./sync";
 import { recoverMemory, snapshotMemory } from "./integrity";
 import { BUILTIN_ROUTINES } from "./builtin-routines";
@@ -43,7 +44,7 @@ function merge(a: any, b: any): any {
 export const isEnglish = (): boolean => /^en/i.test(String(loadConfig().owner?.language ?? ""));
 export const L = (en: string, zh: string): string => (isEnglish() ? en : zh);
 
-export function loadConfig(): Cfg {
+export function configSnapshot() {
   const read = (f: string) => (existsSync(P(f)) ? Bun.TOML.parse(readFileSync(P(f), "utf8")) : {});
   // noop.toml = machine-local bootstrap (Worker url + machine token), outside DATA because DATA itself comes from the Worker
   // settings.json = changes made from the UI (shared via the data repo), applied over config.toml; config.local.toml wins last
@@ -51,7 +52,12 @@ export function loadConfig(): Cfg {
   if (slack) boot.slack = { app_token: slack.app_token, user_token: slack.user_token }; // of these only the tokens (docs/slack.md)
   const ui = existsSync(P("settings.json")) ? JSON.parse(readFileSync(P("settings.json"), "utf8")) : {};
   const local = read("config.local.toml") as Cfg;
-  const cfg: Cfg = merge(merge(merge(boot, read("config.toml")), ui), local);
+  const shared: Cfg = merge(read("config.toml"), ui);
+  const cfg: Cfg = merge(merge(boot, shared), local);
+  // Resolve once per pull. All consumers (including coordinator-only routines) see the same limit.
+  const name = hostName(cfg);
+  const choice = parallelFor(name, cfg.host?.max_parallel ?? null, cfg.fleet?.host_parallel, local.host?.max_parallel);
+  if (choice.source !== "global") cfg.host = { ...cfg.host, max_parallel: choice.limit, parallel_source: choice.source };
   // built-in routines (src/builtin-routines.ts) unless config.toml defines one of the same name
   cfg.routine = Array.isArray(cfg.routine) ? cfg.routine : [];
   for (const b of BUILTIN_ROUTINES) if (!cfg.routine.some((r: any) => r.name === b.name)) {
@@ -83,8 +89,10 @@ export function loadConfig(): Cfg {
     discord_bot_token: "HUB_DISCORD_BOT_TOKEN", discord_channel: "HUB_DISCORD_CHANNEL", discord_webhook: "HUB_DISCORD_WEBHOOK",
   };
   for (const [k, env] of Object.entries(envMap)) if (process.env[env]) cfg.notify[k] = process.env[env];
-  return cfg;
+  return { cfg, shared, ui };
 }
+
+export const loadConfig = (): Cfg => configSnapshot().cfg;
 
 export const hostName = (cfg: Cfg): string =>
   process.env.HUB_HOST || cfg.host?.name || machineName();
@@ -422,7 +430,7 @@ export const workerDisabled = (cfg: Cfg): boolean =>
   (cfg.host?.max_parallel ?? 1) <= 0;
 
 export type HostBeat = { host: string; caps: string[]; seen: string; busy: number; version: string; stats?: any;
-  /** How many tasks it may run at once, and how many more it would take now. */ slots?: number; free?: number;
+  /** How many tasks it may run at once, and how many more it would take now. */ slots?: number; free?: number; capacity?: Capacity;
   /** True when this host has disabled task execution; older heartbeats omit it. */ worker_disabled?: boolean;
   /** The noob code this host runs: its commit and that commit's page. */ rev?: string; rev_url?: string;
   /** Its private IPv4 address on the local network; absent when none can be found. */ lan?: string;
@@ -498,14 +506,16 @@ export const setBeatAccounts = (fn: (cfg: Cfg) => unknown[]) => { beatAccounts =
 
 /** The heartbeat's `seen` is stamped in the server's time: other machines judge "online" by it, and a machine with a
  *  wrong clock otherwise drops off the fleet while it runs (T-12561). */
-export function heartbeat(cfg: Cfg, busy: number, stats?: unknown, cap?: { slots: number; free: number }) {
+export function heartbeat(cfg: Cfg, busy: number, stats?: unknown, cap?: { slots: number; free: number; reason?: Capacity["reason"] }) {
   let accounts: unknown[] | undefined;
   try { accounts = beatAccounts?.(cfg); } catch {}
   const host = hostName(cfg);
   const f = P("fleet", "hosts", `${host}.json`);
   mkdirSync(dirname(f), { recursive: true });
   const hasAccount = !accounts || accounts.some((a) => (a as { active?: boolean }).active);
-  const slots = cap ? { slots: cap.slots, free: hasAccount ? cap.free : 0 } : {};
+  const capacity: Capacity = { source: cfg.host?.parallel_source ?? "global", limit: cfg.host?.max_parallel ?? null,
+    reason: workerDisabled(cfg) ? "paused" : !hasAccount ? "account" : cap?.reason };
+  const slots = cap ? { slots: cap.slots, free: hasAccount ? cap.free : 0, capacity } : {};
   writeFileSync(f, JSON.stringify({ host, caps: hostCaps(cfg), seen: new Date(Date.now() + sync.clockSkewMs()).toISOString().replace(/\.\d+Z$/, "Z"), busy, version: "1", worker_disabled: workerDisabled(cfg) || undefined, stats, ...slots, ...runningRev(), lan: lanAddress(), update: updateState(), activity: agentActivity.size ? Object.fromEntries(agentActivity) : undefined, accounts } satisfies HostBeat, null, 2));
 }
 
@@ -535,13 +545,35 @@ export function onlineWorkers(cfg: Cfg): HostBeat[] {
 
 const reqList = (s?: string) => (s ?? "").split(",").map((x) => x.trim()).filter(Boolean);
 
+/** Claims sync before the next lazy heartbeat. Count newly occupied slots once, never infer that a blocked slot
+ *  has reopened from a missing task. The dashboard and the picker must agree between beats. */
+export function withClaims(h: HostBeat, count: number): HostBeat {
+  const extra = count - (h.busy ?? 0);
+  if (extra <= 0) return h;
+  const free = h.free == null ? undefined : Math.max(0, h.free - extra);
+  const capacity = h.capacity && free === 0 && !h.capacity.reason ? { ...h.capacity, reason: "full" as const } : h.capacity;
+  return { ...h, busy: count, free, capacity };
+}
+
+function dispatchPeers(cfg: Cfg): HostBeat[] {
+  const hosts = onlineHosts(cfg).filter((h) => h.host !== hostName(cfg) && !h.worker_disabled);
+  if (!hosts.length) return [];
+  const counts = new Map<string, number>();
+  for (const file of list(P("tasks", "active"), /^T-.*\.md$/)) {
+    const host = readDoc(file).meta.claimed_by;
+    if (host) counts.set(host, (counts.get(host) ?? 0) + 1);
+  }
+  return hosts.map((h) => withClaims(h, counts.get(h.host) ?? 0));
+}
+
 /** Should this host leave the task for a preferred, currently-online host? */
-function yieldToPreferred(meta: Record<string, string>, caps: string[], cfg: Cfg): boolean {
+function yieldToPreferred(meta: Record<string, string>, caps: string[], cfg: Cfg, peers: () => HostBeat[]): boolean {
   const prefer = reqList(meta.prefer);
   if (!prefer.length || prefer.every((r) => caps.includes(r))) return false;
   const waitMs = (cfg.fleet?.prefer_wait_minutes ?? 10) * 60_000;
-  if (Date.now() - Date.parse(meta.created) > waitMs) return false; // waited long enough
-  return onlineHosts(cfg).some((h) => h.host !== hostName(cfg) && prefer.every((r) => h.caps.includes(r)));
+  if (waitMs <= 0 || Date.now() - Date.parse(meta.created) >= waitMs) return false; // waited long enough
+  return peers().some((h) => prefer.every((r) => h.caps.includes(r))
+    && matches(meta, h.caps) && hostHasRoom(h));
 }
 
 /** The owner's machine priority (`fleet.host_priority`, e.g. { "omarchy-lb": 10, "macbook": -5 }; settable from settings.json).
@@ -549,43 +581,41 @@ function yieldToPreferred(meta: Record<string, string>, caps: string[], cfg: Cfg
  *  and the task's own `prefer` still win. */
 export const hostPriority = (cfg: Cfg, host: string): number => Number(cfg.fleet?.host_priority?.[host] ?? 0) || 0;
 
-/** Device condition: an online machine counts as free for more work only with CPU and memory headroom. */
+/** The worker knows its own limits, accounts, exclusive runs and drain state. Only estimate on older beats. */
 export const hostHasRoom = (h: HostBeat): boolean => {
+  if (h.worker_disabled || (h.slots != null && h.busy >= h.slots)) return false;
+  if (h.free != null) return h.free > 0;
   const s = h.stats;
   if (!s) return h.busy === 0;
-  return heartPressure(s) < 0.75 && (s.memFreePct == null || s.memFreePct >= 15) && (s.diskFreeGB == null || s.diskFreeGB >= 5);
+  return pressureOf(s) < 0.75 && (s.memFreePct == null || s.memFreePct >= 15) && (s.diskFreeGB == null || s.diskFreeGB >= 5);
 };
 
 /** Leave the task for a higher-priority online machine that can run it and has room. Like `prefer`, the wait lapses after
  *  `prefer_wait_minutes`, so a busy or broken preferred machine never holds the queue. */
-function yieldToPriority(meta: Record<string, string>, cfg: Cfg): boolean {
+function yieldToPriority(meta: Record<string, string>, cfg: Cfg, peers: () => HostBeat[]): boolean {
   const table = cfg.fleet?.host_priority;
   if (!table || !Object.keys(table).length) return false;
   const waitMs = (cfg.fleet?.prefer_wait_minutes ?? 10) * 60_000;
   const since = Date.parse(meta.planned || meta.created);
-  if (!Number.isNaN(since) && Date.now() - since > waitMs) return false;
-  const me = hostName(cfg), mine = hostPriority(cfg, me), prefer = reqList(meta.prefer);
-  return onlineHosts(cfg).some((h) => h.host !== me && hostPriority(cfg, h.host) > mine && matches(meta, h.caps)
+  if (waitMs <= 0 || Date.now() - since >= waitMs) return false;
+  const mine = hostPriority(cfg, hostName(cfg)), prefer = reqList(meta.prefer);
+  return peers().some((h) => hostPriority(cfg, h.host) > mine && matches(meta, h.caps)
     && prefer.every((r) => h.caps.includes(r)) && hostHasRoom(h));
 }
-
-/** A host's CPU pressure as its heartbeat reports it (0-1): measured utilisation when known, else load/cores. */
-const heartPressure = (s: any): number => (s?.cpuBusyPct == null ? (s?.loadRatio ?? 0) : s.cpuBusyPct / 100);
 
 /** Heavy work goes to the least-loaded capable online host. When no host has heavy headroom the copy waits forever
  *  and nothing says so: evolve-deep T-0032 sat 9h behind the 25% free-memory gate on the only online host, which sat
  *  at 17% of 24 GB. Like yieldToPreferred, that gate lapses after `heavy_wait_minutes` — memory only: the CPU side
  *  still holds, and allowedParallel already refuses to dispatch anything below the hard memory floor. */
-function yieldHeavy(meta: Record<string, string>, cfg: Cfg, myLoad: number, heavyOk: boolean): boolean {
+function yieldHeavy(meta: Record<string, string>, cfg: Cfg, myLoad: number, heavyOk: boolean, peers: () => HostBeat[]): boolean {
   if (meta.weight !== "heavy") return false;
   if (!heavyOk) {
     const created = Date.parse(meta.created ?? "");
     if (Number.isNaN(created) || Date.now() - created < (cfg.resources?.heavy_wait_minutes ?? 60) * 60_000) return true;
     return myLoad >= (cfg.resources?.heavy_max_load ?? 0.5); // never start heavy work on a saturated host
   }
-  const me = hostName(cfg);
-  return onlineHosts(cfg).some((h) => h.host !== me && matches(meta, h.caps) && h.stats
-    && heartPressure(h.stats) + 0.2 < myLoad && h.busy === 0);
+  return peers().some((h) => matches(meta, h.caps) && hostHasRoom(h) && h.stats
+    && pressureOf(h.stats) + 0.2 < myLoad && h.busy === 0);
 }
 
 /** `weight: exclusive` starts only on a host with 0 running tasks, and while it runs the host starts nothing else (see
@@ -623,12 +653,19 @@ export function exclusiveRunning(host: string, ids?: Set<string>): string | null
  *  for it" (accounts.ts taskAccount), so a task no account here can run now stays in the inbox for another host instead
  *  of being claimed and put back — each such round trip is two commits to the Durable Object. */
 export function pickTask(cfg: Cfg, myLoad = 0, heavyOk = true, running = 0, canStart: (meta: Record<string, string>) => boolean = () => true, benchBusy = false): string | null {
+  if (workerDisabled(cfg)) return null;
   const caps = hostCaps(cfg);
+  let snapshot: HostBeat[] | undefined;
+  const peers = () => snapshot ??= dispatchPeers(cfg);
+  const planWait = (cfg.fleet?.plan_wait_minutes ?? 3) * 60_000;
   const rank: Record<string, number> = { urgent: 0, high: 1, normal: 2, low: 3 };
   const cands = list(P("tasks", "inbox"), /^T-.*\.md$/)
     .map((p) => ({ p, m: readDoc(p).meta }))
     // the planner decides where a task runs first; unplanned tasks wait for it (at most plan_wait_minutes)
-    .filter(({ m }) => (m.planned || Date.now() - Date.parse(m.created ?? "") > (cfg.fleet?.plan_wait_minutes ?? 3) * 60_000) && matches(m, caps) && chooseCli(m, cfg) && !yieldToPreferred(m, caps, cfg) && !yieldToPriority(m, cfg) && !yieldHeavy(m, cfg, myLoad, heavyOk) && !(benchBusy && isBench(m)) && canStart(m))
+    .filter(({ m }) => (m.planned || planWait <= 0 || Date.now() - Date.parse(m.created ?? "") >= planWait)
+      && matches(m, caps) && chooseCli(m, cfg) && !yieldToPreferred(m, caps, cfg, peers)
+      && !yieldToPriority(m, cfg, peers) && !yieldHeavy(m, cfg, myLoad, heavyOk, peers)
+      && !(benchBusy && isBench(m)) && canStart(m))
     .sort((a, b) => (rank[a.m.priority] ?? 2) - (rank[b.m.priority] ?? 2) || a.p.localeCompare(b.p));
   const top = cands[0];
   if (!top) return null;
