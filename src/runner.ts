@@ -11,6 +11,7 @@ import { executionTarget, judgeOrder, nativeEffort, readyForEffort, resolveRoute
 export { startModel } from "./model-routing";
 import { parseModelId } from "../app/models";
 import { AGY_DEFAULT_MODEL, agyEligibilityEOF, agyError, agyInitModel, agyMessages, agyResult, agySettingsJson, agyStartupDisconnect, agyTextDelta, agyToolStep, agyUserMessage } from "./agy-output";
+import { recordClaudeRateLimit, recordCodexRateLimits } from "./quota";
 import { codexExec, codexMessage, codexTurnError } from "./codex-output";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -576,6 +577,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   const stream: Input | undefined = streamed ? claudeInput(pipe, prompt, steering) : turn ?? (agyOpen ? agyInput(pipe, prompt, steering!) : undefined);
   const exited = proc.exited.finally(mcp.close);
   const tid = extraEnv.NOOB_TASK || basename(logFile).match(/^([A-Z]-[\w-]*?\d{4})-\d{10,}/)?.[1];
+  const accountKey = extraEnv.NOOB_ACCOUNT_KEY || "";
   if (tid) { agentProcs.set(tid, proc); try { registerAgent(tid, proc.pid); } catch {} }
   // from here on, not after the streams end: a command the killed agent left behind may hold them open
   const swept = proc.exited.then((code) => (code === 137 ? stopScope(scope) : undefined));
@@ -613,6 +615,9 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
     if (inputEvent === "replay") return "";
     if (inputEvent === "failed") { resultText = undefined; assistantText = ""; } // an earlier result mustn't hide a quota wall on the owner's next turn
     if (cli === "claude") {
+      if (e.type === "rate_limit_event" && accountKey) {
+        try { recordClaudeRateLimit(accountKey, e.rate_limit_info ?? e); } catch {}
+      }
       const field = e.type === "result" && e.num_turns === 0 ? "result"
         : e.type === "system" && e.subtype === "informational" && e.level === "warning" ? "content" : undefined;
       if (field && typeof e[field] === "string" && e[field].startsWith("UserPromptSubmit operation blocked by hook:")) {
@@ -626,6 +631,10 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
       }
     }
     if (codexJson) {
+      if (e.type === "rate_limits") {
+        if (accountKey) try { recordCodexRateLimits(accountKey, e.rateLimits); } catch {}
+        return "";
+      }
       if (e.item && ["item.started", "item.updated", "item.completed"].includes(e.type)) {
         const id = e.item.id, step = progress.codex(e.item, inFlight.get(id)?.step);
         if (e.type === "item.completed") inFlight.delete(id);

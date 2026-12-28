@@ -7,6 +7,7 @@
 import { existsSync, statSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { type AccountQuota } from "../app/quota";
 import { AGENT_CLIS, type Cfg, L, P, allowedClis, cliName, failoverAllowed, hm, hostName, journal, setBeatAccounts, HOME_DIR, isEnglish, which } from "./core";
 import { accountModel } from "./model-routing";
 import { clisFor, defaultClis } from "./work";
@@ -242,7 +243,7 @@ export function agyGatewayAuth(dir = join(homedir(), ".gemini", "antigravity-cli
   return null;
 }
 
-function usesGateway(a: Account): boolean {
+export function usesGateway(a: Account): boolean {
   if (a.auth) return a.auth === "api";
   if (a.cli === "agy") return !!agyGatewayAuth(a.default ? undefined : a.dir);
   const dir = a.default ? join(homedir(), a.cli === "claude" ? ".claude" : ".codex") : a.dir;
@@ -820,7 +821,22 @@ export function accountIdentity(a: Account, shared: Record<string, string> = cac
 }
 
 export type AccountInfo = { cli: string; name: string; label?: string; priority?: number; auth: "oauth" | "api"; mode: AuthMode; identity?: string; active?: boolean;
-  state: "ok" | "cooldown" | "login" | "off"; until?: string; model?: string };
+  state: "ok" | "cooldown" | "login" | "off"; until?: string; model?: string; quota?: AccountQuota };
+
+/** Cached subscription quota written by src/quota.ts (~/.noob/accounts/quota.json), invalidated on credential change. */
+function readCachedQuota(a: Account): AccountQuota | undefined {
+  let entry: { quota?: AccountQuota; cred?: number; key?: string } | undefined;
+  try { entry = JSON.parse(readFileSync(join(HOME, "quota.json"), "utf8"))?.accounts?.[key(a)]; } catch { return undefined; }
+  if (!entry?.quota?.windows?.length) return undefined;
+  if ((entry.key ?? "") !== sharedKeyId(a)) return undefined;
+  if (entry.cred !== undefined && credStamp(a) > entry.cred) return undefined;
+  return entry.quota;
+}
+
+/** Whether an account is currently parked waiting for login. */
+export function accountNeedsLogin(a: Account): boolean {
+  return !!load().accounts[key(a)]?.needs_login;
+}
 
 /** Structured account states for this machine (its heartbeat → the app's machine page): every account, which
  *  mode the owner pinned, and which one the next run uses. */
@@ -834,8 +850,10 @@ export function accountsInfo(cfg: Cfg): AccountInfo[] {
       const st = s.accounts[key(a)] ?? {};
       const cool = !!st.cooldown_until && Date.parse(st.cooldown_until) > Date.now();
       const pref = accountPrefs(cfg)[prefKey(a)];
-      return { cli: a.cli, name: a.name, model: accountModel(cfg, c, a.default ? undefined : a.dir), label: pref?.label || undefined, priority: pref?.priority, auth: a.auth ?? (usesGateway(a) ? "api" : "oauth"), mode, identity: accountIdentity(a),
-        active: !!using && key(using) === key(a), state: !enabled(a, cfg) ? "off" : st.needs_login ? "login" : cool ? "cooldown" : "ok", until: cool ? st.cooldown_until : undefined };
+      const auth = a.auth ?? (usesGateway(a) ? "api" : "oauth");
+      const quota = auth !== "api" ? readCachedQuota(a) : undefined;
+      return { cli: a.cli, name: a.name, model: accountModel(cfg, c, a.default ? undefined : a.dir), label: pref?.label || undefined, priority: pref?.priority, auth, mode, identity: accountIdentity(a),
+        active: !!using && key(using) === key(a), state: !enabled(a, cfg) ? "off" : st.needs_login ? "login" : cool ? "cooldown" : "ok", until: cool ? st.cooldown_until : undefined, ...(quota ? { quota } : {}) };
     });
   });
 }

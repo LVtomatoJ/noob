@@ -368,4 +368,32 @@ describe("AI accounts", () => {
     expect(app.dialogs().length).toBe(3);
     expect(sent[1]).toEqual({ name: prefix + "API_KEY", value: null });
   });
+
+  test("subscription quota bars and reset times render on account rows and in the detail editor", async () => {
+    const reset5h = new Date(Date.now() + 135 * 60_000).toISOString();
+    const reset7d = new Date(Date.now() + 72 * 3600_000).toISOString();
+    const accounts = [{
+      cli: "claude", name: "default", auth: "oauth", mode: "auto", state: "ok", active: true,
+      quota: {
+        checkedAt: new Date(Date.now() - 120_000).toISOString(),
+        plan: "Max",
+        windows: [
+          { id: "five_hour", kind: "session" as const, usedPct: 38, resetsAt: reset5h, windowMins: 300 },
+          { id: "seven_day", kind: "weekly" as const, usedPct: 56, resetsAt: reset7d, windowMins: 10080 },
+        ],
+      },
+    }];
+    const app = await open("./App.tsx", { ...wide, network: {
+      ...server([]),
+      [`GET ${URL}/api/status`]: { body: { ...status, hosts: [{ ...status.hosts[0], accounts }] } },
+    } });
+    await go(app, "settings");
+    await app.press("id:settings-tab-claude");
+    await app.waitFor("id:account-quota-bars-default");
+    expect(app.shows("text:/62% · /")).toBe(true);
+    await app.press("id:account-default");
+    await app.waitFor("id:account-quota-detail");
+    expect(app.shows("id:account-quota-detail-five_hour")).toBe(true);
+    expect(app.shows("id:account-quota-detail-seven_day")).toBe(true);
+  });
 });

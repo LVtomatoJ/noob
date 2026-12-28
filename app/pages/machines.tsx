@@ -6,8 +6,11 @@ import { type Desk, keepsWriting } from "../desk";
 import { activityLine, cliName, doing, type HostInfo, loadOf, type SettingsView, updateLine } from "../hub";
 import { L } from "../i18n";
 import { ago, clock, fieldLook, PrimaryBadge, RunnerPick, since } from "../parts";
+import { type AccountQuota, nextResetAt, pickBestQuota, tightestRemainingPct } from "../quota";
+import { QuotaCompact, resetCountdown } from "../quota-view";
 import { accountTitle } from "../settings/accounts";
 import { privName } from "../settings/parts";
+import { ModelIcon } from "../ui/model-picker";
 import { BarButton, Button, Card, Code, colors, controlFont, corner, dense, duration, fieldFocus, focusRing, Group, H, hovered, Icon, Live, Meter, NumberField, Panel, Ring, Row, RowLine, Screen, T, V, well } from "../ui";
 
 export const RUNNERS = ["claude", "codex", "agy"];
@@ -101,7 +104,11 @@ export function quota(hosts: Machine[], cli: string, now: number) {
   ].filter(Boolean).join(" · ") || (installed ? L("No account in use", "没有启用的账号") : L("Not on any machine that is online", "在线的机器都没装"));
   const warning = next ? L(`Back at ${clock(next)}`, `${clock(next)} 恢复`) : cooling ? L("Out of quota", "额度用完") : login ? L("Sign-in needed", "需要登录") : "";
   const short = ok ? L("Usable", "可用") : paused ? L("Paused", "已暂停") : installed ? L("Installed", "已安装") : L("Not installed", "没装");
-  return { ok, ready, cooling, login, note, warning, short, next: next && clock(next) };
+  const quotas = [...best.values()].map((a) => a.quota).filter((q): q is AccountQuota => !!q?.windows.length);
+  const lefts = quotas.map((q) => tightestRemainingPct(q, now)).filter((n): n is number => n !== null);
+  const bestLeft = lefts.length ? Math.round(Math.max(...lefts)) : null;
+  const reset = quotas.map((q) => nextResetAt(q, now)).filter((t): t is string => !!t).sort((a, b) => Date.parse(a) - Date.parse(b))[0];
+  return { ok, ready, cooling, login, note, warning, short, next: next && clock(next), bestLeft, resetIn: reset ? resetCountdown(reset, now) : "" };
 }
 
 /** The code most machines run; the primary's when it is a draw. Hashes only: which one is newer cannot be told from here. */
@@ -452,6 +459,11 @@ function Quota(props: { hosts: Machine[]; now: number; onPress: () => void; test
             <V testID={`quota-${x().cli}`} gap={4} style={{ flex: x().cli === "claude" ? 1.25 : x().cli === "agy" ? 1.15 : 1, paddingLeft: windowSize().width < 360 ? 8 : 12, paddingRight: 6, borderLeftWidth: i() ? 1 : 0, borderColor: colors.line }}>
               <T t="subh" w={600}>{cliName(x().cli)}</T>
               <T t="foot" num c={colors.muted}>{x().ok ? L(`${x().ok} usable`, `${x().ok} 个可用`) : x().warning ? L("None usable", "暂无可用") : x().short}</T>
+              <If when={x().bestLeft !== null && !x().warning}>
+                <T t="cap" num c={x().bestLeft! <= 20 ? colors.warn : colors.muted}>
+                  {`${L(`${x().bestLeft}% left`, `剩 ${x().bestLeft}%`)}${x().resetIn ? ` · ${x().resetIn}` : ""}`}
+                </T>
+              </If>
               <If when={x().warning}><T t="foot" num c={colors.warn}>{x().warning}</T></If>
             </V>
           )}</Each>
@@ -466,38 +478,58 @@ function Accounts(props: { desk: Desk; hosts: Machine[]; now: number }) {
   const manage = () => props.desk.openSettings("claude");
   // Keep conflicting reports separate, even when machines share a login.
   const rows = computed(() => {
-    const result = new Map<string, { cli: string; account: string; hosts: string[]; state: string; warn: boolean }>();
+    const result = new Map<string, { cli: string; account: string; hosts: string[]; state: string; warn: boolean; quotas: { quota?: AccountQuota }[] }>();
     for (const cli of RUNNERS) for (const h of props.hosts) for (const a of h.accounts ?? []) {
       if (a.cli !== cli) continue;
       const state = stateOf(a, props.now);
       const key = JSON.stringify([cli, a.name, a.identity, a.label, state, a.until, !!a.active]);
-      const row = result.get(key) ?? { cli, hosts: [], account: a.name === "default" && !a.label ? cli === "claude" ? L("Default", "默认") : L("Local login", "各机器自己的登录") : privName(accountTitle(a)),
+      const row = result.get(key) ?? { cli, hosts: [], quotas: [], account: a.name === "default" && !a.label ? cli === "claude" ? L("Default", "默认") : L("Local login", "各机器自己的登录") : privName(accountTitle(a)),
         state: a.active && state === "ok" ? L("In use", "使用中") : accountState(a, props.now), warn: state === "cooldown" || state === "login" };
       row.hosts.push(h.host);
+      if (a.quota && state !== "off") row.quotas.push({ quota: a.quota });
       result.set(key, row);
     }
     return [...result.entries()];
   });
   return (
     <If when={props.desk.wide()} else={<Quota hosts={props.hosts} now={props.now} testID="manage-accounts" onPress={manage} />}>
-      <Group title={quotaTitle()} testID="quota" trailing={<Button variant="ghost" size={dense() ? "sm" : "md"} testID="manage-accounts" label={L("Manage accounts", "管理账号")} onPress={manage} />}>
-        <H style={{ paddingHorizontal: 14, minHeight: 32 }}>
-          <Each of={[L("Runner", "运行器"), L("Account", "账号"), L("Machines", "在哪台"), L("Status", "状态")]} key={(t) => t}>
-            {(t, i) => <T t="cap" c={colors.muted} align={i() === 3 ? "right" : undefined} style={{ flex: i() === 0 ? 0.7 : 1 }}>{t()}</T>}
-          </Each>
+      <V gap={8} testID="quota">
+        <H style={{ justifyContent: "space-between", alignItems: "center" }}>
+          <T t="subh" w={600} header style={{ fontSize: 13.5, lineHeight: 20 }}>{quotaTitle()}</T>
+          <Button variant="ghost" size={dense() ? "sm" : "md"} testID="manage-accounts" label={L("Manage accounts", "管理账号")} onPress={manage} />
         </H>
-        <Each of={rows()} key={([key]) => key}>{(item) => {
-          const x = () => item()[1];
-          return <H style={{ paddingHorizontal: 14, paddingVertical: 9 }}>
-            <RowLine /><T t="row" w={600} style={{ flex: 0.7 }}>{cliName(x().cli)}</T><T t="row" style={{ flex: 1 }}>{x().account}</T>
-            <T t="row" c={colors.muted} style={{ flex: 1 }}>{x().hosts.join(L(", ", "、"))}</T>
-            <T t="row" num c={x().warn ? colors.warn : colors.text} align="right" style={{ flex: 1 }}>{x().state}</T>
-          </H>;
-        }}</Each>
-        <Each of={RUNNERS.filter((cli) => !rows().some(([, x]) => x.cli === cli))} key={(cli) => cli}>{(cli) => (
-          <Row title={cliName(cli())} testID={`quota-${cli()}`} sub={quota(props.hosts, cli(), props.now).note} subLines={0} />
-        )}</Each>
-      </Group>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
+          <Each of={rows()} key={([key]) => key}>{(item) => {
+            const x = () => item()[1];
+            const best = () => pickBestQuota(x().quotas);
+            return (
+              <Card style={{ flexBasis: 340, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
+                <V gap={2} style={{ paddingHorizontal: 16, paddingVertical: 13 }}>
+                  <H gap={8} style={{ justifyContent: "space-between", alignItems: "center" }}>
+                    <H gap={8} style={{ flexShrink: 1, minWidth: 0 }}>
+                      <ModelIcon cli={x().cli} size={18} />
+                      <T t="row" w={600} lines={1}>{cliName(x().cli)}</T>
+                      <T t="subh" c={colors.muted} lines={1} style={{ flexShrink: 1 }}>{x().account}</T>
+                    </H>
+                    <T t="subh" num c={x().warn ? colors.warn : colors.muted} align="right" lines={1} style={{ flexShrink: 0 }}>{x().state}</T>
+                  </H>
+                  <T t="cap" c={colors.muted} lines={1} style={{ paddingLeft: 26 }}>{x().hosts.join(L(", ", "、"))}</T>
+                  <If when={best()?.windows.length}>
+                    <QuotaCompact quota={best()} now={props.now} />
+                  </If>
+                </V>
+              </Card>
+            );
+          }}</Each>
+        </View>
+        <If when={RUNNERS.some((cli) => !rows().some(([, x]) => x.cli === cli))}>
+          <Group>
+            <Each of={RUNNERS.filter((cli) => !rows().some(([, x]) => x.cli === cli))} key={(cli) => cli}>{(cli) => (
+              <Row title={cliName(cli())} testID={`quota-${cli()}`} sub={quota(props.hosts, cli(), props.now).note} subLines={0} />
+            )}</Each>
+          </Group>
+        </If>
+      </V>
     </If>
   );
 }

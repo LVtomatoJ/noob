@@ -4,6 +4,7 @@ import type { Desk } from "../desk";
 import { cliName, updateLine } from "../hub";
 import { L } from "../i18n";
 import { ago, PrimaryBadge, stateText } from "../parts";
+import { QuotaCompact } from "../quota-view";
 import { accountTitle, withCli } from "../settings/accounts";
 import { priv, privName, revealed } from "../settings/parts";
 import { Badge, Button, Card, Code, colors, dense, Group, H, IconButton, Row, Screen, T, V } from "../ui";
@@ -63,6 +64,9 @@ function Login(props: { desk: Desk; h: Machine; cli: string; now: number }) {
         <Row testID={`auth-row-${cli()}-${a().name}`} title={withCli(cli(), privName(accountTitle(a())))} c={a().state === "off" ? colors.muted : colors.text}
           sub={details(a())} subLines={2}
           below={<If when={stateOf(a(), props.now) !== "ok"}><T t="foot" c={a().state === "off" ? colors.muted : colors.warn}>{accountState(a(), props.now)}</T></If>}
+          under={a().state !== "off" && a().quota?.windows.length
+            ? <QuotaCompact quota={a().quota} now={props.now} testID={`machine-quota-${cli()}-${a().name}`} />
+            : undefined}
           end={<If when={pinned(a()) || (a().active && !wanted())} else={<If when={!old() && list().length > 1 && a().state !== "off"}>
             <Button size={dense() ? "sm" : "md"} label={L("Use", "使用")} disabled={!!wanted()} onPress={() => void choose(pinOf(a()))} testID={`auth-use-${cli()}-${a().name}`} />
           </If>}>

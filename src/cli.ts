@@ -53,6 +53,7 @@ import { cloudDeploy, lastDeployError, startCloudBridge } from "./cloud";
 import { adoptCloudUrl, clockSkewMs, readHubToml } from "./sync";
 import { isPick, judgeAccuracy, level, needsApproval, newerParkedCopy, newestParkedCopies, noteStuckRoutine, proposeBatch, resolveProposals, retireParkedCopy, retireUnrunnableCopy, retireUnrunnableProposed, routineParkedOnDecision, routineQueued, routinesAwaitingApproval, supersedeProposed } from "./autonomy";
 import { agyEligibilityEOF } from "./agy-output";
+import { quotaAccountKey, refreshQuotas } from "./quota";
 import { accountEnv, accountsStatus, classify, networkBlocked, pendingLoginIds, pickAccount, reportFailure, reportNetworkBlock, retryLogins, submitLoginCode, taskAccount } from "./accounts";
 import { channelPrompt, channels, plannedChannels, resolveChannels, taskChannels, updateChannel } from "./channels";
 import { migrate } from "./migrate";
@@ -300,7 +301,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
     const workCfg = limits.checkpointMinutes
       ? { ...attempt, clis: { ...attempt.clis, timeout_minutes: limits.workMinutes } }
       : attempt;
-    const env = { ...b.env, ...account, ...taskTmpEnv(meta.id), NOOB_TASK: meta.id };
+    const env = { ...b.env, ...account, ...taskTmpEnv(meta.id), NOOB_TASK: meta.id, NOOB_ACCOUNT_KEY: quotaAccountKey(acct) };
     const usedFiles = new Set<string>();
     answered.clear();
     out = await runAgent(cli, buildPrompt(promptMeta, promptBody, attempt, b.note, limits, undefined, skills, cli, usedFiles), cwd, workCfg, log, !!meta.gate_override, env, true, skills,
@@ -1345,6 +1346,8 @@ export async function tick(cfg: Cfg, background = false, refresh?: () => Cfg) {
     if (said) await locked(() => journal(host, said));
   }
   await retryLogins(cfg);
+  // Low-frequency subscription quota probe (throttled to 15m per account; piggybacks on regular heartbeats).
+  if (background) void refreshQuotas(cfg).catch(() => {});
   if (primary || pendingLoginIds().size) await handleReplies(cfg, host);
   if (primary) {
     // Both wait on a model for up to minutes: in the daemon they run beside the tick, which must keep its pace.
