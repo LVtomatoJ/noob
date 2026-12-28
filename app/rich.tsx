@@ -5,6 +5,7 @@ import { L } from "./i18n";
 import { parseHubMarkdown } from "./markdown";
 import { cardTagId, messageTags, taskTagId } from "./message-tags";
 import { linkColor, MONO } from "./parts";
+import type { CardSource } from "./route";
 import { colors, corner, size, ty, type TypeName } from "./ui";
 
 /** Opens a task's page from a T-0000 in any text (set by the channel). */
@@ -12,7 +13,7 @@ export let taskLink: (id: string) => void = () => {};
 export const setTaskLink = (f: typeof taskLink) => { taskLink = f; };
 
 /** Opens a card (a decision, a list to approve) from its id in any text (set by the shell). */
-export let cardLink: (id: string) => void = () => {};
+export let cardLink: (id: string, source?: CardSource) => void = () => {};
 export const setCardLink = (f: typeof cardLink) => { cardLink = f; };
 
 /** A task's state from the hub's status (set by the channel). */

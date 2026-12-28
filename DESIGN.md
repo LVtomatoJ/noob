@@ -22,7 +22,7 @@ How Noob looks and why. [`app/ui/README.md`](app/ui/README.md) covers the compon
 - A window puts Today, Automations and Chat first. Projects have one section for shortcuts and the full directory. Skills, Knowledge and Machines follow under Noob. Settings come last.
 - **A phone** has four tabs and, beside them, the key that hands over a job. Everything else is a page on top with a way back.
 - **A window** starts with the sidebar and a workspace. Today adds a list alongside an open item. A project opens straight from the sidebar, whose shortcuts give way to the searchable directory when All projects is open. Automations, Skills, Knowledge and Settings keep their lists beside the selection. Machines uses the whole workspace. The sidebar folds to its icons below 1024 points.
-- Today gives decisions and problems priority. A window groups tasks by status with one list on screen. Commands belong to task details.
+- Today groups tasks by status with one list on screen. In a spacious window, decisions, problems and the next automations sit beside the work. In a narrower window, decisions and problems come first and automations follow the tasks. New questions leave the overview in place. In the overview, red marks the waiting count and recommended action. Commands belong to task details.
 - Handing over a job and searching are possible from everywhere (`Cmd+N`, `Cmd+K`), as is every answer (the number keys).
 
 ## Type

@@ -461,7 +461,11 @@ export function Message(props: {
   // the latest since it was asked, also one still on its way: `among` has those
   const since = (events: HubEvent[]) => events.filter((x) => x.kind === "owner" && x.ts > e.ts);
   const picked = () => (e.ref && !replaced() ? answerOf([e, ...merge(since(props.hub.events()), since(props.among?.() ?? []))], e.ref) : null);
-  const open = props.bare ? undefined : () => cardLink(e.ref!);
+  const open = props.bare ? undefined : () => {
+    // Carry only this question to its page. Loading a private task must not insert its history in Chat.
+    const latest = asksOf(props.among?.() ?? []).find((x) => x.ref === e.ref) ?? e;
+    cardLink(e.ref!, { event: latest, answer: picked() });
+  };
 
   // what the system notes in passing
   if (isHub(e.from) && !ask && e.kind === "system" && !e.re && !e.attachments?.length) return (
@@ -510,7 +514,7 @@ export function Message(props: {
         <If when={!done() && !replaced()} else={
           <V gap={10}>
             <SettledCard event={e} testID={replaced() ? `replaced-${e.id}` : `replied-${e.ref}`} icon={replaced() ? "replace" : "check"} quiet={replaced() || !picked()} onOpen={open}
-              note={replaced() ? L("asked again below", "后面又问了一次") : picked() ? answered(e, picked()!) : e.kind === "login" ? L("ended", "已结束") : ""} />
+              note={replaced() ? L("asked again below", "后面又问了一次") : picked() ? answered(e, picked()!) : e.kind === "login" ? L("ended", "已结束") : props.goesOn ? L("No longer waiting", "无需答复") : ""} />
             <If when={props.bare}><Rich text={cardText(e.text)} context={about()} />{extras()}</If>
           </V>
         }>

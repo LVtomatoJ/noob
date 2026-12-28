@@ -126,7 +126,12 @@ export function Shell(props: { hub: Hub; boxes: Boxes; openRef?: string | null; 
     const p = place();
     if (!wide() || opened === p) return;
     const first = PLACE[p].first?.(desk);
-    if (!first) return;
+    if (!first) {
+      // Once Today has loaded, incoming questions belong in the overview. Never take over the
+      // workspace someone is reading. A pending skill still needs its first version to arrive.
+      if (p === "today" && hub.loaded() && hub.status() && !desk.skills.pending()) opened = p;
+      return;
+    }
     opened = p;
     if (!untracked(pages).length) { auto = first; keep([first]); }
   });
@@ -242,7 +247,12 @@ export function Shell(props: { hub: Hub; boxes: Boxes; openRef?: string | null; 
     signOut: async () => { if (await leave(L("Signing out discards them.", "退出登录后就没有了。"))) await props.onSignOut(); },
   };
   setTaskLink((id) => { uncover(); open({ name: "task", id }); });
-  setCardLink((id) => { uncover(); open({ name: "card", id }); });
+  setCardLink((id, source) => {
+    uncover();
+    // Pending replies are live and can be undone. Never freeze one in the navigation stack.
+    const saved = source && { event: source.event, answer: sender.answered().has(id) ? null : source.answer };
+    open({ name: "card", id, source: saved });
+  });
   setKnownRepos(computed(() => { const m = new Map<string, string>(); for (const e of hub.events()) reposIn(`${e.text}\n${(e.options ?? []).join("\n")}`, m); return m; }));
   setTaskState((id) => { const s = hub.status(); return [...(s?.active ?? []), ...(s?.recent ?? [])].find((t) => t.id === id)?.state ?? (s?.active?.some((t) => t.id === id) ? "active" : undefined); });
   // what was said about a task is read once its page is open

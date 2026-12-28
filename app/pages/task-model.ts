@@ -11,6 +11,7 @@ import { L } from "../i18n";
 import { answerText, askLine, IGNORE, optionName, optionWords, shortGitHubRefs } from "../message";
 import type { Effort } from "../models";
 import { failure } from "../parts";
+import { settledIds } from "../reads";
 import { Frame } from "../ui";
 
 type Detail = TaskInfo & { events?: HubEvent[]; decisions?: string[] };
@@ -122,7 +123,9 @@ export function taskModel(d: Desk, id: string) {
     const local = new Set(d.sender.events().map((e) => e.id));
     return local.size ? [...history.filter((e) => !local.has(e.id)), ...history.filter((e) => local.has(e.id))] : history;
   });
-  const settled = computed(() => new Set([...d.answered(), ...answeredIds(talk()), ...(state() === "cancelled" ? cards() : [])]));
+  // An answer given in chat need not leave an owner event naming the card. Use the same open list and
+  // grace period as Chat, checking the latest question if the task refreshed one under the same id.
+  const settled = computed(() => settledIds(hub, asksOf(talk()), [...d.answered(), ...answeredIds(talk()), ...(state() === "cancelled" ? cards() : [])]));
   const waiting = computed(() => d.waiting().filter((w) => cards().has(w.id) && !settled().has(w.id)));
   // Show the latest result's proof once, above the conversation. Sometimes it came with the question about that result.
   const proof = computed(() => {
@@ -144,7 +147,7 @@ export function taskModel(d: Desk, id: string) {
   const decisions = computed(() => asksOf(talk()).map((e) => {
     const ref = e.ref!, a = answerOf(all(), ref), c = e.kind === "decision" ? choicesOf(e).find((x) => x.toUpperCase() === a?.toUpperCase()) : undefined;
     const said = a === null ? null : a === IGNORE ? L("Ignored", "忽略") : answerText(`${ref} ${a}`);
-    return { ref, ts: e.ts, question: shortGitHubRefs(askLine(e.text)) || ref, answer: c ? optionName(e, c) : said, whole: c ? optionWords(e, c) : said };
+    return { ref, event: e, ts: e.ts, question: shortGitHubRefs(askLine(e.text)) || ref, answer: c ? optionName(e, c) : said, whole: c ? optionWords(e, c) : said };
   }));
   // Words sent to a blocked task can answer its card, even before the question appears in the feed.
   const asking = () => state() === "blocked" || detail()?.state === "blocked" || !!hub.status()?.decisions?.some((x) => cards().has(x.id)) || decisions().some((x) => !settled().has(x.ref));

@@ -1,4 +1,8 @@
-// Where the owner can be: the places of the navigation and the pages. No imports, so what decides about them stays testable by itself.
+// Where the owner can be: the places of the navigation and the pages. No runtime imports.
+import type { HubEvent } from "./hub";
+
+/** A question from a conversation that can reach further back than the main feed. */
+export type CardSource = { event: HubEvent; answer: string | null };
 /** The places of the navigation. A phone has tabs for the first three; the others are pages of its Noob tab. */
 export type Place = "today" | "projects" | "automations" | "skills" | "knowledge" | "machines" | "chat" | "settings";
 export type Tab = "today" | "projects" | "automations" | "noob";
@@ -13,7 +17,7 @@ export type Route =
   /** A phone's Noob tab, before one of its places is opened. */
   | { name: "noob" }
   /** What waits for an answer: a decision, a menu, proposals, a sign-in. */
-  | { name: "card"; id: string }
+  | { name: "card"; id: string; source?: CardSource }
   /** A change to a skill that waits for the owner's word. */
   | { name: "change"; id: string; version?: number }
   | { name: "task"; id: string }
@@ -31,4 +35,5 @@ export type Route =
   | { name: "doc"; path: string }
   | { name: "host"; host: string }
   | { name: "setting"; section: Section };
-export const sameRoute = (a: Route | undefined, b: Route | undefined) => JSON.stringify(a) === JSON.stringify(b);
+export const sameRoute = (a: Route | undefined, b: Route | undefined) =>
+  a?.name === "card" && b?.name === "card" ? a.id === b.id : JSON.stringify(a) === JSON.stringify(b);

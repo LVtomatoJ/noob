@@ -21,6 +21,9 @@ const see = async (app: App, id = "running-T-0007") => {
   await app.press(`id:${id}`);
   await app.waitFor("id:task-page");
 };
+const pendingCard = (id: string) => ({
+  [`GET ${URL}/api/status`]: { body: { ...status, decisions: [...status.decisions, { id, kind: "decision", held: true, task: done.id }] } },
+});
 const live = (t: object) => ({ ...hub([]), [`GET ${URL}/api/status`]: { body: { ...status, active: [t] } }, [get]: { body: t } });
 const fleet = (...clis: string[]) => [{ ...status.hosts[0], clis: ["gh", ...clis] }];
 const recent = (t: object) => ({ ...hub([]), [`GET ${URL}/api/status`]: { body: { ...status, recent: [t] } }, [get]: { body: t } });
@@ -332,7 +335,7 @@ test("a task page sums up what the owner decided, in the words of the option", a
     notice(7, "Release this week?", { kind: "decision", ref: "D-0102", options: ["A: Yes", "B: No"] }),
   ];
   const app = await open("./App.tsx", { ...wide, network: {
-    ...hub([], events), [get]: { body: { ...done, decisions: ["D-0101", "D-0102"], runs: [{ ts: ts(8), status: "done", summary: "Opened a pull request" }] } },
+    ...hub([], events), ...pendingCard("D-0102"), [get]: { body: { ...done, decisions: ["D-0101", "D-0102"], runs: [{ ts: ts(8), status: "done", summary: "Opened a pull request" }] } },
   } });
   await see(app, "done-T-0005");
   await app.waitFor("id:task-decisions");
@@ -366,7 +369,7 @@ test("a task's conversation stays on its page, old messages load, and its cards 
   const posts: { text: string }[] = [];
   const events = [notice(20, "Private words", { from: "owner", kind: "owner", thread: true }), notice(21, "Private reply", { from: "hub", kind: "system", thread: true }), notice(22, "Public result")];
   const app = await open("./App.tsx", { ...wide, height: 1300, clock: {}, network: {
-    ...hub(posts, events), [get]: { body: { ...done, decisions: ["D-0701"], events: [notice(1, "An earlier message"), notice(2, "Merge it?", { ref: "D-0701", kind: "decision", options: ["A: Merge", "B: Wait"] })] } },
+    ...hub(posts, events), ...pendingCard("D-0701"), [get]: { body: { ...done, decisions: ["D-0701"], events: [notice(1, "An earlier message"), notice(2, "Merge it?", { ref: "D-0701", kind: "decision", options: ["A: Merge", "B: Wait"] })] } },
   } });
   await go(app, "chat");
   await app.waitFor("Public result");
@@ -386,7 +389,7 @@ test("undoing a written reply in a task keeps the question it was answering", as
   const posts: { text: string }[] = [];
   const question = notice(2, "Merge it?", { ref: "D-0701", kind: "decision", options: ["A: Merge", "B: Wait"] });
   const app = await open("./App.tsx", { ...wide, clock: {}, network: {
-    ...hub(posts), [get]: { body: { ...done, decisions: ["D-0701"], events: [question] } },
+    ...hub(posts), ...pendingCard("D-0701"), [get]: { body: { ...done, decisions: ["D-0701"], events: [question] } },
   } });
   await see(app, "done-T-0005");
   await app.press("id:other-D-0701");
@@ -896,4 +899,97 @@ test("a run that has gone quiet says for how long, and a running one shows its n
   expect(app.shows("Lead 2")).toBe(false);
   await app.press("id:task-findings-more");
   await app.waitFor("Lead 2");
+});
+
+const pastRef = "D-X0701";
+const pastCard = notice(-1440, "Publish the batch?", { kind: "decision", ref: pastRef, options: ["A: Publish", "B: Hold"] });
+const pastTask = async ({ archive, device = wide, events = [pastCard] }: {
+  archive?: string; device?: typeof wide | typeof phone; events?: typeof pastCard[];
+} = {}) => {
+  const reads: string[] = [];
+  const posts: { text: string }[] = [];
+  const app = await open("./App.tsx", { ...device, clock: {}, network: {
+    ...hub(posts), [`GET ${URL}/api/status`]: { body: { ...status, decisions: [], active: [task] } },
+    [`GET ${URL}/api/files/read?*`]: (r: { url: string }) => {
+      reads.push(decodeURIComponent(r.url));
+      return archive ? { body: { content: archive } } : { status: 404, body: {} };
+    },
+    [get]: { body: { ...task, decision: pastRef, decisions: [pastRef], events } },
+  } });
+  await see(app);
+  await app.waitFor("text:Publish the batch? >> nth=0");
+  return { app, posts, reads };
+};
+
+test("past task card without a recent answer cannot be answered twice", async () => {
+  const { app } = await pastTask();
+  expect(app.shows(`id:opt-${pastRef}-A`)).toBe(false);
+  expect(app.shows(`id:replied-${pastRef}`)).toBe(true);
+});
+
+test("past task card opens its original question outside the recent feed", async () => {
+  const { app, posts } = await pastTask();
+  await app.press(`id:replied-${pastRef}`);
+  await app.waitFor("id:page-card");
+  expect(app.shows("This card is unavailable.")).toBe(false);
+  expect(app.shows("id:page-card >> text:Publish the batch?")).toBe(true);
+  await app.keyboard.press("1");
+  await app.clock!.runFor(8000);
+  expect(posts).toEqual([]);
+});
+
+test("past task card can use the answer in the task alone, without copying the question into Chat", async () => {
+  const answer = notice(-1437, "B", { kind: "owner", from: "owner", ref: pastRef });
+  const { app, posts, reads } = await pastTask({ events: [pastCard, answer] });
+  await app.press(`id:replied-${pastRef}`);
+  await app.waitFor("id:card-state >> text:Hold");
+  expect(reads).toEqual([]);
+  expect(app.shows(`id:opt-${pastRef}-A`)).toBe(false);
+  await go(app, "chat");
+  await app.waitFor("id:composer");
+  expect(app.shows("Publish the batch?")).toBe(false);
+  expect(posts).toEqual([]);
+});
+
+test("a fresh question replacing a past task card can arrive just before its status", async () => {
+  const again = notice(60, "Publish the smaller batch?", { kind: "decision", ref: pastRef, options: ["A: Publish two", "B: Wait"] });
+  const { app, reads } = await pastTask({ events: [pastCard, again] });
+  await app.waitFor(`id:opt-${pastRef}-A`);
+  expect(app.count(`id:opt-${pastRef}-A`)).toBe(1);
+  expect(app.shows(`id:replaced-${pastCard.id}`)).toBe(true);
+  expect(reads).toEqual([]);
+});
+
+test("past task card retrieves the archived chat choice only on open", async () => {
+  const archived = `---
+id: ${pastRef}
+question: Publish the batch?
+task: T-0007
+options: A: Publish | B: Hold
+answer: A
+answered_by: owner(chat)
+answered: ${ts(-1437)}
+---
+## Context
+The batch is ready.
+## Answer (owner(chat))
+A`;
+  for (const device of [wide, phone]) {
+    const { app, posts, reads } = await pastTask({ archive: archived, device });
+    expect(reads).toEqual([]);
+    const route = device === phone ? "id:task-decision" : `id:replied-${pastRef}`;
+    expect(app.shows(route + (device === phone ? " >> text:View history" : " >> text:No longer waiting"))).toBe(true);
+    await app.press(route);
+    await app.waitFor("id:precedent >> text:A: Publish");
+    expect(reads).toEqual([`${URL}/api/files/read?path=decisions/closed/${pastRef}.md`]);
+    expect(app.shows("id:page-card >> text:Publish the batch?")).toBe(true);
+    expect(app.shows(`id:opt-${pastRef}-A`)).toBe(false);
+    expect(app.shows(`id:ignore-${pastRef}`)).toBe(false);
+    expect(app.shows("id:composer")).toBe(false);
+    await app.keyboard.press("1");
+    await app.clock!.runFor(8000);
+    expect(posts).toEqual([]);
+    await app.press("id:back");
+    await app.waitFor(route);
+  }
 });

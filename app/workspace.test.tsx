@@ -215,3 +215,57 @@ test("Today itself closes the detail without discarding the waiting decision", a
   await app.press("id:first-open");
   await app.waitFor("id:page-card");
 });
+
+test("Today fits the decision beside the work, then stacks it without losing a draft or duplicating rows", async () => {
+  const posts: { text: string }[] = [];
+  const app = await open("./App.tsx", { ...desktop, clock: {}, network: {
+    ...network(), ...hub(posts),
+    [`GET ${URL}/api/settings`]: { body: { current: {}, effective: { routines: [{ name: "links", desc: "Check links", every: "2h", enabled: true, next: ts(85) }], clis: ["claude"] }, options: {} } },
+  } });
+  await app.waitFor("id:page-card");
+  await app.press("id:nav-today");
+  await app.waitFor("id:up-next");
+  await app.setColorScheme("light");
+  const ink = () => app.spanStyle("id:first-open >> text:要不要升级依赖？ >> nth=0").color;
+  const light = ink();
+  await app.setColorScheme("dark");
+  expect(ink()).not.toEqual(light);
+  await app.type("id:composer", "Keep this here");
+  for (const width of [1200, 860, 1440]) {
+    await app.setViewport(width, 800);
+    const main = () => app.layout("id:today-work")!, side = () => app.layout("id:needs-you")!;
+    if (width > 1000) {
+      await app.waitUntil(() => side().x > main().x + main().width);
+      expect(side().width).toBeLessThan(350);
+      expect(app.layout("id:up-next")!.x).toBe(side().x);
+    } else {
+      await app.waitUntil(() => side().y + side().height < main().y);
+      expect(app.layout("id:up-next")!.y).toBeGreaterThan(app.layout("id:running-T-0007")!.y);
+    }
+    for (const id of ["composer", "needs-you", "up-next", "running-T-0007"]) expect(app.count("id:" + id)).toBe(1);
+    expect(app.value("id:composer")).toBe("Keep this here");
+  }
+  await app.press("id:first-yes");
+  await app.waitFor("id:sent-note >> text:Undo");
+  await app.press("id:sent-note >> text:Undo");
+  await app.waitFor("id:first-yes");
+  await app.clock!.runFor(8000);
+  expect(posts).toEqual([]);
+  expect(app.value("id:composer")).toBe("Keep this here");
+});
+
+test("a decision that arrives on Today stays beside the task list without opening a detail", async () => {
+  let decisions: typeof status.decisions = [];
+  const app = await open("./App.tsx", { ...desktop, clock: {}, network: {
+    ...network(), [`GET ${URL}/api/status`]: () => ({ body: { ...status, decisions, active } }),
+  } });
+  await app.waitFor("id:running-T-0011");
+  expect(app.shows("id:today-context")).toBe(false);
+  decisions = status.decisions;
+  for (let n = 0; n < 5 && !app.shows("id:needs-you"); n++) await app.clock!.runFor(31_000);
+  expect(app.shows("id:needs-you")).toBe(true);
+  expect(app.shows("id:page-card")).toBe(false);
+  expect(app.shows("id:today-summary >> id:running-T-0011")).toBe(true);
+  await app.press("id:waits-D-0001");
+  await app.waitFor("id:page-card");
+});
