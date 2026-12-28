@@ -3,7 +3,7 @@
 import { Clipboard, cleanup, computed, type JSX, Scroll, signal, type Signal, View, type ViewStyle } from "nsh";
 import { Menu, Popover } from "nsh/base";
 import { Blocks, HandedOver } from "./blocks-view";
-import { type Attachment, type HubEvent, choiceLabel, isHub, asksOf, timeOf, isAsk, cardText, answerOf, merge, offered, recommended, choicesOf } from "./hub";
+import { type Attachment, type HubEvent, choiceLabel, isHub, asksOf, timeOf, isAsk, cardText, answerOf, linkedTasks, merge, offered, recommended, choicesOf } from "./hub";
 import type { ChatFields } from "./models";
 import { L } from "./i18n";
 import type { Hub } from "./look";
@@ -501,7 +501,9 @@ export function Message(props: {
             <If when={e.text.trim()}><Fold id={e.id} text={e.text}><Rich text={e.text} context={about()} /></Fold></If>
             {extras()}
           </V>
-          <If when={props.taskRef && replyable ? taskOf(props.hub, e.ref!) : null}>{(t) => <TaskRefLine id={e.ref!} title={t().title} state={t().state} />}</If>
+          <Each of={props.taskRef && (replyable || e.re) ? linkedTasks(props.hub.status(), e.re, replyable ? e.ref : undefined) : []} key={(t) => t.id}>
+            {(t) => <TaskRefLine id={t().id} title={t().title} state={t().state} showId={!!e.re && !e.text.includes(t().id)} />}
+          </Each>
           {foot()}
         </>
       }>
@@ -527,20 +529,15 @@ export function Message(props: {
 const DO_MS = 86_400_000;
 
 /** Which task a message in the chat is about, inline and light: its title and how it stands. */
-function TaskRefLine(props: { id: string; title: string; state?: string }) {
+function TaskRefLine(props: { id: string; title: string; state?: string; showId: boolean }) {
   const st = () => stateText(props.state);
   return (
     <View role="link" testID={`task-ref-${props.id}`} accessibilityLabel={L(`Open task ${props.id}: ${props.title}`, `打开任务 ${props.id}：${props.title}`)} onPress={() => taskLink(props.id)} hitSlop={8} hoverStyle={{ opacity: 0.75 }} activeStyle={{ opacity: 0.6 }} focusStyle={focusRing()}
       style={{ flexDirection: "row", alignItems: "center", gap: 5, alignSelf: "flex-start", maxWidth: "100%", minHeight: dense() ? 20 : 26, borderRadius: 6 }}>
+      <If when={props.showId}><T t="foot" w={600} num c={colors.muted} style={{ flexShrink: 0 }}>{props.id}</T></If>
       <T t="foot" w={600} c={colors.muted} lines={1} style={{ flexShrink: 1 }}>{props.title}</T>
       <If when={st()}><T t="foot" c={props.state === "blocked" ? colors.youText : props.state === "failed" ? colors.warn : colors.muted} style={{ flexShrink: 0 }}>{`· ${st()}`}</T></If>
       <Icon name="chevron" size={11} weight={2.4} tint={colors.muted} />
     </View>
   );
-}
-
-/** A task the dashboard carries, by id. */
-function taskOf(hub: Hub, id: string): { title: string; state?: string } | null {
-  const s = hub.status();
-  return [...(s?.active ?? []), ...(s?.recent ?? [])].find((t) => t.id === id) ?? null;
 }

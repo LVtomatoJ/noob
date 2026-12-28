@@ -222,6 +222,18 @@ export type Status = {
 };
 export type ChatChoice = ModelChoice;
 export type ModelSelection = Pick<ModelChoice, "id" | "effort">;
+
+/** A reply can arrive before its tasks have ids. Match the owner's message exactly, keeping any explicit task link. */
+export function linkedTasks(s: Status | null, message?: string, ref?: string): TaskInfo[] {
+  if (!s || (!message && !ref)) return [];
+  const hits = new Map<string, TaskInfo>();
+  for (const t of [...s.active, ...(s.recent ?? [])]) {
+    if (t.id !== ref && (!message || t.message !== message)) continue;
+    if (!hits.has(t.id)) hits.set(t.id, t);
+  }
+  return [...hits.values()].sort((a, b) => a.id.localeCompare(b.id));
+}
+
 /** The fleet knows a message that only asks, a press that hands work over, and the owner's pick of a model. An older one takes every message as it always did. */
 export const canAsk = (s: Status | null): boolean => !!s?.chat?.length && (!s.hub || !!s.hub.asks);
 

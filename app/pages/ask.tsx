@@ -3,7 +3,7 @@ import { cleanup, computed, effect, Image, type JSX, keymap, signal, untracked, 
 import { Menu } from "nsh/base";
 import { Composer, composerNow, written } from "../composer";
 import type { Desk } from "../desk";
-import { type Attachment, doing, isQueued, notifyPrefsOf, type TaskInfo, updateLine } from "../hub";
+import { type Attachment, doing, isQueued, linkedTasks, notifyPrefsOf, type TaskInfo, updateLine } from "../hub";
 import { L } from "../i18n";
 import { jobModel, JobModelPick } from "../job-model";
 import { roomOf, under } from "../message";
@@ -48,10 +48,7 @@ export function AskPanel(props: { desk: Desk }) {
   const out = () => d.sender.outbox().find((o) => o.id === sent()?.id);
   const event = () => { const id = sent()?.id; return id ? d.hub.events().find((e) => e.client_id === id) : undefined; };
   /** The tasks it became, the first one first. */
-  const tasks = computed(() => {
-    const id = event()?.id, s = d.hub.status();
-    return id ? [...(s?.active ?? []), ...(s?.recent ?? [])].filter((t) => t.message === id).sort((a, b) => a.id.localeCompare(b.id)) : [];
-  });
+  const tasks = computed(() => linkedTasks(d.hub.status(), event()?.id));
   /** What Noob said to it, when it is no task's news. */
   const reply = () => {
     const e = event(), all = d.hub.events();
