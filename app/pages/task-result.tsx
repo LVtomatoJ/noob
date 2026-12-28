@@ -150,9 +150,11 @@ export function Updates(props: { m: TaskModel }) {
       <Each of={items()} key={(x) => x.ref}>{(x) => {
         const all = () => open().includes(x().ref), more = () => roomOf(x().question) > 64 || x().whole !== x().answer || roomOf(x().answer ?? "") > 64;
         const flip = () => open.update((o) => all() ? o.filter((r) => r !== x().ref) : [...o, x().ref]);
-        return <Row testID="task-decision" icon={x().answer === null ? "bubble" : "check"} title={x().question} lines={all() ? 0 : 2} subLines={all() ? 0 : 2} trail={dense() ? clock(x().ts) : undefined}
-          sub={(all() ? x().whole : x().answer) ?? (m.settled().has(x().ref) ? undefined : L("Needs your decision", "等你决定"))} onPress={more() ? flip : undefined}
-          end={more() ? <Icon name={all() ? "chevron-up" : "chevron-down"} size={15} tint={colors.muted} /> : undefined} />;
+        const past = () => x().answer === null && m.settled().has(x().ref);
+        const history = () => m.d.open({ name: "card", id: x().ref, source: { event: x().event, answer: null } });
+        return <Row testID="task-decision" icon={past() ? "clock" : x().answer === null ? "bubble" : "check"} title={x().question} lines={all() ? 0 : 2} subLines={all() ? 0 : 2} trail={dense() ? clock(x().ts) : undefined}
+          sub={(all() ? x().whole : x().answer) ?? (past() ? L("View history", "查看记录") : L("Needs your decision", "等你决定"))} go={past()} onPress={past() ? history : more() ? flip : undefined}
+          end={!past() && more() ? <Icon name={all() ? "chevron-up" : "chevron-down"} size={15} tint={colors.muted} /> : undefined} />;
       }}</Each>
     </Group></If>
   );

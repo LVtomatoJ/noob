@@ -8,7 +8,7 @@ import { L, lang } from "../i18n";
 import {
   ageLabel, describeLastChange, type Doc, type Draft, drafts, EDITABLE, editDiffSummary, editorPlaceholder,
   entryDiffLines, FOUND_MAX, type Found, groupHint, groupKnowledge, type HistoryEntry, isDirty, knowledgeOf,
-  type KnowledgeGroup, type KnowledgeItem, lastChangeHeadline, linesOnlyIn, paperBlocks, parsePrecedent, placeOf, plainLine, readOnlyNote, setDraft,
+  type KnowledgeGroup, type KnowledgeItem, lastChangeHeadline, linesOnlyIn, paperBlocks, parsePrecedent, type Precedent, placeOf, plainLine, readOnlyNote, setDraft,
   splitHeading, tasksOf, titleOf, wholeTitle, why,
 } from "../knowledge";
 import { shortGitHubRefs } from "../message";
@@ -799,61 +799,7 @@ export function DocPage(props: { desk: Desk; path: string }) {
               </If>
             </If>
           }>
-            {(c) => (
-              <V gap={20}>
-                <T w={700} select style={{ fontSize: dense() ? 32 : 28, lineHeight: dense() ? 42 : 36, letterSpacing: -0.5 }}>{c().question}</T>
-                <If when={c().context}>
-                  <View>{d.rich(c().context!)}</View>
-                </If>
-                <Group testID="precedent" title={L("Answer", "答复")}>
-                  <If when={!c().answer.includes("\n")} else={
-                    <Para line={false}>
-                      <V gap={6}>
-                        {d.rich(c().answer)}
-                        <If when={c().by}><T t="foot" c={colors.muted}>{c().by}</T></If>
-                      </V>
-                    </Para>
-                  }>
-                    <Row
-                      lead={<Icon name="check" size={dense() ? 18 : 20} weight={2.4} tint={colors.text} />}
-                      title={shortGitHubRefs(c().answer)}
-                      w={700}
-                      sub={c().by || undefined}
-                      lines={0}
-                      subLines={0}
-                    />
-                  </If>
-                  <If when={c().recommended}>
-                    <Row
-                      lead={<View style={{ width: dense() ? 18 : 20 }} />}
-                      title={shortGitHubRefs(c().recommended!)}
-                      w={400}
-                      c={colors.muted}
-                      trail={L("Noob’s suggestion", "Noob 当时的建议")}
-                      lines={0}
-                    />
-                  </If>
-                </Group>
-                <Each of={c().parts}>
-                  {(p) => (
-                    <Group title={p().title}>
-                      <Para line={false}>{d.rich(p().text)}</Para>
-                    </Group>
-                  )}
-                </Each>
-                <If when={c().task}>
-                  <Group>
-                    <Row
-                      icon="layers"
-                      title={taskLookup(c().task!)?.title ?? c().task!}
-                      sub={L("The task that asked", "提出这个问题的任务")}
-                      go
-                      onPress={() => d.open({ name: "task", id: c().task! })}
-                    />
-                  </Group>
-                </If>
-              </V>
-            )}
+            {(c) => <PastDecision desk={d} card={c()} />}
           </If>
 
           {/* Last change + diff + revert (omitted on single-version read-only precedents whose Answer card already records who decided) */}
@@ -1056,5 +1002,65 @@ export function DocPage(props: { desk: Desk; path: string }) {
         </If>
       </If>
     </Screen>
+  );
+}
+
+/** A decision in the archive, also reachable from an old question in a task or a project. */
+export function PastDecision(props: { desk: Desk; card: Precedent }) {
+  const d = props.desk, c = () => props.card, taskLookup = tasksOf(d.hub).find;
+  return (
+    <V gap={20}>
+      <T w={700} select style={{ fontSize: dense() ? 32 : 28, lineHeight: dense() ? 42 : 36, letterSpacing: -0.5 }}>{c().question}</T>
+      <If when={c().context}>
+        <View>{d.rich(c().context!)}</View>
+      </If>
+      <Group testID="precedent" title={L("Answer", "答复")}>
+        <If when={!c().answer.includes("\n")} else={
+          <Para line={false}>
+            <V gap={6}>
+              {d.rich(c().answer)}
+              <If when={c().by}><T t="foot" c={colors.muted}>{c().by}</T></If>
+            </V>
+          </Para>
+        }>
+          <Row
+            lead={<Icon name="check" size={dense() ? 18 : 20} weight={2.4} tint={colors.text} />}
+            title={shortGitHubRefs(c().answer)}
+            w={700}
+            sub={c().by || undefined}
+            lines={0}
+            subLines={0}
+          />
+        </If>
+        <If when={c().recommended}>
+          <Row
+            lead={<View style={{ width: dense() ? 18 : 20 }} />}
+            title={shortGitHubRefs(c().recommended!)}
+            w={400}
+            c={colors.muted}
+            trail={L("Noob’s suggestion", "Noob 当时的建议")}
+            lines={0}
+          />
+        </If>
+      </Group>
+      <Each of={c().parts}>
+        {(p) => (
+          <Group title={p().title}>
+            <Para line={false}>{d.rich(p().text)}</Para>
+          </Group>
+        )}
+      </Each>
+      <If when={c().task}>
+        <Group>
+          <Row
+            icon="layers"
+            title={taskLookup(c().task!)?.title ?? c().task!}
+            sub={L("The task that asked", "提出这个问题的任务")}
+            go
+            onPress={() => d.open({ name: "task", id: c().task! })}
+          />
+        </Group>
+      </If>
+    </V>
   );
 }

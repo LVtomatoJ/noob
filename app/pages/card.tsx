@@ -6,16 +6,18 @@ import { Haptics } from "nsh/mobile";
 import { readBlocks, siteOf } from "../blocks";
 import { Blocks } from "../blocks-view";
 import { Composer } from "../composer";
-import type { Desk } from "../desk";
+import type { CardSource, Desk } from "../desk";
 import { isDoc, recentDocs } from "../files";
 import { answerOf, asksOf, automationOf, cardText, choicesOf, type HubEvent, mediaUrl, merge, offered, recommended, TAGS, type TaskInfo } from "../hub";
 import { L } from "../i18n";
+import { parsePrecedent, type Precedent } from "../knowledge";
 import { MediaRow } from "../media";
 import { answerText, askLine, buttonWords, isHeadline, type Option, optionName, optionOf, optionWords, pressable, roomOf, shortGitHubRefs } from "../message";
 import { ago } from "../parts";
 import { recoveredName } from "../reader";
 import { BarButton, Button, Card, colors, dense, focusRing, footRoom, Group, H, Icon, Kbd, key, layers, menus, Para, Row, RowLine, Screen, Story, T, touch, V } from "../ui";
 import { TRAY } from "../tray";
+import { PastDecision } from "./knowledge";
 import { Approved, Offers, offersOf } from "./offers";
 import { asks, firstWords, nextToday, WaitingGroup } from "./today";
 
@@ -106,9 +108,14 @@ function Login(props: { e: HubEvent }) {
   </Group>;
 }
 
-export function CardPage(props: { desk: Desk; id: string }) {
+export function CardPage(props: { desk: Desk; id: string; source?: CardSource }) {
   const d = props.desk, id = props.id;
   const w = () => d.waiting().find((x) => x.id === id);
+  const source = props.source?.event.ref === id ? props.source : undefined;
+  const card = () => {
+    const live = d.card(id);
+    return source && (!live || source.event.ts > live.ts) ? source.event : live;
+  };
   // The feed holds the newest events only. The card of a question that has waited for days is still in its task's conversation.
   let asked = false;
   effect(() => {
@@ -121,17 +128,39 @@ export function CardPage(props: { desk: Desk; id: string }) {
       else if (!r.status) asked = false; // no connection: again with the next status
     });
   });
+  // An answer spoken in chat can close a decision without leaving a reply addressed to its id.
+  // Read just that file, once on opening the page. An open card always wins over a late archive read.
+  const archived = signal<Precedent | null>(null), looking = signal(false);
+  const listed = () => d.hub.status()?.decisions.some((x) => x.id === id);
+  let checked = false;
+  effect(() => {
+    if (checked || !/^[DP]-[A-Z]?\d{4,}$/.test(id) || !d.hub.loaded() || listed() !== false || d.hub.offline()) return;
+    if (card() && (source?.answer || d.answered().has(id))) return;
+    checked = true;
+    looking.set(true);
+    const path = `decisions/closed/${id}.md`;
+    void d.hub.api("GET", `/api/files/read?path=${encodeURIComponent(path)}`).then((r) => {
+      if (r.ok && typeof r.data.content === "string") archived.set(parsePrecedent(r.data.content));
+      looking.set(false);
+    });
+  });
   /** Not here and still waiting: it can be answered in words. */
   const blind = () => !!w() && d.hub.loaded();
-  const missing = () => d.answered().has(id) ? L("Already answered", "已经答复") : !d.hub.loaded() ? L("Loading…", "读取中…")
+  const missing = () => looking() ? L("Loading…", "读取中…") : d.answered().has(id) ? L("Already answered", "已经答复") : !d.hub.loaded() ? L("Loading…", "读取中…")
     : d.hub.conn() === "offline" && !d.hub.status() ? L("Offline. Reconnect to read the question.", "已离线，连上后再看这个问题。")
     : w() ? L("The full question hasn’t arrived yet.", "还没收到完整的问题。") : L("This card is unavailable.", "找不到这张卡。");
-  return <If when={d.card(id)} else={<Screen title={id} head="small" testID={`card-${id}`} foot={<If when={blind()}><Composer desk={d} box={`card:${id}`} about={id} placeholder={other()} /></If>}>
+  const current = () => <If when={card()} else={<Screen title={id} head="small" testID={`card-${id}`} foot={<If when={blind()}><Composer desk={d} box={`card:${id}`} about={id} placeholder={other()} /></If>}>
     <If when={w()?.question}><T t="large" header>{w()?.question}</T></If>
     <T c={colors.muted}>{missing()}</T>
     <If when={w()?.task}><Row title={w()!.task} go onPress={() => d.open({ name: "task", id: w()!.task! })} /></If>
     <If when={blind() && id.startsWith("D-")}><Ignore d={d} id={id} /></If>
-  </Screen>}>{(event) => <Each of={[event()]} key={(x) => x.id}>{(x) => <Question d={d} e={x()} />}</Each>}</If>;
+  </Screen>}>{(event) => <Each of={[event()]} key={(x) => x.id}>{(x) => <Question d={d} e={x()} prior={source?.event.id === x().id ? source.answer : null} />}</Each>}</If>;
+  return <If when={listed() === false ? archived() : null} else={current()}>{(record) =>
+    <Screen title={L("Past decision", "以前的决定")} sub={id} head="small" testID={`card-${id}`}>
+      <PastDecision desk={d} card={record()} />
+      <If when={card()?.attachments?.length}><MediaRow hub={d.hub} paths={card()!.attachments!} gap={10} /></If>
+    </Screen>
+  }</If>;
 }
 
 const Ignore = (props: { d: Desk; id: string }) => <Button testID={`ignore-${props.id}`} label={L("Ignore", "忽略")} variant="ghost" disabled={props.d.hub.offline()} onPress={() => void props.d.sender.answer(props.id, skip)} />;
@@ -189,18 +218,18 @@ function Choices(props: { id: string; options: Option[]; picked: string | null; 
   );
 }
 
-function Question(props: { d: Desk; e: HubEvent }) {
+function Question(props: { d: Desk; e: HubEvent; prior?: string | null }) {
   const { d, e } = props, id = e.ref!, box = `card:${id}`;
   const w = () => d.waiting().find((x) => x.id === id);
   // Keep the question and task while the answer leaves the waiting list.
   const original = signal(w());
   effect(() => { const x = w(); if (x) original.set(x); });
   const title = () => titleOf(e, original()?.question);
-  const done = () => d.answered().has(id);
+  const done = () => d.answered().has(id) || !!props.prior;
   const open = () => !done() && d.card(id)?.id === e.id && !!w();
   const writing = () => open() && d.replying() === id;
   const pending = () => d.sender.outbox().find((o) => o.ref === id || o.text.startsWith(id + " "));
-  const answer = () => answerOf([...d.hub.events(), ...d.sender.events()], id);
+  const answer = () => answerOf([...d.hub.events(), ...d.sender.events()], id) ?? props.prior;
   const items = offersOf(e);
   const media = (e.attachments ?? []).filter((p) => !isDoc(p) || items.length || e.kind === "login");
   const question = () => items.length && e.kind === "proposals" ? asks({ id, event: { ...e, items } }).title : shortGitHubRefs(title());
@@ -293,7 +322,7 @@ function Question(props: { d: Desk; e: HubEvent }) {
       </V>
     </If>
   </If>;
-  const status = () => pending()?.state === "failed" ? L("Not sent", "没有发出去") : done() ? L("Answered", "已答复") : L("No longer waiting", "已经撤回");
+  const status = () => pending()?.state === "failed" ? L("Not sent", "没有发出去") : done() ? L("Answered", "已答复") : L("No longer waiting", "无需答复");
   const foot = () => <If when={open()} else={<If when={done() && pending()?.state !== "failed"}>
     <H testID="answer-sent" gap={10}>
       <Icon name="check" size={18} tint={colors.text} />
