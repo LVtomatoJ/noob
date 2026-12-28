@@ -1,20 +1,22 @@
-// 今天: what waits for the owner, what went wrong, what is under way and what came out of it, in that order. On a phone a
-// page; in a window the list beside what is picked in it.
+// 今天: decisions and problems first. In a window the task table narrows into a picker when a detail is open.
 import { computed, effect, platform, untracked, View } from "nsh";
 import { BigCap } from "../big-cap";
 import { amount, type Block, checkCounts, readBlocks } from "../blocks";
-import { Composer } from "../composer";
+import { bare } from "../channels";
+import { Composer, written } from "../composer";
 import type { Desk, Route, Waiting } from "../desk";
 import { automationTitle, cardText, cliName, dateTimeOf, dayKey, doing, everyLabel, isQueued, type TaskInfo, timeOf, weekday } from "../hub";
 import { L } from "../i18n";
 import { jobModel, JobModelPick } from "../job-model";
 import { briefly, answersHere, askLine, isHeadline, shortGitHubRefs } from "../message";
 import { ago, since } from "../parts";
+import type { TaskGroup } from "../workspace";
 import { fleetClock } from "./automation-time";
 import { nextBy } from "./automations";
+import { TaskPick, TaskSteps } from "./related-tasks";
 import { pendingCardBody } from "./skills-common";
 import { type FollowUp, headline, type Problem, problems, results } from "../today";
-import { BarButton, Button, Card, colors, dense, focusRing, Group, GroupHead, H, Icon, IconButton, type IconName, ListColumn, ListGroup, ListRow, Live, Ring, Row, Screen, T, V } from "../ui";
+import { BarButton, Button, Card, colors, dense, focusRing, Group, GroupHead, H, Icon, IconButton, type IconName, ListColumn, ListGroup, ListRow, Live, Ring, Row, Screen, Segmented, T, V } from "../ui";
 
 /** The first line of a card without its key and its id, which stand elsewhere. */
 export const firstWords = (text: string) => askLine(text).replace(/^\u{1f511}\s*/u, "").replace(/^[DLP]-[A-Z]?\d{4,}\s*·\s*/, "");
@@ -158,12 +160,10 @@ const nextKeys = (d: Desk, f: FollowUp) => (
 );
 const nextTitle = () => L("Could follow", "可以接着做");
 
-export function TodayPage(props: { desk: Desk }) {
-  const d = props.desk, m = model(d);
-  effect(() => { if (d.skills.pending()) d.skills.open(); });
-  const queued = () => <If when={m.queued().length > LINE} else={<Each of={m.queued()} key={(t) => t.id}>{(t) => <Row testID={`queued-${t().id}`} lead={mark("clock")} title={t().title} lines={2} trail={L("in line", "排队")} go onPress={() => d.pick({ name: "task", id: t().id })} />}</Each>}><Row {...line(m.queued().length)} go onPress={() => d.open(WAITING)} /></If>;
+function Attention(props: { desk: Desk; model: ReturnType<typeof model> }) {
+  const d = props.desk, m = props.model;
   return (
-    <Screen testID="today" root head="huge" title={L("Today", "今天")} heading={m.title()} sub={m.sub()} actions={<><BarButton testID="search" icon="search" label={L("Search", "搜索")} onPress={d.search} /><If when={platform.os === "web"}><BarButton testID="settings" icon="settings" label={L("Settings", "设置")} onPress={() => d.openSettings()} /></If></>}>
+    <>
       <WaitingGroup desk={d} />
       <If when={m.wrong().length}>
         <Group title={L("Went wrong", "出了问题")} testID="problems">
@@ -175,6 +175,17 @@ export function TodayPage(props: { desk: Desk }) {
           <Each of={d.next.list()} key={(f) => f.id}>{(f) => <Row testID={`next-${f().task.id}`} title={briefly(f().line) || f().line} lines={2} sub={f().task.title} beside={nextKeys(d, f())} onPress={() => d.pick({ name: "task", id: f().task.id })} />}</Each>
         </Group>
       </If>
+    </>
+  );
+}
+
+export function TodayPage(props: { desk: Desk }) {
+  const d = props.desk, m = model(d);
+  effect(() => { if (d.skills.pending()) d.skills.open(); });
+  const queued = () => <If when={m.queued().length > LINE} else={<Each of={m.queued()} key={(t) => t.id}>{(t) => <Row testID={`queued-${t().id}`} lead={mark("clock")} title={t().title} lines={2} trail={L("in line", "排队")} go onPress={() => d.pick({ name: "task", id: t().id })} />}</Each>}><Row {...line(m.queued().length)} go onPress={() => d.open(WAITING)} /></If>;
+  return (
+    <Screen testID="today" root head="huge" title={L("Today", "今天")} heading={m.title()} sub={m.sub()} actions={<><BarButton testID="search" icon="search" label={L("Search", "搜索")} onPress={d.search} /><If when={platform.os === "web"}><BarButton testID="settings" icon="settings" label={L("Settings", "设置")} onPress={() => d.openSettings()} /></If></>}>
+      <Attention desk={d} model={m} />
       <If when={m.running().length || m.queued().length}>
         <View testID="under-way" style={{ gap: 10 }}>
           <If when={!d.waits() && !m.wrong().length && !d.next.list().length && m.running().length}><View style={{ position: "absolute", right: 20, top: -34 }}><BigCap size={78} paper /></View></If>
@@ -201,14 +212,98 @@ export function TodayPage(props: { desk: Desk }) {
   );
 }
 
-// ---------------------------------------------------------------- a window's middle column
+// ---------------------------------------------------------------- desktop
 
+type Today = ReturnType<typeof model>;
+function taskTable(d: Desk, m: Today) {
+  const jobs = computed(() => ({
+    running: m.running(),
+    queued: m.queued(),
+    done: results(m.s(), Infinity),
+  }));
+  const group = () => d.workspace.group() ?? (jobs().running.length ? "running" : jobs().queued.length ? "queued" : jobs().done.length ? "done" : "running");
+  const rows = () => jobs()[group()];
+  const projects = computed(() => {
+    const names = new Map<string, string>(), refs = new Map<string, string>();
+    for (const c of d.projects.list()) {
+      names.set(c.slug, c.name);
+      for (const id of c.refs ?? c.items.map((i) => i.id)) if (!refs.has(id)) refs.set(id, c.name);
+    }
+    return { names, refs };
+  });
+  const project = (t: TaskInfo) => {
+    const slug = t.channels?.[0];
+    return (slug ? projects().names.get(slug) ?? slug : projects().refs.get(t.id)) ?? "";
+  };
+  const title = (t: TaskInfo) => project(t) ? bare(t.title, project(t)) : t.title;
+  const trail = (t: TaskInfo) => group() === "running" ? since(t.started) : group() === "queued" ? ago(t.created ?? t.updated) : ago(t.finished ?? t.updated);
+  const lead = () => group() === "running" ? ring() : mark(group() === "queued" ? "clock" : "check");
+  const pick = (t: TaskInfo) => {
+    d.workspace.group.set(group());
+    d.pick({ name: "task", id: t.id });
+  };
+  return { d, jobs, rows, group, project, title, trail, lead, pick };
+}
+type Table = ReturnType<typeof taskTable>;
+
+function TaskTabs(props: { table: Table; compact?: boolean }) {
+  const t = props.table, compact = props.compact;
+  const count = (key: TaskGroup) => compact ? undefined : t.jobs()[key].length;
+  const choose = (key: TaskGroup) => {
+    t.d.workspace.group.set(key);
+    const first = t.jobs()[key][0];
+    if (compact && first && t.d.top().name === "task") t.pick(first);
+  };
+  return (
+    <Segmented<TaskGroup> label={L("Task status", "任务状态")} fill={compact} value={t.group()} onChange={choose}
+      options={[
+        { value: "running", testID: "today-running", label: L("Running", "进行中"), count: count("running") },
+        { value: "queued", testID: "today-queued", label: L("Queued", "排队"), count: count("queued") },
+        { value: "done", testID: "today-done", label: L("Done", "已完成"), count: count("done") },
+      ]} />
+  );
+}
+function TaskRows(props: { table: Table; compact?: boolean }) {
+  const x = props.table, d = x.d;
+  const blank = () => x.group() === "running" ? L("Nothing running", "没有进行中的任务") : x.group() === "queued" ? L("Nothing in line", "没有排队的任务") : L("No recent results", "最近没有完成的任务");
+  const rows = () => (
+    <Each of={x.rows()} key={(t) => t.id}>{(t) => props.compact ? (
+      <TaskPick testID={`${x.group()}-${t().id}`} lead={x.lead()} title={x.title(t())} lines={2} sub={x.project(t()) || t().host || t().id} trail={x.trail(t())}
+        selected={d.selected({ name: "task", id: t().id })} onPress={() => x.pick(t())} />
+    ) : (
+      <Row testID={`${x.group()}-${t().id}`} lead={x.lead()} title={x.title(t())} lines={2} minHeight={50}
+        end={<H gap={16}>
+          <T t="subh" lines={1} c={colors.muted} style={{ width: 108 }}>{x.project(t()) || t().host || ""}</T>
+          <T t="subh" num align="right" lines={1} c={colors.muted} style={{ width: 88 }}>{x.trail(t())}</T>
+        </H>} go onPress={() => x.pick(t())} />
+    )}</Each>
+  );
+  return (
+    <If when={x.rows().length} else={<T t="subh" c={colors.muted} align="center" style={{ paddingVertical: 22 }}>{blank()}</T>}>
+      {props.compact ? <ListGroup>{rows()}</ListGroup> : <Card>{rows()}</Card>}
+    </If>
+  );
+}
+
+/** Only while something is open. Back leads to the same status and scroll position in the overview. */
 export function TodayList(props: { desk: Desk }) {
-  const d = props.desk, m = model(d);
+  const d = props.desk, m = model(d), x = taskTable(d, m);
   effect(() => { if (d.skills.pending()) d.skills.open(); });
   const row = (r: Route) => ({ selected: d.selected(r), onPress: () => d.pick(r) });
+  // A queued task can start or finish while its page is open. Keep the selection with it.
+  const selectedGroup = computed(() => {
+    const current = d.top();
+    if (current.name !== "task" || !d.selected(current)) return;
+    return (["running", "queued", "done"] as const).find((key) => x.jobs()[key].some((t) => t.id === current.id));
+  });
+  effect(() => { const group = selectedGroup(); if (group) d.workspace.group.set(group); });
+  const selected = () => x.rows().find((t) => d.selected({ name: "task", id: t.id }))?.id;
   return (
-    <ListColumn testID="today-list" title={L("Today", "今天")} big={m.title()} sub={m.sub()} bar={<BarButton testID="search" icon="search" label={L("Search", "搜索")} shortcut="⌘K" onPress={d.search} />}>
+    <ListColumn testID="today-list" title={L("Today", "今天")} {...d.workspace.scroll("today-list")}
+      bar={<>
+        <TaskSteps desk={d} rows={x.rows()} id={selected()} pick={x.pick} />
+        <BarButton testID="search" icon="search" label={L("Search", "搜索")} shortcut="⌘K" onPress={d.search} />
+      </>}>
       <If when={d.waits()}>
         <ListGroup you testID="needs-you">
           <Each of={d.waiting()} key={(w) => w.id}>{(w) => <ListRow you testID={`waits-${w().id}`} icon={asks(w()).icon} title={asks(w()).title} sub={asks(w()).sub} {...row({ name: "card", id: w().id })} />}</Each>
@@ -225,15 +320,10 @@ export function TodayList(props: { desk: Desk }) {
           <Each of={d.next.list()} key={(f) => f.id}>{(f) => <ListRow testID={`next-${f().task.id}`} title={briefly(f().line) || f().line} lines={2} sub={f().task.title} beside={nextKeys(d, f())} {...row({ name: "task", id: f().task.id })} />}</Each>
         </ListGroup>
       </If>
-      <If when={m.running().length || m.queued().length}>
-        <ListGroup title={L("Under way", "进行中")} testID="under-way">
-          <Each of={m.running()} key={(t) => t.id}>{(t) => <ListRow testID={`running-${t().id}`} lead={ring()} title={t().title} sub={doing(t().activity) ? <Live>{doing(t().activity)}</Live> : t().host} trail={since(t().started)} {...row({ name: "task", id: t().id })} />}</Each>
-          <If when={m.queued().length > LINE} else={<Each of={m.queued()} key={(t) => t.id}>{(t) => <ListRow testID={`queued-${t().id}`} lead={mark("clock")} title={t().title} trail={L("in line", "排队")} {...row({ name: "task", id: t().id })} />}</Each>}><ListRow {...line(m.queued().length)} {...row(WAITING)} /></If>
-        </ListGroup>
-      </If>
       <If when={m.s()}>
-        <ListGroup title={L("Done", "已完成")} trailing={m.today() ? L(`${m.today()} today`, `今天 ${m.today()}`) : undefined} testID="results">
-          <Each of={m.done()} key={(t) => t.id}>{(t) => <ListRow testID={`done-${t().id}`} lead={mark("check")} title={t().title} trail={ago(t().updated)} {...row({ name: "task", id: t().id })} />}</Each>
+        <TaskTabs table={x} compact />
+        <TaskRows table={x} compact />
+        <ListGroup>
           <ListRow testID="open-tasks" icon="layers" title={L("All tasks", "全部任务")} w={400} {...row({ name: "tasks" })} />
           <ListRow testID="open-reports" icon="document" title={L("Reports", "报告")} w={400} {...row({ name: "reports" })} />
         </ListGroup>
@@ -241,10 +331,10 @@ export function TodayList(props: { desk: Desk }) {
     </ListColumn>
   );
 }
-/** An empty last column is a summary where the owner can hand over work. */
+/** Open a waiting decision directly. Ordinary tasks only open on request. */
 export const firstToday = (d: Desk): Route | null => {
   // The feed can arrive first and still contain questions the primary has withdrawn.
-  if (!d.hub.status()) return null;
+  if (!d.hub.status() || untracked(() => written(d.boxes.of("today")))) return null;
   const w = d.waiting()[0];
   if (w) return { name: "card", id: w.id };
   return d.skills.pending() ? change(d)?.route ?? null : null;
@@ -261,7 +351,7 @@ export function nextToday(d: Desk, except: string) {
 
 /** One or two jobs have room for a card each; more would leave cards of different sizes and cut titles, so they are rows. */
 const asTiles = (tasks: TaskInfo[]) => tasks.length > 0 && tasks.length <= 2;
-const runningRow = (d: Desk, t: TaskInfo) => <Row testID={`${d.wide() ? "tile" : "running"}-${t.id}`} lead={ring()} title={t.title} lines={2} sub={doing(t.activity) ? <Live>{doing(t.activity)}</Live> : t.host} trail={since(t.started)} go onPress={() => d.pick({ name: "task", id: t.id })} />;
+const runningRow = (d: Desk, t: TaskInfo) => <Row testID={`running-${t.id}`} lead={ring()} title={t.title} lines={2} sub={doing(t.activity) ? <Live>{doing(t.activity)}</Live> : t.host} trail={since(t.started)} go onPress={() => d.pick({ name: "task", id: t.id })} />;
 function Running(props: { d: Desk; tasks: TaskInfo[] }) {
   const d = props.d;
   return (
@@ -271,26 +361,20 @@ function Running(props: { d: Desk; tasks: TaskInfo[] }) {
         const time = () => since(t().started).split(" ");
         const host = () => [t().host, t().cli && cliName(t().cli!)].filter(Boolean).join(" · ");
         return (
-          <View testID={`${d.wide() ? "tile" : "running"}-${t().id}`} role="button" accessibilityLabel={[t().title, host(), since(t().started), live()].filter(Boolean).join(" · ")}
+          <View testID={`running-${t().id}`} role="button" accessibilityLabel={[t().title, host(), since(t().started), live()].filter(Boolean).join(" · ")}
             onPress={() => d.pick({ name: "task", id: t().id })} hoverStyle={{ opacity: 0.86 }} activeStyle={{ opacity: 0.7 }} focusStyle={focusRing()}
             style={{ flexGrow: 1, flexBasis: "46%", minWidth: 0 }}>
             <Card testID="running-card" style={{ flexGrow: 1 }}>
               <V gap={dense() ? 12 : 8} style={{ padding: 16 }}>
                 <H gap={8}>{ring()}
-                  <If when={d.wide()} else={<T t="foot" c={colors.muted} align="right" lines={1} style={{ flex: 1 }}>{t().host}</T>}>
-                    <T t="row" w={600} lines={2} style={{ flex: 1 }}>{t().title}</T>
-                    <T t="subh" c={colors.muted} num>{since(t().started)}</T>
-                  </If>
+                  <T t="foot" c={colors.muted} align="right" lines={1} style={{ flex: 1 }}>{t().host}</T>
                 </H>
-                <If when={!d.wide()}>
-                  <If when={t().started}><H gap={5} style={{ alignItems: "baseline" }}>
-                    <T t={/^\d+$/.test(time()[0]) ? "huge" : "title2"} num>{time()[0]}</T>
-                    <T t="subh" c={colors.muted}>{time().slice(1).join(" ")}</T>
-                  </H></If>
-                  <T t="head" lines={2}>{t().title}</T>
-                </If>
+                <If when={t().started}><H gap={5} style={{ alignItems: "baseline" }}>
+                  <T t={/^\d+$/.test(time()[0]) ? "huge" : "title2"} num>{time()[0]}</T>
+                  <T t="subh" c={colors.muted}>{time().slice(1).join(" ")}</T>
+                </H></If>
+                <T t="head" lines={2}>{t().title}</T>
                 <If when={live()}><Live t={dense() ? "title3" : "subh"}>{live()}</Live></If>
-                <If when={d.wide()}><T t="subh" c={colors.muted} lines={1}>{host()}</T></If>
               </V>
             </Card>
           </View>
@@ -302,13 +386,18 @@ function Running(props: { d: Desk; tasks: TaskInfo[] }) {
 
 export function TodaySummary(props: { desk: Desk }) {
   const d = props.desk;
-  return <If when={d.top().name === "today" && d.hub.status()}><Summary d={d} /></If>;
+  return (
+    <If when={d.top().name === "today"}>
+      <If when={d.hub.status()} else={<Screen title={L("Today", "今天")}><T c={colors.muted}>{L("Loading…", "读取中…")}</T></Screen>}><Summary d={d} /></If>
+    </If>
+  );
 }
 
 function Summary(props: { d: Desk }) {
   const d = props.d, m = model(d), box = "today", job = jobModel(d.hub.status, d.boxes.of(box).runModel);
   effect(() => { if (!untracked(d.settings.view)) d.settings.load(); });
-  const running = () => m.running().length;
+  effect(() => { if (d.skills.pending()) d.skills.open(); });
+  const x = taskTable(d, m);
   const online = () => (m.s()?.hosts ?? []).filter((h) => !h.primary || m.s()?.hub?.online !== false).length;
   const next = () => {
     const now = Date.now(), starts = nextBy(d, fleetClock(d.settings.view()?.effective.tz), now);
@@ -323,20 +412,26 @@ function Summary(props: { d: Desk }) {
     return dateTimeOf(iso);
   };
   return (
-    <Screen testID="today-summary" head="small" title={running() ? L("Work under way", "工作正在进行") : L("Today", "今天")} sub={L(`${online()} ${online() === 1 ? "machine" : "machines"} online`, `${online()} 台机器在线`)}>
-      <V gap={14} style={{ paddingTop: 10 }}>
-        <V gap={6}>
-          <T t="large" header>{L(`${m.today()} finished today`, `今天做完了 ${m.today()} 件`)}</T>
-          <T c={colors.muted}>{[running() && L(`${running()} running`, `${running()} 件在做`), next()[0] && L(`Next automation · ${when(next()[0].next!)}`, `下一次自动运行：${when(next()[0].next!)}`)].filter(Boolean).join(" · ")}</T>
-        </V>
-        <Composer desk={d} box={box} commands placeholder={L("Hand over a job…", "交代一件事…")}
-          runModel={job.value()} tools={<JobModelPick job={job} testID="today-model" />} />
+    <Screen testID="today-summary" width={880} title={L("Today", "今天")} sub={weekday(new Date())} {...d.workspace.scroll("today")}
+      actions={<>
+        <T t="subh" c={colors.muted} num>{L(`${online()} ${online() === 1 ? "machine" : "machines"} online`, `${online()} 台机器在线`)}</T>
+        <BarButton testID="search" icon="search" label={L("Search", "搜索")} shortcut="⌘K" onPress={d.search} />
+      </>}>
+      <Attention desk={d} model={m} />
+      <Composer desk={d} box={box} commands placeholder={L("Hand over a job…", "交代一件事…")}
+        runModel={job.value()} tools={<JobModelPick job={job} testID="today-model" />} />
+      <V gap={10}>
+        <H gap={8} style={{ flexWrap: "wrap", justifyContent: "space-between" }}>
+          <TaskTabs table={x} />
+          <H gap={6}>
+            <BarButton testID="open-tasks" text={L("All tasks", "全部任务")} label={L("All tasks", "全部任务")} onPress={() => d.open({ name: "tasks" })} />
+            <BarButton testID="open-reports" icon="document" label={L("Reports", "报告")} onPress={() => d.open({ name: "reports" })} />
+          </H>
+        </H>
+        <TaskRows table={x} />
       </V>
-      <If when={running()}><If when={asTiles(m.running())} else={<Group title={L("Under way", "正在做")}><Each of={m.running()} key={(t) => t.id}>{(t) => runningRow(d, t())}</Each></Group>}>
-        <V gap={8}><GroupHead title={L("Under way", "正在做")} /><Running d={d} tasks={m.running()} /></V>
-      </If></If>
       <If when={next().length}>
-        <Group title={L("Up next", "接下来自己开始")} testID="up-next">
+        <Group title={L("Upcoming automations", "即将运行的自动化")} testID="up-next">
           <Each of={next()} key={(x) => x.name}>{(x) =>
             <Row testID={`next-${x().name}`} title={<H gap={12} style={{ flexWrap: "wrap" }}><T t="row" num w={600} style={{ minWidth: 110 }}>{when(x().next!)}</T><T t="row" lines={2} style={{ flexGrow: 1, flexShrink: 1 }}>{automationTitle(x())}</T></H>}
               label={`${when(x().next!)} · ${automationTitle(x())} · ${everyLabel(x().every)}`} end={<T t="subh" c={colors.muted} style={{ maxWidth: "36%" }}>{everyLabel(x().every)}</T>} onPress={() => d.open({ name: "automation", id: x().name })} />}</Each>

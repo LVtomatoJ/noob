@@ -13,7 +13,7 @@ import { TaskHistory } from "./history";
 import { DocPage, firstKnowledge, KnowledgeList, KnowledgeNone, KnowledgePage } from "./knowledge";
 import { MachineDetail } from "./machine";
 import { MachinesPage } from "./machines";
-import { firstProject, NoProject, ProjectPage, ProjectsPage } from "./projects";
+import { ProjectPage, ProjectsPage } from "./projects";
 import { firstSkill, SkillPage, SkillsList, SkillsNone, SkillsPage, SkillVersionsPage } from "./skills";
 import { NoobPage } from "./noob";
 import { TaskPage } from "./task";
@@ -30,7 +30,7 @@ export type PlaceView = {
 
 export const PLACE: Record<Place, PlaceView> = {
   today: { page: (d) => <If when={isStopped(d)} else={<TodayPage desk={d} />}><OfflineToday desk={d} /></If>, List: (d) => <TodayList desk={d} />, first: firstToday, none: (d) => <TodaySummary desk={d} /> },
-  projects: { page: (d) => <ProjectsPage desk={d} />, List: (d) => <ProjectsPage desk={d} />, first: firstProject, none: (d) => <NoProject desk={d} /> },
+  projects: { page: (d) => <ProjectsPage desk={d} /> },
   automations: { page: (d) => <AutomationsPage desk={d} />, List: (d) => <AutomationsList desk={d} />, first: firstAutomation, none: (d) => <NoAutomation desk={d} /> },
   skills: { page: (d) => <SkillsPage desk={d} />, List: (d) => <SkillsList desk={d} />, first: firstSkill, none: (d) => <SkillsNone desk={d} /> },
   knowledge: { page: (d) => <KnowledgePage desk={d} />, List: (d) => <KnowledgeList desk={d} />, first: firstKnowledge, none: (d) => <KnowledgeNone desk={d} /> },

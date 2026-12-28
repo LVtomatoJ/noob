@@ -159,7 +159,7 @@ describe("today", () => {
     const calm = { ...status, decisions: [], active: [], recent: [] }, routine = { name: "deps", desc: "Dependency audit", every: "daily 14:00", enabled: true, next: new Date(2026, 11, 26, 14).toISOString() };
     const app = await open("./App.tsx", { ...wide, clock: { time: new Date(2026, 11, 26, 9) }, network: { ...hub([]), [`GET ${URL}/api/feed`]: { body: { events: [] } }, [`GET ${URL}/api/status`]: { body: calm },
       [`GET ${URL}/api/settings`]: { body: { effective: { autonomy: "assisted", clis: ["claude"], routines: [routine] }, current: {}, options: { clis: [], autonomy: [] } } } } });
-    await app.waitFor("Next automation · Today 14:00");
+    await app.waitFor("id:up-next >> text:Today 14:00");
   });
 
   for (const size of [phone, wide]) test(`${size.platform}: every place opens and leads back`, async () => {

@@ -11,6 +11,7 @@ import type { Place, Route, Section } from "./route";
 import type { Sender } from "./sender";
 import type { Settings } from "./settings/store";
 import type { Skills } from "./skills";
+import type { Workspace } from "./workspace";
 import type { IconName } from "./ui";
 export * from "./route";
 
@@ -40,6 +41,7 @@ export type Desk = {
   hub: Hub;
   /** The window has columns: the sidebar, a list, and what is picked in it. */
   wide: () => boolean;
+  workspace: Workspace;
   settings: Settings;
   push: Push;
   /** `error` says why the list could not be read; null until the first answer. */

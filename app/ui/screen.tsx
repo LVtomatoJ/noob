@@ -57,11 +57,11 @@ export function ColumnBar(props: { title: string; sub?: string; back?: () => voi
 /** The middle column gives a little where the window is narrow. */
 export const listWidth = () => Math.round(Math.min(size.list, Math.max(280, windowSize().width * 0.34)));
 /** The middle column: a list, under a bar. `big`: the state in words, large, on top of the list. */
-export function ListColumn(props: { title: string; sub?: string; big?: string; back?: () => void; bar?: JSX.Element; foot?: JSX.Element; /** Narrower than the others, for short rows. */ width?: number; testID?: string; children?: JSX.Element }) {
+export function ListColumn(props: { initialY?: number; onScroll?: (y: number) => void; title: string; sub?: string; big?: string; back?: () => void; bar?: JSX.Element; foot?: JSX.Element; /** Narrower than the others, for short rows. */ width?: number; testID?: string; children?: JSX.Element }) {
   return (
     <View testID={props.testID} style={{ width: props.width ?? listWidth(), flexShrink: 0, backgroundColor: colors.list, borderRightWidth: 1, borderRightColor: colors.line }}>
       <ColumnBar title={props.title} sub={props.big ? undefined : props.sub} back={props.back} first>{props.bar}</ColumnBar>
-      <Scroll style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
+      <Scroll style={{ flex: 1 }} keyboardShouldPersistTaps="handled" contentOffset={props.initialY ? { y: props.initialY } : undefined} scrollEventThrottle={props.onScroll ? 80 : undefined} onScroll={props.onScroll && ((e) => props.onScroll!(e.offset.y))}>
         <View style={{ padding: 10, paddingBottom: 20, gap: 14 }}>
           <If when={props.big}>
             <View style={{ paddingHorizontal: 10, paddingTop: 6 }}>
@@ -113,6 +113,8 @@ export type ScreenProps = {
   gap?: number;
   /** The content is a list of its own that scrolls (a long log): no scroll around it. `under` is what covers its top and bottom. */
   fill?: (under: { top: number; bottom: number }) => JSX.Element;
+  /** A desktop page reopened at its last reading position. */
+  initialY?: number;
   /** Told how far the page is scrolled. */
   onScroll?: (y: number, e: ScrollEvent) => void;
   children?: JSX.Element;
@@ -132,7 +134,7 @@ function Column(props: ScreenProps) {
     <View testID={props.testID} style={{ flex: 1, minWidth: 0, backgroundColor: colors.window }}>
       <ColumnBar title={props.title} sub={props.sub} back={props.back ?? undefined}>{props.actions}</ColumnBar>
       {props.fill ? <View style={{ flex: 1, minHeight: 0 }}>{props.fill({ top: 0, bottom: 0 })}</View> : (
-        <Scroll style={{ flex: 1 }} contentStyle={{ overflow: "hidden" }} keyboardShouldPersistTaps="handled" scrollEventThrottle={props.onScroll ? 100 : undefined} onScroll={props.onScroll && ((e) => props.onScroll!(e.offset.y, e))}>
+        <Scroll testID={props.testID && `${props.testID}-scroll`} style={{ flex: 1 }} contentOffset={props.initialY ? { y: props.initialY } : undefined} contentStyle={{ overflow: "hidden" }} keyboardShouldPersistTaps="handled" scrollEventThrottle={props.onScroll ? 100 : undefined} onScroll={props.onScroll && ((e) => props.onScroll!(e.offset.y, e))}>
           <View style={{ width: "100%", maxWidth: w() + 64, alignSelf: "center", paddingHorizontal: 32, paddingTop: 24, paddingBottom: 32, gap: props.gap ?? 22 }}>{props.children}</View>
         </Scroll>
       )}

@@ -1,13 +1,15 @@
 // The sidebar of a window: the places, the projects last worked on, settings. Folded, it keeps the icons, each a target of its own.
-import { type JSX, safeArea, Scroll, View } from "nsh";
+import { type JSX, safeArea, Scroll, signal, View } from "nsh";
 import { ContextMenu } from "nsh/base";
 import { isAvailable as hasWindow, titleBar } from "nsh/desktop";
 import { type Desk, type Place, PLACES } from "./desk";
 import { L } from "./i18n";
+import { ProjectActions } from "./project-order";
+import { type Form, newProject, ProjectForm } from "./pages/project-about";
 import { alpha, Cap, colors, corner, Count, Dot, duration, focusRing, hovered, Icon, IconButton, type IconName, isDark, menuBox, menuEnter, MenuPanel, MenuRow, size, T, Tooltip, touch } from "./ui";
 import { appUpdate, UpdateRow } from "./updates-view";
 
-/** How many projects it lists: the last worked on, and every one with something unread. */
+/** Shortcuts include the first five active projects, plus all pinned, unread and selected projects. */
 const PROJECTS = 5;
 /** The window's own buttons stand over its top left corner: on a Mac, and on a Linux desktop set up that way. */
 const lights = () => (hasWindow ? titleBar().left : 0);
@@ -40,7 +42,10 @@ export function Sidebar(props: { desk: Desk; place: () => Place; /** The project
       menu={p[0] === "chat" ? <MenuRow testID="read-all" disabled={!unread()} label={L("Mark all as read", "全部标为已读")} onSelect={d.reads.all} /> : undefined} />
   );
   const heading = (text: string) => <If when={!props.rail} else={<View style={{ width: 28, height: 1, alignSelf: "center", marginVertical: 7, backgroundColor: colors.line }} />}><T t="cap" w={600} c={colors.muted} header style={{ paddingHorizontal: 8, paddingTop: 14, paddingBottom: 4 }}>{text}</T></If>;
-  const projects = () => d.projects.list().filter((c) => c.status !== "archived").filter((c, i) => i < PROJECTS || c.slug === props.project() || d.projects.unread(c) > 0);
+  const order = d.workspace, form = signal<Form | null>(null);
+  const directory = () => props.place() === "projects" && !props.project();
+  const projects = () => order.active().filter((c, i) => i < PROJECTS || order.pinned(c.slug) || c.slug === props.project() || d.projects.unread(c) > 0);
+  const toggle = () => order.folded.update((v) => !v);
   return (
     <View testID={props.over ? "sidebar-over" : "sidebar"} style={{ width: props.over ? "100%" : props.rail ? railWidth() : size.sidebar, ...(props.over ? { flex: 1 } : {}), paddingTop: safeArea().top, paddingBottom: safeArea().bottom, flexShrink: 0, backgroundColor: isDark() ? "#111113" : "#ebebef", borderRightWidth: 1, borderRightColor: alpha(colors.text, isDark() ? 0.08 : 0.11) }}>
       <View desktop={{ windowDrag: true }} style={{ height: size.bar, flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: props.rail ? 0 : Math.max(16, lights()), paddingRight: props.rail ? 0 : 10, justifyContent: props.rail ? "center" : "flex-start" }}>
@@ -55,20 +60,35 @@ export function Sidebar(props: { desk: Desk; place: () => Place; /** The project
       <Scroll testID="sidebar-scroll" style={{ flex: 1 }}>
         <View role="navigation" testID="side-nav" style={{ width: "100%", paddingHorizontal: props.rail ? 0 : 10, paddingTop: props.rail ? 8 : 0, paddingBottom: 12, gap: props.rail ? 4 : 2 }}>
           <If when={props.rail && lights()}><Item testID="nav-unfold" icon="sidebar" label={L("Show sidebar", "展开侧栏")} rail on={false} onPress={props.onFold} /></If>
-          <Each of={PLACES().slice(0, 3)} key={(p) => p[0]}>{(p) => item(p())}</Each>
-          {heading("Noob")}
-          <Each of={PLACES().slice(3)} key={(p) => p[0]}>{(p) => item(p())}</Each>
-          <If when={!props.rail && projects().length}>
-            {heading(L("Projects", "项目"))}
-            <Each of={projects()} key={(c) => c.slug}>
-              {(c) => (
-                <Item testID={`side-project-${c().slug}`} icon="project" label={c().name} rail={false} on={props.project() === c().slug} onPress={did(() => d.openProject(c().slug))}
-                  end={d.projects.unread(c()) ? <Count testID={`side-project-unread-${c().slug}`} variant="neutral" accessibilityLabel={L(`${d.projects.unread(c())} unread`, `${d.projects.unread(c())} 条未读`)} value={d.projects.unread(c())} /> : undefined} />
-              )}
-            </Each>
+          <Each of={PLACES().filter(([p]) => p === "today" || p === "automations" || p === "chat" || (props.rail && p === "projects"))} key={(p) => p[0]}>{(p) => item(p())}</Each>
+          <If when={!props.rail}>
+            <If when={!directory()}>
+              <View style={{ flexDirection: "row", alignItems: "center", marginTop: 8 }}>
+                <View testID="toggle-projects" role="button" accessibilityState={{ expanded: !order.folded() }} accessibilityLabel={order.folded() ? L("Expand projects", "展开项目") : L("Collapse projects", "收起项目")} onPress={toggle}
+                  hoverStyle={hovered()} focusStyle={focusRing(-2)} activeStyle={{ backgroundColor: colors.selected }}
+                  style={{ flex: 1, height: size.row, paddingHorizontal: 8, gap: 5, flexDirection: "row", alignItems: "center", borderRadius: corner.icon, cursor: "default" }}>
+                  <T t="cap" w={600} c={colors.muted}>{L("Projects", "项目")}</T>
+                  <Icon name={order.folded() ? "chevron" : "chevron-down"} size={13} tint={colors.muted} />
+                </View>
+                <IconButton testID="side-new-project" icon="plus" label={L("New project", "新建项目")} size="sm" onPress={() => { d.settings.load(); form.set(newProject()); }} />
+              </View>
+              <If when={!order.folded()}>
+                <Each of={projects()} key={(c) => c.slug}>
+                  {(c) => (
+                    <Item testID={`side-project-${c().slug}`} icon={order.pinned(c().slug) ? "pin" : "project"} label={c().name} rail={false} on={props.project() === c().slug} onPress={did(() => d.openProject(c().slug))}
+                      menu={<ProjectActions order={order} project={c()} />}
+                      end={d.projects.unread(c()) ? <Count testID={`side-project-unread-${c().slug}`} variant="neutral" accessibilityLabel={L(`${d.projects.unread(c())} unread`, `${d.projects.unread(c())} 条未读`)} value={d.projects.unread(c())} /> : undefined} />
+                  )}
+                </Each>
+              </If>
+            </If>
+            <Item testID="nav-projects" icon="layers" label={L("All projects", "全部项目")} rail={false} on={directory()} onPress={did(() => d.openPlace("projects"))} />
           </If>
+          {heading("Noob")}
+          <Each of={PLACES().filter(([p]) => p === "skills" || p === "knowledge" || p === "machines")} key={(p) => p[0]}>{(p) => item(p())}</Each>
         </View>
       </Scroll>
+      <If when={form()}><ProjectForm desk={d} form={form()} onChange={form.set} onSaved={(slug) => { d.openProject(slug); props.onPicked?.(); }} /></If>
       <If when={!props.rail}><UpdateRow onRestart={() => void d.restart()} /></If>
       <View style={{ padding: props.rail ? 0 : 10, paddingBottom: 10, gap: props.rail ? 4 : 2 }}>
         <If when={props.rail}><Item testID="nav-compose" icon="compose" label={L("Hand over a job", "交代一件事")} rail on={false} onPress={() => d.ask()} /></If>

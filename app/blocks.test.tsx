@@ -93,6 +93,7 @@ for (const [width, height, platform] of [[1280, 900, "macos"], [402, 874, "ios"]
     const events = [said("result", [stats, compare, bars]), said("reply", [timeline], { ts: ts(21), re: "a", text: "这是当时的排查记录。" })];
     const network = { ...hub([]), [`GET ${URL}/api/tasks/get?*`]: { body: { ...status.recent[0], decisions: [], events } } };
     const app = await open("./App.tsx", { storage: zh, network, width, height: 1500, platform });
+    if (platform === "macos") await app.press("id:today-done");
     await app.press("id:done-T-0005");
     await app.waitFor("id:task-page >> id:block-stats");
     expect(app.shows("id:block-stats >> text:前一周 38，+21%")).toBe(true);
@@ -135,6 +136,7 @@ test("only proof moves out of its message, links and missing parts stay", async 
   const events = [said("result", [trend, sources, null])];
   const network = { ...hub([]), [`GET ${URL}/api/tasks/get?*`]: { body: { ...status.recent[0], decisions: [], events } } };
   const app = await open("./App.tsx", { storage: STORAGE, network, width: 1280, height: 1050, platform: "macos" });
+  await app.press("id:today-done");
   await app.press("id:done-T-0005");
   await app.waitFor("id:blocks-result >> id:block-sources");
   expect(app.shows("id:blocks-result >> id:blocks-dropped")).toBe(true);
@@ -160,6 +162,7 @@ test("a task's page fills its own box", async () => {
   const posts: { text: string }[] = [];
   const net = { ...hub(posts, []), [`GET ${URL}/api/tasks/get?*`]: { body: { id: "T-0005", title: "修复登录页", agent: "dev", state: "done", decisions: [], events: [said("b1", [next])] } } };
   const app = await open("./App.tsx", { storage: STORAGE, network: net, width: 1200, height: 900, platform: "macos" });
+  await app.press("id:today-done");
   await app.press("id:done-T-0005");
   await app.waitFor("id:task-page >> id:block-next");
   await app.press("id:task-page >> text:每周查一次");
@@ -204,6 +207,7 @@ for (const [name, change] of [["the card names the task", { decisions: [{ id: "D
     await app.waitFor("text:图片压好了");
     expect(app.shows("id:block-next")).toBe(false);
     await go(app, "today");
+    if (!("recent" in change)) await app.press("id:today-done");
     await app.press("recent" in change ? "id:problem-T-0005" : "id:done-T-0005");
     await app.waitFor("id:task-page");
     expect(app.shows("id:task-page >> id:block-next")).toBe(false);

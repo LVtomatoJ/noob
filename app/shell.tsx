@@ -23,6 +23,7 @@ import { OfflineBar } from "./offline";
 import { AskPanel, closeAsk, openAsk } from "./pages/ask";
 import { optionsNow } from "./pages/card";
 import { PLACE, pageOf } from "./pages";
+import { RelatedTasks } from "./pages/related-tasks";
 import { NoobPage } from "./pages/noob";
 import { closeSearch, openSearch, SearchPanel } from "./pages/search";
 import { asks, change } from "./pages/today";
@@ -40,6 +41,7 @@ import { TRAY, type TrayChat } from "./tray";
 import { answersOf, TRAY_BOX, TrayPanel } from "./tray-window";
 import { colors, corner, dialogLayer, Frame, isWide, layers, menus, Note, sheet, showAlert, size, TabBar, tabRoom, touch } from "./ui";
 import { updates } from "./updates-view";
+import { createWorkspace } from "./workspace";
 
 const ROOT = { name: "root" } as const;
 type Page = typeof ROOT | Route;
@@ -96,15 +98,22 @@ export function Shell(props: { hub: Hub; boxes: Boxes; openRef?: string | null; 
   const sub = (p: Place): Route[] => (tabOf(p) === "noob" ? [{ name: p }] : []);
   /** What is open, without the page of the place itself. */
   const pages = () => nav.routes().filter((r): r is Route => r !== ROOT);
-  /** The place's list stands beside the pages: what is picked in it is the bottom of the stack, so neither Escape nor the browser's back takes it away and leaves the column empty. */
-  const listed = () => wide() && !!PLACE[place()].List;
+  // A permanent list always has a selection. Today has an overview of its own to return to.
+  let shortcut = false; // a sidebar shortcut has no directory underneath it
+  const listed = () => wide() && ((place() === "projects" && shortcut) || (place() !== "today" && !!PLACE[place()].List));
   const keep = (next: Route[]) => untracked(() => { // pages that stay keep their state: the stack tells them apart by identity
     const now = pages(), kept = next.map((r) => now.find((x) => sameRoute(x, r)) ?? r);
     nav.setRoutes(listed() && kept.length ? kept : [ROOT, ...kept]);
   });
   // In a window a place opens with its first item in the last column. Set once: when that item goes, the page stays.
   let opened: Place | null = null, auto: Route | null = null;
+  let lastTask: Extract<Route, { name: "task" }> | undefined;
   const enter = (p: Place, ...routes: Route[]) => {
+    if (untracked(wide) && untracked(place) === "today") {
+      const first = untracked(pages)[0];
+      lastTask = first?.name === "task" ? first : undefined;
+    }
+    shortcut = p === "projects" && routes[0]?.name === "project" && untracked(wide);
     if (untracked(place) !== p) place.set(p);
     auto = null;
     if (!untracked(wide)) return keep([...(routes[0]?.name === p ? [] : sub(p)), ...routes]);
@@ -193,12 +202,19 @@ export function Shell(props: { hub: Hub; boxes: Boxes; openRef?: string | null; 
     return r.action === "leave";
   };
   const desk: Desk = {
+    workspace: createWorkspace(hub.cfg.url, channels.list, settings.toast.show),
     hub, wide, settings, push, skills, reads, sender, boxes, next: createFollowUps(hub, sender),
     projects: { list: channels.list, error: channels.error, load: channels.load, unread: channels.unread, save: channels.save },
     open, pick, top, show,
     selected: (r) => wide() && sameRoute(pages()[0], r),
     back: () => { if (untracked(nav.routes).length > 1) nav.pop(); else keep([]); }, // a page whose thing was deleted leaves, also beside the list
-    openPlace: (p) => enter(p),
+    openPlace: (p) => {
+      if (p === "today" && untracked(wide)) {
+        if (untracked(place) === p) { auto = null; opened = p; return keep([]); }
+        if (lastTask) return enter(p, lastTask);
+      }
+      enter(p);
+    },
     openProject: (slug) => enter("projects", { name: "project", slug }),
     openChat: (at) => (at ? enter("chat", { name: "chat", at }) : enter("chat")),
     openSettings: (section) => { uncover(); enter("settings", ...(section ? [{ name: "setting", section } as const] : [])); },
@@ -393,8 +409,13 @@ export function Shell(props: { hub: Hub; boxes: Boxes; openRef?: string | null; 
   const doc = () => { const d = reading(); return d && d.at === readerAt() ? d : null; };
   const large = signal(false);
   const enlarge = () => { if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(180, "easeInEaseOut")); large.set(!untracked(large)); };
-  const beside = () => !touch && !!doc()?.beside && !large() && windowSize().width >= 1024;
+  const beside = () => !touch && !!doc() && (doc()?.beside || top().name === "chat") && !large() && windowSize().width >= 1024;
   dialogLayer(() => !!doc() && !beside(), () => reading.set(null));
+  effect(() => {
+    const nav = desk.workspace.navigation(), t = top();
+    if (!nav || t.name !== "task" || t.id !== nav.id || doc() || layers().length || menus()) return;
+    cleanup(keymap.bind(here({ up: () => nav.step(-1), down: () => nav.step(1) }), { when: "notEditing" }));
+  });
   effect(() => {
     if (beside() && !layers().length) cleanup(keymap.bind(here({ escape: () => reading.set(null) }), { when: "notEditing" }));
   });
@@ -409,7 +430,22 @@ export function Shell(props: { hub: Hub; boxes: Boxes; openRef?: string | null; 
   );
   /** A phone's way back is the page below; in a window what was picked in the list needs none. */
   const backOf = (r: Page) => () => (nav.routes().indexOf(r) > 0 ? desk.back : undefined);
-  const list = () => PLACE[place()].List;
+  const list = () => {
+    if (place() !== "today") return PLACE[place()].List;
+    const r = pages()[0];
+    // Reports and the full history both bring their own list.
+    return !r || r.name === "reports" || (r.name === "tasks" && !r.state) ? undefined : PLACE.today.List;
+  };
+  const related = () => {
+    const [first, second] = pages();
+    const task = place() === "chat" ? (first?.name === "chat" ? second : first)
+      : place() === "projects" && first?.name === "project" ? second : undefined;
+    return task?.name === "task" ? task.id : null;
+  };
+  const switchTask = (id: string) => {
+    const [r] = untracked(pages);
+    keep([...(r?.name === "project" || r?.name === "chat" ? [r] : []), { name: "task", id }]);
+  };
 
   /** What the note at the foot says: the last thing sent that could not leave, or can still be taken back; not where it is in sight. */
   const sent = () => {
@@ -426,9 +462,10 @@ export function Shell(props: { hub: Hub; boxes: Boxes; openRef?: string | null; 
     return L("Answered: ", "已答复：") + (e && e.kind === "decision" ? optionName(e, a) : /^(all|none)$/.test(a) ? choiceLabel(a) : answerText(o.text));
   };
 
-  /** The project in the last column. */
-  /** The project the sidebar marks: one that was picked. The first one, which opens with the place, leaves the mark at the place. */
-  const project = () => { const r = pages()[0]; return place() === "projects" && r !== auto && r?.name === "project" ? r.slug : null; };
+  const project = () => {
+    const r = pages()[0];
+    return place() === "projects" && (r?.name === "project" || r?.name === "about") ? r.slug : null;
+  };
   const dropping = signal<string[] | null>(null); // a file drag over the window: the offered files (empty until the system reports them)
   /** A dialog without a message box takes no file, and neither does the page under it. */
   const drops = () => !covered() || !!composerNow();
@@ -447,6 +484,11 @@ export function Shell(props: { hub: Hub; boxes: Boxes; openRef?: string | null; 
         </Sheet>
       </If>
       <If when={wide() && list()}><View onTouchStartCapture={releaseKeyboard} style={{ flexDirection: "row", flexShrink: 0, display: beside() ? "none" : "flex" }}><Each of={[place()]} key={(p) => p}>{(p) => PLACE[p()].List!(desk)}</Each></View></If>
+      <If when={wide() && related()}>
+        <View onTouchStartCapture={releaseKeyboard} style={{ flexDirection: "row", flexShrink: 0, display: beside() ? "none" : "flex" }}>
+          <RelatedTasks desk={desk} project={desk.projects.list().find((c) => c.slug === project())} id={related()!} pick={switchTask} />
+        </View>
+      </If>
       <View testID="pane" style={{ flex: 1, minWidth: 0 }}>
         <NavStack state={nav} testID="pages" style={{ flex: 1, minWidth: 0 }}>
           {(page, index) => (
