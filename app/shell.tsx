@@ -126,7 +126,12 @@ export function Shell(props: { hub: Hub; boxes: Boxes; openRef?: string | null; 
     const p = place();
     if (!wide() || opened === p) return;
     const first = PLACE[p].first?.(desk);
-    if (!first) return;
+    if (!first) {
+      // Once Today has loaded, incoming questions belong in the overview. Never take over the
+      // workspace someone is reading. A pending skill still needs its first version to arrive.
+      if (p === "today" && hub.loaded() && hub.status() && !desk.skills.pending()) opened = p;
+      return;
+    }
     opened = p;
     if (!untracked(pages).length) { auto = first; keep([first]); }
   });
