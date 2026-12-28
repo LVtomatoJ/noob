@@ -31,6 +31,58 @@ describe("the timeline", () => {
     expect(app.shows("Long message 0")).toBe(false);
   });
 
+  test("on a phone opening the keyboard lifts the conversation and jump button above the composer", async () => {
+    const app = await chat({ ...PHONE, width: 402, height: 874, safeArea: { top: 62, bottom: 34 }, network: hub([], many(80, "Lift")) });
+    await app.waitFor("Lift message 79");
+    await app.wait(200);
+    const beforeLast = app.layout("text:Lift message 79")!;
+    const beforeComposer = app.layout("id:composer")!;
+    expect(beforeLast.y + beforeLast.height).toBeLessThan(beforeComposer.y);
+
+    await app.setKeyboardHeight(336);
+    await app.wait(300);
+    const composer = app.layout("id:composer")!;
+    const afterLast = app.layout("text:Lift message 79")!;
+    expect(composer.y + composer.height).toBeLessThan(874 - 336);
+    expect(afterLast.y + afterLast.height).toBeLessThan(composer.y);
+    expect(afterLast.y).toBeLessThan(beforeLast.y - 200);
+
+    // Sending while the keyboard is open keeps the new message above the composer too.
+    await app.type("id:composer", "键盘开着发的");
+    await app.press("label:Send");
+    await app.waitFor("id:timeline >> text:键盘开着发的");
+    const sentBox = app.layout("id:timeline >> text:键盘开着发的")!;
+    expect(sentBox.y + sentBox.height).toBeLessThan(app.layout("id:composer")!.y);
+
+    // Scrolled up with the keyboard open, Back to bottom stays above the composer too.
+    await app.scroll("id:timeline", -2500);
+    await app.waitFor("id:to-end");
+    const jump = app.layout("id:to-end")!;
+    expect(jump.y + jump.height).toBeLessThan(app.layout("id:composer")!.y);
+
+    // Closing the keyboard keeps Back to bottom reachable and returns cleanly to the end.
+    await app.setKeyboardHeight(0);
+    await app.wait(300);
+    await app.press("id:to-end");
+    await app.waitFor("id:timeline >> text:键盘开着发的");
+    const closedLast = app.layout("id:timeline >> text:键盘开着发的")!;
+    expect(closedLast.y + closedLast.height).toBeLessThan(app.layout("id:composer")!.y);
+    expect(closedLast.y).toBeGreaterThan(afterLast.y + 150);
+  });
+
+  test("on a phone a short conversation lifts above the keyboard too", async () => {
+    const app = await chat({ ...PHONE, width: 402, height: 874, safeArea: { top: 62, bottom: 34 }, network: hub([], many(2, "Short")) });
+    await app.waitFor("Short message 1");
+    await app.wait(200);
+    const before = app.layout("text:Short message 1")!;
+    await app.setKeyboardHeight(336);
+    await app.wait(300);
+    const composer = app.layout("id:composer")!;
+    const after = app.layout("text:Short message 1")!;
+    expect(after.y + after.height).toBeLessThan(composer.y);
+    expect(after.y).toBeLessThan(before.y - 200);
+  });
+
   test("sending while reading history keeps the place; a note says it was sent and takes it back", async () => {
     const posts: Posts = [];
     const app = await chat({ ...WINDOW, clock: {}, network: hub(posts, many(120, "Read")) });

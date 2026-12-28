@@ -866,19 +866,47 @@ export function parseTurn(out: string): { calls: { tool: string; args: any }[]; 
   const cands = [...out.matchAll(/```(?:json)?\s*(\{[\s\S]*?\})\s*```/g)].map((m) => m[1]);
   const a = out.indexOf("{"), b = out.lastIndexOf("}");
   if (a >= 0 && b > a) cands.push(out.slice(a, b + 1));
+  const fixJson = (s: string) => [s, s.replace(/"(?:[^"\\]|\\.)*"/gs, (q) => q.replace(/\r?\n/g, "\\n").replace(/\t/g, "\\t"))];
+  const toCalls = (raw: unknown) => (Array.isArray(raw) ? raw : []).filter((x: any) => x && typeof x.tool === "string").map((x: any) => ({ tool: x.tool, args: x.args ?? {} }));
   // a long reply often comes with real line breaks inside its string, which JSON does not allow
-  for (const c of cands.reverse().flatMap((c) => [c, c.replace(/"(?:[^"\\]|\\.)*"/gs, (s) => s.replace(/\r?\n/g, "\\n").replace(/\t/g, "\\t"))])) {
+  for (const c of cands.reverse().flatMap(fixJson)) {
     try {
       const j = JSON.parse(c);
       if (j && typeof j === "object" && ("calls" in j || "reply" in j)) {
-        const calls = (Array.isArray(j.calls) ? j.calls : []).filter((x: any) => x && typeof x.tool === "string").map((x: any) => ({ tool: x.tool, args: x.args ?? {} }));
+        const calls = toCalls(j.calls);
         const work = typeof j.do === "string" ? j.do.replace(/\s+/g, " ").trim() : "";
         return { calls, reply: typeof j.reply === "string" ? j.reply.trim() : "", ...(work && work.length <= 300 && !/^[DLP]-[A-Z]?\d/.test(work) ? { do: work } : {}) };
       }
     } catch {}
   }
-  // words without the object around them are the answer itself; an object that broke is asked for again
-  return out.trim() && !/^\s*(```(json)?\s*)?\{|"(calls|reply)"\s*:/.test(out) ? { calls: [], reply: out.trim() } : null;
+  // Models occasionally wrap tool calls in XML tags (`<invoke_tool>[...]</invoke_tool>`) or emit a bare
+  // tool-call array/object instead of `{"calls": ...}`. Execute valid ones and never leak raw markup into chat.
+  const parseCalls = (raw: string) => {
+    for (const c of fixJson(raw.trim())) {
+      try {
+        const j = JSON.parse(c);
+        const items = Array.isArray(j) ? toCalls(j) : j && typeof j === "object" && typeof j.tool === "string" ? toCalls([j]) : [];
+        if (items.length) return items;
+      } catch {}
+    }
+    return [];
+  };
+  const tagMatches = [...out.matchAll(/<(?:invoke_tool|tool_call|tool_calls|calls)\b[^>]*>([\s\S]*?)<\/(?:invoke_tool|tool_call|tool_calls|calls)>/gi)].map((m) => m[1]);
+  if (tagMatches.length) {
+    const parsed = tagMatches.map(parseCalls);
+    return parsed.every((p) => p.length) ? { calls: parsed.flat(), reply: "" } : null;
+  }
+  const bare = [...out.matchAll(/```(?:json)?\s*([\[{][\s\S]*?[\]}])\s*```/g)].map((m) => m[1]);
+  const sa = out.indexOf("["), sb = out.lastIndexOf("]");
+  if (sa >= 0 && sb > sa) bare.push(out.slice(sa, sb + 1));
+  if (a >= 0 && b > a) bare.push(out.slice(a, b + 1));
+  for (const raw of bare) {
+    const calls = parseCalls(raw);
+    if (calls.length) return { calls, reply: "" };
+  }
+  // words without the object around them are the answer itself; broken JSON or tool markup is asked for again
+  const looksStructured = /^\s*(```(json)?\s*)?[\[{]|"(calls|reply|tool)"\s*:|<\/?(?:invoke_tool|tool_call|tool_calls|function_calls|invoke)\b/i;
+  return out.trim() && !looksStructured.test(out) ? { calls: [], reply: out.trim() } : null;
 }
 
 function revision(st: ChatStore, path: string) {

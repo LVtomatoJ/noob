@@ -171,14 +171,18 @@ function Phone(props: ScreenProps) {
   const chrome = (side: "left" | "right") => (hasWindow ? Math.max(16, titleBar()[side] + 8) : 16);
   const shown = () => y.interpolate({ inputRange: [...TURN[head()]], outputRange: [0, 1], extrapolate: "clamp" });
   const barEnd = () => top() + barH + (plain ? 4 : 8);
-  const under = () => ({ top: barEnd(), bottom: Math.max(foot(), props.root ? tabRoom() : 0) || safeArea().bottom });
   // the keyboard covers the safe area at the bottom, and what stays there goes up with it
   const lift = () => keyboardFrame().height;
+  // Pass getters so changing dock/keyboard height updates insets without remounting the fill subtree.
+  const under = {
+    get top() { return barEnd(); },
+    get bottom() { return Math.max(foot(), props.root ? tabRoom() : 0) || (lift() ? 0 : safeArea().bottom); },
+  };
   return (
     <View testID={props.testID} style={{ flex: 1, ...ground() }}>
-      {props.fill ? props.fill(under()) : (
+      {props.fill ? <View style={{ flex: 1, minHeight: 0, paddingBottom: lift() }}>{props.fill(under)}</View> : (
         <Scroll ref={hold} style={{ flex: 1 }} contentStyle={{ overflow: "hidden" }} scrollValue={y} keyboardShouldPersistTaps="handled" scrollEventThrottle={props.onScroll ? 100 : iosGlass ? 16 : undefined} onScroll={props.onScroll || iosGlass ? (e) => { moved.set(e.offset.y > 4); props.onScroll?.(e.offset.y, e); } : undefined}>
-          <View style={{ paddingTop: plain ? barEnd() : top() + barH, paddingHorizontal: 16, paddingBottom: under().bottom + lift() + 24 }}>
+          <View style={{ paddingTop: plain ? barEnd() : top() + barH, paddingHorizontal: 16, paddingBottom: under.bottom + lift() + 24 }}>
             <If when={head() !== "small"}>
               <View style={{ paddingTop: 6 }}>
                 <T t={head() === "huge" ? "huge" : "large"} header>{props.heading ?? props.title}</T>
