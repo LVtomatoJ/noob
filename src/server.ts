@@ -22,7 +22,8 @@ import { Database } from "bun:sqlite";
 import { type AccountInfo, type AuthMode, AUTH_FILE, accountsInfo, validMode } from "./accounts";
 import { liveRuns } from "./runner";
 import { TITLES } from "./builtin-routines";
-import { type Cfg, type HostBeat, DATA, JOURNAL_DAY, L, P, _commitPush, _pull, agentActivity, hm, isAgentCli, allowedClis, hostName, hostPriority, ownerTags, TAG_GLOSSARY, locked, list, loadConfig, localTimeZone, onlineHosts, readDoc, UPDATE_REQUEST, watchCli } from "./core";
+import { executionProblem, executionSettings, executionFields } from "../app/execution";
+import { configSnapshot, withClaims, type Cfg, type HostBeat, DATA, JOURNAL_DAY, L, P, _commitPush, _pull, agentActivity, hm, isAgentCli, allowedClis, hostName, hostPriority, ownerTags, TAG_GLOSSARY, locked, list, loadConfig, localTimeZone, onlineHosts, readDoc, UPDATE_REQUEST, watchCli } from "./core";
 import { mediaFile, mediaId, mediaResponse, ownerAttachments, sniffImage, uploadId, uploadProblem } from "../cloud/src/uploads";
 import { timingSafeEqual } from "node:crypto";
 import { EDITABLE, READABLE, SEARCHED, b64enc, editProblem, pageTitle, prefixEnd, readable, searchFiles, taskOfMsg, usedBy, validPath } from "../cloud/src/files";
@@ -350,8 +351,9 @@ function hostViews(active: (TaskView & ReturnType<typeof activeProgress>)[], fin
       recent.push({ id: t.id, title: t.title, state: t.state, finished: t.finished ?? t.updated });
       if (recent.length >= 8) break;
     }
+    const running = active.filter((t) => t.host === h.host);
     return {
-      ...h,
+      ...withClaims(h, running.length),
       primary: h.host === primary,
       os: h.caps.find((c) => c.startsWith("os:"))?.slice(3),
       arch: h.caps.find((c) => c.startsWith("arch:"))?.slice(5),
@@ -360,7 +362,7 @@ function hostViews(active: (TaskView & ReturnType<typeof activeProgress>)[], fin
       accounts: (() => { try {
         return cfg && h.host === me ? accountsInfo(cfg) : (h.accounts ?? []) as AccountInfo[];
       } catch { return undefined; } })(),
-      running: active.filter((t) => t.host === h.host).map((t) => ({ id: t.id, title: t.title, agent: t.agent, started: t.started, activity: t.activity })),
+      running: running.map((t) => ({ id: t.id, title: t.title, agent: t.agent, started: t.started, activity: t.activity })),
       recent,
     };
   });
@@ -426,7 +428,7 @@ export function status() {
 }
 
 // ---------------------------------------------------------------- settings (UI-adjustable, shared via data repo)
-const SETTABLE = ["clis", "router", "autonomy", "routines", "host", "idle", "judge", "resources", "notify_prefs", "commands", "media_days", "mcp_servers", "fleet", "slack", "discord", "claude_accounts"]; // claude_accounts: { <account>: { label, priority, enabled } }; whitelisted (fleet: only host_priority and host_tags; slack: only its rules, never a token) top-level keys
+const SETTABLE = ["clis", "router", "autonomy", "routines", "host", "idle", "judge", "resources", "notify_prefs", "commands", "media_days", "mcp_servers", "fleet", "slack", "discord", "claude_accounts"]; // claude_accounts: { <account>: { label, priority, enabled } }; whitelisted (fleet: only assignment and retry settings; slack: only its rules, never a token) top-level keys
 
 /** An automation's name in the fleet's language: the owner's own, else what the shipped ones are called. */
 export const routineTitle = (r: any): string => String(r.desc || L(TITLES[r.name]?.en ?? "", TITLES[r.name]?.zh ?? "")).trim();
@@ -454,10 +456,9 @@ function taskChoices(cfg: Cfg) {
 }
 
 export function settingsView() {
-  const cfg = loadConfig();
+  const { cfg, shared, ui: saved } = configSnapshot();
   let last: Record<string, string> = {};
   try { last = JSON.parse(readFileSync(P("logs", "routine-state.json"), "utf8")); } catch {}
-  const saved = existsSync(P("settings.json")) ? JSON.parse(readFileSync(P("settings.json"), "utf8")) : {};
   const own = (table: any, area: string) => table?.areas?.[area] ?? null;
   const models = modelSettings(cfg);
   return {
@@ -487,7 +488,8 @@ export function settingsView() {
           clis: cli ? [cli] : allowedClis(meta, cfg), clis_own: own(cfg.clis, r.name), autonomy: level(cfg, meta), autonomy_own: own(cfg.autonomy, r.name),
         };
       }),
-      max_parallel: cfg.host?.max_parallel ?? null,
+      max_parallel: shared.host?.max_parallel ?? null,
+      execution: executionSettings(shared),
       media_days: mediaDays(cfg),
       slack: { ...slackStatus(), rules: slackRules(cfg.slack ?? {}, true), manifest: SLACK_MANIFEST },
       discord: { ...discordStatus(), rules: discordRules(cfg.discord ?? {}, true), permissions: DISCORD_PERMISSIONS },
@@ -537,14 +539,22 @@ export function writeSettings(patch: Record<string, unknown>) {
   const clean = Object.fromEntries(Object.entries(patch).filter(([k]) => SETTABLE.includes(k)));
   // An old Worker can enqueue a malformed edit. Drop just that section without wedging the inbox.
   for (const field of ["clis", "router", "judge"]) if (modelPatchProblem({ [field]: clean[field] })) delete clean[field];
+  const base = executionSettings(configSnapshot().shared);
+  for (const field of ["host", ...Object.keys(executionFields)]) {
+    if (field in clean && executionProblem({ [field]: clean[field] }, base)) delete clean[field];
+  }
   if ("fleet" in clean) {
-    // only the machine priority and tags are set from the app; other [fleet] keys (primary, …) stay in config.toml
+    // Other [fleet] keys (primary, …) stay in config.toml.
     const table = (clean.fleet as any)?.host_priority, tagTable = (clean.fleet as any)?.host_tags;
     const prio: Record<string, number> = {}, tags: Record<string, string[]> = {};
     for (const [h, v] of Object.entries(table && typeof table === "object" ? table : {})) if (/^[\w.-]+$/.test(h) && Number.isFinite(Number(v))) prio[h] = Math.max(-99, Math.min(99, Math.round(Number(v))));
     // a tag list replaces that machine's list; host:/os:/arch:/cli: are facts, not tags
     for (const [h, v] of Object.entries(tagTable && typeof tagTable === "object" ? tagTable : {})) if (/^[\w.-]+$/.test(h)) tags[h] = ownerTags({ fleet: { host_tags: { [h]: v } } }, h).filter((t) => !/^-?(host|os|arch|cli):/.test(t)).slice(0, 20);
     const fleet: Record<string, unknown> = {};
+    for (const field of ["host_parallel", ...Object.keys(executionFields.fleet)]) {
+      const value = (clean.fleet as Record<string, unknown>)[field];
+      if (value !== undefined) fleet[field] = value;
+    }
     if (Object.keys(prio).length) fleet.host_priority = prio;
     if (Object.keys(tags).length) fleet.host_tags = tags;
     if (Object.keys(fleet).length) clean.fleet = fleet; else delete clean.fleet;
@@ -1084,7 +1094,7 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask, opts: { statusPush
       if (url.pathname === "/api/settings" && req.method === "GET") return json(settingsView());
       if (url.pathname === "/api/settings" && req.method === "PUT") {
         const patch = await readObject(req);
-        const problem = patch && modelPatchProblem(patch);
+        const problem = patch && (modelPatchProblem(patch) || executionProblem(patch, executionSettings(configSnapshot().shared)));
         if (problem) return json({ error: problem }, 400);
         return patch ? json(await saveSettings(patch)) : json({ error: "expected a JSON object" }, 400);
       }

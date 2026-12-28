@@ -66,7 +66,7 @@ export type RunLimits = {
 
 export function runLimits(cfg: Cfg, started = Date.now()): RunLimits {
   const totalMinutes = Math.max(1, Number(cfg.clis?.timeout_minutes) || 60);
-  const configured = Number(cfg.clis?.checkpoint_minutes);
+  const configured = Number(cfg.clis?.checkpoint_minutes ?? NaN);
   const requested = Number.isFinite(configured) ? Math.max(0, configured) : (totalMinutes >= 30 ? 10 : 0);
   const checkpointMinutes = Math.min(Math.max(0, totalMinutes - 5), requested);
   const workMinutes = totalMinutes - checkpointMinutes;

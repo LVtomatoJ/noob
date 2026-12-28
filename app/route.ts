@@ -5,7 +5,7 @@ export type Tab = "today" | "projects" | "automations" | "noob";
 export const tabOf = (p: Place): Tab => (p === "today" || p === "projects" || p === "automations" ? p : "noob");
 
 /** The sections of Settings. */
-export type Section = "notify" | "permissions" | "commands" | "mcp" | "claude" | "slack" | "discord" | "general" | "storage" | "version" | "account";
+export type Section = "notify" | "permissions" | "commands" | "mcp" | "claude" | "slack" | "discord" | "general" | "storage" | "advanced" | "version" | "account";
 
 /** The pages. A place's own list is a page only on a phone, for the places under the Noob tab. */
 export type Route =

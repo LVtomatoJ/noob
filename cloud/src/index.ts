@@ -20,6 +20,7 @@
 // Every other /api/* and /media/* needs Bearer <HUB_TOKEN|session> (or ?token= for WebSocket / <img>).
 import { readProgress } from "../../app/chat-progress";
 import { reportTitles } from "../../app/files";
+import { executionProblem, executionSettings } from "../../app/execution";
 import { isAgentCli, modelPatchProblem, retryModelProblem } from "../../app/models";
 import { chatFields, readObject } from "./request";
 import { DurableObject } from "cloudflare:workers";
@@ -1328,10 +1329,10 @@ export class Hub extends DurableObject<Env> {
       if (who === "machine") return json({ error: "forbidden" }, 403);
       const patch = await readObject(req);
       if (!patch) return json({ error: "expected a JSON object" }, 400);
-      const problem = modelPatchProblem(patch);
+      const view = this.get("settings") ?? { current: {} };
+      const problem = modelPatchProblem(patch) || executionProblem(patch, executionSettings(view.current, view.effective?.execution));
       if (problem) return json({ error: problem }, 400);
       this.toInbox({ type: "settings", patch });
-      const view = this.get("settings") ?? { current: {} };
       const previousServers = view.current?.mcp_servers;
       const deep = (a: any, b: any): any => { const o = { ...a }; for (const [k, v] of Object.entries(b ?? {})) o[k] = v && typeof v === "object" && !Array.isArray(v) ? deep(o[k] ?? {}, v) : v; return o; };
       view.current = deep(view.current ?? {}, patch);

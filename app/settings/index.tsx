@@ -12,6 +12,7 @@ import { BarButton, colors, dense, focusRing, Group, H, Icon, type IconName, Ind
 import { corner } from "../ui/tokens";
 import { SECRETS_HINT } from "./access";
 import { AccountSettings, Appearance, connLabel, connStatus, email, readEmail } from "./account";
+import { AdvancedActions, AdvancedSettings, advancedForm } from "./advanced";
 import { AccountRows, MCP_HINT } from "./accounts";
 import { CommandRows } from "./commands";
 import { DiscordSettings } from "./discord";
@@ -33,12 +34,13 @@ const SECTIONS = (): Record<Id, [title: string, icon: IconName, words: string]> 
   slack: ["Slack", "bubble", "messages reply mentions dm token workspace 消息 回复 提及 私信 令牌 工作区"],
   discord: ["Discord", "chat", "community server bot channels forum digest questions 社区 服务器 机器人 频道 论坛 汇总 问题"],
   general: [L("Appearance & language", "外观与语言"), "sun", ""],
+  advanced: [L("Advanced settings", "高级设置"), "sliders", "CPU memory disk load concurrency timeout retry idle resources 内存 磁盘 负载 资源 并发 超时 重试 调度 空闲 静默"],
   storage: [L("Storage", "存储"), "image", "images media retention disk 图片 保留 媒体 磁盘"],
   version: [L("Version", "版本"), "refresh", "update upgrade machines code 更新 升级 代码"],
   account: [L("Account & connection", "账号与连接"), "person", "sign out logout server language appearance theme dark light ip allow privacy hide show email 退出 登录 服务器 语言 外观 深色 浅色 白名单 隐私 隐藏 显示 邮箱"],
 });
 /** A window's list. Appearance and language are on its account page, which the phone keeps short. */
-const GROUPS: Id[][] = [["notify", "permissions"], ["commands", "mcp", "claude", "slack", "discord"], ["storage", "version", "account"]];
+const GROUPS: Id[][] = [["notify", "permissions"], ["commands", "mcp", "claude", "slack", "discord"], ["storage", "advanced", "version", "account"]];
 const titleOf = (id: Id) => SECTIONS()[id][0];
 const to = (section: Id): Route => ({ name: "setting", section });
 
@@ -87,6 +89,7 @@ function states(d: Desk) {
     slack: () => (view() ? slackShort(view()!.effective.slack) ?? L("Update first", "要先更新") : undefined),
     discord: () => (view() ? discordShort(view()!.effective.discord) : undefined),
     general: () => L(themeTitle(themePref()), `${themeTitle(themePref())}，${LANGS.find((l) => l.id === lang())?.label}`), // no room for both in English
+    advanced: () => view()?.effective.execution ? L("Resources, retries, idle", "资源、重试、空闲") : undefined,
     storage: () => (view() ? L(`${mediaDaysOf(view())} days`, `${mediaDaysOf(view())} 天`) : undefined),
     version: () => (fleetLine(d.hub)?.busy ? L("Updating…", "正在更新…") : versionShort(d.hub.status()?.hosts)),
     account: () => shown(hostText(d.hub.cfg.url)),
@@ -132,7 +135,7 @@ export function SettingsPage(props: { desk: Desk }) {
         </Tile>
       </H>
       <Group title={L("Tools", "工具")}>{row("commands")}{row("mcp")}{row("slack")}{row("discord")}</Group>
-      <Group title={L("System", "系统")}>{row("notify")}{row("general")}{row("storage")}{row("version")}</Group>
+      <Group title={L("System", "系统")}>{row("notify")}{row("general")}{row("storage")}{row("advanced")}{row("version")}</Group>
     </Screen>
   );
 }
@@ -172,6 +175,7 @@ export const firstSetting = (): Route => to("notify");
 export function SettingPage(props: { desk: Desk; section: Id }) {
   const d = props.desk, id = props.section;
   read(d);
+  const advanced = id === "advanced" ? advancedForm(d) : null;
   const own = { settings: d.settings }, team = { hub: d.hub, ...own, Wrap };
   const body = () => {
     switch (id) {
@@ -186,6 +190,7 @@ export function SettingPage(props: { desk: Desk; section: Id }) {
       case "slack": return <SlackSettings {...team} />;
       case "discord": return <DiscordSettings {...own} Wrap={Wrap} />;
       case "general": return <Appearance />;
+      case "advanced": return <AdvancedSettings desk={d} form={advanced!} />;
       case "storage": return <StorageSettings desk={d} />;
       case "version": return <VersionSettings desk={d} />;
       case "account": return <AccountSettings desk={d} />;
@@ -193,6 +198,7 @@ export function SettingPage(props: { desk: Desk; section: Id }) {
   };
   return (
     <Screen testID={d.wide() ? `settings-${id}` : `phone-settings-${id}`} title={titleOf(id)} head="small" width={620} gap={d.wide() ? 24 : 18}
+      foot={advanced?.dirty() ? <AdvancedActions form={advanced} /> : undefined}
       actions={id === "claude" ? <BarButton icon="plus" label={L("Add account", "添加账号")} testID="account-new" disabled={!d.settings.secrets()} onPress={() => d.settings.addAccount.set(true)} /> : d.wide() ? <BarButton testID="ask-here" primary icon="compose" text={L("Hand over a job", "交代一件事")} label={L("Hand over a job", "交代一件事")} onPress={() => d.ask()} /> : undefined}>
       <Problem testID="settings-note" text={d.settings.error()} again={d.settings.view() ? undefined : d.settings.load} />
       {body()}

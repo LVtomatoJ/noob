@@ -1,4 +1,5 @@
 // noob: the server's shapes and the pure logic of the timeline (no UI, no I/O), shared by App.tsx and the tests.
+import { type Capacity, type Execution, type HostLimit, executionSettings, pressureOf } from "./execution";
 import { type AgentCli, type ChatFields, type ModelChoice, type ModelPatch, type ModelSettings, longEffort, modelsShown } from "./models";
 import { isAck, saidTo, settles } from "./answers";
 import { L } from "./i18n";
@@ -45,7 +46,7 @@ export type HostInfo = {
   primary?: boolean;
   seen?: string;
   busy?: number;
-  stats?: { loadRatio?: number; load1?: number; cores?: number; memFreePct?: number; diskFreeGB?: number; diskFreePct?: number; [k: string]: unknown };
+  stats?: { cpuBusyPct?: number | null; memTotalGB?: number; loadRatio?: number; load1?: number; cores?: number; memFreePct?: number; diskFreeGB?: number; diskFreePct?: number; [k: string]: unknown };
   os?: string;
   arch?: string;
   /** Its private IPv4 address on the local network, when the machine found one. */
@@ -62,7 +63,7 @@ export type HostInfo = {
   /** Its progress on the owner's latest "update every machine". */
   update?: { at: string; ts: string; state: string; detail?: string; from?: string };
   /** How many tasks it may run at once, and how many more it would take now. */
-  slots?: number; free?: number;
+  slots?: number; free?: number; capacity?: Capacity;
 };
 
 /** A running agent's latest sign of life, and (Claude) the step it took. */
@@ -447,7 +448,7 @@ export function sentAt(events: readonly { ts: string }[], now = Date.now()): str
 }
 
 export const osOf = (h: HostInfo) => (h.caps.find((c) => c.startsWith("os:")) ?? "").slice(3);
-export const loadOf = (h: HostInfo) => Math.max(0, Math.min(100, Math.round((h.stats?.loadRatio ?? 0) * 100)));
+export const loadOf = (h: HostInfo) => Math.max(0, Math.min(100, Math.round(pressureOf(h.stats) * 100)));
 
 /** "http://x:8787/" → "http://x:8787"; adds http:// when no scheme is given. */
 export function normalizeUrl(url: string): string {
@@ -565,6 +566,8 @@ export type SettingsView = {
     models?: ModelSettings;
     routines: Automation[];
     max_parallel: number | null;
+    /** Absent until the primary supports per-machine overrides and advanced settings. */
+    execution?: Execution;
     /** The time zone schedules are read in, the primary's ("Asia/Shanghai"). */
     tz?: string;
     media_days?: number;
@@ -617,7 +620,7 @@ export function settingsShown(v: SettingsView): SettingsView {
     clis?: { areas?: Record<string, string[] | null> };
     autonomy?: { level?: Autonomy; areas?: Record<string, Autonomy | null> };
     routines?: Record<string, (Partial<Automation> & { removed?: boolean }) | null>;
-    host?: { max_parallel?: number };
+    host?: { max_parallel?: number | null };
     media_days?: number;
     fleet?: { host_priority?: Record<string, number>; host_tags?: Record<string, string[]> };
     slack?: Partial<SlackRules>;
@@ -654,7 +657,8 @@ export function settingsShown(v: SettingsView): SettingsView {
       return { ...r, ...saved, titles: saved?.desc ? undefined : r.titles, next: saved?.every && saved.every !== r.every ? undefined : r.next, clis_own, autonomy_own,
         clis: cli && cli !== "auto" ? [cli] : clis_own ?? inherited, autonomy: autonomy_own ?? (r.autonomy_own || r.autonomy === e.autonomy ? level : r.autonomy) };
     }),
-    max_parallel: current.host?.max_parallel ?? e.max_parallel,
+    max_parallel: current.host?.max_parallel === undefined ? e.max_parallel : current.host.max_parallel,
+    execution: e.execution && executionSettings(current, e.execution),
     media_days: current.media_days ?? e.media_days,
     // the cloud answers a save with the saved `current` but the previous `effective` until the primary pushes again
     hosts: e.hosts?.map((h) => ({ ...h, priority: current.fleet?.host_priority?.[h.host] ?? h.priority, tags: current.fleet?.host_tags?.[h.host] ?? h.tags })),
@@ -730,7 +734,8 @@ export const patches = {
   autonomy: (area: string, level: string | null) => ({ autonomy: { areas: { [area]: level } } }),
   level: (level: string) => ({ autonomy: { level } }),
   routine: (name: string, change: Partial<Automation> & { removed?: boolean }) => ({ routines: { [name]: change } }),
-  maxParallel: (n: number) => ({ host: { max_parallel: n } }),
+  maxParallel: (n: number | null) => ({ host: { max_parallel: n } }),
+  hostParallel: (name: string, n: HostLimit) => ({ fleet: { host_parallel: { [name]: n } } }),
   mediaDays: (days: number) => ({ media_days: days }),
   hostPriority: (host: string, priority: number) => ({ fleet: { host_priority: { [host]: priority } } }),
   /** The whole list: an array replaces the saved one. */

@@ -38,10 +38,10 @@ export async function cloudMedia(cfg: Cfg, path: string): Promise<Uint8Array | n
   return r?.ok ? new Uint8Array(await r.arrayBuffer()) : null;
 }
 
-/** Fields that change on every heartbeat (host `seen` / resource `stats`) or live run tick (`activity` / `findings`)
+/** Fields that change on every heartbeat (host `seen`, `stats`, capacity details) or live run tick (`activity` / `findings`)
  *  are left out of the dashboard shape, so an idle fleet with no watching owner pushes on the 15-min keepalive instead
  *  of every minute's heartbeat. Real host transitions (online/offline, state, running, recent) stay in the shape. */
-const VOLATILE_STATUS_KEYS = new Set(["activity", "findings", "seen", "stats"]);
+const VOLATILE_STATUS_KEYS = new Set(["activity", "findings", "seen", "stats", "capacity"]);
 export const statusShape = (s: unknown) => JSON.stringify(s, (key, value) => (VOLATILE_STATUS_KEYS.has(key) ? undefined : value));
 
 /** Primary: run the bridge loop. */

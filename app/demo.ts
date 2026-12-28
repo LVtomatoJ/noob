@@ -2,6 +2,7 @@
 // in-memory hub instead of a Worker: a small simulated fleet with tasks, cards, projects, automations, skills and files. Nothing leaves
 // the device, so it serves App Store review, screenshots and UI work without anyone's real server.
 // `scripts/demo-server.ts` serves the same hub over HTTP and WebSocket for local development of the real network path.
+import { admission, executionProblem, executionSettings, parallelFor } from "./execution";
 import { type ModelChoice, chatFields, chatMenu, findModel, modelCatalog, modelChoice, modelPatchProblem, parseModelId, resolveSelection, retryModelProblem, runnerOrders, isAgentCli, isEffort } from "./models";
 import { EDITABLE, readable, validPath } from "./file-paths";
 import { docTitle, reportTitles } from "./files";
@@ -240,7 +241,7 @@ show();
           { host: "linux-box", priority: 5, tags: [], caps: ["os:linux", "arch:x64", "cli:claude", "cli:codex", "docker"] },
           { host: "win-pc", priority: 0, tags: [], caps: ["os:windows", "arch:x64", "cli:claude"] },
         ],
-        max_parallel: 3,
+        max_parallel: 3, execution: executionSettings(),
         tz: new Intl.DateTimeFormat().resolvedOptions().timeZone, // clock() above uses this device’s local time
         media_days: 30,
         slack: {
@@ -334,21 +335,26 @@ show();
   let update: { at: string; ts: string; state: string } | undefined;
   function status(): Status & { hub: { online: boolean; seen: string } } {
     const active = tasks.filter((t) => t.state === "active");
-    const slots = (settingsView.current.host as { max_parallel?: number } | undefined)?.max_parallel ?? settingsView.effective.max_parallel ?? 3;
-    const host = (name: string, os: string, arch: string, clis: string[], primary: boolean) => ({
-      host: name, caps: [`os:${os}`, `arch:${arch}`, ...clis.map((c) => `cli:${c}`)], primary, seen: iso(0),
-      busy: active.filter((t) => t.host === name).length, os, arch, clis, lan: primary ? "192.168.1.10" : "192.168.1.23",
-      stats: { loadRatio: primary ? 0.31 : 0.58, cores: primary ? 12 : 16, memFreePct: 46, diskFreeGB: primary ? 412 : 180, diskFreePct: 58 },
-      accounts: [
+    const { execution, max_parallel } = settingsShown(settingsView).effective;
+    const host = (name: string, os: string, arch: string, clis: string[], primary: boolean) => {
+      const busy = active.filter((t) => t.host === name).length;
+      const stats = { loadRatio: primary ? 0.31 : 0.58, cores: primary ? 12 : 16, memTotalGB: primary ? 32 : 48, memFreePct: 46, diskFreeGB: primary ? 412 : 180, diskFreePct: 58 };
+      const policy = parallelFor(name, max_parallel, execution?.fleet.host_parallel);
+      const accounts = [
         ...clis.map((cli) => ({ cli, name: "default", state: enabled(cli) ? "ok" as const : "off" as const, auth: "oauth" as const, mode: modes.get(`${name}/${cli}`), active: enabled(cli) && modes.get(`${name}/${cli}`) !== "backup" })),
-        ...(primary ? [{ cli: "claude", name: "backup", label: L("Backup", "备用"), state: !enabled("claude", "backup") ? "off" as const : "cooldown" as const, auth: "oauth" as const, mode: modes.get(`${name}/claude`), until: backupUntil }] : []),
-      ],
-      running: active.filter((t) => t.host === name).map((t) => ({ id: t.id, title: t.title, agent: t.agent, started: t.started, activity: t.activity })),
-      recent: tasks.filter((t) => t.host === name && t.state === "done").slice(0, 3).map((t) => ({ id: t.id, title: t.title, state: "done", finished: t.finished })),
-      slots, free: Math.max(0, slots - active.filter((t) => t.host === name).length),
-      update: update && fleetWaits && active.some((t) => t.host === name) ? { ...update, state: "waiting" } : update,
-      rev: "e2ddc14b7f0c3d9a8e6f5b4c3d2e1f0a9b8c7d6e", rev_url: "https://github.com/LVtomatoJ/noob",
-    });
+        ...(primary ? [{ cli: "claude", name: "backup", label: L("Backup", "备用"), state: !enabled("claude", "backup") ? "off" as const : "cooldown" as const, auth: "oauth" as const, mode: modes.get(`${name}/claude`), until: backupUntil, active: false }] : []),
+      ];
+      const { slots, free, reason } = admission(stats, policy.limit, execution?.resources, busy, accounts.some((a) => a.active) ? undefined : "account");
+      return {
+        host: name, caps: [`os:${os}`, `arch:${arch}`, ...clis.map((c) => `cli:${c}`)], primary, seen: iso(0),
+        busy, os, arch, clis, lan: primary ? "192.168.1.10" : "192.168.1.23", stats, accounts,
+        running: active.filter((t) => t.host === name).map((t) => ({ id: t.id, title: t.title, agent: t.agent, started: t.started, activity: t.activity })),
+        recent: tasks.filter((t) => t.host === name && t.state === "done").slice(0, 3).map((t) => ({ id: t.id, title: t.title, state: "done", finished: t.finished })),
+        slots, free, capacity: { ...policy, reason }, worker_disabled: !slots || undefined,
+        update: update && fleetWaits && active.some((t) => t.host === name) ? { ...update, state: "waiting" } : update,
+        rev: "e2ddc14b7f0c3d9a8e6f5b4c3d2e1f0a9b8c7d6e", rev_url: "https://github.com/LVtomatoJ/noob",
+      };
+    };
     return {
       tasks: { proposed: 0, inbox: count("inbox"), active: count("active"), blocked: 0, failed: count("failed"), done: count("done") + 40 },
       active,
@@ -566,7 +572,7 @@ show();
         return ok(demoAllow());
       }
       case "PUT /api/settings": {
-        const problem = modelPatchProblem(b);
+        const problem = modelPatchProblem(b) || executionProblem(b, settingsShown(settingsView).effective.execution);
         if (problem) return { status: 400, data: { error: problem } };
         const deep = (a: Record<string, unknown>, c: Record<string, unknown>): Record<string, unknown> => {
           const o = { ...a };
@@ -574,7 +580,7 @@ show();
           return o;
         };
         settingsView = { ...settingsView, current: deep(settingsView.current, b) };
-        if (b.host || b.clis || b.router || b.judge) pushStatus();
+        if (b.host || b.fleet || b.resources || b.clis || b.router || b.judge) pushStatus();
         return ok(settingsView);
       }
       case "GET /api/tasks": {

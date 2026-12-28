@@ -7,6 +7,7 @@ import { ago, PrimaryBadge, stateText } from "../parts";
 import { accountTitle, withCli } from "../settings/accounts";
 import { priv, privName, revealed } from "../settings/parts";
 import { Badge, Button, Card, Code, colors, dense, Group, H, IconButton, Row, Screen, T, V } from "../ui";
+import { changeHint, MachineCapacity } from "./capacity";
 import { type Account, accountState, Assignment, fleet, load, localClock, lowDisk, lowMemory, type Machine, offlineSince, ResourceBar, runners, Running, SettingsError, Slots, stateOf, system, tools, used } from "./machines";
 
 function Resources(props: { h: Machine }) {
@@ -80,15 +81,16 @@ function Login(props: { desk: Desk; h: Machine; cli: string; now: number }) {
 /** What it can do and what it runs. */
 function About(props: { desk: Desk; h: Machine; now: number }) {
   const h = () => props.h, update = () => updateLine(h(), props.desk.hub.status()?.update?.at, props.now);
+  const oldSlots = () => !props.desk.settings.view()?.effective.execution && !h().worker_disabled && h().slots;
   const copy = async () => {
     if (!revealed() || !h().lan) return;
     const ok = await Clipboard.writeText(h().lan!).then(() => true, () => false);
     props.desk.settings.toast.show(ok ? L("Copied", "已复制") : L("Couldn’t copy the address", "没能复制地址"));
   };
   return (
-    <If when={(!h().worker_disabled && h().slots) || tools(h()).length || h().rev || h().lan || update()}>
+    <If when={oldSlots() || tools(h()).length || h().rev || h().lan || update()}>
       <Group title={L("About this machine", "关于这台机器")}>
-        <If when={!h().worker_disabled && h().slots}><V style={{ paddingHorizontal: dense() ? 14 : 16 }}><Slots h={h()} /></V></If>
+        <If when={oldSlots()}><V style={{ paddingHorizontal: dense() ? 14 : 16 }}><Slots h={h()} /></V></If>
         <If when={tools(h()).length}><Row title={L("Tools", "工具")} sub={tools(h()).join(L(", ", "、"))} subLines={0} /></If>
         <If when={h().rev}><Row testID={`rev-${h().host}`} title={L("Version", "版本")} end={<T t="subh" mono c={colors.muted}>{h().rev!.slice(0, 7)}</T>}
           go={!!h().rev_url} onPress={h().rev_url ? () => void openUrl(h().rev_url!).catch(() => {}) : undefined} /></If>
@@ -124,6 +126,14 @@ export function MachineDetail(props: { desk: Desk; host: string }) {
         {(h) => <>
           <Card testID="machine-running"><Running desk={d} h={h()} detail now={now()} /></Card>
           <If when={h().stats}><Resources h={h()} /></If>
+          <If when={d.settings.view()?.effective.execution}>
+            <Group title={L("Machine limit", "单机并发")} foot={changeHint()}>
+              <V style={{ paddingHorizontal: dense() ? 14 : 16 }}>
+                <If when={!h().worker_disabled}><Slots h={h()} /></If>
+                <MachineCapacity desk={d} name={props.host} h={h()} one />
+              </V>
+            </Group>
+          </If>
           <If when={runners(h()).length}>
             <Group title={L("AI accounts", "AI 账号")} trailing={h().accounts?.length && h().accounts!.every((a) => !a.mode || a.mode === "auto") ? L("Auto switching", "自动切换中") : undefined}>
               <Each of={runners(h())} key={(cli) => cli}>{(cli) => <Login desk={d} h={h()} cli={cli()} now={now()} />}</Each>
@@ -142,6 +152,9 @@ export function MachineDetail(props: { desk: Desk; host: string }) {
         </>}
       </If>
       <SettingsError desk={d} />
+      <If when={!machine() && away() && d.settings.view()?.effective.execution}>
+        <Group title={L("Machine limit", "单机并发")}><MachineCapacity desk={d} name={props.host} row one /></Group>
+      </If>
       <Assignment desk={d} rows={known()} one />
       <Group title={L("Updates", "更新")}>
         <Row icon="refresh" title={L("Update all machines", "更新所有机器")} testID="machines-update" disabled={!d.hub.status() || update()?.busy} onPress={d.fleetUpdate.run} />
