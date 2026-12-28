@@ -63,6 +63,7 @@ if (process.argv.includes("exec")) {
     say("private draft");
     if (message === "held") while (existsSync(process.env.HOME) && !existsSync("release")) await Bun.sleep(10);
     if (message === "next" && !lookedUp) say(JSON.stringify({ calls: [{ tool: "get_task", args: { id: "T-0001" } }] }));
+    else if (message === "investigate") say(JSON.stringify({ reply: "Handed over.", calls: [{ tool: "create_task", args: { title: "Investigate missing checks" } }] }));
     else say(JSON.stringify({ reply: model + ":" + message }));
     emit({ type: "turn.completed" });
   }
@@ -299,6 +300,14 @@ globalThis.fetch = async () => { throw new Error("offline fixture"); };
       expect(r.total_ms).toBeGreaterThanOrEqual(r.first_reply_ms);
       expect(r.end_to_end_ms).toBe(r.transport_ms + r.before_ms + r.first_reply_ms);
     }
+    // The reply can precede the task. The chat links them through the original message in the next dashboard update.
+    const request = await send("investigate"), receipt = await reply(request);
+    await timingsThrough(request.text);
+    const dashboard = await api("status");
+    const tasks = [...dashboard.active, ...dashboard.recent].filter(t => t.message === receipt.re);
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0]).toMatchObject({ title: "Investigate missing checks", message: request.id });
+    expect(current.frames.filter(f => f.re === request.id)).toHaveLength(1);
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {

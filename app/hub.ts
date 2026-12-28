@@ -151,6 +151,8 @@ export type TaskInfo = {
   steps?: { day?: string; time?: string; host?: string; kind?: string; text: string }[];
   /** The owner's message it was made from (HubEvent.id). */
   message?: string;
+  /** Task detail only. A heading for reports whose original name was lost on upload. */
+  reportTitles?: Record<string, string>;
   /** What it has produced so far: files changed in its checkout, and its pull requests. */
   changes?: { files: number; added?: number; removed?: number }; pulls?: Pull[];
   /** The last plan of its latest run, kept after the run. */
@@ -222,6 +224,18 @@ export type Status = {
 };
 export type ChatChoice = ModelChoice;
 export type ModelSelection = Pick<ModelChoice, "id" | "effort">;
+
+/** A reply can arrive before its tasks have ids. Match the owner's message exactly, keeping any explicit task link. */
+export function linkedTasks(s: Status | null, message?: string, ref?: string): TaskInfo[] {
+  if (!s || (!message && !ref)) return [];
+  const hits = new Map<string, TaskInfo>();
+  for (const t of [...s.active, ...(s.recent ?? [])]) {
+    if (t.id !== ref && (!message || t.message !== message)) continue;
+    if (!hits.has(t.id)) hits.set(t.id, t);
+  }
+  return [...hits.values()].sort((a, b) => a.id.localeCompare(b.id));
+}
+
 /** The fleet knows a message that only asks, a press that hands work over, and the owner's pick of a model. An older one takes every message as it always did. */
 export const canAsk = (s: Status | null): boolean => !!s?.chat?.length && (!s.hub || !!s.hub.asks);
 

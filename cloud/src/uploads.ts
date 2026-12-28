@@ -36,6 +36,22 @@ export function uploadProblem(type: string, size: number): { error: string; stat
 export const uploadId = (name: string) =>
   `${Date.now()}-${crypto.randomUUID().slice(0, 8)}-${(name || "image").replace(/[^\w.\-]/g, "_").slice(-80)}`;
 
+/** Agent outputs keep letters and numbers in every language. Leave room for a timestamp on both the machine and the hub. */
+export function mediaId(name: string): string {
+  // A primary may forward an upload. Trim its old timestamp before limiting the filename in bytes.
+  const safe = (name.replace(/^(\d{10,}-)+/, "") || "file").normalize("NFC").replace(/[^\p{L}\p{M}\p{N}_.-]/gu, "_");
+  const bytes = new TextEncoder().encode(safe);
+  const tail = bytes.length <= 220 ? safe : new TextDecoder().decode(bytes.subarray(-220)).replace(/^\uFFFD+/, "");
+  return `${Date.now()}-${tail}`;
+}
+
+/** The HTTP pathname encodes the name. Only a single stored file name can be opened. */
+export function mediaFile(path: string): string | null {
+  let name: string;
+  try { name = decodeURIComponent(path.slice(7)); } catch { return null; }
+  return path.startsWith("/media/") && /^[\p{L}\p{M}\p{N}_.-]+$/u.test(name) && name !== "." && name !== ".." ? name : null;
+}
+
 /** A message's attachments: up to 10 paths of the hub's own media ("/media/<id>"); null when malformed. */
 export function ownerAttachments(v: unknown): string[] | null {
   if (v === undefined || v === null) return [];
@@ -48,9 +64,10 @@ export function ownerAttachments(v: unknown): string[] | null {
 export function mediaHeaders(type: string, name: string): Record<string, string> {
   const t = String(type || "application/octet-stream").toLowerCase();
   const inline = /^(image\/(png|jpe?g|gif|webp|avif|heic|heif|bmp)|video\/[\w.+-]+|audio\/[\w.+-]+|application\/pdf|text\/plain)(;|$)/.test(t);
+  const utf8 = /[^\x00-\x7f]/.test(name) ? `; filename*=UTF-8''${encodeURIComponent(name)}` : "";
   return {
     "content-type": inline ? t : "application/octet-stream",
-    "content-disposition": `${inline ? "inline" : "attachment"}; filename="${name.replace(/[^\w.\-]/g, "_")}"`,
+    "content-disposition": `${inline ? "inline" : "attachment"}; filename="${name.replace(/[^\w.\-]/g, "_")}"${utf8}`,
     "x-content-type-options": "nosniff",
     "content-security-policy": "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'",
     "cache-control": "private, max-age=31536000",

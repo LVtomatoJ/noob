@@ -3,7 +3,7 @@
 import { computed, effect, platform, untracked, View } from "nsh";
 import { BigCap } from "../big-cap";
 import { amount, type Block, checkCounts, readBlocks } from "../blocks";
-import { Composer, composerNow } from "../composer";
+import { Composer } from "../composer";
 import type { Desk, Route, Waiting } from "../desk";
 import { automationTitle, cardText, cliName, dateTimeOf, dayKey, doing, everyLabel, isQueued, type TaskInfo, timeOf, weekday } from "../hub";
 import { L } from "../i18n";
@@ -322,8 +322,6 @@ function Summary(props: { d: Desk }) {
     if (dayKey(iso) === dayKey(new Date(Date.now() + 86400000).toISOString())) return L(`Tomorrow ${timeOf(iso)}`, `明天 ${timeOf(iso)}`);
     return dateTimeOf(iso);
   };
-  const jobs = () => [L("Review open pull requests", "审查一遍待处理的 PR"), L("Summarize this week’s issues", "汇总本周 issue"), L("Can we speed up the homepage?", "首页还能再快一点吗")];
-  const fill = (line: string) => { d.boxes.of(box).text.update((s) => s ? `${s}\n${line}` : line); composerNow()?.focus(); };
   return (
     <Screen testID="today-summary" head="small" title={running() ? L("Work under way", "工作正在进行") : L("Today", "今天")} sub={L(`${online()} ${online() === 1 ? "machine" : "machines"} online`, `${online()} 台机器在线`)}>
       <V gap={14} style={{ paddingTop: 10 }}>
@@ -333,9 +331,6 @@ function Summary(props: { d: Desk }) {
         </V>
         <Composer desk={d} box={box} commands placeholder={L("Hand over a job…", "交代一件事…")}
           runModel={job.value()} tools={<JobModelPick job={job} testID="today-model" />} />
-        <H gap={8} style={{ flexWrap: "wrap" }}>
-          <Each of={jobs()}>{(line) => <Button testID="suggest-job" label={line()} size={dense() ? "sm" : "md"} onPress={() => fill(line())} />}</Each>
-        </H>
       </V>
       <If when={running()}><If when={asTiles(m.running())} else={<Group title={L("Under way", "正在做")}><Each of={m.running()} key={(t) => t.id}>{(t) => runningRow(d, t())}</Each></Group>}>
         <V gap={8}><GroupHead title={L("Under way", "正在做")} /><Running d={d} tasks={m.running()} /></V>

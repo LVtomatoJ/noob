@@ -471,6 +471,49 @@ describe("a message", () => {
     }
   });
 
+  test("a task created after the chat reply appears under that reply and opens from it", async () => {
+    const said = [
+      { id: "request", ts: ts(50), from: "owner", kind: "owner", text: "Look into this" },
+      { id: "receipt", ts: ts(51), from: "Noob", kind: "system", re: "request", text: "I handed it over." },
+      { id: "other", ts: ts(52), from: "Noob", kind: "system", re: "elsewhere", text: "Another answer." },
+    ];
+    const task = { id: "T-0121", title: "Check the release", agent: "noob", message: "request" };
+    let now: object = status;
+    const app = await chat({ ...PHONE, width: 402, clock: {}, network: {
+      ...hub([], said),
+      [`GET ${URL}/api/status`]: () => ({ body: now }),
+      [`GET ${URL}/api/tasks/get?*`]: { body: { ...task, state: "active", runs: [] } },
+    } });
+    const row = "id:msg-receipt >> id:task-ref-T-0121";
+    await app.waitFor("id:msg-receipt");
+    expect(app.shows(row)).toBe(false);
+    now = { ...status, recent: [{ ...task, state: "inbox" }] };
+    await app.clock!.runFor(125_000);
+    await app.waitFor(`${row} >> text:· Queued`);
+    expect(app.shows(`${row} >> text:T-0121`)).toBe(true);
+    expect(app.shows(`${row} >> text:Check the release`)).toBe(true);
+    expect(app.shows("id:msg-other >> id:task-ref-T-0121")).toBe(false);
+    now = { ...status, active: [{ ...task, state: "active" }] };
+    await app.clock!.runFor(125_000);
+    await app.waitFor(`${row} >> text:· In progress`);
+    await app.press(row);
+    await app.waitFor("id:page-task");
+  });
+
+  test("one reply can hand off several tasks without repeating a task it already links", async () => {
+    const said = [{ id: "receipt", ts: ts(50), from: "hub", kind: "system", ref: "T-0005", re: "request", text: "Handed over." }];
+    const app = await chat({ ...WINDOW, network: {
+      ...hub([], said),
+      [`GET ${URL}/api/status`]: { body: { ...status,
+        active: [{ ...status.active[0], message: "request", state: "active" }],
+        recent: [{ ...status.recent[0], message: "request" }],
+      } },
+    } });
+    await app.waitFor("id:msg-receipt >> id:task-ref-T-0005");
+    expect(app.shows("id:msg-receipt >> id:task-ref-T-0007")).toBe(true);
+    expect(app.shows("id:msg-receipt >> id:task-ref-T-0005 >> nth=1")).toBe(false);
+  });
+
   test("a bare #746 links to the repository its thread names", async () => {
     const thread = [
       prDecision,

@@ -7,7 +7,7 @@ import { automationOf, automationTitle, canAsk, cliName, isAsk, isHub, mediaUrl,
 import { L } from "../i18n";
 import { roomOf, shortGitHubRefs } from "../message";
 import { clock } from "../parts";
-import { opensHere } from "../reader";
+import { opensHere, recoveredName } from "../reader";
 import { Badge, Big, Card, colors, dense, Group, H, Icon, Row, T, Tries, V } from "../ui";
 import type { TaskModel } from "./task-model";
 import { asks } from "./today";
@@ -102,7 +102,8 @@ export function Products(props: { m: TaskModel }) {
       <Group testID="task-outputs" title={L("Outputs", "产物")}>
         <Each of={shown()}>{(p) => {
           const name = attachmentName(p()), src = mediaUrl(d.hub.cfg.url, d.hub.cfg.token, p());
-          return <Row testID="task-output" icon={isPage(name) ? "sliders" : isDoc(name) ? "document" : "download"} title={docName(name.replace(/\.(md|markdown|html?)$/i, ""))} sub={isPage(name) ? L("Interactive page", "互动页面") : undefined} lines={2} go label={L(`Open ${name}`, `打开 ${name}`)}
+          const recovered = () => recoveredName(src, name, m.task()?.reportTitles?.[p()]);
+          return <Row testID="task-output" icon={isPage(name) ? "sliders" : isDoc(name) ? "document" : "download"} title={recovered() ?? docName(name.replace(/\.(md|markdown|html?)$/i, ""))} sub={isPage(name) ? L("Interactive page", "互动页面") : undefined} lines={2} go label={L(`Open ${recovered() ?? name}`, `打开 ${recovered() ?? name}`)}
             onPress={() => opensHere(name) ? d.read({ src, name, beside: true }) : void openUrl(src).catch(() => d.settings.toast.show(L("Couldn’t open the file", "文件没能打开")))} />;
         }}</Each>
         <If when={!all() && m.outputs().length > 3}>

@@ -13,6 +13,7 @@ import { L } from "../i18n";
 import { MediaRow } from "../media";
 import { answerText, askLine, buttonWords, isHeadline, type Option, optionName, optionOf, optionWords, pressable, roomOf, shortGitHubRefs } from "../message";
 import { ago } from "../parts";
+import { recoveredName } from "../reader";
 import { BarButton, Button, Card, colors, dense, focusRing, footRoom, Group, H, Icon, Kbd, key, layers, menus, Para, Row, RowLine, Screen, Story, T, touch, V } from "../ui";
 import { TRAY } from "../tray";
 import { Approved, Offers, offersOf } from "./offers";
@@ -70,8 +71,10 @@ function Evidence(props: { d: Desk; e: HubEvent; task?: string; question: string
     return steps;
   });
   const rows = () => <>
-    <Each of={docs()} key={(f) => f.path}>{(f) =>
-      <Row testID="card-report" icon="document" title={f().name} go onPress={() => d.read({ src: mediaUrl(d.hub.cfg.url, d.hub.cfg.token, f().path), name: f().name })} />}</Each>
+    <Each of={docs()} key={(f) => f.path}>{(f) => {
+      const src = mediaUrl(d.hub.cfg.url, d.hub.cfg.token, f().path);
+      return <Row testID="card-report" icon="document" title={recoveredName(src, f().name, t()?.reportTitles?.[f().path]) ?? f().name} go onPress={() => d.read({ src, name: f().name })} />;
+    }}</Each>
     <If when={!d.wide() && props.task && !named()}><Row testID="card-task" icon="today" title={L("From task", "来自任务")} trail={props.task} go onPress={task} /></If>
     <Each of={similar} key={(s) => s.id}>{(s) =>
       <Row testID={`similar-${s().id}`} icon="knowledge" title={L(`Earlier answer: ${withoutLetter(s().answer)}`, `类似的一次，答复是「${withoutLetter(s().answer)}」`)}

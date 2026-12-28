@@ -329,7 +329,7 @@ const quiet = (posts: Posts) => ({
   ] }, options: {} } },
 });
 
-test("a quiet window shows the next automation, and suggestions put words in a box with Undo", async () => {
+test("a quiet window keeps the next automation and a blank composer with Undo, without canned jobs", async () => {
   const posts: Posts = [];
   const app = await open("./App.tsx", { ...wide, network: quiet(posts) });
   await app.waitFor("id:today-summary");
@@ -337,17 +337,21 @@ test("a quiet window shows the next automation, and suggestions put words in a b
   await app.waitFor("id:up-next >> text:Check links");
   expect(app.shows("id:next-paused")).toBe(false);
   expect(app.shows("id:tile-T-0007")).toBe(true);
-  await app.press("id:suggest-job >> nth=0");
-  expect(app.value("id:composer")).toBe("Review open pull requests");
+  for (const example of ["Review open pull requests", "Summarize this week’s issues", "Can we speed up the homepage?"]) {
+    expect(app.shows(`id:today-summary >> text:${example}`)).toBe(false);
+  }
+  expect(app.value("id:composer")).toBe("");
+  const job = "Check the release notes";
+  await app.type("id:composer", job);
   await app.clock!.runFor(8000);
   expect(posts).toEqual([]);
   await app.press("id:send");
   await app.press("id:sent-note >> text:Undo");
-  expect(app.value("id:composer")).toBe("Review open pull requests");
+  expect(app.value("id:composer")).toBe(job);
   await app.keyboard.press("mod+enter");
   await app.clock!.runFor(8000);
   await app.waitUntil(() => posts.length === 1);
-  expect(posts[0].text).toBe("Review open pull requests");
+  expect(posts[0].text).toBe(job);
   await app.press("id:next-check");
   await app.waitFor("id:page-automation");
 });

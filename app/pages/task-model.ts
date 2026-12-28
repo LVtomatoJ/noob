@@ -3,7 +3,7 @@ import { cleanup, computed, effect, lifecycle, signal, untracked } from "nsh";
 import { isQuestion } from "../answers";
 import { isProof, readBlocks } from "../blocks";
 import type { Desk } from "../desk";
-import { attachmentName, isImage } from "../files";
+import { attachmentKey, isImage } from "../files";
 import {
   answeredIds, answerOf, asksOf, type Attachment, canAsk, choicesOf, type HubEvent, isAsk, isHub, isVideo, merge, taskConversation, type TaskInfo,
 } from "../hub";
@@ -161,8 +161,10 @@ export function taskModel(d: Desk, id: string) {
     for (const e of [...talk()].reverse()) {
       if (e.from === "owner") continue;
       for (const p of [...(e.attachments ?? [])].reverse()) {
-        if (!p.startsWith("/media/") || isImage(p) || isVideo(p) || seen.has(attachmentName(p))) continue;
-        seen.add(attachmentName(p));
+        if (!p.startsWith("/media/") || isImage(p) || isVideo(p)) continue;
+        const key = attachmentKey(p);
+        if (seen.has(key)) continue;
+        seen.add(key);
         out.push(p);
       }
     }

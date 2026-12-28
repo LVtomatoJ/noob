@@ -8,7 +8,7 @@ import { Menu } from "nsh/base";
 import { FileDialog, isAvailable as hasWindow, titleBar } from "nsh/desktop";
 import { hubFetch } from "./demo";
 import type { Desk } from "./desk";
-import { attachmentName, docTitle, isDoc, isPage, pageHtml, pageTitle } from "./files";
+import { attachmentKey, attachmentName, docTitle, isDoc, isPage, lostAttachmentName, pageHtml, pageTitle } from "./files";
 import {
   cardText, clock, type DataFile, dayKey, dayRangeLabel, dateTimeOf, groupByDay, type HubEvent, mediaUrl, stripFrontMatter, timeOf,
 } from "./hub";
@@ -121,9 +121,15 @@ function titleOf(src: string, known?: string): string | null {
   if (!hit) docTitles.set(src, hit = signal<string | null>(null));
   return hit() ?? known ?? null;
 }
+
+/** Keep usable filenames. For old anonymous uploads use the heading the hub or the reader already has. */
+export function recoveredName(src: string, name: string, known?: string): string | null {
+  if (!lostAttachmentName(name)) return null;
+  return titleOf(src, known) || (isDoc(name) ? L("Report", "报告") : isPage(name) ? L("Interactive page", "互动页面") : L("File", "文件"));
+}
 /** What a report is called in a list: its title without the task's id in front, else what it came with, and only then its file's name. */
 function nameOf(doc: DocRef): string {
-  return bare(shortLinks(titleOf(doc.src, doc.title) ?? "")) || doc.about || stem(doc.name);
+  return bare(shortLinks(titleOf(doc.src, doc.title) ?? "")) || doc.about || recoveredName(doc.src, doc.name) || stem(doc.name);
 }
 /** The line under it: that its file is gone, or what tells it from its neighbours. */
 const underName = (doc: DocRef): string => (gone().has(doc.src) ? GONE() : doc.about && doc.about !== nameOf(doc) ? doc.about : doc.part ?? "");
@@ -284,11 +290,11 @@ export function collectEventReports(events: readonly HubEvent[], base: string, t
       const src = mediaUrl(base, token, path);
       if (!src) continue;
       const name = attachmentName(path);
-      const key = `${e.ref ?? ""}|${e.channel ?? ""}|${name}`;
+      const key = `${e.ref ?? ""}|${e.channel ?? ""}|${attachmentKey(path, name)}`;
       if (seen.has(key) || seenSrc.has(src)) continue;
       seen.add(key);
       seenSrc.add(src);
-      docs.push({ src, name, ts: e.ts, ...(task ? { task } : {}), ...(about ? { about } : {}), ...(paths.length > 1 ? { part: stem(name) } : {}) });
+      docs.push({ src, name, ts: e.ts, ...(task ? { task } : {}), ...(about ? { about } : {}), ...(paths.length > 1 && !lostAttachmentName(name) ? { part: stem(name) } : {}) });
     }
   }
   return { docs, taskByFile };
@@ -333,11 +339,12 @@ export const opensHere = (name: string) => isDoc(name) || (isPage(name) && shows
 export function DocAttachment(props: { src: string; name: string; testID?: string }) {
   const active = () => reading()?.src === props.src && reading()?.at === readerAt();
   const page = isPage(props.name);
+  const name = () => recoveredName(props.src, props.name);
   return (
     <View
       testID={props.testID ?? "doc-attachment"}
       role="button"
-      accessibilityLabel={L(`Open ${props.name}`, `打开 ${props.name}`)}
+      accessibilityLabel={L(`Open ${name() ?? props.name}`, `打开 ${name() ?? props.name}`)}
       accessibilityState={{ selected: active() }}
       onPress={() => {
         if (!opensHere(props.name)) return void openUrl(props.src).catch(() => {});
@@ -354,7 +361,7 @@ export function DocAttachment(props: { src: string; name: string; testID?: strin
     >
       <Icon name={page ? "sliders" : "document"} size={18} tint={colors.text} />
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <T t="row" w={600} lines={2}>{(page && titleOf(props.src)) || stem(props.name)}</T>
+        <T t="row" w={600} lines={2}>{name() || (page && titleOf(props.src)) || stem(props.name)}</T>
         <T t="cap" w={400} c={colors.muted} lines={1}>
           {page ? (active() ? L("Interactive page · Open", "互动页面 · 已打开") : L("Interactive page", "互动页面"))
             : active() ? L("Markdown · Reading", "Markdown · 正在阅读") : L("Markdown · Report", "Markdown · 报告")}
