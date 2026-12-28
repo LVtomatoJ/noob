@@ -19,6 +19,7 @@
 // MCP (Claude / ChatGPT connectors): /mcp + OAuth 2.1 at /oauth/* and /.well-known/oauth-* — see mcp.ts and docs/mcp.md.
 // Every other /api/* and /media/* needs Bearer <HUB_TOKEN|session> (or ?token= for WebSocket / <img>).
 import { readProgress } from "../../app/chat-progress";
+import { reportTitles } from "../../app/files";
 import { isAgentCli, modelPatchProblem, retryModelProblem } from "../../app/models";
 import { chatFields, readObject } from "./request";
 import { DurableObject } from "cloudflare:workers";
@@ -28,7 +29,7 @@ import { FREE, LEAN, PLANS, SHED, TARGET, latestOnly } from "./budget";
 import { type ChannelEdit, channelEdit, channelFeed, channelRefs, channelsView, feedLimit, historyQuery, listChannelRows, parseDoc, restoreTarget, TASK_ID, taskHistory, taskInfo } from "./tools";
 import { CODE_RE, newCode, normCode } from "./authcode";
 import { newSecret, otpauthUri, totpMatch } from "./totp";
-import { mediaResponse, ownerAttachments, sniffImage, uploadId, uploadProblem } from "./uploads";
+import { mediaFile, mediaId, mediaResponse, ownerAttachments, sniffImage, uploadId, uploadProblem } from "./uploads";
 import { sendMail, type SmtpCfg } from "./smtp";
 import { loginCodeMail, mimeBody } from "./codemail";
 import { EmailMessage } from "cloudflare:email";
@@ -1218,7 +1219,9 @@ export class Hub extends DurableObject<Env> {
       const refs = [t.id, ...t.decisions];
       const rows = this.sql.exec(`SELECT json FROM events WHERE ref IN (${refs.map(() => "?").join(",")}) ORDER BY seq`, ...refs).toArray();
       const live = t.state === "active" ? this.get("status")?.active?.find((a: any) => a.id === t.id && a.started === t.started) : undefined;
-      return json({ ...t, ...(live ? { activity: live.activity, findings: live.findings } : {}), events: rows.map((r) => JSON.parse(r.json as string)) });
+      const events = rows.map((r) => JSON.parse(r.json as string));
+      const names = reportTitles(events, (id) => this.sql.exec("SELECT title FROM media_docs WHERE id = ?", id).toArray()[0]?.title as string | undefined);
+      return json({ ...t, ...(live ? { activity: live.activity, findings: live.findings } : {}), events, ...names });
     }
     if (p === "/api/tasks/cancel" && m === "POST") { // owner: cancel a task; the primary host acts on it
       if (who === "machine") return json({ error: "forbidden" }, 403);
@@ -1345,7 +1348,7 @@ export class Hub extends DurableObject<Env> {
       const f = (await req.formData().catch(() => null))?.get("file");
       if (!f || typeof f === "string") return json({ error: "file required" }, 400);
       if (f.size > MAX_MEDIA) return json({ error: "file too large" }, 413);
-      const id = `${Date.now()}-${f.name.replace(/[^\w.\-]/g, "_")}`;
+      const id = mediaId(f.name);
       const buf = new Uint8Array(await f.arrayBuffer());
       const type = f.type || "application/octet-stream";
       for (let i = 0, n = 0; i < buf.length; i += CHUNK, n++)
@@ -1354,7 +1357,8 @@ export class Hub extends DurableObject<Env> {
       return json({ url: `/media/${id}` });
     }
     if (p.startsWith("/media/")) {
-      const id = decodeURIComponent(p.slice(7));
+      const id = mediaFile(p);
+      if (!id) return json({ error: "not found" }, 404);
       const rows = this.sql.exec("SELECT type, data FROM media WHERE id = ? ORDER BY n", id).toArray();
       if (!rows.length) return json({ error: "not found" }, 404);
       const parts = rows.map((r) => new Uint8Array(r.data as ArrayBuffer));

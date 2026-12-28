@@ -4,6 +4,7 @@
 // `scripts/demo-server.ts` serves the same hub over HTTP and WebSocket for local development of the real network path.
 import { type ModelChoice, chatFields, chatMenu, findModel, modelCatalog, modelChoice, modelPatchProblem, parseModelId, resolveSelection, retryModelProblem, runnerOrders, isAgentCli, isEffort } from "./models";
 import { EDITABLE, readable, validPath } from "./file-paths";
+import { docTitle, reportTitles } from "./files";
 import { isAck, isQuestion, settles } from "./answers";
 import type { Block } from "./blocks";
 import { L } from "./i18n";
@@ -593,7 +594,8 @@ show();
         const t = tasks.find((x) => x.id === q("id"));
         if (!t) return notFound;
         const decisions = cards.filter((c) => c.task === t.id).map((c) => c.id);
-        return ok({ ...t, decisions, events: events.filter((e) => e.ref === t.id || decisions.includes(e.ref ?? "")) });
+        const related = events.filter((e) => e.ref === t.id || decisions.includes(e.ref ?? ""));
+        return ok({ ...t, decisions, events: related, ...reportTitles(related, (id) => docTitle(docs.get("/media/" + id) ?? "")) });
       }
       case "POST /api/tasks/cancel": {
         const t = tasks.find((x) => x.id === b.id);

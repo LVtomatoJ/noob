@@ -255,6 +255,27 @@ test("a task page lists its reports and files under Outputs, newest first, and o
   expect(app.shows("id:done-T-0005")).toBe(true);
 });
 
+test("old reports with identical underscore names stay separate and use their headings without downloading the list", async () => {
+  const a = "/media/1762650000010-____.md", b = "/media/1762650000012-____.md";
+  const reads: string[] = [];
+  const app = await open("./App.tsx", { ...wide, network: {
+    ...hub([], [notice(5, "Results", { attachments: [a, b, "/media/1762650000011-release.patch"] })]),
+    [get]: { body: { ...done, reportTitles: { [a]: "如何优化发布流程" } } },
+    [`GET ${URL}/media/*`]: (r: { url: string }) => { reads.push(r.url); return { body: "# 对照案例\n\n结果如下" }; },
+  } });
+  await see(app, "done-T-0005");
+  await app.waitFor("id:task-outputs >> text:如何优化发布流程");
+  expect(app.count("id:task-output")).toBe(3);
+  expect(app.shows("id:task-outputs >> text:____")).toBe(false);
+  expect(app.shows("id:task-outputs >> text:release.patch")).toBe(true);
+  expect(reads).toEqual([]);
+  await app.press("id:task-output >> text:Report");
+  await app.waitFor("id:task-reader >> text:结果如下");
+  await app.waitFor("id:task-output >> text:对照案例");
+  expect(reads.length).toBe(1);
+  expect(reads[0]).toContain(b);
+});
+
 test("a page among a task's outputs opens beside the task", async () => {
   const app = await open("./App.tsx", { ...wide, network: {
     ...hub([], [notice(5, "Done", { attachments: ["/media/1762650000000-cost.html"] })]), [get]: { body: done }, [`GET ${URL}/media/*`]: { body: "<title>Costs</title><p>1</p>" },

@@ -151,6 +151,8 @@ export type TaskInfo = {
   steps?: { day?: string; time?: string; host?: string; kind?: string; text: string }[];
   /** The owner's message it was made from (HubEvent.id). */
   message?: string;
+  /** Task detail only. A heading for reports whose original name was lost on upload. */
+  reportTitles?: Record<string, string>;
   /** What it has produced so far: files changed in its checkout, and its pull requests. */
   changes?: { files: number; added?: number; removed?: number }; pulls?: Pull[];
   /** The last plan of its latest run, kept after the run. */

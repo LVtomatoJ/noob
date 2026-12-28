@@ -23,11 +23,11 @@ import { type AccountInfo, type AuthMode, AUTH_FILE, accountsInfo, validMode } f
 import { liveRuns } from "./runner";
 import { TITLES } from "./builtin-routines";
 import { type Cfg, type HostBeat, DATA, JOURNAL_DAY, L, P, _commitPush, _pull, agentActivity, hm, isAgentCli, allowedClis, hostName, hostPriority, ownerTags, TAG_GLOSSARY, locked, list, loadConfig, localTimeZone, onlineHosts, readDoc, UPDATE_REQUEST, watchCli } from "./core";
-import { mediaResponse, ownerAttachments, sniffImage, uploadId, uploadProblem } from "../cloud/src/uploads";
+import { mediaFile, mediaId, mediaResponse, ownerAttachments, sniffImage, uploadId, uploadProblem } from "../cloud/src/uploads";
 import { timingSafeEqual } from "node:crypto";
 import { EDITABLE, READABLE, SEARCHED, b64enc, editProblem, pageTitle, prefixEnd, readable, searchFiles, taskOfMsg, usedBy, validPath } from "../cloud/src/files";
 import { REPORT_INDEX_BYTES, type SearchMessage, type SearchReport, type SearchResult, isSearchableEvent, isTextReport, matchLine, queryWords, reportSample, textHasAll } from "../cloud/src/search";
-import { attachmentName, docTitle } from "../app/files";
+import { attachmentName, docTitle, reportTitles } from "../app/files";
 import { channelDigest, channelEdit, channelFeed, channelRefs, channelsView, feedLimit, historyQuery, parseTaskBody, retryPlacement, TASK_ID, taskHistory, taskInfo, taskOrigin, taskPlan, taskProducts } from "../cloud/src/tools";
 import { channels, updateChannel } from "./channels";
 import { type ChatFields, type Effort, isEffort, modelCatalog, modelPatchProblem, retryModelProblem, runnerOrders, validModelId } from "../app/models";
@@ -190,7 +190,7 @@ export function answerFromChat(id: string, answer: string, amend: boolean, chann
 /** Store a local file as media; returns a server-relative URL. */
 export function storeMedia(path: string): string {
   mkdirSync(MEDIA, { recursive: true });
-  const name = `${Date.now()}-${basename(path).replace(/[^\w.\-]/g, "_")}`;
+  const name = mediaId(basename(path));
   writeFileSync(join(MEDIA, name), readFileSync(path));
   return `/media/${name}`;
 }
@@ -1012,7 +1012,9 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask, opts: { statusPush
       if (!auth(req)) return json({ error: "unauthorized" }, 401);
       if (url.pathname === "/api/stream" && srv.upgrade(req, { data: { status: url.searchParams.get("v") === "2", chat: url.searchParams.get("chat") === "1" } })) return undefined as unknown as Response;
       if (url.pathname.startsWith("/media/")) {
-        const f = join(MEDIA, basename(url.pathname));
+        const name = mediaFile(url.pathname);
+        if (!name) return json({ error: "not found" }, 404);
+        const f = join(MEDIA, name);
         if (!existsSync(f)) return json({ error: "not found" }, 404);
         const file = Bun.file(f);
         return mediaResponse(req, file, file.type, basename(f));
@@ -1095,7 +1097,12 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask, opts: { statusPush
         const refs = new Set([t.id, ...t.decisions]);
         const active = t.state === "active" ? activeProgress(t, beats()) : {};
         const log = t.state === "active" ? liveRuns.get(t.id)?.withLog(t, t.runs.length) : undefined;
-        return json({ ...t, ...active, ...log, events: feed("", 2000).filter((e) => e.ref && refs.has(e.ref)) });
+        const events = feed("", 2000).filter((e) => e.ref && refs.has(e.ref));
+        const names = reportTitles(events, (id) => {
+          const head = readHead(join(MEDIA, id), REPORT_INDEX_BYTES);
+          return head && docTitle(reportSample(head) ?? "");
+        });
+        return json({ ...t, ...active, ...log, events, ...names });
       }
       if (url.pathname === "/api/tasks/cancel" && req.method === "POST") {
         const { id, done } = await readObject(req) ?? {};
@@ -1155,7 +1162,7 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask, opts: { statusPush
         const f = (await req.formData().catch(() => null))?.get("file");
         if (!f || typeof f === "string") return json({ error: "file required" }, 400);
         mkdirSync(MEDIA, { recursive: true });
-        const name = `${Date.now()}-${f.name.replace(/[^\w.\-]/g, "_")}`;
+        const name = mediaId(f.name);
         await Bun.write(join(MEDIA, name), f);
         return json({ url: `/media/${name}` });
       }

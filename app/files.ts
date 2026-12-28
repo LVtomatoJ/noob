@@ -26,6 +26,30 @@ export const attachmentName = (url: string) => {
   const last = decodeURIComponent(url.replace(/[?#].*$/, "").split("/").pop() || "");
   return last.replace(/^(\d{10,}-)+/, "") || last;
 };
+/** Older uploads replaced every non-ASCII character with "_". Two "____.md" files need not be revisions of each other. */
+export const lostAttachmentName = (name: string) => /^[-_.\s]+(?:\.[^.]+)?$/.test(name) || /^\.(md|markdown|html?)$/i.test(name);
+export const attachmentKey = (path: string, name = attachmentName(path)) =>
+  lostAttachmentName(name) ? path.replace(/[?#].*$/, "") : name;
+
+/** On a task detail request only, recover headings for old, unnamed reports. Look up at most ten distinct media ids. */
+export function reportTitles(events: { from?: string; attachments?: unknown }[], heading: (id: string) => string | null | undefined) {
+  const seen = new Set<string>(), titles: Record<string, string> = {};
+  for (let i = events.length - 1; i >= 0 && seen.size < 10; i--) {
+    const e = events[i];
+    if (e.from === "owner" || !Array.isArray(e.attachments)) continue;
+    for (let j = e.attachments.length - 1; j >= 0 && seen.size < 10; j--) {
+      const path = e.attachments[j];
+      if (typeof path !== "string" || !/^\/media\/[\w.-]+\.(md|markdown)$/i.test(path) || seen.has(path)) continue;
+      const name = attachmentName(path);
+      if (!lostAttachmentName(name)) continue;
+      seen.add(path);
+      const title = heading(path.slice(7))?.trim();
+      if (title && !lostAttachmentName(title)) titles[path] = title.slice(0, 160);
+    }
+  }
+  return Object.keys(titles).length ? { reportTitles: titles } : {};
+}
+
 /** The default reach of `recentDocs`, in days. */
 export const RECENT_DOC_DAYS = 7;
 /**
@@ -43,7 +67,7 @@ export function recentDocs(events: { ts: string; attachments?: string[]; ref?: s
     if (e.ts < since) break;
     for (const path of [...(e.attachments ?? [])].reverse()) {
       const name = attachmentName(path);
-      const key = `${e.ref ?? ""}|${e.channel ?? ""}|${name}`;
+      const key = `${e.ref ?? ""}|${e.channel ?? ""}|${attachmentKey(path, name)}`;
       if (!isDoc(path) || seen.has(key)) continue;
       seen.add(key);
       out.push({ path, name, ts: e.ts });
