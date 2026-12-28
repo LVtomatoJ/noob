@@ -6,7 +6,7 @@ import { Badge, Button, IconButton, Kbd, SearchField } from "./controls";
 import { Icon } from "./icons";
 import { H, T } from "./list";
 import { menuBox, menuEnter, MenuPanel, MenuRow } from "./menu";
-import { colors, fieldFocus, focusRing, hovered, soft, well } from "./theme";
+import { colors, focusRing, hovered, soft, well } from "./theme";
 import { corner, dense, duration, press, touch } from "./tokens";
 import { Tooltip } from "./tooltip";
 
@@ -178,8 +178,8 @@ export function ModelSearch(props: {
     if (focused() && !composing()) cleanup(keymap.bind({ up: () => props.step(-1), down: () => props.step(1) }, { when: "always", repeat: true }));
   });
   return (
-    <View focusWithinStyle={fieldFocus()} style={{ ...well(), height: 34, flexDirection: "row", alignItems: "center", gap: 7, paddingLeft: 11, paddingRight: 4, borderRadius: 17 }}>
-      <Icon name="search" size={16} tint={colors.muted} />
+    <View style={{ ...well(), height: 34, flexDirection: "row", alignItems: "center", gap: 7, paddingLeft: 11, paddingRight: 4, borderRadius: 17 }}>
+      <Icon name="search" size={16} tint={focused() ? colors.text : colors.muted} />
       <Input testID={props.testID} value={props.value} placeholder={props.placeholder} accessibilityLabel={props.placeholder} autoFocus autoCorrect={false} autoComplete="off" autoCapitalize="none"
         onFocus={() => focused.set(true)} onBlur={() => focused.set(false)} onCompositionChange={({ composing: on }) => composing.set(on)}
         onChange={({ value }) => props.onChange(value)} onSubmit={props.onSubmit} submitBehavior="submit" class="placeholder:text-faint"
