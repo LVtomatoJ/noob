@@ -903,7 +903,9 @@ test("a run that has gone quiet says for how long, and a running one shows its n
 
 const pastRef = "D-X0701";
 const pastCard = notice(-1440, "Publish the batch?", { kind: "decision", ref: pastRef, options: ["A: Publish", "B: Hold"] });
-const pastTask = async (archive?: string, device: typeof wide | typeof phone = wide) => {
+const pastTask = async ({ archive, device = wide, events = [pastCard] }: {
+  archive?: string; device?: typeof wide | typeof phone; events?: typeof pastCard[];
+} = {}) => {
   const reads: string[] = [];
   const posts: { text: string }[] = [];
   const app = await open("./App.tsx", { ...device, clock: {}, network: {
@@ -912,7 +914,7 @@ const pastTask = async (archive?: string, device: typeof wide | typeof phone = w
       reads.push(decodeURIComponent(r.url));
       return archive ? { body: { content: archive } } : { status: 404, body: {} };
     },
-    [get]: { body: { ...task, decision: pastRef, decisions: [pastRef], events: [pastCard] } },
+    [get]: { body: { ...task, decision: pastRef, decisions: [pastRef], events } },
   } });
   await see(app);
   await app.waitFor("text:Publish the batch? >> nth=0");
@@ -936,6 +938,28 @@ test("past task card opens its original question outside the recent feed", async
   expect(posts).toEqual([]);
 });
 
+test("past task card can use the answer in the task alone, without copying the question into Chat", async () => {
+  const answer = notice(-1437, "B", { kind: "owner", from: "owner", ref: pastRef });
+  const { app, posts, reads } = await pastTask({ events: [pastCard, answer] });
+  await app.press(`id:replied-${pastRef}`);
+  await app.waitFor("id:card-state >> text:Hold");
+  expect(reads).toEqual([]);
+  expect(app.shows(`id:opt-${pastRef}-A`)).toBe(false);
+  await go(app, "chat");
+  await app.waitFor("id:composer");
+  expect(app.shows("Publish the batch?")).toBe(false);
+  expect(posts).toEqual([]);
+});
+
+test("a fresh question replacing a past task card can arrive just before its status", async () => {
+  const again = notice(60, "Publish the smaller batch?", { kind: "decision", ref: pastRef, options: ["A: Publish two", "B: Wait"] });
+  const { app, reads } = await pastTask({ events: [pastCard, again] });
+  await app.waitFor(`id:opt-${pastRef}-A`);
+  expect(app.count(`id:opt-${pastRef}-A`)).toBe(1);
+  expect(app.shows(`id:replaced-${pastCard.id}`)).toBe(true);
+  expect(reads).toEqual([]);
+});
+
 test("past task card retrieves the archived chat choice only on open", async () => {
   const archived = `---
 id: ${pastRef}
@@ -951,7 +975,7 @@ The batch is ready.
 ## Answer (owner(chat))
 A`;
   for (const device of [wide, phone]) {
-    const { app, posts, reads } = await pastTask(archived, device);
+    const { app, posts, reads } = await pastTask({ archive: archived, device });
     expect(reads).toEqual([]);
     const route = device === phone ? "id:task-decision" : `id:replied-${pastRef}`;
     expect(app.shows(route + (device === phone ? " >> text:View history" : " >> text:No longer waiting"))).toBe(true);
