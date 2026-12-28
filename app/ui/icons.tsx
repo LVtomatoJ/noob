@@ -10,6 +10,7 @@ const GITHUB = `data:image/svg+xml,${encodeURIComponent(
 /** Noob's own icons: strokes in a box of 24, all of one hand. */
 const PATHS = {
   "today": "M3 13.5 5.6 5.8A2 2 0 0 1 7.5 4.5h9a2 2 0 0 1 1.9 1.3L21 13.5V17a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17zM3 13.5h5.2a3.8 3.8 0 0 0 7.6 0H21",
+  "pin": "M14 3l7 7-2 1-4 4-1 4-9-9 4-1 4-4zM9.5 14.5 3 21",
   "project": "M3 7.5A2.5 2.5 0 0 1 5.5 5h3.4l2 2.2h7.6A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z",
   "clock": "M12 7.2V12l3.2 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z",
   "automation": "M4.2 9.2A8.5 8.5 0 1 1 3.5 13M4 4.5v4.8h4.8M12 8v4.4l3 1.8",

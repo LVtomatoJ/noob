@@ -103,7 +103,7 @@ describe("projects", () => {
     await app.waitUntil(() => ["shop-15-", "shop-59-"].every((id) => app.storage()[`hub.read:${URL}`]?.includes(id)));
   });
 
-  test("the busiest active project opens first, with calendar days, and counts nothing the server listed only in part", async () => {
+  test("the directory lists active projects by activity, with calendar days, and counts nothing the server listed only in part", async () => {
     const app = await open("./App.tsx", { ...desk, clock: { time: new Date(2026, 11, 31, 12) }, network: {
       ...network([]), [`GET ${URL}/api/status`]: { body: status }, [`GET ${URL}/api/channels/feed?*`]: { body: { events: [] } },
       [`GET ${URL}/api/channels`]: { body: { channels: [
@@ -112,11 +112,14 @@ describe("projects", () => {
       ] } },
     } });
     await visit(app, "projects");
+    await app.waitFor("id:project-shop");
+    expect(app.layout("id:project-shop")!.y).toBeLessThan(app.layout("id:project-other")!.y);
+    expect(app.shows("id:project-other >> text:/Due today/")).toBe(true);
+    expect(app.shows("id:project-old >> text:/1 day overdue/")).toBe(true);
+    await app.press("id:project-shop");
     await app.waitFor("id:channel-page >> text:1 waiting for you"); // what waits comes before the days left
     expect(app.shows("id:due-week")).toBe(true);
     expect(app.shows("id:channel-page >> text:1 day left, 1 running, 1 in line")).toBe(true); // one done of twelve that are not all here
-    expect(app.shows("id:project-other >> text:Due today")).toBe(true);
-    expect(app.shows("id:project-old >> text:1 day overdue")).toBe(true);
     expect(app.shows("id:channel-page >> text:Task T-0301")).toBe(true);
     expect(app.shows("id:channel-page >> text:Task T-0302")).toBe(false);
   });
@@ -443,8 +446,8 @@ describe("a project's page", () => {
     const app = await demo({ platform, width });
     await visit(app, "projects");
     await app.waitFor("id:project-website");
-    if (width < 700) await app.press("id:project-website");
-    else await app.press("任务");
+    await app.press("id:project-website");
+    if (width >= 700) await app.press("任务");
     await app.waitFor("id:project-open");
     expect(app.shows("id:project-open >> text:起草发布博客")).toBe(true);
     if (width < 700) expect(app.shows("id:composer")).toBe(true);
@@ -1003,7 +1006,7 @@ test("an answer given in a project counts everywhere at once, not only in that p
   await app.press("id:opt-D-0001-B");
   await visit(app, "today");
   // the answer can still be on its way: the sidebar and the overview agree that nothing waits
-  await app.waitFor("id:today-list");
+  await app.waitFor("id:today-summary");
   expect(app.shows("id:needs-you")).toBe(false);
   expect(app.shows("id:nav-today-count")).toBe(false);
 });

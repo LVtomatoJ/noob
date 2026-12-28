@@ -15,6 +15,8 @@ const retry = `POST ${URL}/api/tasks/retry`, restore = `POST ${URL}/api/tasks/re
 const notice = (i: number, text: string, extra = {}) => ({ id: `note-${i}`, ts: ts(i), from: "noob@linux-box", kind: "notice", ref: done.id, text, ...extra });
 type App = Awaited<ReturnType<typeof open>>;
 const see = async (app: App, id = "running-T-0007") => {
+  const tab = `id:today-${id.split("-")[0]}`;
+  if (app.shows(tab)) await app.press(tab);
   await app.waitFor(`id:${id}`);
   await app.press(`id:${id}`);
   await app.waitFor("id:task-page");

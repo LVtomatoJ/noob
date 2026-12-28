@@ -314,7 +314,7 @@ describe("skills on a server", () => {
     await app.press("id:skill-edit-open");
     await app.type("id:skill-body", "Then rest.");
     await app.press("id:nav-today");
-    await app.waitFor("id:today-list");
+    await app.waitFor("id:today-summary");
     await app.press("id:nav-skills");
     await app.waitFor("id:skill-edit");
     expect(app.value("id:skill-body")).toContain("Then rest.");

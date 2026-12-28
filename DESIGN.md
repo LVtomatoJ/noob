@@ -19,10 +19,10 @@ How Noob looks and why. [`app/ui/README.md`](app/ui/README.md) covers the compon
 
 ## Places
 
-- Today, Projects and Automations are the owner's daily places. Skills, Knowledge, Machines and Chat belong to Noob itself; on a phone they are behind the Noob tab, in a window under its heading in the sidebar. Settings come last.
+- A window puts Today, Automations and Chat first. Projects have one section for shortcuts and the full directory. Skills, Knowledge and Machines follow under Noob. Settings come last.
 - **A phone** has four tabs and, beside them, the key that hands over a job. Everything else is a page on top with a way back.
-- **A window** has columns: the sidebar, the list of a place, and what is picked in it. A place whose things are compared side by side (Machines) has no list and uses the whole room. The sidebar folds to its icons, below 1024 points by itself.
-- Today shows what waits, then what went wrong, what is under way, and what is done.
+- **A window** starts with the sidebar and a workspace. Today adds a list alongside an open item. A project opens straight from the sidebar, whose shortcuts give way to the searchable directory when All projects is open. Automations, Skills, Knowledge and Settings keep their lists beside the selection. Machines uses the whole workspace. The sidebar folds to its icons below 1024 points.
+- Today gives decisions and problems priority. A window groups tasks by status with one list on screen. Commands belong to task details.
 - Handing over a job and searching are possible from everywhere (`Cmd+N`, `Cmd+K`), as is every answer (the number keys).
 
 ## Type
@@ -45,6 +45,11 @@ How Noob looks and why. [`app/ui/README.md`](app/ui/README.md) covers the compon
 - A trend's rule, label and value follow the pointer, a sideways drag or the arrow keys together, instantly even with reduced motion. A vertical swipe scrolls the page.
 - In Automations the time ruler follows a horizontal drag. A tap or release settles on a start with the `move` spring, instantly with reduced motion. Each stop has the same room, even a minute apart. The time, count and rows change together at the stop. Only live runs get the ring and breathing step. The usual row press, hover and keyboard focus apply.
 - The model picker opens and closes with the usual phone sheet or window dialog. The trigger, provider buttons, rows and stars use the same press, hover and keyboard focus as other controls. A filter or search updates the list in place and returns it to the top. The check marks the current model. Starring a model changes only the star and the Favorites list. Reduced motion skips the transitions.
+
+### Desktop navigation
+
+- A task opens beside its list immediately. Back restores the overview at the previous position. Nested pages use the system back gesture. The status selector uses the standard Segmented spring. The list changes in place.
+- Sidebar shortcuts, task rows and project actions share the usual press and hover feedback (`duration.quick`) and immediate keyboard focus. Project menus use `menuEnter`. Pinning, reordering and folding replace rows immediately. Reduced motion keeps the selection and focus without travel.
 
 ### Task assignment and advanced settings
 

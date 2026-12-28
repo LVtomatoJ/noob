@@ -1,7 +1,9 @@
 // Projects are channels on the wire. The list uses the pushed status and the projects the sidebar already has.
 import { cleanup, computed, effect, type JSX, signal, untracked, View } from "nsh";
 import { readBlocks } from "../blocks";
-import type { Channel } from "../channels";
+import { bare, type Channel } from "../channels";
+import { ProjectOrder } from "../project-order";
+import type { ProjectTab } from "../workspace";
 import { Composer } from "../composer";
 import { cardFor, Conversation } from "../conversation";
 import type { Desk, Route } from "../desk";
@@ -11,7 +13,7 @@ import { askLine, shortGitHubRefs } from "../message";
 import { ModelPick } from "../model-pick";
 import { ago, Empty, failure, Problem, since, stateText } from "../parts";
 import { isRead } from "../read";
-import { BarButton, Big, Button, Card, colors, corner, dense, Dot, focusRing, Group, H, Icon, ListColumn, ListRow, Live, Nothing, Ring, Row, Screen, SearchField, Segmented, size, soft, T, touch, V, well } from "../ui";
+import { BarButton, Big, Button, Card, colors, corner, dense, Dot, focusRing, Group, H, Icon, Live, Nothing, Ring, Row, Screen, SearchField, Segmented, size, soft, T, touch, V, well } from "../ui";
 import { Details, type Form, newProject, ProjectForm, validDate } from "./project-about";
 import { asks } from "./today";
 
@@ -80,9 +82,6 @@ function work(d: Desk, c: Channel) {
 type Work = ReturnType<typeof work>;
 
 const stated = (w: Work) => [w.words.running, w.words.queued, w.words.done].filter(Boolean);
-/** A title without the project's own name in front, where every row beside it would begin the same. */
-const bare = (title: string, name: string) => (title.toLowerCase().startsWith(name.toLowerCase()) && title.slice(name.length).match(/^\s*[:：]\s*(\S.*)$/s)?.[1]) || title;
-
 /** Only a result's own comparison, with bars only for two nonnegative numbers in the same unit. */
 function comparison(d: Desk, slug: string, id: string) {
   const e = d.hub.events().findLast((e) => e.ref === id && !e.thread && (!e.channel || e.channel === slug) && e.kind === "notice" && e.blocks);
@@ -129,12 +128,13 @@ function Result(props: { desk: Desk; project: Channel; task: TaskInfo; figures: 
 
 function Running(props: { desk: Desk; project: Channel; task: TaskInfo; big?: boolean }) {
   const d = props.desk, t = () => props.task, title = () => bare(t().title, props.project.name);
+  const step = () => d.wide() ? "" : doing(t().activity);
   const duration = () => since(t().started), number = () => duration().match(/^\d+/)?.[0];
   const where = () => [duration().slice(number()?.length ?? 0).trim(), t().host ? L(`on ${t().host}`, `在 ${t().host} 上`) : ""].filter(Boolean).join(L(" ", "，"));
   const ring = () => <Ring size={dense() ? 17 : 20} />;
   return (
     <Row testID="task-row" lead={props.big ? undefined : ring()} go={!props.big} onPress={() => d.open({ name: "task", id: t().id })}
-      label={[t().title, duration(), t().host, doing(t().activity)].filter(Boolean).join(" · ")}
+      label={[t().title, duration(), t().host, step()].filter(Boolean).join(" · ")}
       title={props.big ? <H gap={12}>
         <V style={{ width: 28, alignItems: "center" }}>{ring()}</V>
         <T t="title2" lines={2} style={{ flex: 1 }}>{title()}</T>
@@ -148,7 +148,7 @@ function Running(props: { desk: Desk; project: Channel; task: TaskInfo; big?: bo
             <T t="subh" c={colors.muted} lines={2} style={{ flex: 1 }}>{where()}</T>
           </H>
         </If>
-        <If when={doing(t().activity)}>{(s) => <Live lines={props.big ? 3 : 1}>{s()}</Live>}</If>
+        <If when={step()}>{(s) => <Live lines={props.big ? 3 : 1}>{s()}</Live>}</If>
       </V>} />
   );
 }
@@ -184,25 +184,22 @@ function ProjectCard(props: { desk: Desk; project: Channel; brief?: boolean }) {
       </V>} />
   );
   if (d.wide()) return (
-    <Card>
-      <ListRow testID={`project-${c().slug}`} selected={d.selected(route())} label={label()} onPress={pick}
-        title={<V gap={3} style={{ padding: 4 }}>
-          <H gap={8}>
-            <T t="head" lines={2} style={{ flex: 1 }}>{c().name}</T>
-            <T t="subh" c={colors.muted} num>{ago(c().last_activity)}</T>
+    <Row testID={`project-${c().slug}`} label={label()} onPress={pick} minHeight={72} beside={<ProjectOrder order={d.workspace} project={c()} />}
+      title={<V gap={4} style={{ paddingVertical: 5 }}>
+        <H gap={8}>
+          <Icon name={d.workspace.pinned(c().slug) ? "pin" : "project"} size={16} tint={colors.muted} />
+          <T t="head" lines={1} style={{ flex: 1 }}>{c().name}</T>
+          <T t="subh" c={colors.muted} num>{ago(c().last_activity)}</T>
+        </H>
+        <If when={c().goal}><T t="subh" c={colors.muted} lines={2}>{c().goal}</T></If>
+        <If when={m().words.waiting || first() || rest()}>
+          <H gap={10} style={{ flexWrap: "wrap" }}>
+            {waitingLine(m())}
+            <If when={first()}><H gap={5}><Ring size={13} /><T t="cap" num>{m().words.running}</T></H></If>
+            <If when={rest()}><T t="cap" c={colors.muted} num>{rest()}</T></If>
           </H>
-          {waitingLine(m())}
-          <If when={c().goal}><T t="subh" c={colors.muted} lines={2}>{c().goal}</T></If>
-          <If when={first() || rest()}>
-            <H gap={6} style={{ flexWrap: "wrap", marginTop: 6 }}>
-              <If when={first()}><Ring size={14} /><T t="cap" style={{ marginRight: 6 }}>{m().words.running}</T></If>
-              <If when={m().words.queued}><Icon name="clock" size={14} tint={colors.muted} /><T t="cap" style={{ marginRight: 6 }}>{m().words.queued}</T></If>
-              <If when={m().words.unread}><T t="cap" c={colors.muted}>{m().words.unread}</T></If>
-              <If when={m().end}>{(e) => <T t="cap" w={600} num align="right" style={{ flex: 1 }}>{e().text}</T>}</If>
-            </H>
-          </If>
-        </V>} />
-    </Card>
+        </If>
+      </V>} />
   );
   return (
     <V gap={18}>
@@ -237,15 +234,11 @@ function ProjectCard(props: { desk: Desk; project: Channel; brief?: boolean }) {
   );
 }
 
-export const firstProject = (d: Desk): Route | null => {
-  const c = d.projects.list().find((c) => c.status === "active");
-  return c ? { name: "project", slug: c.slug } : null;
-};
-
 export function ProjectsPage(props: { desk: Desk }) {
-  const d = props.desk, form = signal<Form | null>(null), query = signal(""), expanded = signal(false);
+  const d = props.desk, form = signal<Form | null>(null);
+  const query = d.wide() ? d.workspace.query : signal(""), expanded = d.wide() ? d.workspace.archived : signal(false);
   const asked = () => query().trim().toLowerCase();
-  const found = (status: Channel["status"]) => d.projects.list().filter((c) => c.status === status && `${c.name}\n${c.goal}`.toLowerCase().includes(asked()));
+  const found = (status: Channel["status"]) => (d.wide() && status === "active" ? d.workspace.active() : d.projects.list()).filter((c) => c.status === status && `${c.name}\n${c.goal}`.toLowerCase().includes(asked()));
   const active = computed(() => found("active")), archived = computed(() => found("archived"));
   const show = () => expanded() || !!asked();
   const many = () => !d.wide() && active().length > 0 && d.projects.list().filter((c) => c.status === "active").length > FEW; // a search does not change the look
@@ -260,15 +253,18 @@ export function ProjectsPage(props: { desk: Desk }) {
     const at = ago(active()[0]?.last_activity);
     return at ? L(`${weekday(new Date().getDay())} · Active ${at}`, `${weekday(new Date().getDay())} · ${at}有动静`) : undefined;
   };
+  const cards = () => <Each of={active()} key={(c) => c.slug}>{(c) => <ProjectCard desk={d} project={c()} brief={many()} />}</Each>;
   const body = () => <>
-    <If when={d.projects.list().length > 8 || query()}>
+    <If when={d.wide() || d.projects.list().length > 8 || query()}>
       <SearchField testID="project-search" value={query()} onChange={query.set} onSubmit={() => {}} onClear={() => query.set("")} placeholder={L("Search by name or goal", "搜索名称或目标")} clearLabel={L("Clear search", "清除搜索")} />
     </If>
     <If when={!d.projects.list().length && d.projects.error() !== ""} else={
       <>
         <V testID="projects-active" gap={d.wide() ? 12 : 22}>
-          <If when={many()} else={<Each of={active()} key={(c) => c.slug}>{(c) => <ProjectCard desk={d} project={c()} />}</Each>}>
-            <Card><Each of={active()} key={(c) => c.slug}>{(c) => <ProjectCard desk={d} project={c()} brief />}</Each></Card>
+          <If when={d.wide() && active().length} else={
+            <If when={many()} else={cards()}><Card>{cards()}</Card></If>
+          }>
+            <Group title={L(`Active projects · ${active().length}`, `在做的项目 · ${active().length}`)}>{cards()}</Group>
           </If>
           <If when={!active().length && !(asked() && archived().length)}>
             <Nothing title={asked() ? L("No project matches", "没有匹配的项目") : archived().length ? L("No active projects", "没有在做的项目") : L("No projects yet", "还没有项目")}
@@ -291,18 +287,15 @@ export function ProjectsPage(props: { desk: Desk }) {
     }>
       <If when={d.projects.error()} else={<T c={colors.muted}>{L("Loading…", "读取中…")}</T>}><Problem text={d.projects.error()!} again={d.projects.load} /></If>
     </If>
-    <If when={d.wide()}><ListRow testID="make-project" icon="plus" title={create()} c={colors.muted} onPress={make} /></If>
     <ProjectForm desk={d} form={form()} onChange={form.set} onSaved={(slug) => d.pick({ name: "about", slug })} />
   </>;
   return (
     <If when={d.wide()} else={<Screen testID="projects" title={title()} root head="huge" heading={big()} sub={sub()} actions={bar()} gap={16}>{body()}</Screen>}>
-      <ListColumn testID="projects-list" title={title()} big={big()} sub={L("Each project has its own goal, notes and tasks.", "长期的事分开管，各有目标、说明和任务。")} bar={bar()}>{body()}</ListColumn>
+      <If when={d.top().name === "projects"}>
+        <Screen testID="projects-list" title={L("All projects", "全部项目")} width={880} actions={bar()} {...d.workspace.scroll("directory")}>{body()}</Screen>
+      </If>
     </If>
   );
-}
-
-export function NoProject(props: { desk: Desk }) {
-  return <Screen title={L("Projects", "项目")}><If when={props.desk.projects.error() === ""}><Nothing icon="project" title={L("Choose a project or create one", "选择或新建项目")} /></If></Screen>;
 }
 
 // ---------------------------------------------------------------- one project
@@ -334,14 +327,18 @@ function Summary(props: { desk: Desk; project: Channel; work: Work }) {
   );
 }
 
-type Tab = "activity" | "tasks" | "about";
 function Project(props: { desk: Desk; project: Channel }) {
   const d = props.desk, c = () => props.project, slug = c().slug;
-  const tab = signal<Tab>("activity"), scrolled = signal(false);
+  const tab = signal<ProjectTab>(d.workspace.tabs.get(slug) ?? "activity"), scrolled = signal(false);
   const m = computed(() => work(d, c()));
+  // When a task opens, its neighbours come from this very project, including any earlier pages already loaded.
+  effect(() => {
+    if (d.wide() && tab() !== "tasks") d.workspace.projectRows.set({ slug, rows: m().all });
+  });
+  cleanup(() => { if (untracked(d.workspace.projectRows)?.slug === slug) d.workspace.projectRows.set(null); });
   const tabs = () => (
     <View style={touch ? { width: 218 } : undefined}>
-      <Segmented<Tab> label={L("Project", "项目")} value={tab()} onChange={tab.set}
+      <Segmented<ProjectTab> label={L("Project", "项目")} value={tab()} onChange={(v) => { tab.set(v); d.workspace.tabs.set(slug, v); }}
         options={[{ value: "activity", label: L("Activity", "动态") }, { value: "tasks", label: L("Tasks", "任务") }, { value: "about", label: L("About", "资料") }]} />
     </View>
   );
@@ -380,7 +377,7 @@ function Project(props: { desk: Desk; project: Channel }) {
             <Conversation desk={d} slug={slug} under={under} header={d.wide() ? undefined : phone} scrolled={d.wide() ? undefined : scrolled} footer={d.wide() ? current : undefined} />
           </>} />
       }>
-        <Screen title={c().name} actions={tabs()}>
+        <Screen title={c().name} actions={tabs()} {...d.workspace.scroll(`project-tasks:${slug}`)}>
           <Summary desk={d} project={c()} work={m()} />
           <Tasks desk={d} project={c()} work={m()} />
         </Screen>
@@ -450,6 +447,9 @@ function Tasks(props: { desk: Desk; project: Channel; work: Work }) {
   const past = computed(() => {
     const data = (!d.wide() && total() === null) || unavailable() ? live() : rows();
     return data.filter((t) => byState(t) < 0 && !open().some((o) => o.id === t.id));
+  });
+  effect(() => {
+    if (d.wide()) d.workspace.projectRows.set({ slug, rows: [...open(), ...past()] });
   });
   // A phone has the project's own recent items already. Only ask for older ones on demand.
   const change = computed(() => live().filter((t) => byState(t) >= 0).map((t) => `${t.id} ${t.state}`).sort().join("\n"));

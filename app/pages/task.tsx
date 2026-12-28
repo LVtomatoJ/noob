@@ -435,6 +435,8 @@ function Transcript(props: { c: Controls; bottom: number; alone: boolean }) {
   // Short conversations sit on the box. Leave any spare room between the summary and the conversation; a folded brief alone is none.
   const viewport = signal(0), content = signal(0);
   const space = () => content() && items().some((x) => "event" in x && !folded(x.event)) ? Math.max(0, Math.floor(viewport() - content())) : 0;
+  const position = d.wide() ? d.workspace.scroll(m.box) : undefined;
+  let restore = position?.initialY ?? 0;
   const atEnd = signal(props.alone);
   const last = computed(() => { const e = m.conversation().at(-1); return e?.client_id ?? e?.id; }); // the same before and after the hub has it
   effect(() => {
@@ -482,9 +484,19 @@ function Transcript(props: { c: Controls; bottom: number; alone: boolean }) {
   return (
     <List testID="task-conversation" each={items()} keyExtractor={(x) => x.key} estimatedItemSize={115} ref={(r) => { list = r; }}
       onLayout={({ bounds }) => viewport.set(bounds.size.height)}
-      onContentSizeChange={({ size }) => content.set(size.height - (items()[1]?.key === "talk" ? space() : 0))}
+      onContentSizeChange={({ size }) => {
+        content.set(size.height - (items()[1]?.key === "talk" ? space() : 0));
+        if (restore && list && size.height >= restore + viewport()) {
+          list.scrollToOffset({ offset: restore, animated: false });
+          restore = 0;
+        }
+      }}
+      onTouchStartCapture={() => { restore = 0; }}
       alignment={props.alone ? "bottom" : "top"} maintainVisibleContentPosition={props.alone ? { autoscrollToBottomThreshold: 24 } : undefined}
-      onScroll={(e) => atEnd.set(e.contentSize.height - e.offset.y - e.size.height <= 24)} scrollEventThrottle={100}
+      onScroll={(e) => {
+        atEnd.set(e.contentSize.height - e.offset.y - e.size.height <= 24);
+        if (!restore) position?.onScroll(e.offset.y);
+      }} scrollEventThrottle={100}
       style={{ flex: 1 }} keyboardShouldPersistTaps="handled" contentStyle={{ paddingBottom: props.bottom + 18 }}>
       {(item) => <View selectable style={{ alignSelf: "center", width: "100%", maxWidth: size.column + pad() * 2, paddingHorizontal: pad(), paddingTop: "head" in item() || "talk" in item() ? d.wide() ? 24 : 16 : dense() ? 12 : 18 }}>
         <Each of={[item()]} key={(x) => x.key}>{(x) => row(x())}</Each>

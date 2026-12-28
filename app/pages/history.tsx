@@ -534,7 +534,7 @@ export function TaskHistory(props: { desk: Desk; state?: string }) {
   const taskSub = (t: TaskInfo) => {
     const open = openByTask().get(t.id), said = resultLine(t.summary);
     if (open) return <T t="subh" w={600} c={colors.youText} lines={1}>{`${L("Needs your decision", "等你决定")} · ${asks(open).title}`}</T>;
-    if (t.state === "active") { const step = doing(t.activity); return step ? <Live>{step}</Live> : [stateWord(t), t.host].filter(Boolean).join(" · "); }
+    if (t.state === "active") { const step = d.wide() ? "" : doing(t.activity); return step ? <Live>{step}</Live> : [stateWord(t), t.host].filter(Boolean).join(" · "); }
     if (t.state === "done" || (t.state === "failed" && said)) return said;
     const line = [t.state === "inbox" ? "" : stateWord(t), said || projectName(t.channels?.[0])].filter(Boolean).join(" · ");
     return t.state === "blocked" ? <T t="subh" w={600} c={colors.youText} lines={1}>{line}</T> : line;

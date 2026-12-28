@@ -22,3 +22,6 @@ export function channelDigest<E extends { ref?: string; from: string; thread?: b
   // what was said in the channel itself (the owner, the team's replies) plus the main chat's results and cards about its work
   return events.filter((e) => !e.thread && (e.channel ? e.channel === slug : !!e.ref && want.has(e.ref) && !/^hub/.test(e.from))).slice(-limit);
 }
+
+/** A title without the project's own name in front, where every row beside it would begin the same. */
+export const bare = (title: string, name: string) => (title.toLowerCase().startsWith(name.toLowerCase()) && title.slice(name.length).match(/^\s*[:：]\s*(\S.*)$/s)?.[1]) || title;

@@ -150,7 +150,9 @@ export function Conversation(props: {
     divider.set(all[at]?.id ?? null);
     if (at >= 0 && all.length - at > untracked(limit)) limit.set(Math.min(all.length - at, PAGE)); // what is new does not stay behind the button: reading on would mark it read unseen
   });
-  const atEnd = signal(!props.at && !props.header), unseen = signal(0);
+  // The first visible message stays meaningful after new messages arrive or the window changes width.
+  const bookmark = d.wide() && !props.at ? d.workspace.anchors.get(slug ?? "") : undefined;
+  const atEnd = signal(!bookmark && !props.at && !props.header), unseen = signal(0);
   const thinks = thinking(hub, said);
   let built = new Map<string, TimelineRow>();
   const span = createTimelineWindow(page);
@@ -215,9 +217,9 @@ export function Conversation(props: {
   // opened, and again when a project's history arrives: at the end, unless the reader has scrolled up meanwhile
   effect(() => { feed(); if (untracked(atEnd)) settle(); });
   /** A message asked for (a search result): shown once it is here, in a longer page where it is old. */
-  let wanted = props.at;
+  let wanted = props.at ?? bookmark;
   effect(() => {
-    if (!wanted || !hub.loaded()) return;
+    if (!wanted || !hub.loaded() || (bookmark && slug && feed().state === "loading")) return;
     // an answer or a receipt has no row: its card stands for it
     const all = said(), it = shown().find((e) => e.id === wanted), ref = it?.ref ?? it?.text.match(/[DLP]-[A-Z]?\d{4,}/)?.[0];
     const own = all.findIndex((e) => e.id === wanted), at = own < 0 && ref ? all.findLastIndex((e) => isAsk(e) && e.ref === ref) : own;
@@ -250,6 +252,11 @@ export function Conversation(props: {
 
   // ---- what was read
   const visible = signal<HubEvent[]>([]);
+  if (d.wide()) cleanup(() => {
+    const anchor = !untracked(atEnd) && untracked(visible)[0]?.id;
+    if (anchor) d.workspace.anchors.set(slug ?? "", anchor);
+    else d.workspace.anchors.delete(slug ?? "");
+  });
   let timer: ReturnType<typeof setTimeout> | undefined;
   cleanup(() => clearTimeout(timer));
   effect(() => {

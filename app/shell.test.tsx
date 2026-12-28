@@ -37,7 +37,7 @@ describe("the way to every place", () => {
     expect(app.shows("id:composer")).toBe(true);
   });
 
-  for (const platform of ["macos", "windows", "web", "ios"] as const) test(`neither Escape nor the browser's or the system's back takes away what is picked in a list (${platform})`, async () => {
+  for (const platform of ["macos", "windows", "web", "ios"] as const) test(`Escape and system back collapse a task and return to Today (${platform})`, async () => {
     const app = await open("./App.tsx", { ...desk, platform, network: server() });
     await app.waitFor("id:page-card");
     await app.press("id:running-T-0007");
@@ -45,7 +45,13 @@ describe("the way to every place", () => {
     await app.waitUntil(() => !app.shows("id:page-card"));
     await app.keyboard.press("escape");
     await app.wait(300);
-    expect(app.shows("id:page-task")).toBe(true); // an empty column would say nothing
+    await app.waitFor("id:today-summary");
+    expect(app.shows("id:today-list")).toBe(false);
+    expect(app.shows("id:page-task")).toBe(false);
+    await app.press("id:running-T-0007");
+    await app.waitFor("id:today-list");
+    await app.back();
+    await app.waitFor("id:today-summary");
     expect(await app.back().then(() => "went back", (e) => String(e))).toMatch(/nothing to go back from/);
     expect(app.shows("id:nothing-picked")).toBe(false);
   });
@@ -91,9 +97,15 @@ describe("the way to every place", () => {
   test("the sidebar's projects: one opens in its place, another takes its place, and the chosen one is marked", async () => {
     const app = await open("./App.tsx", { ...desk, network: server() });
     await app.press("id:nav-projects");
-    await app.waitFor("id:page-project"); // the first one opens with the place, which keeps the mark
+    await app.waitFor("id:projects-list");
+    expect(app.shows("id:side-project-shop")).toBe(false);
+    expect(app.shows("id:page-project")).toBe(false);
     expect(app.accessibility("id:nav-projects")?.selected).toBe(true);
-    for (const [slug, other] of [["shop", "site"], ["site", "shop"]]) {
+    await app.press("id:project-shop");
+    await app.waitFor("id:page-project");
+    expect(app.shows("id:projects-list")).toBe(false);
+    expect(app.accessibility("id:side-project-shop")?.selected).toBe(true);
+    for (const [slug, other] of [["site", "shop"], ["shop", "site"]]) {
       await app.waitFor(`id:side-project-${slug}`);
       await app.press(`id:side-project-${slug}`);
       await app.waitFor("id:page-project");
@@ -290,7 +302,8 @@ describe("an older server", () => {
       [`GET ${URL}/api/status`]: { body: { tasks: { proposed: 0, inbox: 0, active: 0, blocked: 0, failed: 0, done: 1 }, decisions: [], recent: [], hosts: [] } },
       [`GET ${URL}/api/settings`]: { body: { ok: true } },
     } });
-    await app.waitFor("text:Nothing waits for you");
+    await app.waitFor("id:today-summary");
+    expect(app.shows("text:Nothing running")).toBe(true);
     await app.press("id:nav-chat");
     await app.type("id:composer", "/status");
     await app.wait(100);

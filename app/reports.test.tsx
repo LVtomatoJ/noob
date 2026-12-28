@@ -109,7 +109,7 @@ describe("reports", () => {
   });
 
   // Inherited from images.test.tsx: "a report in a message opens in a dialog that zooms, maximizes and closes; entering the chat leaves it closed"
-  test("a report in a message opens in a dialog that zooms, copies, renders numeric tables large, maximizes and closes; entering chat leaves it closed", async () => {
+  test("a report beside chat zooms, copies, renders numeric tables, expands to a dialog and closes", async () => {
     const body = "# T-9170 Push notifications\n\nAPNs and **FCM** support. D-O0011 remains readable.\n\n| Runs | Before | After |\n|---|---|---|\n| CI | 45 / 50 | 50 / 50 |\n";
     const report = { id: "r1", ts: ts(8), from: "lead@mac", kind: "notice", ref: "T-0005", text: "推送通知梳理完成", attachments: ["/media/1762650000000-push-notifications.md"] };
     const app = await open("./App.tsx", {
@@ -123,8 +123,9 @@ describe("reports", () => {
     await app.wait(300);
     expect(app.shows("id:doc-reader")).toBe(false);
     await app.press("id:doc-attachment");
-    await app.waitFor("id:doc-dialog");
-    await app.waitFor("id:doc-side");
+    await app.waitFor("id:task-reader");
+    expect(app.shows("id:doc-dialog")).toBe(false);
+    expect(app.layout("id:task-reader")!.x).toBeGreaterThanOrEqual(app.layout("id:chat")!.x + app.layout("id:chat")!.width);
     await app.waitUntil(() => app.shows("text:T-9170 Push notifications"));
     expect(app.shows("id:task-chip-T-9170")).toBe(false);
     expect(app.shows("id:doc-reader >> text:/1 min read/")).toBe(true);
@@ -147,7 +148,7 @@ describe("reports", () => {
     await app.waitUntil(() => app.shows("text:88%"));
     // maximize and restore
     await app.press("id:doc-expand");
-    await app.waitFor("label:Restore reader");
+    await app.waitFor("id:doc-dialog >> label:Restore reader");
     await app.keyboard.press("Shift+Escape");
     await app.waitFor("label:Maximize reader");
     await app.press("id:doc-close");

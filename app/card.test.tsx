@@ -48,7 +48,8 @@ test("a waiting card is answered in place, and the answer can be taken back whil
   await app.clock!.runFor(8000);
   await app.waitUntil(() => posts.length === 1);
   expect(posts[0]).toMatchObject({ text: "D-0001 A" });
-  expect(app.shows("id:today-list")).toBe(true);
+  await app.waitFor("id:today-summary");
+  expect(app.shows("id:today-list")).toBe(false);
 });
 
 test("an answer that did not go out says so and is sent again by one press", async () => {
@@ -107,7 +108,7 @@ test("Later only leaves the question, Ignore closes it from either place", async
     expect(posts).toEqual([]);
     expect(app.shows("id:needs-you")).toBe(true);
     if (chat) await go(app, "chat");
-    else await app.press("id:waits-D-0001");
+    else await app.press("id:first-open");
     await app.press("id:ignore-D-0001");
     await app.clock!.runFor(8000);
     await app.waitUntil(() => posts.length === 1);
@@ -224,7 +225,7 @@ test("a sign-in waits on Today and in the chat while its link is good, and the l
   for (const [size, at] of [[wide, 55], [phone, 55], [phone, 20]] as const) {
     const posts: Posts = [], waits = at === 55;
     const app = await open("./App.tsx", { ...size, network: login(at, posts) });
-    await app.waitFor("id:results");
+    await app.waitFor(size === wide ? "id:today-done" : "id:results");
     expect(app.shows("id:waits-L-0003 >> text:/^the claude account/")).toBe(waits);
     await go(app, "chat");
     await app.waitFor("text:/needs to log in again/");
@@ -336,7 +337,8 @@ test("a quiet window keeps the next automation and a blank composer with Undo, w
   expect(app.accessibility("id:composer")?.label).toBe("Hand over a job…");
   await app.waitFor("id:up-next >> text:Check links");
   expect(app.shows("id:next-paused")).toBe(false);
-  expect(app.shows("id:tile-T-0007")).toBe(true);
+  expect(app.count("id:running-T-0007")).toBe(1);
+  expect(app.shows("id:today-list")).toBe(false);
   for (const example of ["Review open pull requests", "Summarize this week’s issues", "Can we speed up the homepage?"]) {
     expect(app.shows(`id:today-summary >> text:${example}`)).toBe(false);
   }
@@ -579,7 +581,7 @@ test("a sign-in waits on Today and in Chat, though the hub lists none, until a n
     [[login(20)], false],
   ] as const) {
     const app = await open("./App.tsx", { ...wide, network: { ...hub([]), [`GET ${URL}/api/feed`]: { body: { events } }, [`GET ${URL}/api/status`]: { body: { ...status, decisions: [] } } } });
-    await app.waitFor(waits ? "id:waits-L-0003 >> text:the claude account \"work\" on box needs to log in again" : "Nothing waits for you");
+    await app.waitFor(waits ? "id:waits-L-0003 >> text:the claude account \"work\" on box needs to log in again" : "id:today-summary");
     expect(app.shows("id:nav-today-count")).toBe(waits);
     if (waits) await app.waitFor("id:login-link");
     await go(app, "chat");
