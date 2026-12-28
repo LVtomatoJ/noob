@@ -2,6 +2,7 @@
 import { type Capacity, type Execution, type HostLimit, executionSettings, pressureOf } from "./execution";
 import { type AgentCli, type ChatFields, type ModelChoice, type ModelPatch, type ModelSettings, longEffort, modelsShown } from "./models";
 import { isAck, saidTo, settles } from "./answers";
+import { type AccountQuota } from "./quota";
 import { L } from "./i18n";
 
 export type Kind = "notice" | "decision" | "menu" | "proposals" | "login" | "owner" | "system";
@@ -54,7 +55,9 @@ export type HostInfo = {
   clis?: string[];
   accounts?: { cli: string; name: string; label?: string; state: "ok" | "cooldown" | "login" | "off"; until?: string; model?: string;
     /** How it signs in, as whom (email or API host, never a secret), the owner's pinned mode, and whether the next run uses it. */
-    auth?: "oauth" | "api"; identity?: string; mode?: "auto" | "oauth" | "api" | (string & {}); active?: boolean }[];
+    auth?: "oauth" | "api"; identity?: string; mode?: "auto" | "oauth" | "api" | (string & {}); active?: boolean;
+    /** Cached subscription quota windows and next reset times, when reported by the machine. */
+    quota?: AccountQuota }[];
   running?: { id: string; title: string; agent: string; started?: string; activity?: Activity }[];
   recent?: { id: string; title: string; state?: string; finished?: string }[];
   /** The code the machine runs: its git commit, and that commit on GitHub. */

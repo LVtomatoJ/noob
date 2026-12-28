@@ -340,9 +340,43 @@ show();
       const busy = active.filter((t) => t.host === name).length;
       const stats = { loadRatio: primary ? 0.31 : 0.58, cores: primary ? 12 : 16, memTotalGB: primary ? 32 : 48, memFreePct: 46, diskFreeGB: primary ? 412 : 180, diskFreePct: 58 };
       const policy = parallelFor(name, max_parallel, execution?.fleet.host_parallel);
+      const demoQuota = (cli: string, accountName = "default") => {
+        const checkedAt = iso(3);
+        if (cli === "claude" && accountName === "backup") return {
+          checkedAt, plan: "Pro",
+          windows: [
+            { id: "five_hour", kind: "session" as const, usedPct: 100, resetsAt: backupUntil, windowMins: 300 },
+            { id: "seven_day", kind: "weekly" as const, usedPct: 78, resetsAt: iso(-60 * 52), windowMins: 10080 },
+          ],
+        };
+        if (cli === "claude") return {
+          checkedAt, plan: "Max",
+          windows: [
+            { id: "five_hour", kind: "session" as const, usedPct: 38, resetsAt: iso(-135), windowMins: 300 },
+            { id: "seven_day", kind: "weekly" as const, usedPct: 56, resetsAt: iso(-60 * 78), windowMins: 10080 },
+          ],
+        };
+        if (cli === "codex") return {
+          checkedAt, plan: "Pro",
+          windows: [
+            { id: "primary", kind: "session" as const, usedPct: 18, resetsAt: iso(-195), windowMins: 300 },
+            { id: "secondary", kind: "weekly" as const, usedPct: 29, resetsAt: iso(-60 * 112), windowMins: 10080 },
+          ],
+        };
+        if (cli === "agy") return {
+          checkedAt,
+          windows: [
+            { id: "gemini-5h", kind: "session" as const, label: "Gemini", usedPct: 12, resetsAt: iso(-210), windowMins: 300 },
+            { id: "gemini-weekly", kind: "weekly" as const, label: "Gemini", usedPct: 24, resetsAt: iso(-60 * 96), windowMins: 10080 },
+            { id: "3p-5h", kind: "session" as const, label: "Claude / GPT", usedPct: 76, resetsAt: iso(-115), windowMins: 300 },
+            { id: "3p-weekly", kind: "weekly" as const, label: "Claude / GPT", usedPct: 42, resetsAt: iso(-60 * 96), windowMins: 10080 },
+          ],
+        };
+        return undefined;
+      };
       const accounts = [
-        ...clis.map((cli) => ({ cli, name: "default", state: enabled(cli) ? "ok" as const : "off" as const, auth: "oauth" as const, mode: modes.get(`${name}/${cli}`), active: enabled(cli) && modes.get(`${name}/${cli}`) !== "backup" })),
-        ...(primary ? [{ cli: "claude", name: "backup", label: L("Backup", "备用"), state: !enabled("claude", "backup") ? "off" as const : "cooldown" as const, auth: "oauth" as const, mode: modes.get(`${name}/claude`), until: backupUntil, active: false }] : []),
+        ...clis.map((cli) => ({ cli, name: "default", state: enabled(cli) ? "ok" as const : "off" as const, auth: "oauth" as const, mode: modes.get(`${name}/${cli}`), active: enabled(cli) && modes.get(`${name}/${cli}`) !== "backup", quota: demoQuota(cli) })),
+        ...(primary ? [{ cli: "claude", name: "backup", label: L("Backup", "备用"), state: !enabled("claude", "backup") ? "off" as const : "cooldown" as const, auth: "oauth" as const, mode: modes.get(`${name}/claude`), until: backupUntil, active: false, quota: demoQuota("claude", "backup") }] : []),
       ];
       const { slots, free, reason } = admission(stats, policy.limit, execution?.resources, busy, accounts.some((a) => a.active) ? undefined : "account");
       return {

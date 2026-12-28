@@ -72,6 +72,7 @@ export function codexInput(stdin: import("bun").FileSink, prompt: string, launch
       // Nobody is there to ask: a tool's own question is called off, anything else is told so.
       if (m.id !== undefined) return void write(m.method === "mcpServer/elicitation/request" ? { id: m.id, result: { action: "cancel", content: null, _meta: null } } : { id: m.id, error: { code: -32601, message: "nobody can answer this in an unattended run" } });
       const p = m.params ?? {};
+      if (m.method === "account/rateLimits/updated") return { type: "rate_limits", rateLimits: p.rateLimits ?? p };
       if (p.threadId !== thread) return; // a helper's own conversation
       switch (m.method) {
         case "error": return p.willRetry ? undefined : { type: "error", message: p.error?.message };

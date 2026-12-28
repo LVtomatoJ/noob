@@ -83,6 +83,8 @@ type RowProps = {
   subLines?: number;
   /** Under the row's words (a meter). */
   below?: JSX.Element;
+  /** Full-width content beneath the row's top line (spans past `end` and chevron, inside the same press target). */
+  under?: JSX.Element;
   minHeight?: number;
   disabled?: boolean;
   onPress?: () => void;
@@ -110,19 +112,38 @@ export function Row(props: RowProps) {
       hoverStyle={split ? undefined : hover()}
       activeStyle={props.onPress && !props.disabled ? { backgroundColor: props.you ? colors.youFill : colors.wash } : undefined}
       focusStyle={props.onPress ? focusRing(-3) : undefined}
-      style={{ minHeight: props.minHeight ?? (props.sub || (split && !dense()) ? (dense() ? 54 : 60) : dense() ? 42 : 50), flexDirection: "row", alignItems: "center", gap: gap(), paddingLeft: pad(), paddingRight: split ? 0 : 14, paddingVertical: dense() ? 8 : 9, borderRadius: 0, ...(split ? { flex: 1, minWidth: 0 } : {}),
+      style={{ minHeight: props.minHeight ?? (props.sub || (split && !dense()) ? (dense() ? 54 : 60) : dense() ? 42 : 50), flexDirection: props.under ? "column" : "row", alignItems: props.under ? "stretch" : "center", gap: props.under ? 0 : gap(), paddingLeft: pad(), paddingRight: split ? 0 : 14, paddingVertical: dense() ? 8 : 9, borderRadius: 0, ...(split ? { flex: 1, minWidth: 0 } : {}),
         backgroundColor: open() ? colors.wash : "transparent", opacity: props.disabled ? 0.45 : 1, transitionProperty: "background-color", transitionDuration: duration.quick }}
     >
       <If when={!split}><RowLine inset={inset()} you={props.you} /></If>
-      <If when={props.lead || props.icon}><View style={{ width: dense() ? 20 : 28, alignItems: "center", flexShrink: 0 }}>{lead()}</View></If>
-      <View style={{ flex: 1, minWidth: 0, gap: dense() ? 0 : 1 }}>
-        {typeof props.title === "string" ? <T t="row" w={props.w} c={props.c ?? (props.you ? colors.onYou : colors.text)} lines={props.lines ?? 1}>{props.title}</T> : props.title}
-        {typeof props.sub === "string" ? <If when={props.sub}><T t="subh" c={second()} lines={props.subLines ?? 1}>{props.sub}</T></If> : props.sub}
-        {props.below}
-      </View>
-      <If when={props.trail}><T t="subh" c={second()} num style={{ flexShrink: 0 }}>{props.trail}</T></If>
-      {props.end}
-      <If when={props.go}><View style={{ marginRight: -4, opacity: 0.7 }}><Icon name="chevron" size={dense() ? 14 : 16} weight={2.4} tint={second()} /></View></If>
+      {props.under ? (
+        <>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: gap(), minWidth: 0 }}>
+            <If when={props.lead || props.icon}><View style={{ width: dense() ? 20 : 28, alignItems: "center", flexShrink: 0 }}>{lead()}</View></If>
+            <View style={{ flex: 1, minWidth: 0, gap: dense() ? 0 : 1 }}>
+              {typeof props.title === "string" ? <T t="row" w={props.w} c={props.c ?? (props.you ? colors.onYou : colors.text)} lines={props.lines ?? 1}>{props.title}</T> : props.title}
+              {typeof props.sub === "string" ? <If when={props.sub}><T t="subh" c={second()} lines={props.subLines ?? 1}>{props.sub}</T></If> : props.sub}
+              {props.below}
+            </View>
+            <If when={props.trail}><T t="subh" c={second()} num style={{ flexShrink: 0 }}>{props.trail}</T></If>
+            {props.end}
+            <If when={props.go}><View style={{ marginRight: -4, opacity: 0.7 }}><Icon name="chevron" size={dense() ? 14 : 16} weight={2.4} tint={second()} /></View></If>
+          </View>
+          <View style={{ paddingLeft: dense() && (props.lead || props.icon) ? 20 + gap() : 0 }}>{props.under}</View>
+        </>
+      ) : (
+        <>
+          <If when={props.lead || props.icon}><View style={{ width: dense() ? 20 : 28, alignItems: "center", flexShrink: 0 }}>{lead()}</View></If>
+          <View style={{ flex: 1, minWidth: 0, gap: dense() ? 0 : 1 }}>
+            {typeof props.title === "string" ? <T t="row" w={props.w} c={props.c ?? (props.you ? colors.onYou : colors.text)} lines={props.lines ?? 1}>{props.title}</T> : props.title}
+            {typeof props.sub === "string" ? <If when={props.sub}><T t="subh" c={second()} lines={props.subLines ?? 1}>{props.sub}</T></If> : props.sub}
+            {props.below}
+          </View>
+          <If when={props.trail}><T t="subh" c={second()} num style={{ flexShrink: 0 }}>{props.trail}</T></If>
+          {props.end}
+          <If when={props.go}><View style={{ marginRight: -4, opacity: 0.7 }}><Icon name="chevron" size={dense() ? 14 : 16} weight={2.4} tint={second()} /></View></If>
+        </>
+      )}
     </View>
   );
   return withMenu(props.menu, (open) => (split ? <View hoverStyle={hover()} style={{ flexDirection: "row", alignItems: "center", gap: gap(), paddingRight: 14 }}><RowLine inset={inset()} you={props.you} />{row(open)}{props.beside}</View> : row(open)));

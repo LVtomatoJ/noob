@@ -4,6 +4,8 @@ import { cliKey, cliLabel, cliName, patches } from "../hub";
 import { L } from "../i18n";
 import { AGENT_CLIS, type AgentCli } from "../models";
 import { ModelOrder } from "../model-order";
+import { pickBestQuota } from "../quota";
+import { QuotaCompact, QuotaDetail } from "../quota-view";
 import { ModelIcon } from "../ui/model-picker";
 import { clock, Field, RunnerPick } from "../parts";
 import { BarButton, Big, Button, colors, dense, Group, H, key, Meter, Row, Segmented, showAlert, Switch, T, touch, V, well } from "../ui";
@@ -59,13 +61,15 @@ function accounts(st: Settings) {
   const now = signal(Date.now());
   // A heartbeat can lag the reset. Wake up locally at that time, even if no new status comes in.
   effect(() => {
-    const next = Math.min(...reports().map((a) => Date.parse(a.until ?? "")).filter((t) => t > now()));
+    const times = reports().flatMap((a) => [Date.parse(a.until ?? ""), ...(a.quota?.windows ?? []).map((w) => Date.parse(w.resetsAt ?? ""))]);
+    const next = Math.min(...times.filter((t) => t > now()));
     if (!Number.isFinite(next)) return;
     const timer = setTimeout(() => now.set(Date.now()), Math.min(2147483647, Math.max(1, next - Date.now())));
     cleanup(() => clearTimeout(timer));
   });
   const state = (a: Report) => a.state === "cooldown" && a.until && Date.parse(a.until) <= now() ? "ok" : a.state;
   const hosts = (r: AccountRow) => reports().filter((a) => prefKey(a) === r.pref);
+  const quota = (r: AccountRow) => pickBestQuota(hosts(r));
   // Only the primary answers and judges. Another machine's ready account cannot cover for it.
   const primaryIssue = (cli: AgentCli) => {
     const primary = st.hub.status()?.hosts?.find((h) => h.primary);
@@ -127,7 +131,7 @@ function accounts(st: Settings) {
     if (hosts(r)[0]?.auth === "api") return L("Local API key", "本机 API Key");
     if (st.view()?.effective.models) {
       const n = hosts(r).length;
-      return !n ? L("Sign in on a machine", "需在机器上登录") : n === 1 ? L(`Login on ${hosts(r)[0].host}`, `${hosts(r)[0].host} 登录`) : L(`Local logins · ${n} machines`, `本机登录 · ${n} 台`);
+      return !n ? L("Sign in on a machine", "需在机器上登录") : n === 1 ? hosts(r)[0].host : L(`${n} machines`, `${n} 台机器`);
     }
     return hosts(r).length === 1 ? L(`Login on ${hosts(r)[0].host}`, `${hosts(r)[0].host} 自己的登录`) : L("Each machine’s login", "各机器自己的登录");
   };
@@ -136,7 +140,7 @@ function accounts(st: Settings) {
     const xs = hosts(r), lines: { id: string; text: string; warn: boolean }[] = [];
     const using = xs.filter((a) => a.active && state(a) === "ok"), login = xs.filter((a) => state(a) === "login");
     const where = (hs: Report[]) => hs.length === 1 ? hs[0].host : L(`${hs.length} machines`, `${hs.length} 台`);
-    if (using.length && st.view()?.effective.models) lines.push({ id: "active", text: L(`Preferred · ${where(using)}`, `首选 · ${where(using)}`), warn: false });
+    if (using.length && st.view()?.effective.models) lines.push({ id: "active", text: using.length < xs.length ? L(`Preferred · ${where(using)}`, `首选 · ${where(using)}`) : L("Preferred", "首选"), warn: false });
     else if (using.length && rank(r) >= 0) lines.push({ id: "active", text: L(`In use · ${where(using)}`, `${where(using)}${using.length === 1 ? " " : ""}在用`), warn: false });
     if (login.length) lines.push({ id: "login", text: L(`Sign in · ${where(login)}`, `需要登录 · ${where(login)}`), warn: true });
     const cool = xs.filter((a) => state(a) === "cooldown");
@@ -148,7 +152,7 @@ function accounts(st: Settings) {
     if (!lines.length) lines.push({ id: "ok", text: ready(r).length ? L("Available", "可用") : L("No report", "暂无上报"), warn: false });
     return lines;
   };
-  return { list, ordered, other, on, order, pref, priority, state, status, hosts, title, kind, ready, available, primaryIssue };
+  return { list, ordered, other, on, order, pref, priority, state, status, hosts, quota, now, title, kind, ready, available, primaryIssue };
 }
 type Accounts = ReturnType<typeof accounts>;
 
@@ -207,11 +211,17 @@ export function AccountRows(props: { settings: Settings & { addAccount?: Signal<
       {(s) => <T t="subh" testID={`account-status-${r().pref}-${s().id}`} num align={warn ? undefined : "right"} c={warn ? colors.warn : colors.muted}>{s().text}</T>}
     </Each>;
     return (
-      <Row testID={`account-${r().pref}`} title={name()} lines={2} w={i ? 600 : 400} sub={subtitle()} subLines={2} go
+      <Row testID={`account-${r().pref}`} title={name()} lines={1} w={i ? 600 : 400} sub={subtitle()} subLines={1} go
         label={[i && i() + 1, name(), a.kind(r()), ...statuses().map((x) => x.text)].filter(Boolean).join("，")}
         icon={i || modern() ? undefined : "key"} minHeight={i ? (dense() ? 58 : 72) : undefined}
         lead={modern() ? <ModelIcon cli={r().cli} size={dense() ? 21 : 25} /> : i ? <Rank n={i() + 1} last={i() + 1 === a.ordered().length} id={r().pref} /> : undefined}
-        below={<><If when={mark()}><T testID={`account-peek-${r().pref}`} mono t="cap" c={colors.muted} lines={1}>{mark()}</T></If>{say(true)}</>}
+        below={<>
+          <If when={mark()}><T testID={`account-peek-${r().pref}`} mono t="cap" c={colors.muted} lines={1}>{mark()}</T></If>
+          {say(true)}
+        </>}
+        under={a.on(r()) && a.quota(r())?.windows.length
+          ? <QuotaCompact quota={a.quota(r())} now={a.now()} testID={`account-quota-bars-${r().pref}`} />
+          : undefined}
         end={<V style={{ maxWidth: "50%" }}>{say(false)}</V>}
         onPress={() => editing.set(r())} />
     );
@@ -255,15 +265,12 @@ export function AccountRows(props: { settings: Settings & { addAccount?: Signal<
           <ModelOrder view={st.view()!} full kind="tasks" save={st.save} testID="account-runners" />
           <ModelOrder view={st.view()!} full kind="judge" warning={a.primaryIssue} save={st.save} testID="account-judge" />
         </Group>
-        <V gap={6}>
-          <H gap={10}>
-            <T t="title2" w={600} header>{L("Accounts", "账号")}</T>
-            <T t="subh" c={colors.muted} testID="accounts-ready">{L(`${live(a.list())} of ${a.list().length} available`, `${a.list().length} 个中有 ${live(a.list())} 个可用`)}</T>
-            <View style={{ flex: 1 }} />
-            <If when={!st.addAccount}><BarButton testID="account-new" icon="plus" label={L("Add account", "添加账号")} disabled={!st.secrets()} onPress={() => adding.set(true)} /></If>
-          </H>
-          <T t="subh" c={colors.muted}>{L("Chat and reviews run on the primary. Tasks can use other machines. Open an account to check quota or set its priority within a runner.", "对话和审核在主机上运行，任务可分给其他机器。点开账号查看额度，或调整同一运行器内的优先级。")}</T>
-        </V>
+        <H gap={10}>
+          <T t="title2" w={600} header>{L("Accounts", "账号")}</T>
+          <T t="subh" c={colors.muted} testID="accounts-ready">{L(`${live(a.list())} of ${a.list().length} available`, `${a.list().length} 个中有 ${live(a.list())} 个可用`)}</T>
+          <View style={{ flex: 1 }} />
+          <If when={!st.addAccount}><BarButton testID="account-new" icon="plus" label={L("Add account", "添加账号")} disabled={!st.secrets()} onPress={() => adding.set(true)} /></If>
+        </H>
         <Each of={AGENT_CLIS.filter((cli) => byRunner(cli).length)} key={(cli) => cli}>{(cli) =>
           <Group title={cliName(cli())} testID={`accounts-${cli()}`} trailing={L(`${live(byRunner(cli()))} available`, `${live(byRunner(cli()))} 个可用`)}>
             <Each of={byRunner(cli())} key={(r) => r.pref}>{(r) => row(r)}</Each>
@@ -314,7 +321,9 @@ function MachineReports(props: { st: Settings; a: Accounts; r: AccountRow; busy:
   return (
     <If when={reports().length}>
       <Group title={L("Machines", "机器")}>
-        <Row title={quota()} testID="account-quota" below={<Meter pct={100 * a.ready(r).length / reports().length} label={quota()} />} />
+        <If when={!a.quota(r)?.windows.length}>
+          <Row title={quota()} testID="account-quota" below={<Meter pct={100 * a.ready(r).length / reports().length} label={quota()} />} />
+        </If>
         <Each of={reports()} key={(h) => h.host}>
           {(h) => <Row title={h().host} sub={detail(h())} subLines={0}
             end={<If when={supported() && h().mode && (pinned(h()) || h().state !== "off")}>
@@ -408,6 +417,7 @@ function AccountEditor(props: { st: Settings; accounts: Accounts; account: Accou
   const existing = (r: AccountRow) => (
     <>
       <Field label={L("Display name", "显示名称")} value={label()} onChange={label.set} placeholder={privName(r.fallback)} testID="account-label" maxLength={40} />
+      <QuotaDetail quota={a.quota(r)} now={a.now()} testID="account-quota-detail" />
       <MachineReports st={st} a={a} r={r} busy={busy} note={note} />
       <If when={r.kind === "oauth"}>
         {credential(names(r).token, L("Token", "令牌"), true)}
