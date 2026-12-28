@@ -1092,8 +1092,9 @@ test("runsCheckHere: the host that parked a wait runs its check; the primary run
   expect(runsCheckHere(mac, "lb", true, "linux")).toBe(false); // macOS path: the primary can't answer it
   expect(runsCheckHere({ host_caps: "host:mbp", wait_check: "gh pr checks 1 -R o/r" }, "lb", true, "linux")).toBe(true);
   expect(runsCheckHere({ host_caps: "host:mbp", wait_check: "gh pr checks 1 -R o/r" }, "win", false, "linux")).toBe(false);
-  // a task's temp folder is only on the machine that ran it; on the primary the same path is empty
-  for (const wait_check of ["grep -q DONE $TMPDIR/build.log", "test -f ~/.noob/tmp/T-0012/done"]) {
+  // a task's temp folder, its work folder and its systemd units are only on the machine that ran it; on the primary they are missing
+  for (const wait_check of ["grep -q DONE $TMPDIR/build.log", "test -f ~/.noob/tmp/T-0012/done",
+    "grep -q GATE_DONE /home/j/.noob/work/T-0012-logs/gate.log", "python3 ~/.noop/work/T-0012-logs/check.py", "! systemctl --user is-active --quiet t-0012-merge"]) {
     expect(runsCheckHere({ host_caps: "os:linux,host:lb", wait_check }, "primary", true, "linux")).toBe(false);
     expect(runsCheckHere({ host_caps: "os:linux,host:lb", wait_check }, "lb", false, "linux")).toBe(true);
   }

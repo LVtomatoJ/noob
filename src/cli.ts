@@ -1134,7 +1134,8 @@ export const waitHost = (meta: Record<string, string | undefined>) => (meta.host
 export function runsCheckHere(meta: Record<string, string | undefined>, host?: string, primary = true, primaryOs = process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : "linux"): boolean {
   const owner = waitHost(meta);
   if (host && owner === host) return true;
-  if (owner && /\bTMPDIR\b|\/tmp(?:-\w+)?\/T-\w/.test(meta.wait_check ?? "")) return false; // a task's temp folder is on the machine that ran it
+  // a task's temp folder, work folder and systemd units are on the machine that ran it: elsewhere the check fails with another code and wakes the task early
+  if (owner && /\bTMPDIR\b|\/tmp(?:-\w+)?\/T-\w|\/\.(?:noob|noop|agent-hub)\/work\/|\bsystemctl\b/.test(meta.wait_check ?? "")) return false;
   return primary && !checkUnrunnable(meta.wait_check, primaryOs);
 }
 /** Non-primary hosts hand a finished wait to the primary through the synced task file. */
