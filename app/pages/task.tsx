@@ -1,5 +1,5 @@
 // One task. Phones separate live progress, talk and log. In a window they share the last column.
-import { cleanup, Clipboard, computed, effect, type JSX, keyboardFrame, lifecycle, List, type ListRef, reduceMotion, Scroll, signal, untracked, View, type ViewStyle } from "nsh";
+import { cleanup, Clipboard, computed, effect, type JSX, lifecycle, List, type ListRef, reduceMotion, Scroll, signal, untracked, View, type ViewStyle } from "nsh";
 import { Menu } from "nsh/base";
 import { Composer, composerNow } from "../composer";
 import { Thinking, thinking } from "../conversation";
@@ -108,7 +108,7 @@ export function TaskPage(props: { desk: Desk; id: string }) {
               <Button label={L("Reload", "重新读取")} onPress={() => void m.read()} />
             </H></If>
             <If when={m.task()} else={<If when={!m.error()}><T c={colors.muted} style={{ padding: 24 }}>{L("Loading…", "读取中…")}</T></If>}>
-              <Body c={c} bottom={u.bottom + (d.wide() ? 0 : keyboardFrame().height)} />
+              <Body c={c} bottom={u.bottom} />
             </If>
           </View>
         )} />

@@ -318,6 +318,47 @@ test("context: open work, decisions, relevant memory, channel and reply target",
   for (const broken of ['{"calls":[', '```json\n{"reply":', "", ' "reply": x']) expect(parseTurn(broken)).toBeNull();
 });
 
+test("parseTurn: XML-wrapped or bare tool calls run cleanly and broken tool markup never leaks to chat", async () => {
+  const xml = '<invoke_tool>\n[{"tool": "get_task", "args": {"id": "T-0184"}}, {"tool": "read_memory", "args": {"query": "dark"}}]\n</invoke_tool>';
+  expect(parseTurn(xml)).toEqual({
+    calls: [{ tool: "get_task", args: { id: "T-0184" } }, { tool: "read_memory", args: { query: "dark" } }],
+    reply: "",
+  });
+  expect(parseTurn('<tool_call>{"tool":"get_task","args":{"id":"T-0184"}}</tool_call>\n<tool_call>{"tool":"read_memory","args":{"query":"dark"}}</tool_call>')).toEqual({
+    calls: [{ tool: "get_task", args: { id: "T-0184" } }, { tool: "read_memory", args: { query: "dark" } }],
+    reply: "",
+  });
+  expect(parseTurn('[{"tool":"get_task","args":{"id":"T-0184"}}]')).toEqual({
+    calls: [{ tool: "get_task", args: { id: "T-0184" } }],
+    reply: "",
+  });
+  expect(parseTurn('{"tool":"get_task","args":{"id":"T-0184"}}')).toEqual({
+    calls: [{ tool: "get_task", args: { id: "T-0184" } }],
+    reply: "",
+  });
+  // A normal JSON reply may still quote `<invoke_tool>` in prose.
+  expect(parseTurn('{"calls":[],"reply":"Saw <invoke_tool> in the log."}')).toEqual({
+    calls: [],
+    reply: "Saw <invoke_tool> in the log.",
+  });
+  // Unparseable tool tags or partial tool JSON must force a retry, never be posted raw.
+  for (const bad of [
+    '<invoke_tool>[{"tool": "get_task"',
+    '<function_calls><invoke name="get_task"><parameter name="id">T-0184</parameter></invoke></function_calls>',
+    '<tool_call>{"name":"get_task","arguments":{"id":"T-0184"}}</tool_call>',
+    '[{"tool":"get_task","args":{',
+  ]) expect(parseTurn(bad)).toBeNull();
+
+  // End-to-end: a backup model emitting `<invoke_tool>[...]</invoke_tool>` executes the reads and answers on round 2.
+  const { st } = store();
+  const posted: string[] = [];
+  const m = scripted([xml, '{"calls":[],"reply":"查到了，T-0184 还在跑。"}']);
+  const out = await think({ text: "T-0184 怎么样了" }, st, m, (r) => posted.push(r));
+  expect(out.calls.map((c) => [c.tool, c.ok])).toEqual([["get_task", true], ["read_memory", true]]);
+  expect(posted).toEqual(["查到了，T-0184 还在跑。"]);
+  expect(m.seen[1]).toContain("Tool results:");
+});
+
 test("localStamp: the brain reads the machine's clock, never a bare UTC timestamp", () => {
   const at = new Date("2026-11-27T03:05:00Z");
   const s = localStamp(at);
