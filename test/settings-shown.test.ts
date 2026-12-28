@@ -62,11 +62,11 @@ test("an automation made or removed in the app shows that way before the primary
 test("automatic and inherited limits override stale fixed values without inventing support on older servers", async () => {
   const { executionSettings } = await import("../app/execution");
   const v = stale();
-  v.current = { host: { max_parallel: null }, fleet: { host_parallel: { mini: null, box: 0 } }, resources: { min_parallel: 1 } };
+  v.current = { host: { max_parallel: null }, fleet: { host_parallel: { mini: null, box: 0 } }, resources: { cores_per_agent: 4 } };
   expect(settingsShown(v).effective.execution).toBeUndefined();
   v.effective.execution = executionSettings({ fleet: { host_parallel: { mini: 1, desktop: "auto" } }, resources: { mem_per_agent_gb: 8 } });
   const shown = settingsShown(v).effective;
   expect(shown.max_parallel).toBeNull();
   expect(shown.execution?.fleet.host_parallel).toEqual({ mini: null, box: 0, desktop: "auto" });
-  expect(shown.execution?.resources).toMatchObject({ min_parallel: 1, mem_per_agent_gb: 8 });
+  expect(shown.execution?.resources).toMatchObject({ cores_per_agent: 4, mem_per_agent_gb: 8 });
 });

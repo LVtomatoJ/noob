@@ -186,7 +186,7 @@ bun -e '
   import { commitPush, loadConfig } from "./src/core";
   import { saveSettings } from "./src/server";
   const v = await saveSettings({ host: { max_parallel: 7 }, fleet: { host_parallel: { pc: 0, w2: 1 }, max_attempts: 3 },
-    resources: { min_parallel: 1 }, clis: { timeout_minutes: 45, checkpoint_minutes: 5 }, idle: { enabled: true, quiet_hours: "22:00-08:00" } });
+    resources: { cores_per_agent: 4 }, clis: { timeout_minutes: 45, checkpoint_minutes: 5 }, idle: { enabled: true, quiet_hours: "22:00-08:00" } });
   assert.equal(v.effective.max_parallel, 7);
   assert.equal(loadConfig().host.max_parallel, 4);
   assert.equal(loadConfig().idle.enabled, false);
@@ -199,7 +199,7 @@ NOOB_HOME="$W/w2" HUB_DATA="$W/w2/data" HUB_HOST=w2 bun -e '
   assert.ok(await pull());
   const cfg = loadConfig();
   assert.equal(cfg.fleet.max_attempts, 3);
-  assert.equal(cfg.resources.min_parallel, 1);
+  assert.equal(cfg.resources.cores_per_agent, 4);
   assert.equal(cfg.idle.quiet_hours, "22:00-08:00");
   assert.equal(runLimits(cfg).workMinutes, 40);
   assert.equal(hostSlots({ cores: 12, loadRatio: 0.1, memFreePct: 50, diskFreeGB: 60 }, cfg, 0).free, 1);'

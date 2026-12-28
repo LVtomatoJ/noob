@@ -14,7 +14,7 @@ export function parallelFor(name: string, global: number | null, table?: Record<
 // [default, minimum, maximum]. CPU thresholds use fractions on the wire. Null keeps the runner's adaptive timeout.
 export const executionFields = {
   resources: {
-    min_parallel: [2, 1, 2], cores_per_agent: [3, 1, 64], mem_per_agent_gb: [6, 1, 512],
+    cores_per_agent: [3, 1, 64], mem_per_agent_gb: [6, 1, 512],
     mem_min_pct: [10, 1, 95], disk_hard_min_gb: [5, 1, 4096],
     load_mid: [0.7, 0.01, 0.99], load_high: [0.9, 0.02, 1], heavy_max_load: [0.5, 0.01, 1], heavy_wait_minutes: [60, 0, 1440],
     disk_min_gb: [30, 1, 4096], disk_min_pct: [10, 1, 95],
@@ -108,7 +108,7 @@ export function normalSlots(s: Pick<Readings, "cores" | "memTotalGB">, limit: nu
   // A build with its compilers needs about 6 GB. Never scale a large machine by cores alone when RAM is known.
   const fit = s.memTotalGB ? Math.floor(s.memTotalGB / (r.mem_per_agent_gb ?? executionFields.resources.mem_per_agent_gb[0])) : Infinity;
   const byCPU = Math.floor(s.cores / Math.max(1, r.cores_per_agent ?? executionFields.resources.cores_per_agent[0]));
-  return Math.max(r.min_parallel ?? executionFields.resources.min_parallel[0], Math.min(byCPU, fit));
+  return Math.max(1, Math.min(byCPU, fit));
 }
 
 /** One decision for the dispatcher, the heartbeat's explanation and the offline demo. Never stop a running task. */

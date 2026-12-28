@@ -18,8 +18,9 @@ describe("task assignment", () => {
     await app.keyboard.press("escape");
     await app.waitUntil(() => !app.shows("id:capacity-studio-pause"));
     await app.press("id:advanced-from-machines");
-    await app.waitFor("id:resources-min_parallel");
-    expect(app.accessibility("id:resources-min_parallel")?.children.find((n) => n.role === "spinbutton")?.name).toBe("Minimum slots");
+    await app.waitFor("id:resources-cores_per_agent");
+    expect(app.accessibility("id:resources-cores_per_agent")?.children.find((n) => n.role === "spinbutton")?.name).toBe("CPU per task cores");
+    expect(app.shows("text:Minimum slots")).toBe(false);
     await app.press("id:advanced-idle");
     expect(app.accessibility("id:idle-enabled")?.checked).toBe("true");
   });
@@ -92,7 +93,7 @@ describe("advanced settings", () => {
     await go(app, "machines");
     await app.press("id:advanced-from-machines");
     await app.waitFor("id:settings-advanced");
-    await app.press("id:resources-min_parallel-dec");
+    await app.press("id:resources-cores_per_agent-inc");
     await app.press("id:advanced-timing");
     await app.press("id:fleet-prefer_wait_minutes-dec");
     await app.press("id:advanced-idle");
@@ -103,7 +104,8 @@ describe("advanced settings", () => {
     await go(app, "machines");
     await app.waitFor("text:/最多等 9 分钟/");
     await app.press("id:parallel-auto");
-    await app.waitFor("text:/至少 1 件/");
+    await app.waitFor("id:slots-studio >> text:1 / 3");
+    await app.waitFor("id:slots-linux-box >> text:1 / 4");
     await go(app, "settings");
     await app.press("id:settings-tab-advanced");
     await app.press("id:advanced-idle");
@@ -114,13 +116,17 @@ describe("advanced settings", () => {
   test("the live estimate follows a draft without changing the fleet and a failed save stays editable", async () => {
     const changes: unknown[] = [];
     const app = await open("./App.tsx", { storage: STORAGE, width: 1280, height: 900, platform: "macos", network: {
-      ...hub([]), [`GET ${URL}/api/status`]: { body: { ...status, hosts: [{ host: "workstation", caps: [], stats: { cores: 24, memTotalGB: 33 } }] } },
+      ...hub([]), [`GET ${URL}/api/status`]: { body: { ...status, hosts: [
+        { host: "workstation", caps: [], stats: { cores: 24, memTotalGB: 33 } },
+        { host: "tiny", caps: [], stats: { cores: 2, memTotalGB: 4 } },
+      ] } },
       [`GET ${URL}/api/settings`]: { body: { current: {}, effective: { execution: executionSettings(), routines: [] }, options: {} } },
       [`PUT ${URL}/api/settings`]: (r: { body?: string | null }) => { changes.push(JSON.parse(r.body!)); return { status: 503, body: { error: "temporarily unavailable" } }; },
     } });
     await go(app, "settings");
     await app.press("id:settings-tab-advanced");
     await app.waitFor("id:slot-preview >> text:/workstation 5/");
+    expect(app.shows("id:slot-preview >> text:/tiny 1/")).toBe(true);
     await app.press("id:resources-mem_per_agent_gb-inc");
     await app.waitFor("id:slot-preview >> text:/workstation 4/");
     expect(changes).toEqual([]);

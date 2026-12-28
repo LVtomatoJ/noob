@@ -86,13 +86,12 @@ function Resources(props: { form: Form; desk: Desk }) {
     return [L(`${h.host} ${n}`, `${h.host} ${n} 件`)];
   });
   const note = () => global() == null
-    ? L("Each machine uses the smaller of the two estimates, rounded down, with the minimum below.", "CPU 和内存分别估算，取较小值向下取整，再应用保底值。")
+    ? L("Use the lower CPU or memory estimate, rounded down to a minimum of 1 task.", "按 CPU 和内存分别估算，取较小值向下取整，最低 1 件。")
     : L(`The fleet default is fixed at ${global()}. Only machines set to automatic use these estimates.`, `全局固定为 ${global()} 件。以下估算只用于选择自动的机器。`);
   return <>
     <Group title={L("Automatic concurrency", "自动并发")} foot={note()}>
       <Setting form={f} field="resources.cores_per_agent" title={L("CPU per task", "每件估算核数")} unit={L("cores", "核")} />
       <Setting form={f} field="resources.mem_per_agent_gb" title={L("Memory per task", "每件估算内存")} unit="GB" />
-      <Setting form={f} field="resources.min_parallel" title={L("Minimum slots", "并发保底")} unit={L("slots", "件")} note={L("Choose 1 for small machines", "小内存机器可设为 1")} />
       <If when={estimates().length}>
         <Row testID="slot-preview" title={L("Estimated limits in auto mode", "自动模式试算")} lines={0}
           sub={estimates().slice(0, 3).join(" · ") + (estimates().length > 3 ? L(` and ${estimates().length - 3} more`, " 等") : "")} subLines={0} />

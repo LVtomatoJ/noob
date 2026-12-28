@@ -68,7 +68,7 @@ export function GlobalCapacity(props: { desk: Desk }) {
       } />
       <If when={number() != null} else={
         <T t="subh" c={colors.muted} style={{ paddingHorizontal: 16, paddingBottom: 12 }}>
-          {L(`Each machine uses its CPU and memory, starting at ${resources()?.min_parallel}.`, `各机按 CPU 和内存估算，常规上限至少 ${resources()?.min_parallel} 件。`)}
+          {L("Each machine estimates its limit from CPU cores and memory.", "各机按 CPU 核数和内存估算并发上限。")}
         </T>
       }>
         <Row title={L("Limit per machine", "每台上限")} lines={0} end={<NumberField testID="parallel" accessibilityLabel={label()} value={number()!} min={1} max={MAX_PARALLEL} onChange={change} />} />

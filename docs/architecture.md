@@ -35,7 +35,7 @@
 
 ## Machine capacity
 
-In Machines → Assign tasks the fleet limit is automatic or a fixed 1–32 tasks per machine. In automatic mode each machine takes the smaller of its CPU and memory estimates, rounded down. The defaults are 3 cores and 6 GB per task with a minimum of 2. A small machine can use 1 as the minimum. These estimates do not reserve memory. CPU, memory and disk pressure can still reduce intake under either mode.
+In Machines → Assign tasks the fleet limit is automatic or a fixed 1–32 tasks per machine. In automatic mode each machine takes the smaller of its CPU and memory estimates, rounded down to a minimum of 1 task. The defaults are 3 cores and 6 GB per task. These estimates do not reserve memory. CPU, memory and disk pressure can still reduce intake under either mode.
 
 The shared `host.max_parallel` is a number or `null` for automatic. An entry in `fleet.host_parallel` is a number, `"auto"`, 0 to pause, or `null` to resume following the fleet. An explicit `[host] max_parallel` in `config.local.toml` wins on its machine. A pause leaves running work and the primary's coordination in place. Settings → Advanced settings edits shared resource thresholds, timeouts, retries and idle behavior. Changes apply as machines pick up the settings through the usual sync.
 

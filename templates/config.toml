@@ -25,7 +25,7 @@ busy_hours = 6                        # a machine that is never idle checks afte
 
 [host]
 tick_seconds = 60
-# max_parallel = 8                    # concurrent agents; default = cores/3 within memory (min 2), then throttled by the resource governor
+# max_parallel = 8                    # automatic limits start at 1 and scale with CPU and memory
 caps = []                             # extra capability tags, e.g. ["gpu", "docker", "home-lan"]
 
 [resources]
@@ -35,7 +35,6 @@ disk_min_gb = 30                      # below this → tiered cleanup
 disk_min_pct = 10
 disk_hard_min_gb = 5                  # below this → stop starting new agents
 mem_min_pct = 10                      # available memory below this → stop starting new agents
-# min_parallel = 2                    # automatic estimate only, may be lowered to 1 for small machines
 # cores_per_agent = 3                 # CPU cores per concurrent agent in the automatic estimate
 mem_per_agent_gb = 6                  # the default for host.max_parallel also stays within total memory / this
 load_mid = 0.7                        # share of the CPU in use → halve parallelism

@@ -92,7 +92,7 @@ test("global, machine and local limits stay distinct through save, sync and hear
     expect(hostSlots(s, loadConfig(), 0).slots).toBe(2);
     await saveSettings({ fleet: { host_parallel: { "slot-b": null } } });
     expect(hostSlots(s, loadConfig(), 0).slots).toBe(7);
-    const view = await saveSettings({ host: { max_parallel: null }, resources: { mem_per_agent_gb: 6, min_parallel: 1 } });
+    const view = await saveSettings({ host: { max_parallel: null }, resources: { mem_per_agent_gb: 6 } });
     expect(view.effective.max_parallel).toBeNull();
     expect(hostSlots(s, loadConfig(), 0).slots).toBe(5);
     expect(hostSlots({ ...s, cores: 2 }, loadConfig(), 0).slots).toBe(1);
@@ -107,14 +107,14 @@ test("cloud validates pending capacity and advanced edits before enqueueing, inc
   const { machine, owner } = await localHub();
   const put = (body: unknown) => owner("/api/settings", { method: "PUT", body });
   const patch = { host: { max_parallel: null }, fleet: { host_parallel: { studio: "auto", small: 1, server: 0 }, max_attempts: 3, prefer_wait_minutes: 0 },
-    resources: { load_mid: 0.6, load_high: 0.75, min_parallel: 1 }, clis: { timeout_minutes: 40, checkpoint_minutes: 10 },
+    resources: { load_mid: 0.6, load_high: 0.75, cores_per_agent: 4 }, clis: { timeout_minutes: 40, checkpoint_minutes: 10 },
     idle: { enabled: true, quiet_hours: "22:30-08:00", after_minutes: 25, max_open_cards: 3 } };
   expect((await machine("/api/settings", { method: "PUT", body: patch })).status).toBe(403);
   expect((await put(patch)).json.current).toEqual(patch);
   for (const invalid of [
     { host: { max_parallel: 0 } }, { host: { max_parallel: "2" } }, { host: { max_parallel: 2.1 } },
     ...[[], null, { a: 33 }, { a: false }, { a: -1 }, { a: "inherit" }, { "a/b": 2 }, { constructor: 2 }].map((host_parallel) => ({ fleet: { host_parallel } })),
-    { resources: { mem_per_agent_gb: 0 } }, { resources: { load_mid: 0.8 } }, { resources: { min_parallel: 5 } },
+    { resources: { mem_per_agent_gb: 0 } }, { resources: { load_mid: 0.8 } }, { resources: { cores_per_agent: 0 } },
     { fleet: { max_attempts: 0 } }, { clis: { timeout_minutes: 11 } }, { judge: { timeout_minutes: 0 } }, { router: { timeout_seconds: -1 } },
     { idle: { enabled: 0 } }, { idle: { quiet_hours: "24:00-08:00" } }, { idle: { quiet_hours: "00:00-00:00" } },
   ]) expect((await put(invalid)).status).toBe(400);

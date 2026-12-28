@@ -37,7 +37,17 @@ test("allowedParallel still stops on low memory/disk and falls back to cores/3",
   const s = { cores: 8, load1: 1, loadRatio: 0.12, cpuBusyPct: 20, memFreePct: 29, diskFreeGB: 179, diskFreePct: 36 };
   expect(allowedParallel({ ...s, memFreePct: 8 }, { host: { max_parallel: 4 } } as any, 0)).toBe(0);
   expect(allowedParallel({ ...s, diskFreeGB: 3 }, { host: { max_parallel: 4 } } as any, 2)).toBe(1);
-  expect(allowedParallel(s, {} as any, 0)).toBe(2); // max(2, floor(8/3))
+  expect(allowedParallel(s, {} as any, 0)).toBe(2); // floor(8/3)
+});
+
+test("automatic capacity starts at one on small machines and still respects admission limits", () => {
+  const tiny = { cores: 2, memTotalGB: 4, load1: 0.2, loadRatio: 0.1, cpuBusyPct: 10, memFreePct: 70, diskFreeGB: 20, diskFreePct: 50 };
+  expect(hostSlots(tiny, {}, 0)).toMatchObject({ slots: 1, free: 1 });
+  expect(hostSlots(tiny, {}, 1)).toEqual({ slots: 1, free: 0, reason: "full" });
+  expect(hostSlots({ ...tiny, cores: 4, memTotalGB: 8 }, {}, 0).slots).toBe(1);
+  expect(hostSlots({ ...tiny, memFreePct: 5 }, {}, 0)).toEqual({ slots: 1, free: 0, reason: "memory" });
+  expect(hostSlots(tiny, { host: { max_parallel: 2 } }, 0).slots).toBe(2);
+  expect(hostSlots(tiny, { host: { max_parallel: 0 } }, 0)).toEqual({ slots: 0, free: 0, reason: "paused" });
 });
 
 // 24 cores and 33 GB started 8 and more agents; systemd-oomd killed the daemon 7 times.
@@ -46,7 +56,7 @@ test("allowedParallel fits the default number of agents to the machine's memory"
   expect(allowedParallel(s, {} as any, 0)).toBe(8); // memory unknown: cores/3
   expect(allowedParallel({ ...s, memTotalGB: 33 }, {} as any, 0)).toBe(5);
   expect(allowedParallel({ ...s, memTotalGB: 128 }, {} as any, 0)).toBe(8);
-  expect(allowedParallel({ ...s, memTotalGB: 8 }, {} as any, 0)).toBe(2);
+  expect(allowedParallel({ ...s, memTotalGB: 8 }, {} as any, 0)).toBe(1);
   expect(allowedParallel({ ...s, memTotalGB: 33 }, { host: { max_parallel: 9 } } as any, 0)).toBe(9); // the owner's number wins
   expect(allowedParallel({ ...s, memTotalGB: 33 }, { resources: { mem_per_agent_gb: 11 } } as any, 0)).toBe(3);
 });
