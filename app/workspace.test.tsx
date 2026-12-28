@@ -225,6 +225,11 @@ test("Today fits the decision beside the work, then stacks it without losing a d
   await app.waitFor("id:page-card");
   await app.press("id:nav-today");
   await app.waitFor("id:up-next");
+  await app.setColorScheme("light");
+  const ink = () => app.spanStyle("id:first-open >> text:要不要升级依赖？ >> nth=0").color;
+  const light = ink();
+  await app.setColorScheme("dark");
+  expect(ink()).not.toEqual(light);
   await app.type("id:composer", "Keep this here");
   for (const width of [1200, 860, 1440]) {
     await app.setViewport(width, 800);

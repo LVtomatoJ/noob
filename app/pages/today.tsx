@@ -79,7 +79,7 @@ function First(props: { desk: Desk; w: Waiting; settled: () => boolean }) {
   const e = () => props.w.event;
   const answers = computed(() => (e() ? answersHere(e()!) : []));
   const best = () => answers().find((a) => a.best);
-  const panel = d.wide(), ink = panel ? colors.text : colors.onYou, secondary = panel ? colors.muted : colors.onYou;
+  const panel = d.wide(), ink = () => panel ? colors.text : colors.onYou, secondary = () => panel ? colors.muted : colors.onYou;
   const button = (a: () => ReturnType<typeof answersHere>[number], testID: string) => <Button testID={testID} size={!panel && a().id === answers()[0]?.id ? "lg" : "md"}
     variant={panel ? (a().best ? "you" : "secondary") : (a().best ? "onYou" : "youLine")} grow={!panel} label={a().label} accessibilityLabel={[a().whole, a().best ? L("Recommended", "推荐") : ""].filter(Boolean).join(L(", ", "，"))}
     onPress={() => { if (props.settled() && d.card(props.w.id)?.id === e()?.id && !d.answered().has(props.w.id)) d.answer(props.w.id, a().id); }} />;
@@ -89,11 +89,11 @@ function First(props: { desk: Desk; w: Waiting; settled: () => boolean }) {
     <View testID={`first-${props.w.id}`} style={panel ? { gap: 12, padding: 14 } : { gap: 14, paddingTop: 18, paddingHorizontal: 16, paddingBottom: 16 }}>
       <View role="button" testID="first-open" onPress={() => d.pick(route())} activeStyle={{ opacity: 0.8 }} focusStyle={focusRing()} style={{ gap: panel ? 5 : 12 }}>
         <H gap={10} style={{ alignItems: "flex-start" }}>
-          <T t={panel ? "title3" : "title2"} c={ink} lines={4} style={{ flex: 1 }}>{a().title}</T>
-          <View style={{ height: panel ? 24 : 28, justifyContent: "center" }}><Icon name="chevron" size={panel ? 14 : 17} weight={2.4} tint={secondary} /></View>
+          <T t={panel ? "title3" : "title2"} c={ink()} lines={4} style={{ flex: 1 }}>{a().title}</T>
+          <View style={{ height: panel ? 24 : 28, justifyContent: "center" }}><Icon name="chevron" size={panel ? 14 : 17} weight={2.4} tint={secondary()} /></View>
         </H>
-        <If when={figures()} else={<If when={a().sub}><T t="subh" c={secondary} lines={3}>{a().sub}</T></If>}>{(f) => <Figures of={f()} panel={panel} />}</If>
-        <If when={best()?.says}>{(says) => <T testID="first-more" t="subh" c={ink}>{says()}</T>}</If>
+        <If when={figures()} else={<If when={a().sub}><T t="subh" c={secondary()} lines={3}>{a().sub}</T></If>}>{(f) => <Figures of={f()} panel={panel} />}</If>
+        <If when={best()?.says}>{(says) => <T testID="first-more" t="subh" c={ink()}>{says()}</T>}</If>
       </View>
       <If when={answers()[0]} else={<H><Button testID="first-look" size={panel ? "md" : "lg"} variant={panel ? "you" : "onYou"} grow={!panel} label={panel ? L("View details", "查看详情") : L("Take a look", "看看")} onPress={() => d.pick(route())} /></H>}>{(a) => panel ? (
         <H gap={8} style={{ flexWrap: "wrap" }}>
@@ -112,14 +112,14 @@ function First(props: { desk: Desk; w: Waiting; settled: () => boolean }) {
 /** "50 / 50" as the number to show large and what follows it. */
 export const figure = (v: string | number, unit?: string) => { const text = typeof v === "number" ? amount(v) : v, [, n, rest] = text.match(/^([\d.,%+-]+)\s*(.*)$/) ?? ["", text, ""]; return { n, rest: [rest, unit].filter(Boolean).join(" ") }; };
 function Figures(props: { of: NonNullable<ReturnType<typeof cardProof>>; panel: boolean }) {
-  const b = props.of, ink = props.panel ? colors.text : colors.onYou;
-  if (b.type === "checks") return <T t="subh" c={ink}>{checkLine(b)}</T>;
+  const b = props.of, ink = () => props.panel ? colors.text : colors.onYou;
+  if (b.type === "checks") return <T t="subh" c={ink()}>{checkLine(b)}</T>;
   const one = (v: string | number, label: string, unit?: string, dim?: boolean) => {
     const f = figure(v, unit);
     return (
       <H gap={7} style={{ alignItems: "baseline", flexShrink: 1, maxWidth: "100%" }}>
-        <T w={700} num lines={1} fit c={ink} t="large" style={{ ...(!props.panel && { fontSize: 40, lineHeight: 44, letterSpacing: -1 }), opacity: dim ? 0.86 : 1, maxWidth: "75%" }}>{f.n}</T>
-        <T t="subh" c={ink} lines={1} style={{ flexShrink: 1 }}>{[f.rest, label].filter(Boolean).join(" ")}</T>
+        <T w={700} num lines={1} fit c={ink()} t="large" style={{ ...(!props.panel && { fontSize: 40, lineHeight: 44, letterSpacing: -1 }), opacity: dim ? 0.86 : 1, maxWidth: "75%" }}>{f.n}</T>
+        <T t="subh" c={ink()} lines={1} style={{ flexShrink: 1 }}>{[f.rest, label].filter(Boolean).join(" ")}</T>
       </H>
     );
   };
@@ -129,7 +129,7 @@ function Figures(props: { of: NonNullable<ReturnType<typeof cardProof>>; panel: 
       <H style={{ alignItems: "baseline", flexWrap: "wrap", columnGap: 24, rowGap: 4 }}>
         {b.type === "stats" ? b.items.slice(0, 2).map((x) => one(x.value, x.label, x.unit)) : <>{one(b.rows[0].from, b.from, b.rows[0].unit, true)}{one(b.rows[0].to, b.to, b.rows[0].unit)}</>}
       </H>
-      <If when={title}><T t="subh" c={ink}>{title}</T></If>
+      <If when={title}><T t="subh" c={ink()}>{title}</T></If>
     </V>
   );
 }
