@@ -142,7 +142,7 @@ printf '\`\`\`json\\n{"verdict":"hold","answer":"A","reason":"fallback claude ra
 test.skipIf(process.platform === "win32")("inbox planning waits out cooldowns across ticks while a one-shot judge can still try", () => {
   const bin = mkdtempSync(join(tmpdir(), "noob-bin-"));
   try {
-    for (const cli of ["claude", "codex"]) {
+    for (const cli of ["claude", "codex", "agy"]) {
       writeFileSync(join(bin, cli), `#!/bin/sh
 cat >/dev/null
 echo '{"cli":"${cli}"}'
@@ -156,15 +156,15 @@ echo '{"cli":"${cli}"}'
       import { HOME_DIR, P, ROOT } from "./src/core";
       mkdirSync(ROOT, { recursive: true });
       mkdirSync(join(HOME_DIR, "accounts"), { recursive: true });
-      const cfg = { accounts: ["claude", "codex"].map(cli => ({ cli, name: "test" })) };
+      const cfg = { accounts: ["claude", "codex", "agy"].map(cli => ({ cli, name: "test" })) };
       const log = P("logs", "runs", "plan.log");
       const cooling = { cooldown_until: new Date(Date.now() + 3600_000).toISOString() };
       const state = join(HOME_DIR, "accounts", "state.json");
-      writeFileSync(state, JSON.stringify({ accounts: { "claude-test": cooling, "codex-test": cooling } }));
+      writeFileSync(state, JSON.stringify({ accounts: { "claude-test": cooling, "codex-test": cooling, "agy-test": cooling } }));
       for (let i = 0; i < 2; i++) assert.equal(await quickAsk("plan", cfg, log), null);
       assert.equal(existsSync(log), false);
       assert.deepEqual(await ask("judge", cfg, P("logs", "runs", "judge.log")), { cli: "claude" });
-      writeFileSync(state, JSON.stringify({ accounts: { "claude-test": cooling } }));
+      writeFileSync(state, JSON.stringify({ accounts: { "claude-test": cooling, "agy-test": cooling } }));
       assert.deepEqual(await quickAsk("plan", cfg, log), { cli: "codex" });
     `], {
       cwd: resolve(import.meta.dir, ".."),
