@@ -1522,7 +1522,7 @@ Tasks:
 ${todo.map((t) => `- ${t.meta.id}${t.meta.requires ? ` [already requires ${t.meta.requires}]` : ""}: ${t.meta.title} — ${t.body.slice(0, 500).replace(/\s+/g, " ")}`).join("\n")}
 
 Reply with exactly one fenced json block: {"<task id>": {"requires": "", "cli": "claude" or omitted, "difficulty": "normal", "channels": []}, ...}`,
-    cfg, P("logs", "runs", `plan-${Date.now()}.log`));
+    cfg, P("logs", "runs", `plan-${Date.now()}.log`), (out) => { if (networkBlocked(out)) void reportNetworkBlock(cfg, host); });
   if (!r || typeof r !== "object") return false; // planner unavailable: tasks run unplanned after plan_wait_minutes
   let planned = 0;
   await locked(async () => {

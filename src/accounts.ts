@@ -12,14 +12,16 @@ import { AGENT_CLIS, type Cfg, L, P, allowedClis, cliName, failoverAllowed, hm, 
 import { accountModel } from "./model-routing";
 import { clisFor, defaultClis } from "./work";
 import { notify } from "./notify";
-import { cachedSecrets, sharedSecrets } from "./secrets";
+import { cachedSecrets, secretsLoaded, sharedSecrets } from "./secrets";
+import { serverNow } from "./sync";
 
 const HOME = join(HOME_DIR, "accounts");
 const STATE = join(HOME, "state.json");
 
 export type Account = { cli: string; name: string; dir: string; default?: boolean; auth?: "oauth" | "api";
   /** A named account from Settings → Keys: the <NAME> of its CLAUDE_ACCOUNT_<NAME>_* keys. */ shared?: string };
-type AState = { cooldown_until?: string; needs_login?: boolean; last_error?: string; login_id?: string; token?: string; cred?: number; told?: string; login_fails?: number; login_tried?: number; key?: string };
+type AState = { cooldown_until?: string; needs_login?: boolean; last_error?: string; login_id?: string; token?: string; cred?: number; told?: string; login_fails?: number; login_tried?: number; key?: string;
+  /** When the cooldown was last set, on the server's clock: compared with the owner's switch-on time (AccountPref.on_at). */ limited_at?: string };
 type State = { accounts: Record<string, AState>; seq: number; alerted?: Record<string, string>; modes?: Record<string, AuthMode> };
 
 const load = (): State => (existsSync(STATE) ? JSON.parse(readFileSync(STATE, "utf8")) : { accounts: {}, seq: 0 });
@@ -59,7 +61,27 @@ export function accounts(cfg: Cfg, cli: string): Account[] {
     clearCooldown(cfg, cli, mode);
     journal(hostName(cfg), `🔐 ${cli} sign-in switched to ${mode} by the owner`);
   }
-  return applyMode(allAccounts(cfg, cli).filter((a) => enabled(a, cfg)), mode);
+  const on = allAccounts(cfg, cli).filter((a) => enabled(a, cfg));
+  dropOldLimits(cfg, on);
+  return applyMode(on, mode);
+}
+
+/** The owner switches an account back on because it has credit again: forget a limit it hit before that. Without this only
+ *  a machine that had never hit the limit used the account; the others sat out the old cooldown with work queued. Times
+ *  are compared, not on/off states, so a machine that slept through the switch catches up, and a run still holding older
+ *  settings cannot drop a limit hit since. */
+function dropOldLimits(cfg: Cfg, list: Account[]) {
+  const prefs = accountPrefs(cfg);
+  const s = load();
+  let changed = false;
+  for (const a of list) {
+    const onAt = Date.parse(prefs[prefKey(a)]?.on_at ?? ""), st = s.accounts[key(a)];
+    if (!onAt || !st?.cooldown_until || Date.parse(st.limited_at ?? "") > onAt) continue;
+    if (Date.parse(st.cooldown_until) > Date.now()) journal(hostName(cfg), `🔐 ${key(a)} was switched back on by the owner: its old cooldown is dropped`);
+    s.accounts[key(a)] = { ...st, cooldown_until: undefined, told: undefined };
+    changed = true;
+  }
+  if (changed) save(s);
 }
 
 /** The owner's on/off switch for an account (Settings → AI accounts): off parks it on every machine until switched
@@ -74,7 +96,8 @@ export function allAccounts(cfg: Cfg, cli: string): Account[] {
 /** The owner's per-account settings (settings.json `claude_accounts`, keyed by account name: "default" is the
  *  subscription login, "api" the API key, a named account its lowercase name; Codex accounts as "codex.<name>"):
  *  a display label, a priority, and whether it is switched on (default on). */
-export type AccountPref = { label?: string; priority?: number; enabled?: boolean };
+export type AccountPref = { label?: string; priority?: number; enabled?: boolean;
+  /** Set by the hub when the owner switches the account back on (writeSettings), never by the app. */ on_at?: string };
 export function accountPrefs(cfg: Cfg): Record<string, AccountPref> {
   const t = cfg.claude_accounts;
   return t && typeof t === "object" && !Array.isArray(t) ? t : {};
@@ -301,7 +324,9 @@ export function sharedKeyId(a: Account, shared: Record<string, string> = cachedS
 export function usable(a: Account): boolean {
   const all = load();
   const s = all.accounts[key(a)] ?? {};
-  if ((s.needs_login || s.cooldown_until) && (s.key ?? "") !== sharedKeyId(a)) {
+  // Before the first fetch every shared key looks removed: each restart (and each `noob` command) dropped the limits,
+  // and the next tasks spent minutes per account finding out again.
+  if (secretsLoaded() && (s.needs_login || s.cooldown_until) && (s.key ?? "") !== sharedKeyId(a)) {
     // A subscription parked for login before the owner shared a setup-token in Settings → Keys stayed parked for good:
     // the shared token never touches .credentials.json, and setup-token cannot replace it. Try the new credential now.
     all.accounts[key(a)] = { ...s, needs_login: false, cooldown_until: undefined, cred: undefined, told: undefined, login_fails: undefined, key: undefined };
@@ -357,13 +382,14 @@ export function taskAccount(cfg: Cfg, meta: Record<string, string>, installed: (
   return failoverAccount(cfg, failed, order, installed, failoverAllowed(meta, cfg));
 }
 
-/** Runs `attempt` on the CLI's usable accounts in order, the first configured one when none is usable. An attempt that
+/** Runs `attempt` on the CLI's usable accounts in order, optionally trying the first when all are parked. An attempt that
  *  hit a quota or login wall parks that account (as a task's would) and the next one is tried; any other miss stops,
  *  since another account would fail the same way. Used by one-shot calls (the judge) that have no task to requeue. */
-export async function onAccounts<T>(cfg: Cfg, cli: string, attempt: (a: Account) => Promise<{ result: T | null; output: string }>): Promise<T | null> {
+export async function onAccounts<T>(cfg: Cfg, cli: string, attempt: (a: Account) => Promise<{ result: T | null; output: string }>, { tryParked = true } = {}): Promise<T | null> {
   await sharedSecrets(cfg).catch(() => {}); // the shared setup-token decides the env; without it claude says "Not logged in"
   const list = accounts(cfg, cli);
   const tries = list.filter(usable);
+  if (!tries.length && !tryParked) return null;
   for (const a of tries.length ? tries : list.slice(0, 1)) {
     const { result, output } = await attempt(a);
     if (result !== null) return result;
@@ -419,7 +445,7 @@ export type Failure = "quota" | "auth" | null;
 /** The model API's edge refusing this machine's egress IP: a VPN, proxy or hosting network, or an unsupported
  *  region. It is not an account problem — "signing in again won't change this" — so it must never park the
  *  account behind a login link, and the medic cannot repair it either: only the owner's network can. */
-const NETWORK = /blocked before it reached [^.\n]*API|network this request came from isn't allowed|supported-countries|not eligible for Antigravity[^\n]*(?:location|region|country)|not currently available in your location|a web page, not an API reply[^\n]*?(?:Unable to load site|using a VPN)|Unable to load site[^\n]*?using a VPN/i;
+const NETWORK = /blocked before it reached [^.\n]*API|the reply came from a network proxy, not Anthropic|network this request came from isn't allowed|supported-countries|not eligible for Antigravity[^\n]*(?:location|region|country)|not currently available in your location|a web page, not an API reply[^\n]*?(?:Unable to load site|using a VPN)|Unable to load site[^\n]*?using a VPN/i;
 
 export function networkBlocked(output: string): boolean {
   return NETWORK.test(output.slice(-4000));
@@ -522,6 +548,7 @@ export async function reportFailure(a: Account, kind: Failure, output: string, c
   const sharedToken = kind === "auth" && !gateway && !!st.key;
   if (kind === "quota") {
     st.cooldown_until = quotaCooldownUntil(st.cooldown_until, output);
+    st.limited_at = serverNow().toISOString();
     journal(host, `${key(a)} hit usage limit → cooldown until ${hm(st.cooldown_until)}`);
     if (st.told !== st.cooldown_until) {
       st.told = st.cooldown_until;
@@ -546,6 +573,7 @@ export async function reportFailure(a: Account, kind: Failure, output: string, c
     // the account forever (L-0288…L-0310 for claude, L-0019…L-0073 for a codex gateway).
     st.needs_login = false;
     st.cooldown_until = new Date(Date.now() + 60 * 60_000).toISOString();
+    st.limited_at = serverNow().toISOString();
     const day = new Date().toISOString().slice(0, 10);
     if (st.told !== `gateway:${day}`) {
       st.told = `gateway:${day}`;
@@ -559,6 +587,7 @@ export async function reportFailure(a: Account, kind: Failure, output: string, c
     // No headless login exists: retry in an hour (the owner may sign in or verify meanwhile) and say how, once a day.
     st.needs_login = false;
     st.cooldown_until = new Date(Date.now() + 60 * 60_000).toISOString();
+    st.limited_at = serverNow().toISOString();
     const day = new Date().toISOString().slice(0, 10);
     const verify = /verify your account/i.test(output);
     const ineligible = !verify && /not eligible for Antigravity/i.test(output);
@@ -588,7 +617,7 @@ export async function reportFailure(a: Account, kind: Failure, output: string, c
     if (!st.needs_login) {
       st.login_tried = undefined;
       st.login_fails = undefined;
-      // Once per episode: with every account parked, onAccounts still retries the first one on each router and judge
+      // Once per episode: with every account parked, onAccounts still retries the first one on each judge
       // call, so journaling every refusal wrote this line ~1,400 times in a 25-hour outage and crowded every other
       // event out of the recent-journal block in agent prompts. Login attempts and their failures are journaled apart.
       journal(host, `🔑 ${key(a)} needs login`);
@@ -764,7 +793,8 @@ export async function retryLogins(cfg: Cfg) {
   for (const cli of ["claude", "codex"]) for (const a of accounts(cfg, cli)) { // agy has no headless login to retry
     const st = s.accounts[key(a)];
     if (!st?.needs_login || pending.size || !which(cli)) continue;
-    if (sharedKeyId(a)) continue; // a shared token is replaced in Settings → Keys, a login here cannot
+    // a shared token is replaced in Settings → Keys, a login here cannot; `st.key` says it ran on one while they are not read yet
+    if (sharedKeyId(a) || (st.key && !secretsLoaded())) continue;
 
     if (usesGateway(a)) {
       // A gateway account signs in with its gateway token; setup-token can never finish. Clear a stale flag

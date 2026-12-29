@@ -888,8 +888,10 @@ function repairJson(json: string): string {
 }
 
 /** One quick structured call for routing (the fastest model available); null when none answered.
- * Uses `onAccounts` so shared keys (Settings → Claude) and account failover apply here just as in chat and judge. */
-export async function quickAsk(prompt: string, cfg: Cfg, logFile: string): Promise<any> {
+ * Uses `onAccounts` so shared keys (Settings → Claude) and account failover apply here just as in chat and judge.
+ * `onFail` sees each failed attempt's output: the planner runs on a machine that may start no task itself, so a network
+ * the model API refuses has to be reported from here too, or a whole outage passes without a word. */
+export async function quickAsk(prompt: string, cfg: Cfg, logFile: string, onFail?: (output: string) => void): Promise<any> {
   let log = "";
   let result: any = null;
   await readyForEffort(cfg, "router");
@@ -914,10 +916,11 @@ export async function quickAsk(prompt: string, cfg: Cfg, logFile: string): Promi
       const out = isAgy ? agyMessages(raw) : raw;
       log += `${r.cli}/${a.name} ${model}\n${out}${err ? `\n[stderr] ${err.slice(-1000)}` : ""}\n`;
       const m = [...out.matchAll(/```json\s*(\{[\s\S]*?\})\s*```/g)].pop() ?? out.match(/(\{[\s\S]*\})/);
-      try { return { result: JSON.parse(m![1]), output: out }; } catch { return { result: null, output: `${out}\n${err}` }; }
-    });
+      try { return { result: JSON.parse(m![1]), output: out }; } catch { onFail?.(`${out}\n${err}`); return { result: null, output: `${out}\n${err}` }; }
+    }, { tryParked: false }); // the inbox retries every tick: leave parked accounts alone until they recover
     if (result) break;
   }
+  if (!log) return null;
   mkdirSync(P("logs", "runs"), { recursive: true });
   writeFileSync(logFile, log);
   return result;

@@ -43,6 +43,7 @@ import { IGNORE } from "./decisions";
 import { defaultClis, level, routineOf } from "./work";
 import { ensureWebClient, webHeaders } from "./webclient";
 import { localSecretList, localSecretPut, localSecretReveal } from "./secrets";
+import { serverNow } from "./sync";
 import { checkSlack, OLD_MARK, SLACK_MANIFEST, slackOn, slackStatus } from "./slack";
 import { DISCORD_PERMISSIONS, discordRules, discordStatus } from "./discord";
 import type { ChatProgress } from "../app/chat-progress";
@@ -527,6 +528,12 @@ export function accountPrefsPatch(v: unknown): Record<string, unknown> {
   return out;
 }
 
+/** Stamp the accounts this save switches back on, so every machine forgets the limit each hit before (accounts.ts, dropOldLimits). */
+export function stampSwitchedOn(cur: unknown, patch: Record<string, any>, now = serverNow()): Record<string, any> {
+  const was = (cur ?? {}) as Record<string, any>;
+  return Object.fromEntries(Object.entries(patch).map(([n, p]) => [n, p.enabled === true && was[n]?.enabled === false ? { ...p, on_at: now.toISOString() } : p]));
+}
+
 /** A card answer commits its settings together with the card. A direct save calls the hook below. */
 export function writeSettings(patch: Record<string, unknown>) {
   guardRules(); // the owner's change must not carry an agent's along
@@ -561,7 +568,7 @@ export function writeSettings(patch: Record<string, unknown>) {
   }
   if ("slack" in clean) clean.slack = slackRules(clean.slack);
   if ("discord" in clean) clean.discord = discordRules(clean.discord); // rules only; the bot token is a shared key
-  if ("claude_accounts" in clean) clean.claude_accounts = accountPrefsPatch(clean.claude_accounts);
+  if ("claude_accounts" in clean) clean.claude_accounts = stampSwitchedOn(cur.claude_accounts, accountPrefsPatch(clean.claude_accounts));
   if ("mcp_servers" in clean) {
     // the whole list replaces the saved one. The app checks each entry first; here an entry that still fails
     // (a literal secret above all: the data repo syncs through the cloud) is left out rather than failing the save,
