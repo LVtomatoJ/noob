@@ -41,12 +41,25 @@ const SECRET = [
   /\bBearer\s+[\w.~+\/-]{16,}=*/g, /\b[a-z][a-z0-9+.-]*:\/\/[^\s:\/@]+:[^\s\/@]+@/gi,
   /((?:password|passwd|secret|token|api[_-]?key|access[_-]?key)["']?\s*[:=：]\s*)(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\S+)/gi, /\b[0-9a-f]{32,}\b/gi,
 ];
+// Take the entire dotted host before checking its last label. A partial match can
+// hide just the start of pkg@1.2.3-beta.next.1. Try once per run even in Unicode text.
+const ADDRESS = /(?<![\p{L}\p{M}\p{N}_.+-])[\p{L}\p{M}\p{N}_.+-]+@((?:[\p{L}\p{M}\p{N}_-]+\.)+)([\p{L}\p{M}\p{N}_-]+)/gu;
+const VERSION = /^v?\d+\.\d+(?:\.\d+)?(?:-[\w.-]+)?$/i;
+
+function redactAddress(match: string, host: string, suffix: string): string {
+  // Keep adjacent Chinese prose after an ASCII suffix. A letter-led suffix (including
+  // IDNs) can be a real domain even on a numeric host. Mask ambiguous cases like user@IPv4.
+  const label = /^[\w-]+(?=\p{Script=Han})/u.exec(suffix)?.[0] ?? suffix;
+  if (!/^\p{L}/u.test(label) && VERSION.test(host + label)) return match;
+  return "[email]" + suffix.slice(label.length);
+}
+
 export function redact(s: string): string {
-  let out = s.replace(/[\w.+-]{2000,}/g, "[REDACTED]"); // not prose, and the email and URL patterns go quadratic on it
+  let out = s.replace(/[\w.+-]{2000,}/g, "[REDACTED]"); // not prose, and the URL patterns go quadratic on it
   out = out.replace(/(\bhttps?:\/\/(?:[\w.-]+|\[[\da-f:.]+\])(?::\d+)?\/login\?)([^\s"'`<>()[\]#*]+)/gi,
     (_url, endpoint, query) => endpoint + query.replace(/(^|&)(cli=)[^&]+?(?=&|[.,;:!?]{0,3}$)/gi, "$1$2[REDACTED]"));
   for (const re of SECRET) out = out.replace(re, (_m, g1) => (typeof g1 === "string" && /[:=：]\s*$/.test(g1) ? `${g1}[REDACTED]` : "[REDACTED]"));
-  return out.replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "[email]");
+  return out.includes("@") ? out.replace(ADDRESS, redactAddress) : out;
 }
 
 // ---------------------------------------------------------------- filters

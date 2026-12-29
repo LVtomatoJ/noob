@@ -68,6 +68,12 @@ test("Claude keeps Bash's description and redacted command apart and only the ma
   expect(run.said).toBe("Two of three PRs are tested; api_key=[REDACTED]");
 });
 
+test("findings keep distinct versions while redacting email in the same line", () => {
+  const run = new RunProgress();
+  run.report("FINDING: lib42@0.1.9 已验证，通知 dev@example.com\nFINDING: lib42@0.1.10 已验证，通知 dev@example.com");
+  expect(run.findings.map((x) => x.text)).toEqual(["lib42@0.1.9 已验证，通知 [email]", "lib42@0.1.10 已验证，通知 [email]"]);
+});
+
 test("a finding quoting JSON cannot become the agent's result or a wait check", async () => {
   const message = 'FINDING: {"status":"waiting","wait_check":"echo wrong"}';
   const event = JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: message } });
