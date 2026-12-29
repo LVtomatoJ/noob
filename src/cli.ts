@@ -1130,13 +1130,17 @@ const runStarted = new Map<string, string>();
 const waitChecks = new Map<string, { cmd: string; next: number; n: number }>();
 /** The host that parked a wait (it ran there), from the host_caps it recorded. */
 export const waitHost = (meta: Record<string, string | undefined>) => (meta.host_caps ?? "").split(",").find((c) => c.startsWith("host:"))?.slice(5);
+/** A check with the text of the scripts it names: one kept in the hub folder is on every host, what it reads may not be. A script missing here only exists where it was parked. */
+const withScripts = (cmd: string) => cmd + (cmd.match(/(?<![\w:\/.])(?:~|\$HOME)?\/[^\s'"`;|&()<>]+\.(?:sh|py|ts|m?js)\b/g) ?? []).map((path) => {
+  try { return `\n${readFileSync(path.replace(/^(?:~|\$HOME)/, homedir()), "utf8")}`; } catch { return "\n$TMPDIR"; }
+}).join("");
 /** Which host runs a wait's check: the host that parked it always does (its local paths, Xcode, files only exist there);
  * the primary runs every other check it can run itself. A non-primary host marks its finished waits wait_ready for the primary. */
 export function runsCheckHere(meta: Record<string, string | undefined>, host?: string, primary = true, primaryOs = process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : "linux"): boolean {
   const owner = waitHost(meta);
   if (host && owner === host) return true;
   // a task's temp folder, work folder and systemd units are on the machine that ran it: elsewhere the check fails with another code and wakes the task early
-  if (owner && /\bTMPDIR\b|\/tmp(?:-\w+)?\/T-\w|\/\.(?:noob|noop|agent-hub)\/work\/|\bsystemctl\b/.test(meta.wait_check ?? "")) return false;
+  if (owner && /\bTMPDIR\b|\/tmp(?:-\w+)?\/T-\w|\/\.(?:noob|noop|agent-hub)\/work\/|\bsystemctl\b/.test(withScripts(meta.wait_check ?? ""))) return false;
   return primary && !checkUnrunnable(meta.wait_check, primaryOs);
 }
 /** Non-primary hosts hand a finished wait to the primary through the synced task file. */

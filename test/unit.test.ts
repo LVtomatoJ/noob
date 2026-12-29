@@ -1100,6 +1100,21 @@ test("runsCheckHere: the host that parked a wait runs its check; the primary run
   }
 });
 
+test("runsCheckHere reads the script a check names: one in the hub folder is everywhere, the log it reads is not", async () => {
+  const { runsCheckHere } = await import("../src/cli");
+  const dir = mkdtempSync("/var/tmp/noob-check-"); // tmpdir() inside a task is itself a path the check treats as local
+  const onPrimary = (wait_check: string) => runsCheckHere({ host_caps: "os:linux,host:lb", wait_check }, "primary", true, "linux");
+  try {
+    writeFileSync(join(dir, "local.sh"), "[ -e ~/.noop/work/T-0012-logs/RESULT ] && exit 0\nexit 1\n");
+    writeFileSync(join(dir, "ci.sh"), "gh pr checks 1 -R o/r\n");
+    expect(onPrimary(`bash ${dir}/local.sh`)).toBe(false);
+    expect(onPrimary(`bash ${dir}/missing.sh`)).toBe(false); // only on the host that parked it
+    expect(onPrimary(`bash ${dir}/ci.sh`)).toBe(true);
+    expect(onPrimary("curl -fsS https://example.com/app/main.js")).toBe(true); // a link is not a script here
+    expect(runsCheckHere({ host_caps: "os:linux,host:lb", wait_check: `bash ${dir}/local.sh` }, "lb", false, "linux")).toBe(true);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("a prompt says when it cuts the start of a file", async () => {
   const { readTail } = await import("../src/core");
   const dir = mkdtempSync(join(tmpdir(), "noob-tail-"));
