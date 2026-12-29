@@ -6,7 +6,7 @@ import { createMotion, Easing, View } from "nsh";
 export type PopupSide = "top" | "bottom" | "left" | "right";
 
 /** Where a popup grows from: the edge that faces its trigger. */
-const origins: Record<PopupSide, string> = { bottom: "top", top: "bottom", left: "right", right: "left" };
+export const origins: Record<PopupSide, string> = { bottom: "top", top: "bottom", left: "right", right: "left" };
 
 /**
  * How a popup comes in, as shadcn/ui's popups do (`fade-in-0 zoom-in-95
@@ -38,21 +38,4 @@ export function PopIn(props: { side?: PopupSide; class?: string; style?: ViewSty
       {props.children}
     </View>
   );
-}
-
-/**
- * A surface that stays made between showings (a `Tooltip`'s bubble): hidden
- * while it is away, `show` plays `popIn` as it comes back. Call `show` from
- * the popup's `onOpen` and `hide` from its `onClose`.
- */
-export function createPresence(side: PopupSide = "top") {
-  const m = createMotion({ initial: { opacity: 0 } });
-  return {
-    style: { transformOrigin: origins[side], ...m.style } satisfies ViewStyle,
-    show: () => void m.play(popIn(side, 3)),
-    hide: () => {
-      m.stop();
-      m.opacity.set(0);
-    },
-  };
 }
