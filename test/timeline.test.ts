@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createTimelineWindow } from "../app/timeline";
+import { createTimelineWindow, timelineKey } from "../app/timeline";
 const event = (n: number) => ({ id: `${n}`, ts: new Date(n * 1000).toISOString(), from: "agent", kind: "notice", text: `Message ${n}` });
 
 test("initial history is paged, live arrivals keep the first visible message and load-more works", () => {
@@ -33,6 +33,14 @@ test("the first message in an initially empty loaded channel animates", () => {
   window.update([], true, 200, true, 0);
   expect(window.update([event(1)], true, 200, true, 10)).toBe(0);
   expect(window.takeArrival("1", 10)).toBe(true);
+});
+
+test("a receipt keeps the pending list cell without taking another row's key", () => {
+  const pending = { ...event(1), kind: "owner" as const, id: "local:1" };
+  const receipt = { ...pending, id: "o1", client_id: pending.id };
+  expect(timelineKey({ key: receipt.id, event: receipt })).toBe(timelineKey({ key: pending.id, event: pending }));
+  expect(timelineKey({ key: "o2", event: { ...receipt, id: "o2", client_id: "thinking" } })).toBe("o2");
+  expect(timelineKey({ key: "thinking" })).toBe("thinking");
 });
 
 test("the hub's copy of a message sent from here takes over its bubble without a second entrance", () => {

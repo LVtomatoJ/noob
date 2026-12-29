@@ -34,6 +34,9 @@ describe("the timeline", () => {
     await app.submit("id:today-composer");
     await app.waitFor("id:timeline >> text:One more question");
     await app.waitUntil(() => posts.length === 1);
+    await app.waitFor("id:thinking");
+    const thinking = app.layout("id:thinking")!, timeline = app.layout("id:timeline")!;
+    expect(thinking.y + thinking.height).toBeLessThanOrEqual(timeline.y + timeline.height);
     expect(app.shows("id:to-end")).toBe(false);
     expect(app.count("id:timeline >> text:One more question")).toBe(1);
     expect(app.value("id:composer")).toBe("");
