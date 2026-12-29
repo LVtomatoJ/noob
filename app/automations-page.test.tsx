@@ -147,6 +147,49 @@ describe("the list", () => {
 });
 
 describe("one automation", () => {
+  test("long instructions scroll with the page in both directions and open intact for editing", async () => {
+    const prompt = Array.from({ length: 50 }, (_, i) => `Step ${i + 1}. Check the report and record the result.`).join("\n");
+    const { s, network } = server({ routines: [routine({ name: "links", prompt })],
+      tasks: Array.from({ length: 6 }, (_, i) => run(`T-${1000 + i}`, "links", i + 1)) });
+    const app = await visit(wide, network, "id:automation-links");
+    await app.waitFor("id:more-runs");
+    const y = () => app.layout("id:content")!.y;
+    await app.scroll("id:automation-scroll", y() - 250);
+    const top = y();
+    expect(app.shows("id:automation-prompt")).toBe(false);
+    expect(app.texts("id:instructions")).toEqual([prompt]);
+    await app.scroll("id:automation-scroll", 450);
+    expect(y()).toBeLessThan(top - 300);
+    expect(app.texts("id:instructions")).toEqual([prompt]);
+    await app.scroll("id:automation-scroll", -450);
+    expect(y()).toBeGreaterThan(top - 30);
+    await app.press("id:edit-content");
+    expect(app.value("id:automation-prompt")).toBe(prompt);
+    expect(app.layout("id:automation-prompt")!.height).toBeLessThanOrEqual(wide.height / 2);
+    await app.keyboard.press("x");
+    expect(app.value("id:automation-prompt")).toBe(prompt + "x");
+    await app.press("id:save-content");
+    await app.waitFor("id:instructions");
+    expect(app.texts("id:instructions")).toEqual([prompt + "x"]);
+    expect(s.puts).toEqual([{ routines: { links: { prompt: prompt + "x" } } }]);
+  });
+
+  test("a longer update from another device cannot hide an unfinished edit", async () => {
+    const { s, network } = server({ routines: [routine({ name: "links" })] });
+    const app = await visit(wide, network, "id:automation-links");
+    await app.waitFor("id:automation-prompt");
+    await app.type("id:automation-prompt", " and images.");
+    const changed = "Check all links and keep a record of every broken page. ".repeat(6).trim();
+    s.elsewhere({ routines: { links: { prompt: changed } } });
+    await app.press("id:save-content");
+    await app.waitFor("id:content-changed");
+    expect(app.value("id:automation-prompt")).toBe("Do links and images.");
+    await app.press("id:discard-content");
+    await app.waitFor("id:instructions");
+    expect(app.texts("id:instructions")).toEqual([changed]);
+    expect(s.puts).toEqual([]);
+  });
+
   test("a new one is saved under a free name and opens", async () => {
     const { s, network } = server({ routines: [routine({ name: "links" })], current: { routines: { "links-2": { removed: true } } } });
     const app = await visit(wide, network, "id:new-automation");

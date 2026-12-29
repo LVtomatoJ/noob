@@ -107,6 +107,8 @@ export function optionWords(e: HubEvent, c: string): string {
 export type Option = { id: string; name: string; more: string; whole: string; best: boolean };
 /** The room words take: a Chinese character that of two letters. */
 export const roomOf = (text: string) => [...text].reduce((n, c) => n + (c > "\u2e7f" ? 2 : 1), 0);
+/** Task briefs and automation instructions that take more than a few lines. */
+export const longInstructions = (text: string) => text.length > 240 || roomOf(text) > 240 || text.split("\n", 6).length > 5;
 const DASH = /\s*(?:—+|\s–\s|\s-{1,2}\s)\s*/;
 const unmarked = (text: string) => text.replace(/\s*[（(]\s*(?:推荐|recommended)\s*[)）]/i, "").trim();
 /** What stands before the dash, without its letter, to tell whether two options go by the same name. */

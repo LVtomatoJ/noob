@@ -240,7 +240,7 @@ export const giveUp = async () => (await showAlert({
 })).action === "discard";
 
 /** A field for text of several lines (a prompt, notes, a file). `mono` for anything read by a program. */
-export function TextArea(props: { label?: string; /** What a screen reader calls it where no label is shown. */ name?: string; value: string; onChange: (v: string) => void; placeholder?: string; mono?: boolean; minHeight?: number; hint?: string; disabled?: boolean; testID?: string }) {
+export function TextArea(props: { label?: string; /** What a screen reader calls it where no label is shown. */ name?: string; value: string; onChange: (v: string) => void; placeholder?: string; mono?: boolean; minHeight?: number; maxHeight?: number; autoFocus?: boolean; hint?: string; disabled?: boolean; testID?: string }) {
   return (
     <View style={{ gap: 6 }}>
       <If when={props.label}><FieldLabel label={props.label!} /></If>
@@ -249,6 +249,7 @@ export function TextArea(props: { label?: string; /** What a screen reader calls
         testID={props.testID}
         accessibilityLabel={props.label ?? props.name}
         value={props.value}
+        autoFocus={props.autoFocus}
         disabled={props.disabled}
         autoCapitalize="none"
         autoCorrect={false}
@@ -258,7 +259,7 @@ export function TextArea(props: { label?: string; /** What a screen reader calls
         onChange={({ value }) => props.onChange(value)}
         hoverStyle={fieldHover()}
         focusStyle={fieldFocus()}
-        style={{ ...fieldLook(), minHeight: props.minHeight ?? 120, paddingVertical: 10, fontSize: props.mono ? 13 : controlFont, lineHeight: props.mono ? 20 : 22, ...(props.mono ? { fontFamily: MONO } : {}) }}
+        style={{ ...fieldLook(), minHeight: props.minHeight ?? 120, maxHeight: props.maxHeight, paddingVertical: 10, fontSize: props.mono ? 13 : controlFont, lineHeight: props.mono ? 20 : 22, ...(props.mono ? { fontFamily: MONO } : {}) }}
       />
       <If when={props.hint}><FieldHint text={props.hint!} /></If>
     </View>

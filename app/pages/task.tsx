@@ -6,7 +6,7 @@ import { Thinking, thinking } from "../conversation";
 import type { Desk } from "../desk";
 import { activityLine, automationOf, canAsk, cliName, dayLabel, doing, isQueued, needsWords, type Row as TalkRow, rows, type HubEvent, type TaskInfo, whyFailed } from "../hub";
 import { L } from "../i18n";
-import { askLine, Message, OwnerBubble, roomOf, shortGitHubRefs, under } from "../message";
+import { askLine, longInstructions, Message, OwnerBubble, roomOf, shortGitHubRefs, under } from "../message";
 import { EffortPick, ModelPick, ModelPicker } from "../model-pick";
 import { jobModels, jobRunners } from "../job-model";
 import { type Effort, type ModelChoice, findModel, parseModelId } from "../models";
@@ -258,15 +258,25 @@ function Running(props: { c: Controls }) {
   );
   return (
     <If when={m.d.wide()} else={<>{hero()}<If when={m.plan().length}><Plan m={m} /></If></>}>
-      <Card>{hero()}<If when={m.plan().length}><Plan m={m} /></If><If when={c.hasLog()}><Toggle c={c} /></If></Card>
+      <RunCard c={c}>{hero()}<If when={m.plan().length}><Plan m={m} /></If></RunCard>
     </If>
   );
 }
 
-/** The machine's part. In a window the log unfolds under its row, on a phone it is a sheet: a hundred steps would push the conversation out of reach. */
+/** Keep the log next to its row, wherever the current run puts the card. Phones use a tab or a sheet. */
+function RunCard(props: { c: Controls; children?: JSX.Element }) {
+  const c = props.c, inline = () => c.m.d.wide() && c.hasLog();
+  return (
+    <V gap={12}>
+      <Card>{props.children}<If when={inline()}><Toggle c={c} /></If></Card>
+      <If when={inline() && c.log()}><TaskLog m={c.m} /></If>
+    </V>
+  );
+}
+
 function Toggle(props: { c: Controls }) {
   const c = props.c, wide = c.m.d.wide;
-  return <Row testID="task-activity-toggle" icon="terminal" title={logLabel()} trail={c.m.steps() && !(wide() && c.log()) ? stepCount(c.m.steps()) : undefined} go={!wide()}
+  return <Row testID="task-activity-toggle" icon="terminal" title={logLabel()} trail={c.m.steps() && !(wide() && c.log()) ? stepCount(c.m.steps()) : undefined} go={!wide()} expanded={wide() ? c.log() : undefined}
     end={wide() ? <Icon name={c.log() ? "chevron-up" : "chevron-down"} size={15} tint={colors.muted} /> : undefined} onPress={() => c.log.set(!c.log())} />;
 }
 
@@ -333,7 +343,7 @@ function Summary(props: { c: Controls }) {
         </V>
       </If>
       <If when={c.failed()}>
-        <Card>
+        <RunCard c={c}>
           <If when={!wide() || !headline() || why().raw}>
             <V gap={6} style={{ padding: 16 }}>
               <If when={!wide() || !headline()}>
@@ -353,8 +363,7 @@ function Summary(props: { c: Controls }) {
           </If>
           <If when={dense() && m.plan().length}><Plan m={m} /></If>
           <If when={wide() && t().skills}><SkillsUsed m={m} /></If>
-          <If when={wide() && c.hasLog()}><Toggle c={c} /></If>
-        </Card>
+        </RunCard>
         <If when={!dense() && m.plan().length}><Plan m={m} /></If>
         <If when={wide() || c.other()}>
           <Group title={L("What now?", "接下来怎么办")}>
@@ -387,8 +396,7 @@ function Summary(props: { c: Controls }) {
           <Row testID="task-details-open" icon="layers" title={detailsLabel()} trail={joined(host(m), cliName(runner(m)))} go onPress={() => c.details.set(true)} />
         </Group>
       }>
-        <If when={!m.active() && !c.failed() && c.hasLog()}><Group><Toggle c={c} /></Group></If>
-        <If when={c.log() && c.hasLog()}><TaskLog m={m} /></If>
+        <If when={!m.active() && !c.failed() && c.hasLog()}><RunCard c={c} /></If>
         <If when={!c.failed() && t().skills}><Group title={L("Skills used", "用到的 Skill")}><SkillsUsed m={m} /></Group></If>
       </If>
     </V>
@@ -397,7 +405,7 @@ function Summary(props: { c: Controls }) {
 
 /** What was asked for, by its first lines. */
 function Brief(props: { c: Controls; text: string }) {
-  const c = props.c, long = roomOf(props.text) > 240 || props.text.split("\n").length > 5;
+  const c = props.c, long = longInstructions(props.text);
   const flat = () => shortGitHubRefs(props.text.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|`|^#+ /gm, "").replace(/\s+/g, " ").trim());
   return (
     <V testID="task-brief" gap={6} style={{ paddingHorizontal: dense() ? 14 : 16, paddingTop: 12, paddingBottom: long ? 6 : 14 }}>

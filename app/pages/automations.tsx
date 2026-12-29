@@ -1,9 +1,10 @@
 // 自动化: the prompts Noob runs on a schedule or when something changes, and one of them with its runs.
-import { cleanup, computed, effect, lifecycle, signal, untracked, View } from "nsh";
+import { cleanup, computed, effect, lifecycle, signal, untracked, View, windowSize } from "nsh";
 import { Input, Menu } from "nsh/base";
 import { type Desk, keepsWriting, type Route } from "../desk";
 import { areaAutonomy, type Automation, automationOf, automationTitle, autonomyLabel, cliKey, cliLabel, doing, everyLabel, legacyOrder, needsLabel, patches, type TaskInfo } from "../hub";
 import { L } from "../i18n";
+import { longInstructions } from "../message";
 import { isAgentCli, type ModelPatch } from "../models";
 import { ago, AutonomyPick, Dropdown, Field, FieldLabel, giveUp, RunnerPick, since, TextArea } from "../parts";
 import { BarButton, Button, colors, dense, fieldFocus, float, focusRing, Frame, Group, H, hovered, Icon, IconButton, ListColumn, ListGroup, ListRow, Live, menuBox, menuEnter, MenuPanel, MenuRow, Note, Nothing, Panel, Para, Ring, Row, RowLine, Screen, showAlert, Switch, T, TimeRuler, V, well } from "../ui";
@@ -344,6 +345,7 @@ function ProjectPick(props: { desk: Desk; slug: string; onPick: (slug: string) =
 }
 
 const NAME_LABEL = () => L("Name", "名称"), PROMPT_LABEL = () => L("What Noob does each time", "每次运行时要做什么");
+const editorHeight = () => Math.max(132, Math.floor(windowSize().height / 2));
 
 // A change can be undone from the list or the open automation. The next save retires the offer.
 type Undo = { id: string; text: string; created?: Written; first?: number };
@@ -448,7 +450,7 @@ function NewAutomation(props: { desk: Desk; close?: () => void }) {
           <Row title={L("Project", "项目")} end={<View style={{ maxWidth: "68%" }}>{projectField()}</View>} />
         </Group>
       }>
-        <TextArea testID="automation-prompt" label={PROMPT_LABEL()} minHeight={82} value={prompt()} onChange={draft.prompt.set} disabled={busy()} placeholder={hint()} />
+        <TextArea testID="automation-prompt" label={PROMPT_LABEL()} minHeight={82} maxHeight={editorHeight()} value={prompt()} onChange={draft.prompt.set} disabled={busy()} placeholder={hint()} />
         <H gap={14} style={{ alignItems: "flex-end" }}>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Field testID="automation-desc" label={NAME_LABEL()} placeholder={placeholder()} value={desc()} onChange={draft.desc.set} maxLength={80} />
@@ -489,7 +491,14 @@ function OneAutomation(props: { desk: Desk; id: string }) {
   };
 
   const desc = written(id, "desc"), prompt = written(id, "prompt"), plan = written(id, "plan"), from = written(id, "from");
-  const editing = signal(prompt() !== undefined || desc() !== undefined), timing = signal(false);
+  const editRequested = signal(false), timing = signal(false);
+  const editing = () => editRequested() || prompt() !== undefined || desc() !== undefined;
+  // A tall native editor can leave newly exposed lines blank as the page scrolls.
+  // Read long instructions as selectable text. Keep short fields and unsaved drafts directly editable.
+  const reading = computed(() => {
+    const text = a()?.prompt;
+    return text !== undefined && !editing() && (!d.wide() || longInstructions(text));
+  });
   const planNow = () => plan() ?? planOf(a()?.every ?? "");
   const planned = () => !!plan() && everyOf(plan()!) !== everyOf(planOf(a()?.every ?? ""));
   const content = () => {
@@ -521,9 +530,9 @@ function OneAutomation(props: { desk: Desk; id: string }) {
     if (prompt() === said) prompt.set(undefined);
     if (desc() === called) desc.set(undefined);
     from.set(edited() ? texts() : undefined);
-    if (!edited()) editing.set(false);
+    if (!edited()) editRequested.set(false);
   };
-  const discardText = () => { prompt.set(undefined); desc.set(undefined); from.set(undefined); editing.set(false); };
+  const discardText = () => { prompt.set(undefined); desc.set(undefined); from.set(undefined); editRequested.set(false); };
   const discardPlan = () => { plan.set(undefined); timing.set(false); };
   const draft = (schedule: boolean) => {
     const what = schedule ? "schedule" : "content";
@@ -667,21 +676,22 @@ function OneAutomation(props: { desk: Desk; id: string }) {
                 </Group>
               </If>
               <If when={!d.wide()}>{limits(x)}</If>
-              <Group testID="content" title={PROMPT_LABEL()} trailing={<If when={!d.wide() && x().prompt !== undefined && !editing()}>
-                <IconButton testID="edit-content" icon="pencil" label={L("Edit instructions", "编辑运行内容")} onPress={() => editing.set(true)} />
+              <Group testID="content" title={PROMPT_LABEL()} trailing={<If when={reading()}>
+                <IconButton testID="edit-content" icon="pencil" label={L("Edit instructions", "编辑运行内容")} onPress={() => editRequested.set(true)} />
               </If>}>
                 <If when={left() === asIs()}><Para><T t="subh" c={colors.muted}>{L("Reset. The original shows here once the primary has reported it.", "已恢复。主控机报告后，这里会换成原来的内容。")}</T></Para></If>
                 <If when={x().prompt !== undefined} else={<Para><T c={colors.muted}>{noPrompt(x())}</T></Para>}>
-                  <If when={d.wide() || editing()} else={<Para><T t="title3" w={500} style={{ lineHeight: 30 }} select>{x().prompt!}</T></Para>}>
+                  <If when={!reading()} else={<Para><T testID="instructions" t={dense() ? "body" : "title3"} w={dense() ? 400 : 500} style={dense() ? undefined : { lineHeight: 30 }} select>{x().prompt!}</T></Para>}>
                     <V gap={10} style={{ padding: 14 }}>
-                      <TextArea testID="automation-prompt" name={PROMPT_LABEL()} minHeight={dense() ? 42 : 132} value={prompt() ?? x().prompt!} onChange={type(prompt)} />
+                      <TextArea testID="automation-prompt" name={PROMPT_LABEL()} minHeight={dense() ? 42 : 132} maxHeight={d.wide() ? editorHeight() : undefined}
+                        autoFocus={dense() && editRequested()} value={prompt() ?? x().prompt!} onChange={type(prompt)} />
                       <If when={!x().builtin}><Field testID="automation-desc" label={NAME_LABEL()} value={desc() ?? named(x())} onChange={type(desc)} maxLength={200} /></If>
                       <If when={others()}><V testID="content-changed" gap={4}>
                         <T t="subh" c={colors.warn}>{L("This was changed elsewhere after you started writing. Saving replaces it with yours. It now says:", "你开始写之后，这里在别处改过。保存会换成你写的。现在是：")}</T>
                         <T t="subh" select>{others()}</T>
                       </V></If>
                       <If when={edited()}><Problem desk={d} /></If>
-                      <If when={edited() || editing()}>{draft(false)}</If>
+                      <If when={editing()}>{draft(false)}</If>
                     </V>
                   </If>
                 </If>
