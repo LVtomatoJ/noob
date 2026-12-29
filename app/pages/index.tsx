@@ -17,7 +17,7 @@ import { ProjectPage, ProjectsPage } from "./projects";
 import { firstSkill, SkillPage, SkillsList, SkillsNone, SkillsPage, SkillVersionsPage } from "./skills";
 import { NoobPage } from "./noob";
 import { TaskPage } from "./task";
-import { firstToday, TodayList, TodayPage, TodaySummary } from "./today";
+import { firstToday, TodayPage, TodayWorkspace } from "./today";
 
 export type PlaceView = {
   page: (d: Desk) => JSX.Element;
@@ -29,7 +29,7 @@ export type PlaceView = {
 };
 
 export const PLACE: Record<Place, PlaceView> = {
-  today: { page: (d) => <If when={isStopped(d)} else={<TodayPage desk={d} />}><OfflineToday desk={d} /></If>, List: (d) => <TodayList desk={d} />, first: firstToday, none: (d) => <TodaySummary desk={d} /> },
+  today: { page: (d) => <If when={isStopped(d)} else={<TodayPage desk={d} />}><OfflineToday desk={d} /></If>, List: (d) => <TodayWorkspace desk={d} />, first: firstToday },
   projects: { page: (d) => <ProjectsPage desk={d} /> },
   automations: { page: (d) => <AutomationsPage desk={d} />, List: (d) => <AutomationsList desk={d} />, first: firstAutomation, none: (d) => <NoAutomation desk={d} /> },
   skills: { page: (d) => <SkillsPage desk={d} />, List: (d) => <SkillsList desk={d} />, first: firstSkill, none: (d) => <SkillsNone desk={d} /> },

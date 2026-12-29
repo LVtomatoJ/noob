@@ -19,6 +19,26 @@ const waits = (posts: Posts, extra: unknown[], ...ids: string[]) => ({
 const many = (n: number, word: string, at = (i: number) => ts(10 + i / 100)) => Array.from({ length: n }, (_, i) => ({ id: `${word}-${i}`, ts: at(i), from: "agent", kind: "notice", text: `${word} message ${i}` }));
 
 describe("the timeline", () => {
+  test("sending from Today opens at the new message even after browsing older chat history", async () => {
+    const posts: Posts = [];
+    const app = await chat({ ...WINDOW, network: {
+      ...hub(posts, many(90, "Older")),
+      [`GET ${URL}/api/status`]: { body: { ...status, chat: [{ id: "claude:haiku", name: "Haiku" }] } },
+    } });
+    await app.waitFor("Older message 89");
+    await app.scroll("id:timeline", -2500);
+    await app.waitFor("id:to-end");
+    await app.type("id:composer", "One more question");
+    await go(app, "today");
+    await app.waitFor("id:today-composer");
+    await app.submit("id:today-composer");
+    await app.waitFor("id:timeline >> text:One more question");
+    await app.waitUntil(() => posts.length === 1);
+    expect(app.shows("id:to-end")).toBe(false);
+    expect(app.count("id:timeline >> text:One more question")).toBe(1);
+    expect(app.value("id:composer")).toBe("");
+  });
+
   test("recycles its messages", async () => {
     const app = await chat({ ...PHONE, network: hub([], many(90, "Long")) });
     await app.waitFor("Long message 89");

@@ -168,52 +168,67 @@ describe("execution models", () => {
     expect(app.layout("id:ask >> id:slash")!.height).toBeLessThanOrEqual(32);
   });
 
-  test("Today's choice comes back with Undo, leaves on send, and applies to a saved command only once", async () => {
+  for (const effort of [undefined, "high"] as const) test(`Today opens the main conversation and sends once with Opus and ${effort ?? "default"} effort`, async () => {
+    const posts: Post[] = [];
+    const opus = { id: "claude:claude-opus-5-6", name: "Opus 5.6", deep: true, efforts: ["low", "high"] };
+    const chat = [{ id: "claude:claude-haiku-5-5", name: "Haiku 5.5" }, opus, codex];
+    const app = await open("./App.tsx", { ...wide, storage: STORAGE, clock: {}, network: network(posts, { chat, hub: { ...features, effort: true } }) });
+    await app.waitFor("id:today-summary");
+    await app.press("id:today-model");
+    expect(app.shows(`id:today-model-${claude.id}`)).toBe(false); // only offered for jobs
+    await app.press(`id:today-model-${opus.id}`);
+    if (effort) {
+      await app.press("id:today-model");
+      await app.press("id:today-model-effort");
+      await app.press(`id:today-model-effort-${effort}`);
+    }
+    await app.type("id:today-composer", "Review the launch");
+    await app.press("id:today-send");
+    await app.waitFor("id:chat >> text:Review the launch");
+    await app.waitUntil(() => posts.length === 1);
+    expect(posts[0]).toMatchObject({ text: "Review the launch", model: opus.id });
+    expect(posts[0].effort).toBe(effort);
+    expect(posts[0].run_model).toBeUndefined();
+    expect(posts[0].run_effort).toBeUndefined();
+    expect(app.value("id:chat >> id:composer")).toBe("");
+    expect(app.accessibility("id:chat-model")?.name).toContain("Opus 5.6");
+    expect(app.shows("id:recall-send")).toBe(false);
+    await pick(app, "chat", codex);
+    await app.type("id:composer", "Review notes");
+    await go(app, "today");
+    expect(app.value("id:today-composer")).toBe("Review notes");
+    expect(app.accessibility("id:today-model")?.name).toContain("Astra");
+    await app.press("id:today-slash");
+    await app.press("id:command-saved:0");
+    await app.waitFor("id:chat >> text:Write a report");
+    await app.clock!.runFor(6000);
+    expect(posts.length).toBe(2);
+    expect(posts[1]).toMatchObject({ text: "Write a report", model: codex.id });
+    expect(posts[1].run_model).toBeUndefined();
+    expect(posts[1].effort).toBeUndefined();
+    expect(app.value("id:composer")).toBe("Review notes");
+  });
+
+  test("a task and Today have independent drafts, and the focused field owns the send shortcut", async () => {
     const posts: Post[] = [];
     const app = await open("./App.tsx", { ...wide, storage, clock: {}, network: network(posts) });
     await app.waitFor("id:today-summary");
-    await app.press("id:today-model");
-    expect(app.shows(`id:today-model-${agy.id}`)).toBe(false);
-    expect(app.layout(`id:today-model-${codex.id}`)!.y).toBeLessThan(app.layout(`id:today-model-${claude.id}`)!.y);
-    await app.press(`id:today-model-${claude.id}`);
-    await app.type("id:composer", "Review the launch");
-    await app.press("id:send");
-    await app.press("id:sent-note >> text:Undo");
-    expect(app.value("id:composer")).toBe("Review the launch");
-    expect(app.shows(`id:today-model >> text:${claude.name}`)).toBe(true);
-    await app.clock!.runFor(6000);
-    expect(posts).toEqual([]);
-    await app.press("id:send");
-    await app.clock!.runFor(6000);
-    expect(posts[0]).toMatchObject({ text: "Review the launch", run_model: claude.id });
-    await app.waitFor("id:today-model >> text:Auto");
-    await pick(app, "today", codex);
-    await app.type("id:composer", "/");
-    await app.press("id:command-saved:0");
-    await app.clock!.runFor(6000);
-    expect(posts[1]).toMatchObject({ text: "Write a report", run_model: codex.id });
-    await app.waitFor("id:today-model >> text:Auto");
-    await app.type("id:composer", "Run the checks");
-    await app.press("id:send");
-    await app.clock!.runFor(6000);
-    expect(posts[2].run_model).toBeUndefined();
-    expect(posts[2].model).toBeUndefined();
-  });
-
-  test("taking back an earlier job leaves a newer draft's model alone", async () => {
-    const posts: Post[] = [], app = await open("./App.tsx", { ...wide, storage, clock: {}, network: network(posts) });
-    await app.waitFor("id:today-summary");
-    await pick(app, "today", claude);
-    await app.type("id:composer", "Prepare notes");
-    await app.press("id:send");
-    await pick(app, "today", codex);
-    await app.type("id:composer", "Review notes");
-    await app.press("id:sent-note >> text:Undo");
-    expect(app.value("id:composer")).toBe("Prepare notes\nReview notes");
-    await app.press("id:send");
+    await app.type("id:today-composer", "Check the release");
+    await app.press("id:running-T-0007");
+    await app.waitFor("id:task-page >> id:composer");
+    await app.type("id:task-page >> id:composer", "Private to this task");
+    expect(app.value("id:today-composer")).toBe("Check the release");
+    await app.type("id:today-composer", " notes");
+    await app.keyboard.press("mod+enter");
+    await app.waitFor("id:chat");
+    await app.waitUntil(() => posts.length === 1);
+    expect(posts[0]).toMatchObject({ text: "Check the release notes", model: codex.id });
+    await go(app, "today");
+    await app.waitFor("id:task-page");
+    expect(app.value("id:today-composer")).toBe("");
+    expect(app.value("id:task-page >> id:composer")).toBe("Private to this task");
     await app.clock!.runFor(6000);
     expect(posts.length).toBe(1);
-    expect(posts[0].run_model).toBe(codex.id);
   });
 
   test("retry needs confirmation and posts both the chosen runner and its native model, once", async () => {
@@ -312,11 +327,11 @@ describe("execution models", () => {
     expect(app.shows("id:retry-model")).toBe(false);
   });
 
-  test("unavailable models leave the ordinary composer usable", async () => {
+  test("the Today model list follows chat availability independently of job runners", async () => {
     for (const patch of [{ taskModels: undefined }, { hub: { online: true } }, { hosts: [] }, { hosts: [scheduler] }, { hosts: [{ ...worker, clis: [] }] }, { taskOrders: { general: ["agy"] } }]) {
       const app = await open("./App.tsx", { ...wide, storage, clock: {}, network: network([], patch) });
-      await app.waitFor("id:today-summary >> id:composer");
-      expect(app.shows("id:today-model")).toBe(false);
+      await app.waitFor("id:today-summary >> id:today-composer");
+      expect(app.shows("id:today-model")).toBe(!patch.hub);
       await ask(app);
       expect(app.shows("id:ask-model")).toBe(false);
       app.dispose();

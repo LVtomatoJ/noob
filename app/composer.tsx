@@ -114,10 +114,17 @@ export function createBoxes() {
   void Storage.getItem(KEYS.drafts).then((v) => {
     if (!v) return;
     // before 1.2.1607 a project's words were kept under its bare slug
+    let today = "";
     for (const [key, text, ref, note] of JSON.parse(v) as [string, string, (string | null)?, (string | null)?][]) {
-      const b = of(key && !key.includes(":") && !["ask", "today", "tray"].includes(key) ? `project:${key}` : key);
+      if (key === "today") { today = text; continue; }
+      const b = of(key && !key.includes(":") && !["ask", "tray"].includes(key) ? `project:${key}` : key);
       if (untracked(b.text)) continue;
       b.text.set(text); b.ref.set(ref ?? null); b.note.set(note ?? null);
+    }
+    // Today used to have a separate handover draft. Never append it to a pending chat reply.
+    if (today) {
+      const main = of(""), target = untracked(() => written(main) || main.ref()) ? of("ask") : main;
+      target.text.update((text) => [text, today].filter(Boolean).join("\n"));
     }
     void Storage.removeItem(KEYS.drafts);
   });
@@ -145,10 +152,10 @@ export function createBoxes() {
 }
 export type Boxes = ReturnType<typeof createBoxes>;
 
-type Mounted = { box: string; focus: () => void; blur: () => void; send: () => void; drop: (uris: string[]) => void; shown: () => boolean };
-const mounted: Mounted[] = [];
+type Mounted = { box: string; focus: () => void; focused: () => boolean; blur: () => void; send: () => void; drop: (uris: string[]) => void; shown: () => boolean; commandsOpen: () => boolean };
+const mounted = signal<Mounted[]>([]);
 /** The message box in reach, for the keys and for files dropped on the window: under a dialog only that dialog's own. */
-export const composerNow = () => mounted.findLast((c) => c.shown());
+export const composerNow = () => mounted().findLast((c) => c.shown() && c.focused()) ?? mounted().findLast((c) => c.shown());
 
 // ---------------------------------------------------------------- dictation
 
@@ -232,6 +239,8 @@ export function Composer(props: {
   /** Which box it writes in: see `Desk.boxes`. */
   box: string;
   placeholder: string;
+  /** A shortcut to Chat can stand next to a task's own field. */
+  toChat?: boolean;
   channel?: string;
   about?: string;
   /** Said instead of sending; the box is emptied afterwards. */
@@ -251,6 +260,7 @@ export function Composer(props: {
   onAction?: (c: CommandItem) => void;
 }) {
   const d = props.desk, frame = Frame();
+  const id = (name: string) => props.toChat ? `today-${name}` : name;
   const box = d.boxes.of(props.box), files = box.files;
   let input: InputRef | undefined, caret: { start: number; end: number } | null = null;
   /** A whole brief is read back in the size of any text; a line or two may stand large. */
@@ -282,7 +292,11 @@ export function Composer(props: {
   effect(() => { if (query() != null && !untracked(d.settings.view)) d.settings.load(); });
   let over = 0; // dialogs on screen when the "/" was typed: a later one lies over the list, and the keys are its own
   effect(() => { if (query() == null) over = layers().length; });
-  const listed = () => query() != null && frame.top() && layers().length <= over;
+  const focused = signal(false);
+  // While inspecting a task or decision, the shortcut must never send a draft or intercept
+  // navigation keys unless the owner is actually typing in it.
+  const current = () => frame.top() && (!props.toChat || d.top().name === "today" || focused());
+  const listed = () => query() != null && current() && layers().length <= over;
   function run(c: CommandItem) {
     const model = props.runModel; // a saved command can be the job being handed over
     if (untracked(asked)) { asked.set(false); box.runModel.set(undefined); }
@@ -307,11 +321,10 @@ export function Composer(props: {
     grown.set(0);
   }
 
-  const me: Mounted = { box: props.box, focus: () => input?.focus(), blur: () => input?.blur(), send: submit, drop: (uris) => void files.attachUris(uris), shown: () => frame.top() && (!!frame.over || !layers().length) };
-  mounted.push(me);
-  cleanup(() => mounted.splice(mounted.indexOf(me), 1));
+  const me: Mounted = { box: props.box, focused, commandsOpen: listed, focus: () => input?.focus(), blur: () => input?.blur(), send: submit, drop: (uris) => void files.attachUris(uris), shown: () => current() && (!!frame.over || !layers().length) };
+  mounted.update((all) => [...all, me]);
+  cleanup(() => mounted.update((all) => all.filter((c) => c !== me)));
   // With nothing written in it, the field's own Mod+Z has nothing to undo: there the key takes back what was just sent.
-  const focused = signal(false);
   effect(() => { if (focused() && !canSend() && d.sender.outbox().some((o) => o.state === "held")) cleanup(keymap.bind("mod+z", () => { d.sender.undo(); }, { when: "always" })); });
 
   async function pickImages() {
@@ -355,19 +368,19 @@ export function Composer(props: {
       onMove={(by) => { const n = untracked(items).length; if (n) at.set((untracked(at) + by + n) % n); }}
       onRun={run} onClose={close} onManage={() => { close(); d.openSettings("commands"); }} />
   );
-  const Attach = () => <IconButton testID="attach" icon={phone() ? "image" : "plus"} label={touch ? L("Add image", "添加图片") : L("Add image (or paste or drop)", "添加图片（也可粘贴或拖入）")} onPress={() => void pickImages()} />;
+  const Attach = () => <IconButton testID={id("attach")} icon={phone() ? "image" : "plus"} label={touch ? L("Add image", "添加图片") : L("Add image (or paste or drop)", "添加图片（也可粘贴或拖入）")} onPress={() => void pickImages()} />;
   const Mic = () => (
     <If when={speech.can()}>
-      <IconButton testID="dictate" icon={heard() ? "stop" : "mic"} label={heard() ? L("Stop voice input", "停止语音输入") : L("Voice input", "语音输入")} selected={heard()} onPress={speech.toggle} />
+      <IconButton testID={id("dictate")} icon={heard() ? "stop" : "mic"} label={heard() ? L("Stop voice input", "停止语音输入") : L("Voice input", "语音输入")} selected={heard()} onPress={speech.toggle} />
     </If>
   );
   const listening = () => (speech.state() === "on" ? L("Listening…", "正在听…") : L("Recognizing…", "正在识别…"));
   return (
-    <View testID="composer-area" style={{ gap: 8, ...(dialog() ? { flexShrink: 1, minHeight: 0 } : {}) }}>
+    <View testID={id("composer-area")} style={{ gap: 8, ...(dialog() ? { flexShrink: 1, minHeight: 0 } : {}) }}>
       <If when={listed() && !props.large}>{List()}</If>
       <View style={phone() ? { borderRadius: 30, borderCurve: "continuous", ...raise(), ...(isDark() ? { backgroundColor: colors.raised } : {}) } : dialog() ? { flexShrink: 1, minHeight: 0 } : { paddingTop: 10, paddingBottom: touch ? 6 : 8, gap: touch ? 2 : 4, overflow: "hidden", ...composerLook() }}>
         <If when={box.ref()}>
-          <View testID="reply-chip" style={{ flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", maxWidth: "100%", paddingLeft: pad(), paddingRight: 8 }}>
+          <View testID={id("reply-chip")} style={{ flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", maxWidth: "100%", paddingLeft: pad(), paddingRight: 8 }}>
             <Icon name="reply" size={15} tint={colors.muted} />
             <T t="subh" w={600} c={colors.muted} lines={1} style={{ flexShrink: 1 }}>{box.note() ?? box.ref()!}</T>
             <IconButton size="sm" icon="close" label={L("Cancel reply", "取消回复")} shortcut="Esc" onPress={() => { box.ref.set(null); box.note.set(null); }} />
@@ -380,7 +393,7 @@ export function Composer(props: {
           </If>
         </Dialog>
         <Input
-          testID="composer" ref={(r) => (input = r)} multiline autoComplete="off" autoFocus={props.autoFocus} accessibilityLabel={props.placeholder.replace("\n", "")}
+          testID={id("composer")} ref={(r) => (input = r)} multiline autoComplete="off" autoFocus={props.autoFocus} accessibilityLabel={props.placeholder.replace("\n", "")}
           submitBehavior={touch ? "newline" : "submit"} onSubmit={submit} onFocus={() => focused.set(true)} onBlur={() => focused.set(false)}
           value={box.text()}
           onChange={({ value }) => { if (value !== untracked(box.text)) asked.set(false); box.text.set(value); speech.typed(value); }}
@@ -399,11 +412,11 @@ export function Composer(props: {
         <If when={props.large} else={
           <H gap={touch ? 0 : 4} style={{ paddingHorizontal: touch ? 6 : 8 }}>
             {Attach()}
-            <If when={props.commands}><Slash onPress={slash} /></If>
+            <If when={props.commands}><Slash testID={id("slash")} onPress={slash} /></If>
             {props.tools}
             <View style={{ flex: 1, minWidth: 0, paddingHorizontal: 6 }}><If when={heard()}><Live testID="dictating">{listening()}</Live></If></View>
             {Mic()}
-            <View style={{ marginLeft: touch ? 6 : 2 }}><Send ready={canSend()} onPress={submit} /></View>
+            <View style={{ marginLeft: touch ? 6 : 2 }}><Send toChat={props.toChat} ready={canSend()} onPress={submit} /></View>
           </H>
         }>
           <If when={dense()} else={
@@ -411,10 +424,10 @@ export function Composer(props: {
               <View style={{ paddingHorizontal: 8, paddingBottom: 6, alignItems: "flex-start" }}>{props.tools}</View>
               <H style={{ height: 64, paddingLeft: 6, paddingRight: 7 }}>
                 <RowLine />
-                <If when={heard()} else={<>{Attach()}<If when={props.commands}><Slash onPress={slash} /></If>{Mic()}<View style={{ flex: 1 }} /><Send large ready={canSend()} onPress={submit} /></>}>
+                <If when={heard()} else={<>{Attach()}<If when={props.commands}><Slash testID={id("slash")} onPress={slash} /></If>{Mic()}<View style={{ flex: 1 }} /><Send large ready={canSend()} onPress={submit} /></>}>
                   <Wave />
                   <View style={{ marginHorizontal: 14 }}><Live testID="dictating">{listening()}</Live></View>
-                  <View role="button" testID="dictate" accessibilityLabel={L("Stop voice input", "停止语音输入")} onPress={speech.toggle} activeStyle={{ opacity: 0.78 }} focusStyle={focusRing()} style={{ width: 50, height: 50, borderRadius: 25, alignItems: "center", justifyContent: "center", ...key() }}>
+                  <View role="button" testID={id("dictate")} accessibilityLabel={L("Stop voice input", "停止语音输入")} onPress={speech.toggle} activeStyle={{ opacity: 0.78 }} focusStyle={focusRing()} style={{ width: 50, height: 50, borderRadius: 25, alignItems: "center", justifyContent: "center", ...key() }}>
                     <View style={{ width: 17, height: 17, borderRadius: 5, backgroundColor: colors.onAccent }} />
                   </View>
                 </If>
@@ -443,10 +456,11 @@ export function Composer(props: {
 }
 
 /** The round key that sends; sunken while there is nothing to send. */
-function Send(props: { ready: boolean; large?: boolean; onPress: () => void }) {
+function Send(props: { ready: boolean; toChat?: boolean; large?: boolean; onPress: () => void }) {
   const s = () => (props.large ? 50 : touch ? 44 : 32);
+  const label = () => props.toChat ? L("Send to Chat", "发送到对话") : L("Send", "发送");
   return (
-    <View role="button" testID="send" accessibilityLabel={L("Send", "发送")} accessibilityState={props.ready ? undefined : { disabled: true }} tooltip={touch ? undefined : <Tooltip label={L("Send", "发送")} shortcut="Enter" />} onPress={() => props.ready && props.onPress()}
+    <View role="button" testID={props.toChat ? "today-send" : "send"} accessibilityLabel={label()} accessibilityState={props.ready ? undefined : { disabled: true }} tooltip={touch ? undefined : <Tooltip label={label()} shortcut="Enter" />} onPress={() => props.ready && props.onPress()}
       hoverStyle={props.ready ? { opacity: 0.86 } : undefined} activeStyle={props.ready ? { opacity: 0.78, transform: [{ scale: press.control }] } : undefined} focusStyle={focusRing()}
       style={{ width: s(), height: s(), borderRadius: s() / 2, flexShrink: 0, alignItems: "center", justifyContent: "center", ...(props.ready ? key() : well()) }}>
       <Icon name="arrow-up" size={props.large ? 24 : touch ? 21 : 17} weight={2.4} tint={props.ready ? colors.onAccent : colors.muted} />
@@ -455,11 +469,11 @@ function Send(props: { ready: boolean; large?: boolean; onPress: () => void }) {
 }
 
 /** "/" as a button: the commands, for who does not know the key. */
-function Slash(props: { pill?: boolean; onPress: () => void }) {
+function Slash(props: { testID?: string; pill?: boolean; onPress: () => void }) {
   if (props.pill) return <Button testID="slash" size="sm" label={L("/ Commands", "/ 指令")} accessibilityLabel={L("Commands", "指令")} onPress={props.onPress} />;
   const s = touch ? 44 : 28;
   return (
-    <View role="button" testID="slash" accessibilityLabel={L("Commands", "指令")} tooltip={touch ? undefined : <Tooltip label={L("Commands", "指令")} />} onPress={props.onPress} hoverStyle={hovered()} activeStyle={{ backgroundColor: colors.press }} focusStyle={focusRing()}
+    <View role="button" testID={props.testID ?? "slash"} accessibilityLabel={L("Commands", "指令")} tooltip={touch ? undefined : <Tooltip label={L("Commands", "指令")} />} onPress={props.onPress} hoverStyle={hovered()} activeStyle={{ backgroundColor: colors.press }} focusStyle={focusRing()}
       style={{ width: s, height: s, borderRadius: touch ? 22 : corner.icon, alignItems: "center", justifyContent: "center" }}>
       <T w={500} style={{ fontSize: touch ? 23 : 17, lineHeight: 24 }}>/</T>
     </View>

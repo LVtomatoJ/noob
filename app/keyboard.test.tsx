@@ -144,7 +144,8 @@ describe("keys", () => {
     await go(app, "chat");
     await app.type("id:composer", "half a thought");
     await go(app, "today");
-    await app.press("id:waits-D-0001");
+    expect(app.value("id:today-composer")).toBe("half a thought");
+    await app.press("id:first-open");
     await app.press("id:opt-D-0001-B");
     await app.keyboard.press("mod+k");
     await app.type("id:search-field", "x");
@@ -156,6 +157,23 @@ describe("keys", () => {
     await app.waitFor("id:opt-D-0001-B");
     await app.clock!.runFor(8000);
     expect(posts).toEqual([]);
+  });
+
+  test("Escape leaves the task first, then cancels a shared reply on Today without losing the text", async () => {
+    const app = await open("./App.tsx", { ...desk, network: hub([]) });
+    await go(app, "chat");
+    await app.press("id:other-D-0001");
+    await app.type("id:composer", "Check the logs");
+    await go(app, "today");
+    await app.waitFor("id:today-reply-chip");
+    await app.press("id:running-T-0007");
+    await app.waitFor("id:task-page");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:today-summary");
+    expect(app.shows("id:today-reply-chip")).toBe(true);
+    await app.keyboard.press("escape");
+    await app.waitFor("id:today-reply-chip", { state: "gone" });
+    expect(app.value("id:today-composer")).toBe("Check the logs");
   });
 
   for (const platform of ["macos", "windows", "web", "ios"] as const) test(`Escape leaves the box and keeps its text, then the page; a reply begun in the chat stays until it is its turn (${platform})`, async () => {

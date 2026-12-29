@@ -6,17 +6,17 @@ import type { Desk } from "../desk";
 import type { TaskInfo } from "../hub";
 import { L } from "../i18n";
 import { ago, since, stateText } from "../parts";
-import { BarButton, ListColumn, ListGroup, ListRow, Ring, TaskMark } from "../ui";
+import { BarButton, ListColumn, ListGroup, ListRow, Ring, Row, TaskMark } from "../ui";
 
 /** A deep selection in a long queue can be offscreen when the list first narrows. */
-export function TaskPick(props: Parameters<typeof ListRow>[0]) {
+export function TaskPick(props: Parameters<typeof ListRow>[0] & { table?: boolean }) {
   let row: ViewRef | undefined;
   effect(() => {
     if (!props.selected) return;
     const frame = requestAnimationFrame(() => row?.reveal({ vertical: "nearest", animated: false }));
     cleanup(() => cancelAnimationFrame(frame));
   });
-  return <View ref={row}><ListRow {...props} /></View>;
+  return <View ref={row}>{props.table ? <Row {...props} /> : <ListRow {...props} />}</View>;
 }
 
 export function TaskSteps(props: { desk: Desk; rows: TaskInfo[]; id?: string; pick: (task: TaskInfo) => void }) {

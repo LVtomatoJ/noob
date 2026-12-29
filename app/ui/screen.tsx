@@ -110,6 +110,8 @@ export type ScreenProps = {
   root?: boolean;
   /** The reading width on a desktop. */
   width?: number;
+  /** A desktop column that has made room for a detail on its right. */
+  leading?: boolean;
   gap?: number;
   /** The content is a list of its own that scrolls (a long log): no scroll around it. `under` is what covers its top and bottom. */
   fill?: (under: { top: number; bottom: number }) => JSX.Element;
@@ -128,14 +130,15 @@ export function Screen(props: ScreenProps) {
 
 function Column(props: ScreenProps) {
   const w = () => props.width ?? size.column;
+  const gutter = () => props.leading ? 16 : 32;
   const frame = Frame(), foot = signal(0);
   standsBelow(() => (props.foot && frame.top() ? foot() : 0));
   return (
     <View testID={props.testID} style={{ flex: 1, minWidth: 0, backgroundColor: colors.window }}>
-      <ColumnBar title={props.title} sub={props.sub} back={props.back ?? undefined}>{props.actions}</ColumnBar>
+      <ColumnBar title={props.title} sub={props.sub} back={props.back ?? undefined} first={props.leading}>{props.actions}</ColumnBar>
       {props.fill ? <View style={{ flex: 1, minHeight: 0 }}>{props.fill({ top: 0, bottom: 0 })}</View> : (
         <Scroll testID={props.testID && `${props.testID}-scroll`} style={{ flex: 1 }} contentOffset={props.initialY ? { y: props.initialY } : undefined} contentStyle={{ overflow: "hidden" }} keyboardShouldPersistTaps="handled" scrollEventThrottle={props.onScroll ? 100 : undefined} onScroll={props.onScroll && ((e) => props.onScroll!(e.offset.y, e))}>
-          <View style={{ width: "100%", maxWidth: w() + 64, alignSelf: "center", paddingHorizontal: 32, paddingTop: 24, paddingBottom: 32, gap: props.gap ?? 22 }}>{props.children}</View>
+          <View style={{ width: "100%", maxWidth: w() + 2 * gutter(), alignSelf: "center", paddingHorizontal: gutter(), paddingTop: 24, paddingBottom: 32, gap: props.gap ?? 22 }}>{props.children}</View>
         </Scroll>
       )}
       <If when={props.foot}>
