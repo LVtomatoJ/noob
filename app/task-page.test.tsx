@@ -57,6 +57,33 @@ test("a task page labels its conversation and folds the old activity log behind 
   await app.waitFor("Opened the PR");
 });
 
+test("a window unfolds the activity log directly below its row, before findings, outputs or retry actions", async () => {
+  for (const job of [task, failed]) {
+    const running = job.state === "active";
+    const t = { ...job, log: [{ at: ts(1), text: "Read the report" }], findings: [{ at: ts(2), text: "Images fit" }],
+      events: [notice(3, "Report", { ref: job.id, attachments: ["/media/report.md"] })] };
+    const app = await open("./App.tsx", { ...wide, network: running ? live(t) : recent(t) });
+    await see(app, running ? "running-T-0007" : "problem-T-0005");
+    await app.waitFor("id:task-outputs");
+    const toggle = "id:task-activity-toggle";
+    const row = app.layout(toggle)!;
+    expect(app.accessibility(toggle)?.expanded).toBe(false);
+    await app.press(toggle);
+    await app.waitFor("id:task-log >> text:Read the report");
+    expect(app.accessibility(toggle)?.expanded).toBe(true);
+    expect(app.layout(toggle)!.y).toBe(row.y);
+    expect(app.count("id:task-log")).toBe(1);
+    const log = app.layout("id:task-log")!;
+    expect(log.y).toBeGreaterThanOrEqual(row.y + row.height);
+    expect(log.y + log.height).toBeLessThanOrEqual(app.layout(running ? "id:task-findings" : "id:retry-task")!.y);
+    expect(log.y + log.height).toBeLessThanOrEqual(app.layout("id:task-outputs")!.y);
+    await app.press(toggle);
+    await app.waitUntil(() => !app.shows("id:task-log"));
+    expect(app.accessibility(toggle)?.expanded).toBe(false);
+    expect(app.shows("id:task-outputs")).toBe(true);
+  }
+});
+
 test("a journal line leaves its room to the words: a short day, a short link, the rest on a press", async () => {
   const text = `Merged https://github.com/acme/website/pull/42 after the nightly run and ${"looked at one more page, ".repeat(12)}done`;
   const app = await open("./App.tsx", { ...phone, network: live({ ...task, request: "Start on the gallery", steps: [{ day: "2020-12-12", time: "15:01", text }] }) });

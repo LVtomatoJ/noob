@@ -51,6 +51,8 @@ How Noob looks and why. [`app/ui/README.md`](app/ui/README.md) covers the compon
 
 - Opening a task narrows the work area as the detail opens on the right. The composer, status selector and rows keep their order and scroll position. The selected row stays in view. Back gives the space back to Today. The width change uses `duration.settle` and skips travel with reduced motion. Switching rows updates the selection and detail immediately. Nested pages use the system back gesture. The status selector uses the standard Segmented spring.
 - Sidebar shortcuts, task rows and project actions share the usual press and hover feedback (`duration.quick`) and immediate keyboard focus. Project menus use `menuEnter`. Pinning, reordering and folding replace rows immediately. Reduced motion keeps the selection and focus without travel.
+- In a window, the activity log opens and closes immediately below its row. The row keeps its place and uses the standard hover, press and keyboard focus. The chevron changes with the log, including with reduced motion.
+- Long automation instructions scroll as text with the rest of the page. The pencil uses the standard hover, press and focus feedback. Editing, saving and discarding switch the text and field in place without animation.
 
 ### Task assignment and advanced settings
 

@@ -88,6 +88,8 @@ type RowProps = {
   minHeight?: number;
   disabled?: boolean;
   selected?: boolean;
+  /** For a row that reveals content inline. */
+  expanded?: boolean;
   onPress?: () => void;
   /** Its context menu, `MenuRow`s. */
   menu?: JSX.Element;
@@ -108,7 +110,8 @@ export function Row(props: RowProps) {
       testID={props.testID}
       role={props.onPress ? "button" : undefined}
       accessibilityLabel={props.onPress ? props.label : undefined}
-      accessibilityState={props.onPress && props.disabled ? { disabled: true } : props.selected !== undefined ? { selected: props.selected } : undefined}
+      accessibilityState={props.onPress && props.disabled ? { disabled: true }
+        : props.selected !== undefined || props.expanded !== undefined ? { selected: props.selected, expanded: props.expanded } : undefined}
       onPress={props.onPress && (() => { if (!props.disabled) props.onPress!(); })}
       hoverStyle={split ? undefined : hover()}
       activeStyle={props.onPress && !props.disabled ? { backgroundColor: props.you ? colors.youFill : colors.wash } : undefined}
