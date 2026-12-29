@@ -38,11 +38,31 @@ test("redact: a huge unbroken run stays fast", () => {
     expect(redact(s)).toBe("[REDACTED]");
     expect(performance.now() - start).toBeLessThan(2000);
   }
+  const text = "字".repeat(300_000) + "@0.1.9";
+  const start = performance.now();
+  expect(redact(text)).toBe(text);
+  expect(performance.now() - start).toBeLessThan(2000);
 });
 
 test("redact: credentials in headers and URLs", () => {
   expect(redact("Authorization: Bearer " + body(40))).not.toContain(body(40));
   expect(redact("postgres://admin:" + body(12) + "@db.example.com/x")).not.toContain(body(12));
+});
+
+test("redact: keep version references, including prereleases and build metadata", () => {
+  for (const ref of ["lib42@0.1.9", "lib@v2.3.4", "@scope/pkg@1.2.3-beta.1", "pkg@1.2.3-beta.next.1", "pkg@1.2.3-rc.1+build.42"]) {
+    expect(redact(`使用 ${ref}，已验证。`)).toBe(`使用 ${ref}，已验证。`);
+  }
+  expect(redact("更新到lib42@0.1.9后重试")).toBe("更新到lib42@0.1.9后重试");
+});
+
+test("redact: mask whole addresses with numeric labels, subdomains and international domains", () => {
+  for (const address of ["user@123.com", "dev+test@mail.my-site.co.uk", "a.b@1.2.3.example.COM", "用户@例子.公司", "dev@xn--fsqu00a.xn--55qx5d"]) {
+    expect(redact(`Contact ${address}.`)).toBe("Contact [email].");
+  }
+  expect(redact("联系 dev@example.com确认")).toBe("联系 [email]确认");
+  expect(redact("ssh user@192.0.2.1")).toBe("ssh [email]");
+  expect(redact("dev@example.com.123")).toBe("[email]");
 });
 
 test("ownerText: a pasted CLI login URL drops its challenge", () => {
