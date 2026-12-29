@@ -1,3 +1,12 @@
+import type { HubEvent } from "./hub";
+
+/** Keep the cell's measurements when a local bubble gets its server id. The bubble
+ * inside still uses the event id, so it picks up the receipt and attachments. */
+export function timelineKey(row: { key: string; event?: HubEvent }): string {
+  const e = row.event;
+  return e?.kind === "owner" && e.client_id?.startsWith("local:") ? e.client_id : row.key;
+}
+
 /** Keep the start of an open conversation fixed. Sliding a 200-message window
  * on every append removes and inserts at both ends, invalidating List's entire
  * measured range. Initial history stays paged; live messages extend this window. */

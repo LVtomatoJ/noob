@@ -16,7 +16,7 @@ import { Problem } from "./parts";
 import { isRead } from "./read";
 import { releaseKeyboard } from "./reader";
 import { receipts, settledIds } from "./reads";
-import { createTimelineWindow } from "./timeline";
+import { createTimelineWindow, timelineKey } from "./timeline";
 import { Button, colors, dense, float, focusRing, Frame, Icon, Live, size, Spinner, standsBelow, T, touch } from "./ui";
 
 /** Newest messages shown; older ones wait behind a button, so the list stays short. Under a project's tasks on a phone they are fewer: its end is where the news is. */
@@ -328,7 +328,7 @@ export function Conversation(props: {
       <List
         testID="timeline"
         each={timeline()}
-        keyExtractor={(r) => r.key}
+        keyExtractor={timelineKey}
         ref={(r) => { list = r; }}
         header={props.header}
         footer={props.footer}
