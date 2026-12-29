@@ -13,13 +13,15 @@ import { accountModel } from "./model-routing";
 import { clisFor, defaultClis } from "./work";
 import { notify } from "./notify";
 import { cachedSecrets, secretsLoaded, sharedSecrets } from "./secrets";
+import { serverNow } from "./sync";
 
 const HOME = join(HOME_DIR, "accounts");
 const STATE = join(HOME, "state.json");
 
 export type Account = { cli: string; name: string; dir: string; default?: boolean; auth?: "oauth" | "api";
   /** A named account from Settings → Keys: the <NAME> of its CLAUDE_ACCOUNT_<NAME>_* keys. */ shared?: string };
-type AState = { cooldown_until?: string; needs_login?: boolean; last_error?: string; login_id?: string; token?: string; cred?: number; told?: string; login_fails?: number; login_tried?: number; key?: string };
+type AState = { cooldown_until?: string; needs_login?: boolean; last_error?: string; login_id?: string; token?: string; cred?: number; told?: string; login_fails?: number; login_tried?: number; key?: string;
+  /** When the cooldown was last set, on the server's clock: compared with the owner's switch-on time (AccountPref.on_at). */ limited_at?: string };
 type State = { accounts: Record<string, AState>; seq: number; alerted?: Record<string, string>; modes?: Record<string, AuthMode> };
 
 const load = (): State => (existsSync(STATE) ? JSON.parse(readFileSync(STATE, "utf8")) : { accounts: {}, seq: 0 });
@@ -59,7 +61,27 @@ export function accounts(cfg: Cfg, cli: string): Account[] {
     clearCooldown(cfg, cli, mode);
     journal(hostName(cfg), `🔐 ${cli} sign-in switched to ${mode} by the owner`);
   }
-  return applyMode(allAccounts(cfg, cli).filter((a) => enabled(a, cfg)), mode);
+  const on = allAccounts(cfg, cli).filter((a) => enabled(a, cfg));
+  dropOldLimits(cfg, on);
+  return applyMode(on, mode);
+}
+
+/** The owner switches an account back on because it has credit again: forget a limit it hit before that. Without this only
+ *  a machine that had never hit the limit used the account; the others sat out the old cooldown with work queued. Times
+ *  are compared, not on/off states, so a machine that slept through the switch catches up, and a run still holding older
+ *  settings cannot drop a limit hit since. */
+function dropOldLimits(cfg: Cfg, list: Account[]) {
+  const prefs = accountPrefs(cfg);
+  const s = load();
+  let changed = false;
+  for (const a of list) {
+    const onAt = Date.parse(prefs[prefKey(a)]?.on_at ?? ""), st = s.accounts[key(a)];
+    if (!onAt || !st?.cooldown_until || Date.parse(st.limited_at ?? "") > onAt) continue;
+    if (Date.parse(st.cooldown_until) > Date.now()) journal(hostName(cfg), `🔐 ${key(a)} was switched back on by the owner: its old cooldown is dropped`);
+    s.accounts[key(a)] = { ...st, cooldown_until: undefined, told: undefined };
+    changed = true;
+  }
+  if (changed) save(s);
 }
 
 /** The owner's on/off switch for an account (Settings → AI accounts): off parks it on every machine until switched
@@ -74,7 +96,8 @@ export function allAccounts(cfg: Cfg, cli: string): Account[] {
 /** The owner's per-account settings (settings.json `claude_accounts`, keyed by account name: "default" is the
  *  subscription login, "api" the API key, a named account its lowercase name; Codex accounts as "codex.<name>"):
  *  a display label, a priority, and whether it is switched on (default on). */
-export type AccountPref = { label?: string; priority?: number; enabled?: boolean };
+export type AccountPref = { label?: string; priority?: number; enabled?: boolean;
+  /** Set by the hub when the owner switches the account back on (writeSettings), never by the app. */ on_at?: string };
 export function accountPrefs(cfg: Cfg): Record<string, AccountPref> {
   const t = cfg.claude_accounts;
   return t && typeof t === "object" && !Array.isArray(t) ? t : {};
@@ -525,6 +548,7 @@ export async function reportFailure(a: Account, kind: Failure, output: string, c
   const sharedToken = kind === "auth" && !gateway && !!st.key;
   if (kind === "quota") {
     st.cooldown_until = quotaCooldownUntil(st.cooldown_until, output);
+    st.limited_at = serverNow().toISOString();
     journal(host, `${key(a)} hit usage limit → cooldown until ${hm(st.cooldown_until)}`);
     if (st.told !== st.cooldown_until) {
       st.told = st.cooldown_until;
@@ -549,6 +573,7 @@ export async function reportFailure(a: Account, kind: Failure, output: string, c
     // the account forever (L-0288…L-0310 for claude, L-0019…L-0073 for a codex gateway).
     st.needs_login = false;
     st.cooldown_until = new Date(Date.now() + 60 * 60_000).toISOString();
+    st.limited_at = serverNow().toISOString();
     const day = new Date().toISOString().slice(0, 10);
     if (st.told !== `gateway:${day}`) {
       st.told = `gateway:${day}`;
@@ -562,6 +587,7 @@ export async function reportFailure(a: Account, kind: Failure, output: string, c
     // No headless login exists: retry in an hour (the owner may sign in or verify meanwhile) and say how, once a day.
     st.needs_login = false;
     st.cooldown_until = new Date(Date.now() + 60 * 60_000).toISOString();
+    st.limited_at = serverNow().toISOString();
     const day = new Date().toISOString().slice(0, 10);
     const verify = /verify your account/i.test(output);
     const ineligible = !verify && /not eligible for Antigravity/i.test(output);
