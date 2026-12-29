@@ -2,7 +2,7 @@
 import fs from "fs/promises";
 import {
   Clipboard, openUrl, signal, type ViewStyle, View, Video, Image, AudioPlayer, cleanup, platform, effect,
-  type ScrollRef, untracked, Scroll,
+  keymap, safeArea, type ScrollRef, untracked, Scroll,
 } from "nsh";
 import { Dialog, ContextMenu, Carousel, CarouselContent, CarouselItem, CarouselPrevious, CarouselNext } from "nsh/base";
 import { isImage, isDoc, isPage, attachmentName } from "./files";
@@ -12,7 +12,7 @@ import type { Hub } from "./look";
 import { FileDialog, isAvailable as hasWindow } from "nsh/desktop";
 import { showAlert, dialogLayer } from "./parts";
 import { DocAttachment } from "./reader";
-import { alpha, colors, corner, dense, focusRing, H, hovered, Icon, IconButton, key, menuBox, menuEnter, MenuPanel, MenuRow, raise, T, touch } from "./ui";
+import { alpha, colors, corner, dense, focusRing, H, hovered, Icon, IconButton, type IconName, key, menuBox, menuEnter, MenuPanel, MenuRow, raise, T, Tooltip, touch } from "./ui";
 
 /** What lies on a picture or a film is white on dark in both themes: nobody knows what is behind it. */
 const BLACK = "#000000", WHITE = "#ffffff";
@@ -24,7 +24,7 @@ const line = (): ViewStyle => ({ flexDirection: "row", alignItems: "center", gap
 const imageFailed = (title: string) => void showAlert({ title, actions: [{ id: "ok", label: L("OK", "好"), role: "cancel" }] });
 
 /** Puts an image (by URL) on the system clipboard as an image, not as its link. */
-async function copyImage(src: string): Promise<void> {
+async function copyImage(src: string): Promise<boolean> {
   try {
     const r = await fetch(src);
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -33,8 +33,10 @@ async function copyImage(src: string): Promise<void> {
     for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     const type = r.headers.get("content-type")?.split(";")[0] || "image/png";
     await Clipboard.writeImage(`data:${type};base64,${btoa(bin)}`);
+    return true;
   } catch {
     imageFailed(L("Couldn’t copy the image", "图片复制失败"));
+    return false;
   }
 }
 
@@ -272,18 +274,29 @@ export function viewerDialog() {
     : { backdropClass: "bg-scrim", style: { flex: 1, padding: 24, pointerEvents: "box-none" } as ViewStyle };
 }
 
+/** A round button on a picture in the viewer, with its keys in the tooltip. */
+function ViewerButton(props: { testID: string; icon: IconName; label: string; shortcut?: string; disabled?: boolean; onPress: () => void }) {
+  return (
+    <View testID={props.testID} role="button" accessibilityLabel={props.label} accessibilityState={{ disabled: !!props.disabled }} disabled={props.disabled} onPress={props.onPress}
+      tooltip={touch ? undefined : <Tooltip label={props.label} shortcut={props.shortcut} />}
+      hoverStyle={props.disabled ? undefined : { backgroundColor: alpha(BLACK, 0.7) }} focusStyle={focusRing()}
+      style={{ ...onPicture(touch ? 44 : 32), opacity: props.disabled ? 0.4 : 1, cursor: props.disabled ? "default" : "pointer" }}>
+      <Icon name={props.icon} size={16} weight={2.4} tint={WHITE} />
+    </View>
+  );
+}
+
 /** The full-size viewer's zoom: up to 4x, the desktop buttons step by 1.5x. */
 const ZOOM_MAX = 4;
 const ZOOM_STEP = 1.5;
-const zoomButton = (off: boolean): ViewStyle => ({ ...onPicture(32), opacity: off ? 0.4 : 1, cursor: off ? "default" : "pointer" });
 
 /**
  * Images and videos full size, paged in a loop (NSH's `Carousel`; not on Android, see `loops`): swipe, the arrow keys or the side
- * buttons (desktop only) move on, past the last back to the first; a press on an image or the close button closes it. An image zooms (a zoomable `Scroll`):
+ * buttons (desktop only) move on, past the last back to the first; a press on an image, the close button, Escape or Space closes it. An image zooms (a zoomable `Scroll`):
  * a pinch on touch screens and trackpads, Control + wheel on macOS and the zoom buttons on desktops; zoomed in, a swipe pans
  * it, a press zooms back out, and leaving the page resets it (the pager is made afresh at each opening). A video plays with the system's
  * controls, mounted only while it is the page on screen and the viewer is open. A message's attachments and the composer's own
- * thumbnails both open it, so it takes ready URLs rather than hub paths.
+ * thumbnails both open it, so it takes ready URLs rather than hub paths. Copy and save stand beside the close button, with their usual keys.
  */
 export function ImagePager(props: { urls: string[]; start: () => number; /** The viewer is open: a video's player exists only then. */ shown?: () => boolean; onClose: () => void }) {
   dialogLayer(() => true, () => props.onClose()); // mounted only while its Dialog is open
@@ -291,7 +304,6 @@ export function ImagePager(props: { urls: string[]; start: () => number; /** The
   // the viewer stays mounted between openings: follow the image the caller last pressed
   effect(() => index.set(props.start()));
   const many = props.urls.length > 1;
-  const phone = platform.os === "ios" || platform.os === "android";
   // NSH's looping Carousel opens blank on Android: the slides are placed for a scroll offset of 0 while the
   // content rests on the first slide's middle-period offset, until a swipe moves it. Page without the loop there.
   const loops = many && platform.os !== "android";
@@ -315,6 +327,21 @@ export function ImagePager(props: { urls: string[]; start: () => number; /** The
     const at = index();
     zooms[at]?.zoomTo({ scale: Math.min(ZOOM_MAX, Math.max(1, (scales[at]?.() ?? 1) * step)) });
   };
+  const src = () => props.urls[index()] ?? props.urls[0] ?? "";
+  // Android's clipboard holds text only
+  const copies = () => platform.os !== "android" && !isVideo(src());
+  const copied = signal("");
+  const copy = async () => {
+    const what = src();
+    if (!copies() || !(await copyImage(what))) return;
+    copied.set(what);
+    setTimeout(() => copied.set(""), 1500);
+  };
+  const save = () => { if (hasWindow && !isVideo(src())) void saveImage(src(), attachmentName(src())); };
+  // the Carousel's own arrow keys stop once a press on a button takes the focus from it
+  const turn = (by: number) => { if (many) index.set((index() + by + props.urls.length) % props.urls.length); };
+  if (!touch) keymap.bind({ left: () => turn(-1), right: () => turn(1), space: () => props.onClose(), "mod+c": () => void copy(), "mod+s": save, "mod+=": () => zoomBy(ZOOM_STEP), "mod+-": () => zoomBy(1 / ZOOM_STEP) }, { when: "always" });
+  const edge = (at: "top" | "right") => 8 + (touch ? safeArea()[at] : 0);
   const side = (left: boolean): ViewStyle => ({
     position: "absolute", top: "50%", marginTop: -20, [left ? "left" : "right"]: 8, cursor: "pointer", ...onPicture(40),
   });
@@ -367,32 +394,22 @@ export function ImagePager(props: { urls: string[]; start: () => number; /** The
           )}
         </Each>
       </CarouselContent>
-      <If when={props.urls.some(isVideo)}>
-        {/* a press on a video reaches its controls, so it closes from here */}
-        <View
-          testID="media-close"
-          role="button"
-          accessibilityLabel={L("Close", "关闭")}
-          onPress={props.onClose}
-          style={{ position: "absolute", top: 8, right: 8, cursor: "pointer", ...onPicture(44), backdropFilter: "blur(12px)" }}
-        >
-          <Icon name="close" size={16} tint={WHITE} />
-        </View>
-      </If>
+      <View testID="media-actions" style={{ position: "absolute", top: edge("top"), right: edge("right"), flexDirection: "row-reverse", gap: 6 }}>
+        {/* first, though it stands last: a Dialog gives the focus to its first control */}
+        <ViewerButton testID="media-close" icon="close" label={L("Close", "关闭")} shortcut="Esc" onPress={props.onClose} />
+        <If when={hasWindow && !isVideo(src())}><ViewerButton testID="media-save" icon="download" label={L("Save as…", "另存为…")} shortcut={keymap.label("mod+s")} onPress={save} /></If>
+        <If when={copies()}><ViewerButton testID="media-copy" icon={copied() === src() ? "check" : "copy"} label={copied() === src() ? L("Copied", "已复制") : L("Copy", "复制")} shortcut={keymap.label("mod+c")} onPress={() => void copy()} /></If>
+      </View>
       {/* phones page by swipe: the side arrows only cover the image there */}
-      <If when={many && !phone}>
+      <If when={many && !touch}>
         <CarouselPrevious testID="image-prev" accessibilityLabel={L("Previous image", "上一张")} style={side(true)}><Icon name="back" size={18} tint={WHITE} /></CarouselPrevious>
         <CarouselNext testID="image-next" accessibilityLabel={L("Next image", "下一张")} style={side(false)}><Icon name="chevron" size={18} tint={WHITE} /></CarouselNext>
       </If>
       {/* desktops: a mouse has no pinch (only macOS zooms on Control + wheel), so zoom buttons; phones pinch */}
-      <If when={!phone && !isVideo(props.urls[index()] ?? "")}>
+      <If when={!touch && !isVideo(src())}>
         <View style={{ position: "absolute", bottom: 8, right: 8, flexDirection: "row", gap: 6 }}>
-          <View testID="image-zoom-out" role="button" accessibilityLabel={L("Zoom out", "缩小")} disabled={!zoomed()} onPress={() => zoomBy(1 / ZOOM_STEP)} style={zoomButton(!zoomed())}>
-            <Icon name="minus" size={16} weight={2.4} tint={WHITE} />
-          </View>
-          <View testID="image-zoom-in" role="button" accessibilityLabel={L("Zoom in", "放大")} disabled={atMax()} onPress={() => zoomBy(ZOOM_STEP)} style={zoomButton(atMax())}>
-            <Icon name="plus" size={16} weight={2.4} tint={WHITE} />
-          </View>
+          <ViewerButton testID="image-zoom-out" icon="minus" label={L("Zoom out", "缩小")} shortcut={keymap.label("mod+-")} disabled={!zoomed()} onPress={() => zoomBy(1 / ZOOM_STEP)} />
+          <ViewerButton testID="image-zoom-in" icon="plus" label={L("Zoom in", "放大")} shortcut={keymap.label("mod+=")} disabled={atMax()} onPress={() => zoomBy(ZOOM_STEP)} />
         </View>
       </If>
       <If when={many}>
