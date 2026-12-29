@@ -79,6 +79,31 @@ describe("images", () => {
     await app.waitFor("id:image-viewer");
   });
 
+  test("the viewer copies and saves from its buttons, and its keys work after a press on one", async () => {
+    const shots = { id: "i1", ts: ts(8), from: "lead@mac", kind: "notice", text: "截图", attachments: ["/media/1-a.png", "/media/2-b.png", "/media/3-c.mp4"] };
+    const app = await chat({ ...desk, network: { ...hub([], [shots]) } });
+    await app.waitFor("label:View full size");
+    await app.press("label:View full size >> nth=0");
+    await app.waitFor("text:1 / 3");
+    expect(app.shows("id:media-copy")).toBe(true);
+    expect(app.shows("id:media-save")).toBe(true);
+    await app.keyboard.press("ArrowRight");
+    await app.waitFor("text:2 / 3"); // one page, not two
+    await app.press("id:image-zoom-in"); // takes the focus from the pages
+    await app.keyboard.press("ArrowLeft");
+    await app.waitFor("text:1 / 3");
+    await app.keyboard.press("ArrowLeft");
+    await app.waitFor("text:3 / 3");
+    // a film is neither copied nor saved as a picture
+    expect(app.shows("id:media-copy")).toBe(false);
+    expect(app.shows("id:media-save")).toBe(false);
+    await app.keyboard.press("Space");
+    await app.waitFor("id:image-viewer", { state: "gone" });
+    await app.press("label:View full size >> nth=0");
+    await app.press("id:media-close");
+    await app.waitFor("id:image-viewer", { state: "gone" });
+  });
+
   test("an image that cannot be copied or saved says so", async () => {
     const shot = { id: "i1", ts: ts(8), from: "lead@mac", kind: "notice", text: "截图", attachments: ["/media/1-a.png"] };
     const app = await chat({ ...desk, network: { ...hub([], [shot]), [`GET ${URL}/media/1-a.png?*`]: { status: 404 } } });

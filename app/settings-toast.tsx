@@ -1,15 +1,21 @@
-import { cleanup, Overlay, platform, reduceMotion, safeArea, signal, Text } from "nsh";
+import { cleanup, Overlay, platform, reduceMotion, safeArea, signal, Text, View } from "nsh";
 import { Toast, ToastManager, ToastStack, type ToastEntry } from "nsh/base";
-import { colors, Icon, isWide, menuPopup } from "./ui";
+import { L } from "./i18n";
+import { colors, Icon, IconButton, isWide, menuPopup } from "./ui";
 
 /** Keep the composer clear on phones and narrow web windows. */
 const banner = () => platform.os === "ios" || platform.os === "android" || (platform.os === "web" && !isWide());
 
-/** One retained save confirmation, shared by all settings pages. */
+/** What a toast reports. A failure stays long enough to be read, and never looks like a success. */
+export type ToastTone = "success" | "danger";
+const TOAST_MS: Record<ToastTone, number> = { success: 2000, danger: 10_000 };
+
+/** One retained result, shared by all pages. */
 export function createSettingsToast() {
   const manager = new ToastManager();
   const entries = signal<ToastEntry[]>([]);
   const expanded = signal(false);
+  const tone = signal<ToastTone>("success");
   let timer: ReturnType<typeof setInterval> | undefined;
   let disposed = false;
   const sync = () => entries.set(manager.visible(1));
@@ -28,16 +34,18 @@ export function createSettingsToast() {
   }
   cleanup(() => { disposed = true; clearInterval(timer); manager.dispose(); });
   return {
-    entries, expanded, dismiss,
-    show(message: string) {
+    entries, expanded, tone, dismiss,
+    show(message: string, as: ToastTone = "success") {
       if (disposed) return;
-      manager.push("settings-saved", message, { timeout: 2000 });
+      tone.set(as);
+      manager.push("settings-saved", message, { timeout: TOAST_MS[as] });
       run();
     },
   };
 }
 
 export function SettingsToast(props: { state: ReturnType<typeof createSettingsToast> }) {
+  const failed = () => props.state.tone() === "danger";
   return (
     <Overlay
       style={banner()
@@ -52,6 +60,7 @@ export function SettingsToast(props: { state: ReturnType<typeof createSettingsTo
           {(entry) => (
             <Toast testID="settings-toast" transitionStatus={entry().status}
               accessibilityLabel={String(entry().value)} onDismissRequest={props.state.dismiss}
+              swipeDirection={banner() ? "up" : "right"} swipeThreshold={banner() ? 24 : 50}
               class="transition-all duration-200 motion-reduce:transition-none"
               startingClass={reduceMotion() ? "" : banner() ? "opacity-0 -translate-y-3" : "opacity-0 translate-y-2"}
               endingClass={banner() ? "opacity-0 -translate-y-3" : "opacity-0"} swipingClass="transition-none"
@@ -63,8 +72,11 @@ export function SettingsToast(props: { state: ReturnType<typeof createSettingsTo
                 // a phone's banner is a rounder capsule, as the system's
                 ...(banner() ? { borderRadius: 18 } : {}),
               }}>
-              <Icon name="check" size={16} tint={colors.up} />
-              <Text style={{ flex: 1, minWidth: 0, fontSize: banner() ? 15 : 13.5, color: colors.text }}>{String(entry().value)}</Text>
+              <View testID={failed() ? "settings-toast-failed" : "settings-toast-ok"}>
+                <Icon name={failed() ? "warning" : "check"} size={16} tint={failed() ? colors.danger : colors.up} />
+              </View>
+              <Text style={{ flex: 1, minWidth: 0, fontSize: banner() ? 15 : 13.5, color: colors.text, ...(failed() ? { numberOfLines: 4 } : {}) }}>{String(entry().value)}</Text>
+              <If when={failed() && !banner()}><IconButton testID="settings-toast-close" icon="close" size="sm" label={L("Close", "关闭")} shortcut="Esc" onPress={props.state.dismiss} /></If>
             </Toast>
           )}
         </Each>

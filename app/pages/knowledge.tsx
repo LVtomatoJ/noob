@@ -516,7 +516,7 @@ export function DocPage(props: { desk: Desk; path: string }) {
     const r = await d.hub.api("POST", "/api/files/write", { path: props.path, content: x.text, version: x.from.version });
     const now: Doc = { content: x.text, version: Number(r.data.version), updated: r.data.updated as string | undefined };
     if (!alive) { // the page was left: its draft and the list were not
-      if (!r.ok) return d.settings.toast.show(L(`“${pageTitle()}” was not saved. What you typed is kept.`, `「${pageTitle()}」没有保存，你写的内容还在。`));
+      if (!r.ok) return d.settings.toast.show(L(`“${pageTitle()}” was not saved. What you typed is kept.`, `「${pageTitle()}」没有保存，你写的内容还在。`), "danger");
       const left = untracked(draft); // opened again meanwhile, more may stand in it
       if (left?.from.version === x.from.version) setDraft(props.path, left.text === x.text ? null : { ...left, base: x.text, from: now });
       return store.notifySaved(props.path, now);
@@ -561,7 +561,7 @@ export function DocPage(props: { desk: Desk; path: string }) {
     if (typeof live === "string" || live.version !== doc()!.version) {
       reverting.set(false);
       if (typeof live !== "string") settle(live);
-      d.settings.toast.show(typeof live === "string" ? live : isLastChange ? L("Not undone: the file changed meanwhile and now reads as shown", "没有撤掉：文件刚被改过，现在是这样") : L("Not restored: the file changed meanwhile and now reads as shown", "没有恢复：文件刚被改过，现在是这样"));
+      d.settings.toast.show(typeof live === "string" ? live : isLastChange ? L("Not undone: the file changed meanwhile and now reads as shown", "没有撤掉：文件刚被改过，现在是这样") : L("Not restored: the file changed meanwhile and now reads as shown", "没有恢复：文件刚被改过，现在是这样"), "danger");
       return;
     }
     const body = target.seq > 0 ? { path: props.path, seq: target.seq } : { path: props.path, version: target.version };
@@ -569,7 +569,7 @@ export function DocPage(props: { desk: Desk; path: string }) {
     if (!alive) return;
     reverting.set(false);
     if (!r.ok) {
-      d.settings.toast.show(why(r));
+      d.settings.toast.show(why(r), "danger");
       return;
     }
     const now = await read();

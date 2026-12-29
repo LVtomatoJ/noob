@@ -104,7 +104,7 @@ export function Products(props: { m: TaskModel }) {
           const name = attachmentName(p()), src = mediaUrl(d.hub.cfg.url, d.hub.cfg.token, p());
           const recovered = () => recoveredName(src, name, m.task()?.reportTitles?.[p()]);
           return <Row testID="task-output" icon={isPage(name) ? "sliders" : isDoc(name) ? "document" : "download"} title={recovered() ?? docName(name.replace(/\.(md|markdown|html?)$/i, ""))} sub={isPage(name) ? L("Interactive page", "互动页面") : undefined} lines={2} go label={L(`Open ${recovered() ?? name}`, `打开 ${recovered() ?? name}`)}
-            onPress={() => opensHere(name) ? d.read({ src, name, beside: true }) : void openUrl(src).catch(() => d.settings.toast.show(L("Couldn’t open the file", "文件没能打开")))} />;
+            onPress={() => opensHere(name) ? d.read({ src, name, beside: true }) : void openUrl(src).catch(() => d.settings.toast.show(L("Couldn’t open the file", "文件没能打开"), "danger"))} />;
         }}</Each>
         <If when={!all() && m.outputs().length > 3}>
           <Row testID="task-outputs-more" icon="chevron-down" title={L(`Show all ${m.outputs().length} files`, `显示全部 ${m.outputs().length} 个文件`)} onPress={() => all.set(true)} />
@@ -115,7 +115,7 @@ export function Products(props: { m: TaskModel }) {
               <View role="button" testID="task-decision" accessibilityLabel={w().question} style={{ minHeight: dense() ? 32 : 44, justifyContent: "center" }}
                 onPress={() => d.open({ name: "card", id: w().id })}><Badge variant="you" label={L("Your decision", "等你决定")} /></View>
             </View>}</If>}
-            label={`${p().repo} #${p().number} · ${pullLabel(p().state)}`} onPress={() => void openUrl(p().url).catch(() => d.settings.toast.show(L("Couldn’t open the pull request", "PR 没能打开")))} />
+            label={`${p().repo} #${p().number} · ${pullLabel(p().state)}`} onPress={() => void openUrl(p().url).catch(() => d.settings.toast.show(L("Couldn’t open the pull request", "PR 没能打开"), "danger"))} />
         }</Each>
         <If when={showChanges() ? changes() : undefined}>{(c) =>
           <Row testID="task-changes" icon="layers" title={L(`${c().files} ${c().files === 1 ? "file" : "files"} changed`, `改动了 ${c().files} 个文件`)} end={

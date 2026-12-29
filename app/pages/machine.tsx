@@ -89,7 +89,7 @@ function About(props: { desk: Desk; h: Machine; now: number }) {
   const copy = async () => {
     if (!revealed() || !h().lan) return;
     const ok = await Clipboard.writeText(h().lan!).then(() => true, () => false);
-    props.desk.settings.toast.show(ok ? L("Copied", "已复制") : L("Couldn’t copy the address", "没能复制地址"));
+    props.desk.settings.toast.show(ok ? L("Copied", "已复制") : L("Couldn’t copy the address", "没能复制地址"), ok ? "success" : "danger");
   };
   return (
     <If when={oldSlots() || tools(h()).length || h().rev || h().lan || update()}>
