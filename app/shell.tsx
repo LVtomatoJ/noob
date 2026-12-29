@@ -207,7 +207,7 @@ export function Shell(props: { hub: Hub; boxes: Boxes; openRef?: string | null; 
     return r.action === "leave";
   };
   const desk: Desk = {
-    workspace: createWorkspace(hub.cfg.url, channels.list, settings.toast.show),
+    workspace: createWorkspace(hub.cfg.url, channels.list, (failure) => settings.toast.show(failure, "danger")),
     hub, wide, settings, push, skills, reads, sender, boxes, next: createFollowUps(hub, sender),
     projects: { list: channels.list, error: channels.error, load: channels.load, unread: channels.unread, save: channels.save },
     open, pick, top, show,

@@ -145,7 +145,7 @@ function Actions(props: { c: Controls }) {
   const c = props.c, m = c.m;
   const menu = signal(false);
   const stop = () => m.d.wide() && c.canEnd() && !c.failed();
-  const copy = () => void Clipboard.writeText(m.id).then(() => m.d.settings.toast.show(L("Task ID copied", "已复制任务编号")), () => m.d.settings.toast.show(L("Couldn’t copy", "复制失败")));
+  const copy = () => void Clipboard.writeText(m.id).then(() => m.d.settings.toast.show(L("Task ID copied", "已复制任务编号")), () => m.d.settings.toast.show(L("Couldn’t copy", "复制失败"), "danger"));
   return <>
     <If when={stop()}><BarButton testID="cancel-task" text={cancelLabel()} label={cancelLabel()} icon="stop" disabled={m.busy()} onPress={() => void c.end()} /></If>
     <Menu open={menu()} onOpenChange={(e) => menu.set(e.open)} align="end" margin={8} popupStyle={menuBox()} popupStartingStyle={menuEnter()} trigger={<View><BarButton testID="task-more" icon="more" label={L("More", "更多")} selected={menu()} onPress={() => menu.set(true)} /></View>}>
