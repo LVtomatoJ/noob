@@ -13,7 +13,7 @@ import { hostCall } from "./connect";
 import { type Desk, type Place, type Route, sameRoute, type Tab, tabOf, type Waiting } from "./desk";
 import { DropTarget } from "./drop";
 import { HelpSheet } from "./help";
-import { asksOf, choicesOf, choiceLabel, type HubEvent, loginOpen, offered, slashQuery } from "./hub";
+import { asksOf, choicesOf, choiceLabel, type HubEvent, loginOpen, offered } from "./hub";
 import { L, lang } from "./i18n";
 import { type Hub, READER_WIDTH, toggleTheme } from "./look";
 import { answerText, optionName, type Outgoing, pressable } from "./message";
@@ -39,7 +39,7 @@ import { Sidebar } from "./sidebar";
 import { createSkills } from "./skills";
 import { TRAY, type TrayChat } from "./tray";
 import { answersOf, TRAY_BOX, TrayPanel } from "./tray-window";
-import { colors, corner, dialogLayer, Frame, isWide, layers, menus, Note, sheet, showAlert, size, TabBar, tabRoom, touch } from "./ui";
+import { colors, corner, dialogLayer, duration, Frame, isWide, layers, menus, Note, sheet, showAlert, size, TabBar, tabRoom, touch } from "./ui";
 import { updates } from "./updates-view";
 import { createWorkspace } from "./workspace";
 
@@ -61,8 +61,8 @@ export function Shell(props: { hub: Hub; boxes: Boxes; openRef?: string | null; 
   const skills = createSkills(hub);
   const boxes = props.boxes;
   const inReach = (box: string) => (box === TRAY_BOX ? elsewhere() : composerNow()?.box === box);
-  /** Today's field and the tray's are there only at times: what was written in one of them returns to the panel for jobs. */
-  const passing = (o: Outgoing) => o.box === "today" || o.box === TRAY_BOX;
+  /** A job from the tray returns to the handover panel when the tray has closed. */
+  const passing = (o: Outgoing) => o.box === TRAY_BOX;
   /** Opens the place of the field that got a message back, unless it is in reach. `own`: something else was written there, so its project stays. */
   const reopen = (o: Outgoing, own = false) => {
     const box = o.box ?? "", [at, id] = box.split(":");
@@ -403,10 +403,10 @@ export function Shell(props: { hub: Hub; boxes: Boxes; openRef?: string | null; 
     const bind = (run: () => void, when: "always" | "notEditing" = "always") => cleanup(keymap.bind("escape", run, { when }));
     const layer = layers().at(-1);
     if (layer) { if (layer.appCloses && layer.close) bind(layer.close); return; }
-    const t = top(), box = !conversationNow() ? null : boxes.of(t.name === "project" ? `project:${t.slug}` : ""); // none on a project's other tabs
-    if (box && slashQuery(box.text()) != null) return; // the list of commands has the key
+    const composer = composerNow(), box = composer && boxes.of(composer.box);
+    if (composer?.commandsOpen()) return; // the list of commands has the key
     if (news() && !refused() && !sent()) return bind(() => fresh.set(null)); // while it is the one shown
-    if (box?.ref()) return bind(() => box.ref.set(null));
+    if (box?.ref()) return bind(() => { box.ref.set(null); box.note.set(null); });
     if (replying()) return bind(() => replying.set(null));
     if (touch) { // with a hardware keyboard, which leaves neither a field nor a page by itself
       bind(() => Keyboard.dismiss());
@@ -444,8 +444,17 @@ export function Shell(props: { hub: Hub; boxes: Boxes; openRef?: string | null; 
     if (place() !== "today") return PLACE[place()].List;
     const r = pages()[0];
     // Reports and the full history both bring their own list.
-    return !r || r.name === "reports" || (r.name === "tasks" && !r.state) ? undefined : PLACE.today.List;
+    return r?.name === "reports" || (r?.name === "tasks" && !r.state) ? undefined : PLACE.today.List;
   };
+  // Today owns the same column whether or not the stack has a detail to show.
+  const overview = () => wide() && place() === "today" && topPage() === ROOT;
+  const todayPane = () => !wide() || place() !== "today" || !list() ? null : overview() ? "overview" : "detail";
+  let previous = untracked(todayPane);
+  effect(() => {
+    const pane = todayPane();
+    if (pane && previous && pane !== previous && !reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(duration.settle, "easeInEaseOut"));
+    previous = pane;
+  });
   const related = () => {
     const [first, second] = pages();
     const task = place() === "chat" ? (first?.name === "chat" ? second : first)
@@ -493,20 +502,29 @@ export function Shell(props: { hub: Hub; boxes: Boxes; openRef?: string | null; 
           <Sidebar desk={desk} place={place} project={project} rail={false} over onFold={fold} onPicked={() => unfolded.set(false)} />
         </Sheet>
       </If>
-      <If when={wide() && list()}><View onTouchStartCapture={releaseKeyboard} style={{ flexDirection: "row", flexShrink: 0, display: beside() ? "none" : "flex" }}><Each of={[place()]} key={(p) => p}>{(p) => PLACE[p()].List!(desk)}</Each></View></If>
       <If when={wide() && related()}>
         <View onTouchStartCapture={releaseKeyboard} style={{ flexDirection: "row", flexShrink: 0, display: beside() ? "none" : "flex" }}>
           <RelatedTasks desk={desk} project={desk.projects.list().find((c) => c.slug === project())} id={related()!} pick={switchTask} />
         </View>
       </If>
       <View testID="pane" style={{ flex: 1, minWidth: 0 }}>
-        <NavStack state={nav} testID="pages" style={{ flex: 1, minWidth: 0 }}>
-          {(page, index) => (
-            <NavPage testID={`page-${page.name}`} headerVisible={false} animation={wide() && index() <= (listed() ? 0 : 1) ? "none" : "default"} style={{ backgroundColor: colors.window }}>
-              <Frame.Provider value={{ back: backOf(page), top: () => topPage() === page }}>{page.name === "root" ? <Root /> : pageOf(desk, page as Route)}</Frame.Provider>
-            </NavPage>
-          )}
-        </NavStack>
+        <View style={{ flex: 1, minHeight: 0, flexDirection: "row" }}>
+          <If when={wide() && list()}>
+            <View onTouchStartCapture={releaseKeyboard} style={{ flexDirection: "row", flexShrink: 0, display: beside() ? "none" : "flex",
+              ...(overview() ? { flex: 1, minWidth: 0 } : place() === "today" ? { width: "42%", minWidth: 280, maxWidth: 540, borderRightWidth: 1, borderRightColor: colors.line } : {}) }}>
+              <Frame.Provider value={{ back: () => undefined, top: () => !beside() }}>
+                <Each of={[place()]} key={(p) => p}>{(p) => PLACE[p()].List!(desk)}</Each>
+              </Frame.Provider>
+            </View>
+          </If>
+          <NavStack state={nav} testID="pages" style={{ flex: 1, minWidth: 0, display: overview() ? "none" : "flex" }}>
+            {(page, index) => (
+              <NavPage testID={`page-${page.name}`} headerVisible={false} animation={wide() && index() <= (listed() ? 0 : 1) ? "none" : "default"} style={{ backgroundColor: colors.window }}>
+                <Frame.Provider value={{ back: backOf(page), top: () => topPage() === page }}>{page.name === "root" ? <Root /> : pageOf(desk, page as Route)}</Frame.Provider>
+              </NavPage>
+            )}
+          </NavStack>
+        </View>
         <OfflineBar desk={desk} />
       </View>
 

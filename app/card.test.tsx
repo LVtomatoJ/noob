@@ -330,11 +330,11 @@ const quiet = (posts: Posts) => ({
   ] }, options: {} } },
 });
 
-test("a quiet window keeps the next automation and a blank composer with Undo, without canned jobs", async () => {
+test("Today opens chat on send and keeps Undo on a hub without chat models", async () => {
   const posts: Posts = [];
   const app = await open("./App.tsx", { ...wide, network: quiet(posts) });
   await app.waitFor("id:today-summary");
-  expect(app.accessibility("id:composer")?.label).toBe("Hand over a job…");
+  expect(app.accessibility("id:today-composer")?.label).toBe("Message Noob");
   await app.waitFor("id:up-next >> text:Check links");
   expect(app.shows("id:next-paused")).toBe(false);
   expect(app.count("id:running-T-0007")).toBe(1);
@@ -342,18 +342,20 @@ test("a quiet window keeps the next automation and a blank composer with Undo, w
   for (const example of ["Review open pull requests", "Summarize this week’s issues", "Can we speed up the homepage?"]) {
     expect(app.shows(`id:today-summary >> text:${example}`)).toBe(false);
   }
-  expect(app.value("id:composer")).toBe("");
+  expect(app.value("id:today-composer")).toBe("");
   const job = "Check the release notes";
-  await app.type("id:composer", job);
+  await app.type("id:today-composer", job);
   await app.clock!.runFor(8000);
   expect(posts).toEqual([]);
-  await app.press("id:send");
-  await app.press("id:sent-note >> text:Undo");
+  await app.press("id:today-send");
+  await app.waitFor("id:chat");
+  await app.press("id:recall-send");
   expect(app.value("id:composer")).toBe(job);
   await app.keyboard.press("mod+enter");
   await app.clock!.runFor(8000);
   await app.waitUntil(() => posts.length === 1);
   expect(posts[0].text).toBe(job);
+  await app.press("id:nav-today");
   await app.press("id:next-check");
   await app.waitFor("id:page-automation");
 });

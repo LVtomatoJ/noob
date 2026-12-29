@@ -21,8 +21,9 @@ How Noob looks and why. [`app/ui/README.md`](app/ui/README.md) covers the compon
 
 - A window puts Today, Automations and Chat first. Projects have one section for shortcuts and the full directory. Skills, Knowledge and Machines follow under Noob. Settings come last.
 - **A phone** has four tabs and, beside them, the key that hands over a job. Everything else is a page on top with a way back.
-- **A window** starts with the sidebar and a workspace. Today adds a list alongside an open item. A project opens straight from the sidebar, whose shortcuts give way to the searchable directory when All projects is open. Automations, Skills, Knowledge and Settings keep their lists beside the selection. Machines uses the whole workspace. The sidebar folds to its icons below 1024 points.
-- Today groups tasks by status with one list on screen. In a spacious window, decisions, problems and the next automations sit beside the work. In a narrower window, decisions and problems come first and automations follow the tasks. New questions leave the overview in place. In the overview, red marks the waiting count and recommended action. Commands belong to task details.
+- **A window** starts with the sidebar and a workspace. Today keeps its task list in place and opens details to the right. A project opens straight from the sidebar, whose shortcuts give way to the searchable directory when All projects is open. Automations, Skills, Knowledge and Settings keep their lists beside the selection. Machines uses the whole workspace. The sidebar folds to its icons below 1024 points.
+- Today groups tasks by status with one list on screen. On desktop, decisions, problems and the next automations sit beside the work. On a narrow tablet, decisions and problems come first and automations follow the tasks. New questions leave the overview in place. In the overview, red marks the waiting count and recommended action. With a detail open, decisions and problems stay within reach below the list and scroll independently. Only the detail offers answers. Commands belong to task details.
+- The field above the tasks is a shortcut to Chat. Both places show the same draft, attachments, reply and answering model. Sending from Today opens Chat at the new message. The field inside a task belongs to that task alone.
 - Handing over a job and searching are possible from everywhere (`Cmd+N`, `Cmd+K`), as is every answer (the number keys).
 
 ## Type
@@ -48,7 +49,7 @@ How Noob looks and why. [`app/ui/README.md`](app/ui/README.md) covers the compon
 
 ### Desktop navigation
 
-- A task opens beside its list immediately. Back restores the overview at the previous position. Nested pages use the system back gesture. The status selector uses the standard Segmented spring. The list changes in place.
+- Opening a task narrows the work area as the detail opens on the right. The composer, status selector and rows keep their order and scroll position. The selected row stays in view. Back gives the space back to Today. The width change uses `duration.settle` and skips travel with reduced motion. Switching rows updates the selection and detail immediately. Nested pages use the system back gesture. The status selector uses the standard Segmented spring.
 - Sidebar shortcuts, task rows and project actions share the usual press and hover feedback (`duration.quick`) and immediate keyboard focus. Project menus use `menuEnter`. Pinning, reordering and folding replace rows immediately. Reduced motion keeps the selection and focus without travel.
 
 ### Task assignment and advanced settings

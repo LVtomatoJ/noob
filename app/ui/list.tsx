@@ -87,6 +87,7 @@ type RowProps = {
   under?: JSX.Element;
   minHeight?: number;
   disabled?: boolean;
+  selected?: boolean;
   onPress?: () => void;
   /** Its context menu, `MenuRow`s. */
   menu?: JSX.Element;
@@ -101,19 +102,19 @@ export function Row(props: RowProps) {
   const inset = () => (props.lead || props.icon ? pad() + (dense() ? 20 : 28) + gap() : pad());
   const second = () => (props.you ? colors.onYou : colors.muted);
   const split = "beside" in props;
-  const hover = () => (props.onPress && !props.disabled ? { backgroundColor: props.you ? "rgba(74,10,0,0.14)" : colors.codeFill } : undefined);
+  const hover = () => (props.onPress && !props.disabled && !props.selected ? { backgroundColor: props.you ? "rgba(74,10,0,0.14)" : colors.codeFill } : undefined);
   const row = (open: () => boolean) => (
     <View
       testID={props.testID}
       role={props.onPress ? "button" : undefined}
       accessibilityLabel={props.onPress ? props.label : undefined}
-      accessibilityState={props.onPress && props.disabled ? { disabled: true } : undefined}
+      accessibilityState={props.onPress && props.disabled ? { disabled: true } : props.selected !== undefined ? { selected: props.selected } : undefined}
       onPress={props.onPress && (() => { if (!props.disabled) props.onPress!(); })}
       hoverStyle={split ? undefined : hover()}
       activeStyle={props.onPress && !props.disabled ? { backgroundColor: props.you ? colors.youFill : colors.wash } : undefined}
       focusStyle={props.onPress ? focusRing(-3) : undefined}
       style={{ minHeight: props.minHeight ?? (props.sub || (split && !dense()) ? (dense() ? 54 : 60) : dense() ? 42 : 50), flexDirection: props.under ? "column" : "row", alignItems: props.under ? "stretch" : "center", gap: props.under ? 0 : gap(), paddingLeft: pad(), paddingRight: split ? 0 : 14, paddingVertical: dense() ? 8 : 9, borderRadius: 0, ...(split ? { flex: 1, minWidth: 0 } : {}),
-        backgroundColor: open() ? colors.wash : "transparent", opacity: props.disabled ? 0.45 : 1, transitionProperty: "background-color", transitionDuration: duration.quick }}
+        backgroundColor: props.selected ? colors.selected : open() ? colors.wash : "transparent", opacity: props.disabled ? 0.45 : 1, transitionProperty: "background-color", transitionDuration: duration.quick }}
     >
       <If when={!split}><RowLine inset={inset()} you={props.you} /></If>
       {props.under ? (
@@ -176,7 +177,7 @@ export function ListGroup(props: { title?: string; trailing?: string; you?: bool
   );
 }
 /** One row of it. `selected`: it is what the last column shows. */
-export function ListRow(props: RowProps & { selected?: boolean }) {
+export function ListRow(props: RowProps) {
   const lead = () => props.lead ?? (props.icon ? <Icon name={props.icon} size={dense() ? 18 : 21} tint={props.you ? colors.onYou : props.iconTint ?? colors.text} /> : null);
   const second = () => (props.you ? colors.onYou : colors.muted);
   const split = "beside" in props;
