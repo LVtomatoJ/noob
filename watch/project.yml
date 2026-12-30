@@ -48,7 +48,7 @@ targets:
     sources:
       - path: NoobWatchTests
       - path: Shared
-        excludes: [Complications.swift, NoobMark.swift, NoobTheme.swift]
+        excludes: [Complications.swift, NoobMark.swift, NoobTheme.swift, PrivacyInfo.xcprivacy]
       - path: NoobWatch/WatchStore.swift
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.lvtomatoj.noop.watch.tests
