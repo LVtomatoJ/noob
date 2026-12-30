@@ -597,8 +597,8 @@ function OneAutomation(props: { desk: Desk; id: string }) {
     (x.autonomy_own ?? (x.project ? areaAutonomy(d.settings.view()!, x.project) : null) ?? d.settings.view()!.effective.autonomy) === "onboarding" && !neverWaits(x) ? L("While it is onboarding, each scheduled run waits for your approval. “Run now” does not.", "还在学习期：按时间开始的每次运行要你先批准，「现在运行」不用。") : "",
   ].filter(Boolean).join(L(" ", ""));
   const noPrompt = (x: Automation) => x.task === undefined ? L("Update Noob on the primary to see and change the instructions.", "更新主控机上的 Noob 后就能查看和修改内容。")
-    : x.each ? L("Each machine reads what you wrote to Claude Code and Codex, removes the keys and passwords it recognises and summarises your preferences locally. Machines where you declined skip this.", "每台机器读你在那里写给 Claude Code 和 Codex 的话，去掉认得出的密钥和密码，在本机把偏好总结进知识库。安装时你没同意的机器不读这些对话。")
-      + (d.wide() ? L(" To change it, run “noob edit config.local.toml” there and set history under [learn].", "想改的话，在那台机器上运行「noob edit config.local.toml」，改 [learn] 下的 history。") : "")
+    : x.each ? L("Each machine reads what you wrote to Claude Code and Codex, removes the keys and passwords it recognises and summarises your preferences locally. Machines where you declined skip this. What you wrote to Antigravity is read only where you allowed that separately.", "每台机器读你在那里写给 Claude Code 和 Codex 的话，去掉认得出的密钥和密码，在本机把偏好总结进知识库。安装时你没同意的机器不读这些对话。写给 Antigravity 的话要你在那台机器上另外同意才读。")
+      + (d.wide() ? L(" To change it, run “noob edit config.local.toml” there and set history (Claude Code and Codex) or antigravity under [learn].", "想改的话，在那台机器上运行「noob edit config.local.toml」，改 [learn] 下的 history（Claude Code 和 Codex）或 antigravity。") : "")
     : works(x) ? L("The primary supplies the instructions.", "运行内容由主控机提供。") : L("A program does this. There are no instructions to edit.", "由程序完成，这里没有要写的内容。");
   const scheduleTitle = () => L("Schedule", "时间");
   const scheduleEditor = () => <Schedule plan={planNow()} onChange={plan.set} zone={zoneNote(c.clock())} />;

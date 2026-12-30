@@ -189,9 +189,10 @@ prompt = "Is memory/focus.md still true? Compare it with last week's journal and
 
 [[routine]]
 name = "learn"
-kind = "learn"                        # what the owner prefers and decides: runs on EVERY machine over its local Claude/Codex
+kind = "learn"                        # what the owner prefers and decides: runs on EVERY machine over its local Claude/Codex/Antigravity
                                       # history (incremental); the history itself stays on that machine. Each machine
                                       # asks at its install: `[learn] history` in its config.local.toml
+                                      # for Claude Code and Codex, `[learn] antigravity` for Antigravity (off unless true)
 every = "daily 04:00"
 
 [[routine]]

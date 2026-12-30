@@ -4,7 +4,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { P } from "../src/core";
-import { collect, ownerText, readClaude, readCodex, redact, strippers } from "../src/sessions";
+import { collect, ownerText, readAgy, readClaude, readCodex, redact, strippers } from "../src/sessions";
 
 // Fake values, assembled so the source never holds anything key-shaped.
 const body = (n: number) => "aB3".repeat(n).slice(0, n);
@@ -165,6 +165,42 @@ test("collect: a machine whose owner said no keeps its conversations to itself, 
   expect(collect({ learn: { ...learn, history: false } } as any)).toMatchObject({ turns: 0, sessions: 0 });
   expect(collect({ learn: { ...learn, history: false } } as any, { full: true })).toMatchObject({ turns: 0, sessions: 0 });
   expect(collect({ learn: { ...learn, history: true } } as any).turns).toBe(1);
+  rmSync(local);
+});
+
+test("collect: Antigravity is read only after a yes of its own, and then only what was typed there", () => {
+  const dir = mkdtempSync(join(tmpdir(), "noob-learn-")), local = P("config.local.toml");
+  const claude = join(dir, "claude", "-home-me-proj", "s.jsonl"), agy = join(dir, "agy", "history.jsonl");
+  mkdirSync(join(claude, ".."), { recursive: true }); mkdirSync(join(agy, "..", "brain", "c1"), { recursive: true });
+  writeFileSync(claude, JSON.stringify(claudeUser("把按钮对齐")) + "\n");
+  utimesSync(claude, new Date(Date.now() - 1_800_000), new Date(Date.now() - 1_800_000));
+  const at = Date.now() - 60_000;
+  const typed = (display: string, over: object = {}) => JSON.stringify({ display, timestamp: at, workspace: "/home/me/shop", conversationId: "c1", ...over }) + "\n";
+  writeFileSync(agy, typed("标题再短一点", { conversationId: undefined }) + typed("标题再短一点") + typed("/model", { type: "slash_command" }) + typed("You are Noob, an agent. Do the task.")
+    + typed(`用这个 ${googleNew}`, { conversationId: "c2" }) + typed("[bot message] build done") + typed("no time", { timestamp: null }) + "null\n{broken\n");
+  writeFileSync(join(agy, "..", "brain", "c1", "transcript.jsonl"), typed("Written by a program"));
+  const learn = { claude_dir: join(dir, "claude"), codex_dir: join(dir, "codex"), antigravity_dir: join(dir, "agy"), strip: ["^\\[bot message\\].*"] };
+  const read = (more: object, opts = { full: true }) => { const r = collect({ learn: { ...learn, ...more } } as any, opts); return { ...r, text: r.file ? readFileSync(r.file, "utf8") : "" }; };
+  rmSync(local, { force: true });
+  expect(read({ antigravity: true })).toMatchObject({ turns: 0, sessions: 0 }); // an install that stopped before it could ask
+  mkdirSync(P(), { recursive: true }); writeFileSync(local, "");
+  for (const no of [{}, { history: true }, { history: true, antigravity: false }, { antigravity: "false" }]) {
+    const r = read(no);
+    expect([r.turns, r.text.includes("把按钮对齐"), r.text.includes("标题再短一点")]).toEqual([1, true, false]);
+  }
+  const r = read({ history: false, antigravity: true });
+  expect([r.turns, r.sessions, r.text.includes("把按钮对齐")]).toEqual([2, 2, false]);
+  expect(r.text).toContain("## shop");
+  expect(r.text).toContain("agy] 标题再短一点");
+  expect(r.text).not.toMatch(/Written by a program|bot message|You are Noob/);
+  expect(r.text).not.toContain(googleNew);
+  // it is one file for every conversation, so it is read while one goes on, and only what is new
+  const later = Date.now() + 5_000;
+  appendFileSync(agy, typed("颜色再淡一点", { timestamp: later }));
+  utimesSync(agy, new Date(later), new Date(later));
+  const next = read({ history: false, antigravity: true }, { full: false });
+  expect([next.turns, next.text.includes("颜色再淡一点"), next.text.includes("标题再短一点")]).toEqual([1, true, false]);
+  expect(readAgy(agy).map((t) => t.text)).toContain("[bot message] build done"); // nothing is cut unless the owner says so
   rmSync(local);
 });
 

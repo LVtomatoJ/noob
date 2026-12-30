@@ -1,4 +1,4 @@
-// Learn the owner: extract the owner's own words from local Claude Code / Codex session history
+// Learn the owner: extract the owner's own words from local Claude Code / Codex / Antigravity history
 // (instructions, corrections, vetoes, trade-offs, taste) into a redacted digest that an agent distills
 // into memory/taste.md + principles. Raw transcripts never leave this machine; only the distilled
 // principles are synced to the shared data.
@@ -30,7 +30,7 @@ function hubInteractions(since: string): string {
 const STATE = join(HOME_DIR, "learn", "state.json");
 const OUT = join(HOME_DIR, "learn");
 
-type Turn = { ts: string; project: string; tool: "claude" | "codex"; text: string; prev?: string };
+type Turn = { ts: string; project: string; tool: "claude" | "codex" | "agy"; text: string; prev?: string; session?: string };
 
 // ---------------------------------------------------------------- redaction
 const SECRET = [
@@ -136,6 +136,24 @@ export function readCodex(file: string, strip: RegExp[] = []): Turn[] {
   return out;
 }
 
+/** Antigravity keeps what was typed at its prompt, from every conversation, in one file. Headless runs, Noob's own among them,
+ *  are not in it. Its folders per conversation (`brain/`) mix them in, so they are not read, and a turn has no `prev`. */
+export function readAgy(file: string, strip: RegExp[] = []): Turn[] {
+  const out: Turn[] = [], seen = new Set<string>();
+  for (const line of readFileSync(file, "utf8").split("\n")) {
+    if (!line) continue;
+    let l: any; try { l = JSON.parse(line); } catch { continue; }
+    if (l?.type || typeof l?.display !== "string" || !Number.isFinite(l.timestamp)) continue; // a type: a slash command
+    const key = `${l.timestamp}\n${l.display}`; // a conversation's first message is there twice, without and with its id
+    const t = seen.has(key) ? null : ownerText(l.display, strip);
+    seen.add(key);
+    if (t) out.push({ ts: new Date(l.timestamp).toISOString(), project: basename(String(l.workspace ?? "")) || "antigravity", tool: "agy", text: t, session: l.conversationId });
+  }
+  return out;
+}
+const agyHistory = (cfg: Cfg) => join((cfg.learn?.antigravity_dir ?? join(homedir(), ".gemini", "antigravity-cli")).replace(/^~/, homedir()), "history.jsonl");
+export const hasAgyHistory = (cfg: Cfg): boolean => existsSync(agyHistory(cfg));
+
 function walk(dir: string, re: RegExp, acc: string[] = []): string[] {
   if (!existsSync(dir)) return acc;
   for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -153,19 +171,23 @@ export function collect(cfg: Cfg, opts: { full?: boolean; maxChars?: number } = 
   const claudeDir = (roots.claude_dir ?? join(homedir(), ".claude", "projects")).replace(/^~/, homedir());
   const codexDir = (roots.codex_dir ?? join(homedir(), ".codex", "sessions")).replace(/^~/, homedir());
   // without their yes, only what they wrote and answered in Noob
-  const files = !mayRead(cfg) ? [] : [...walk(claudeDir, /\.jsonl$/).map((f) => ["claude", f] as const), ...walk(codexDir, /\.jsonl$/).map((f) => ["codex", f] as const)];
+  const files = [
+    ...(!mayRead(cfg) ? [] : [...walk(claudeDir, /\.jsonl$/).map((f) => ["claude", f] as const), ...walk(codexDir, /\.jsonl$/).map((f) => ["codex", f] as const)]),
+    ...(mayReadAgy(cfg) && hasAgyHistory(cfg) ? [["agy", agyHistory(cfg)] as const] : []),
+  ];
   const turns: Turn[] = [], strip = strippers(cfg);
   let sessions = 0;
   for (const [tool, f] of files) {
     const m = statSync(f).mtimeMs;
     const seen = typeof state[f] === "number" ? state[f] : 0;
     if (seen >= m) continue;
-    if (Date.now() - m < 10 * 60_000) continue; // skip live sessions
+    if (tool !== "agy" && Date.now() - m < 10 * 60_000) continue; // skip live sessions; Antigravity's one file is live whenever any of them is
     const project = tool === "claude" ? basename(join(f, "..")).replace(/^-(home|Users)-[^-]+-/, "").replace(/^work-/, "").replace(/--claude-worktrees-.*$/, "") : "";
     // Anything appended (compaction, attachments) bumps mtime; only turns written after the last read are new.
-    const t = (tool === "claude" ? readClaude(f, project, strip) : readCodex(f, strip)).filter((x) => !seen || Date.parse(x.ts) > seen);
+    const t = (tool === "claude" ? readClaude(f, project, strip) : tool === "agy" ? readAgy(f, strip) : readCodex(f, strip)).filter((x) => !seen || Date.parse(x.ts) > seen);
     state[f] = m;
-    if (t.length) { sessions++; turns.push(...t); }
+    sessions += new Set(t.map((x) => x.session)).size;
+    turns.push(...t);
   }
   const hubSince = opts.full ? "" : (state.__hub_since as unknown as string) ?? "";
   const hub = existsSync(P("decisions")) ? hubInteractions(hubSince) : "";
@@ -195,8 +217,12 @@ export function collect(cfg: Cfg, opts: { full?: boolean; maxChars?: number } = 
  *  config.local.toml. Without that file the install stopped before it could ask; a file that says nothing is from a machine set up
  *  before there was a question, which goes on as it was. */
 export const mayRead = (cfg: Cfg): boolean => cfg.learn?.history !== false && existsSync(P("config.local.toml"));
+/** Antigravity's have a yes of their own: a yes to the other two, or a machine that was never asked, does not cover them. */
+export const mayReadAgy = (cfg: Cfg): boolean => cfg.learn?.antigravity === true && existsSync(P("config.local.toml"));
 export const HISTORY_OFF = () => L("Your Claude Code and Codex conversations on this machine are left alone. To let Noob learn from them: noob edit config.local.toml, and set history = true under [learn].",
   "Noob 不读你在这台机器上和 Claude Code、Codex 的对话。以后想让它从中学习：运行 noob edit config.local.toml，把 [learn] 下的 history 改成 true。");
+export const AGY_HISTORY_OFF = () => L("What you wrote to Antigravity on this machine is left alone. To let Noob learn from it: noob edit config.local.toml, and set antigravity = true under [learn].",
+  "Noob 不读你在这台机器上写给 Antigravity 的话。以后想让它从中学习：运行 noob edit config.local.toml，把 [learn] 下的 antigravity 改成 true。");
 
 export const LEARN_PROMPT = (digest: string) => `Learn the owner. Read the redacted digest of the owner's own messages to AI coding agents at:
 ${digest}

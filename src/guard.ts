@@ -36,7 +36,7 @@ const lastHost = () => { try { return hostName(parse("config.local.toml", read(j
 function same(rel: string, a: string | null, b: string | null): boolean {
   if (a === b || rel !== "config.local.toml") return a === b;
   try {
-    const rules = (t: string | null) => { const c = parse(rel, t); return JSON.stringify([c.autonomy, c.gates, c.judge, c.clis, c.routine, c.slack, c.discord, c.learn?.history, c.host?.name]); };
+    const rules = (t: string | null) => { const c = parse(rel, t); return JSON.stringify([c.autonomy, c.gates, c.judge, c.clis, c.routine, c.slack, c.discord, c.learn?.history, c.learn?.antigravity, c.host?.name]); };
     return rules(a) === rules(b);
   } catch { return false; }
 }

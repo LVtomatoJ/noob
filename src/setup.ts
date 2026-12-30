@@ -7,7 +7,7 @@ import { type Cfg, CODE, DATA, HOME_DIR, L, P, commitPush, hostName, isCloudDepl
 import { acceptNew, acceptRule } from "./guard";
 import { machineName } from "./machine";
 import { sample } from "./resources";
-import { HISTORY_OFF } from "./sessions";
+import { AGY_HISTORY_OFF, hasAgyHistory, HISTORY_OFF } from "./sessions";
 import { taskTmpEnv } from "./tasktmp";
 
 const STATE_DIRS = [
@@ -143,9 +143,14 @@ machines share. The text itself goes nowhere else.`, `
 Noob 可以从你在这台机器上和 Claude Code、Codex 的对话里学习你的偏好。
 它每天夜里读你新说的话，加上前一条 AI 回复的片段；第一次会读已有的对话。
 认得出的密钥和密码会先去掉，其余交给你在这台机器上用的 AI 总结，结论记进 Noob 的记忆，你的所有机器共用。原文不会发到别处。`));
-  const history = /^(?:y|是|好|可以)/i.test(ask(L("May it read them? [y/N]", "允许它读吗？[y/N]")));
+  const yes = (question: string) => /^(?:y|是|好|可以)/i.test(ask(question));
+  const history = yes(L("May it read them? [y/N]", "允许它读吗？[y/N]"));
   if (!history) console.log(HISTORY_OFF());
-  writeFileSync(P("config.local.toml"), `# per-machine overrides & secrets (never synced)\n[host]\n# name = "${me}"\n# caps = []\n# max_parallel = 3\n\n[notify]\n# slack_bot_token = ""\n# discord_bot_token = ""\n\n[learn]\nhistory = ${history}   # may Noob learn from your Claude Code and Codex conversations on this machine\n`);
+  // a question of its own, and only where Antigravity was used
+  const agy = hasAgyHistory({}), antigravity = agy && yes(L("May it learn the same way from what you typed to Antigravity here? It takes your words only, not the replies. [y/N]",
+    "你在这台机器上写给 Antigravity 的话，也允许它这样学习吗？只读你写的，不读回复。[y/N]"));
+  if (agy && !antigravity) console.log(AGY_HISTORY_OFF());
+  writeFileSync(P("config.local.toml"), `# per-machine overrides & secrets (never synced)\n[host]\n# name = "${me}"\n# caps = []\n# max_parallel = 3\n\n[notify]\n# slack_bot_token = ""\n# discord_bot_token = ""\n\n[learn]\nhistory = ${history}   # may Noob learn from your Claude Code and Codex conversations on this machine\nantigravity = ${antigravity}   # and from what you typed to Antigravity here\n`);
   acceptRule("config.local.toml"); // the answer is the owner's, also while a run goes on here
 }
 
