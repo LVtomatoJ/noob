@@ -131,6 +131,7 @@ Installations from before skills had agents with roles. `noob migrate` shows wha
 | `app/App.tsx`, `app/shell.tsx` | the NSH client: sign-in and window; the places, the pages open in them, keys and notifications |
 | `app/pages/` | the places and pages: today, projects, automations, skills, knowledge, machines, chat; handing over a job, search |
 | `app/desk.ts`, `app/parts.tsx`, `app/ui/` | what a page is given, the pieces pages share, the component layer ([`DESIGN.md`](../DESIGN.md)) |
+| `watch/` | the watchOS companion: decisions, tasks, dictation, and the WidgetKit complication ([watch.md](watch.md)) |
 | `templates/` | default config, policies and memory seeded into a new install, and the shipped skills |
 | `presets/routines.toml` | optional automations to copy |
 

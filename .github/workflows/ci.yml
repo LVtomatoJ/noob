@@ -27,6 +27,9 @@ jobs:
       - run: git config --global user.name ci && git config --global user.email ci@ci
       - run: ./test/e2e.sh
       - run: ./test/skills-e2e.sh
+      - name: Watch logic tests
+        if: runner.os == 'macOS'
+        run: xcodebuild -project watch/NoobWatch.xcodeproj -scheme NoobWatchLogicTests -destination 'platform=macOS' test
   # The client's `nsh test` on the NSH that `release.yml` packages with (repository variable NSH_VERSION), so
   # an nsh change that breaks the app shows up here instead of at release time. Same image as the release
   # Linux job, so the runtime it builds and caches links the same glibc. Pull requests from forks do not get

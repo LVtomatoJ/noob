@@ -62,11 +62,51 @@ security list-keychains -d user -s "$keychain" $(security list-keychains -d user
 identity=$(security find-identity -v -p codesigning "$keychain" | awk '/Apple Distribution/ && !n++ { print $2 }')
 [ -n "$identity" ] || { echo "no valid Apple Distribution identity in IOS_CERT_P12" >&2; exit 1; }
 
-# What the app embeds first, then the app.
-find "$app" -mindepth 1 \( -name '*.framework' -o -name '*.dylib' -o -name '*.appex' \) -print0 |
+# The watch companion, when its two profiles are in the testflight environment. Without them the iPhone app ships alone.
+watch="$app/Watch/NoobWatch.app"
+widget="$watch/PlugIns/NoobWatchWidget.appex"
+if [ -d "$watch" ] && [ -n "${IOS_WATCH_PROFILE:-}" ] && [ -n "${IOS_WATCH_WIDGET_PROFILE:-}" ]; then
+  sign_watch() {
+    local bundle="$1" profile="$2" id="$3"
+    base64 --decode <<< "$profile" > "$bundle/embedded.mobileprovision"
+    security cms -D -i "$bundle/embedded.mobileprovision" > "$work/watch.plist"
+    [ "$(plist Entitlements:application-identifier "$work/watch.plist")" = "$team.$id" ] || { echo "the profile is not for $id" >&2; exit 1; }
+    cat > "$work/watch-entitlements.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>application-identifier</key><string>$team.$id</string>
+  <key>com.apple.developer.team-identifier</key><string>$team</string>
+  <key>beta-reports-active</key><true/>
+  <key>get-task-allow</key><false/>
+  <key>com.apple.security.application-groups</key>
+  <array><string>group.com.lvtomatoj.noop</string></array>
+</dict>
+</plist>
+EOF
+    codesign -f -s "$identity" --keychain "$keychain" --entitlements "$work/watch-entitlements.plist" --generate-entitlement-der "$bundle"
+  }
+  [ -d "$widget" ] && sign_watch "$widget" "$IOS_WATCH_WIDGET_PROFILE" com.lvtomatoj.noop.watchkitapp.widget
+  sign_watch "$watch" "$IOS_WATCH_PROFILE" com.lvtomatoj.noop.watchkitapp
+else
+  rm -rf "$app/Watch"
+  echo "watch: skipped"
+fi
+
+# What the app embeds first, then the app. The watch app is signed already: once more without its entitlements would take
+# the App Group from the widget.
+find "$app" -mindepth 1 -path "$app/Watch" -prune -o \( -name '*.framework' -o -name '*.dylib' -o -name '*.appex' \) -print0 |
   xargs -0 -I{} codesign -f -s "$identity" --keychain "$keychain" {}
 codesign -f -s "$identity" --keychain "$keychain" --entitlements "$work/entitlements.plist" --generate-entitlement-der "$app"
 codesign --verify --strict "$app"
+if [ -d "$watch" ]; then
+  for bundle in "$watch" "$widget"; do
+    codesign --verify --strict "$bundle"
+    codesign -d --entitlements - --xml "$bundle" 2> /dev/null | grep group.com.lvtomatoj.noop > /dev/null || { echo "$bundle lost its App Group" >&2; exit 1; }
+  done
+  echo "watch: signed"
+fi
 unreadable=$(find "$app" ! -perm -444)
 [ -z "$unreadable" ] || { printf 'not readable by everyone:\n%s\n' "$unreadable" >&2; exit 1; }
 bash "$repo/scripts/check-ios-sdk.sh" "$app/$(plist CFBundleExecutable "$app/Info.plist")"

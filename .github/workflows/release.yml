@@ -13,6 +13,9 @@ on:
       - scripts/prepare-client-release.py
       - scripts/check-ios-sdk.sh
       - scripts/release-ios-testflight.sh
+      - scripts/embed-watch.sh
+      - watch/**
+      - app/native-watch.ts
       - scripts/check-macos-websocket.py
       - scripts/package-macos-client.sh
       - scripts/check-linux-runtime.sh
@@ -222,6 +225,7 @@ jobs:
           out="$RUNNER_TEMP/out"
           nsh package --target ios --build "$build" --app-version "$version" -o "$out"
           bash scripts/check-ios-sdk.sh "$out/Noob.app/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$out/Noob.app/Info.plist")"
+          VERSION="$version" BUILD="$build" bash scripts/embed-watch.sh "$out/Noob.app" watchos
           mkdir "$out/Payload" && mv "$out/Noob.app" "$out/Payload/"
           (cd "$out" && zip -qry "$GITHUB_WORKSPACE/noop-ios-unsigned.ipa" Payload)
       - uses: actions/upload-artifact@v4
@@ -254,6 +258,8 @@ jobs:
           IOS_CERT_P12: ${{ secrets.IOS_CERT_P12 }}
           IOS_CERT_PASSWORD: ${{ secrets.IOS_CERT_PASSWORD }}
           IOS_PROFILE: ${{ secrets.IOS_PROFILE }}
+          IOS_WATCH_PROFILE: ${{ secrets.IOS_WATCH_PROFILE }}
+          IOS_WATCH_WIDGET_PROFILE: ${{ secrets.IOS_WATCH_WIDGET_PROFILE }}
           APP_STORE_KEY: ${{ secrets.APP_STORE_KEY }}
           NSH_APP_STORE_KEY_ID: ${{ secrets.APP_STORE_KEY_ID }}
           NSH_APP_STORE_ISSUER_ID: ${{ secrets.APP_STORE_ISSUER_ID }}

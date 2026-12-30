@@ -53,6 +53,11 @@ elif args.channel == 'testflight':
     if none not in text:
         parser.error(f'{source} has no line "{none}"')
     source.write_text(text.replace(none, 'import { Push as native } from "nsh-extra";\nexport const Push: NativePush | null = native;'))
+    watch, none = args.app / 'native-watch.ts', 'export const Watch: NativeWatch | null = null;'
+    text = watch.read_text()
+    if none not in text:
+        parser.error(f'{watch} has no line "{none}"')
+    watch.write_text(text.replace(none, 'import { Watch as native } from "noob-push-answers";\nexport const Watch: NativeWatch | null = native;'))
 # The Linux package goes without WebKitGTK, which NSH links in as soon as the app can make a web view: there an agent's
 # page is opened as a file. Installed Linux apps also run the update package, where `WebView.available()` says no.
 if args.target == 'linux':

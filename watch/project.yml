@@ -1,0 +1,56 @@
+name: NoobWatch
+options:
+  bundleIdPrefix: com.lvtomatoj.noop
+  deploymentTarget:
+    watchOS: "11.0"
+    macOS: "14.0"
+  createIntermediateGroups: true
+settings:
+  MARKETING_VERSION: "1.0.1"
+  CURRENT_PROJECT_VERSION: "1"
+  SWIFT_VERSION: "5.0"
+targets:
+  NoobWatch:
+    type: application
+    platform: watchOS
+    sources:
+      - path: NoobWatch
+      - path: Shared
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.lvtomatoj.noop.watchkitapp
+      PRODUCT_NAME: NoobWatch
+      INFOPLIST_FILE: NoobWatch/Info.plist
+      CODE_SIGN_ENTITLEMENTS: NoobWatch/NoobWatch.entitlements
+      ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      TARGETED_DEVICE_FAMILY: "4"
+      SDKROOT: watchos
+      SKIP_INSTALL: YES
+    dependencies:
+      - target: NoobWatchWidget
+        embed: true
+  NoobWatchWidget:
+    type: app-extension
+    platform: watchOS
+    sources:
+      - path: NoobWatchWidget
+      - path: Shared
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.lvtomatoj.noop.watchkitapp.widget
+      PRODUCT_NAME: NoobWatchWidget
+      INFOPLIST_FILE: NoobWatchWidget/Info.plist
+      CODE_SIGN_ENTITLEMENTS: NoobWatchWidget/NoobWatchWidget.entitlements
+      TARGETED_DEVICE_FAMILY: "4"
+      SDKROOT: watchos
+      SKIP_INSTALL: YES
+  NoobWatchLogicTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: NoobWatchTests
+      - path: Shared
+        excludes: [Complications.swift, NoobMark.swift, NoobTheme.swift]
+      - path: NoobWatch/WatchStore.swift
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.lvtomatoj.noop.watch.tests
+      GENERATE_INFOPLIST_FILE: YES
+      SDKROOT: macosx

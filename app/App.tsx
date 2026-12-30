@@ -12,6 +12,7 @@ import { DEMO_EMAIL, isDemo } from "./demo";
 import { signedInTo } from "./desk";
 import { lang, L } from "./i18n";
 import { themePref, setTheme, toggleTheme, pickLang } from "./look";
+import { shareWatch } from "./native-watch";
 import { showing, closeNotification, setBadge } from "./push";
 import { clearDocCache } from "./reader";
 import { Shell } from "./shell";
@@ -28,6 +29,7 @@ function Connected(props: { config: Config; boxes: Boxes; openRef: string | null
   cleanup(hub.dispose);
   // The service worker answers decisions from notifications with the session.
   hostCall("setSession", { session: props.config.token, origin: props.config.url });
+  shareWatch(props.config.url, props.config.token, isDemo(props.config.url));
   // A 401 on any call: the session is gone, back to the login.
   effect(() => {
     if (hub.conn() === "unauthorized") props.onExpired();
@@ -45,6 +47,7 @@ function Connected(props: { config: Config; boxes: Boxes; openRef: string | null
         const off = await hostCall<{ endpoint: string | null }>("pushDisable");
         if (off?.endpoint) await hub.api("POST", "/api/push/unsubscribe", { endpoint: off.endpoint });
         await hostCall("setSession", { session: null });
+        shareWatch(null);
         for (const id of [...showing]) closeNotification(id);
         setBadge(0);
         await hub.logout();
@@ -123,6 +126,7 @@ function App() {
     }
     email.set((await Storage.getItem(KEYS.email)) ?? untracked(email));
     notice.set(message);
+    shareWatch(null);
     config.set(null);
     for (const url of [here, real]) if (url) await forgetKept(url); // the hub is gone by now and keeps nothing more
   }
