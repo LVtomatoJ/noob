@@ -76,7 +76,7 @@ mkdirSync(bin); mkdirSync(HOME);
 writeFileSync(join(bin, "codex"), FAKE); chmodSync(join(bin, "codex"), 0o755);
 const account: Account = { cli: "codex", name: "second", dir: HOME };
 const folder = (name: string) => { const dir = join(realpathSync(W), name); mkdirSync(dir, { recursive: true }); return dir; };
-const log = (): any[] => (existsSync(LOG) ? readFileSync(LOG, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []);
+const log = (): any[] => (existsSync(LOG) ? readFileSync(LOG, "utf8").split("\n").slice(0, -1).map((l) => JSON.parse(l)) : []);
 const sent = (method: string) => log().filter((m) => m.method === method).map((m) => m.params);
 const until = async (f: () => unknown) => { for (let i = 0; i < 400 && !f(); i++) await Bun.sleep(10); expect(f()).toBeTruthy(); };
 const running = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };

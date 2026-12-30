@@ -30,7 +30,8 @@ if (${cli === "agy"}) say({ event: "result", result: rule.error ? { status: "ERR
 else say({ type: "result", is_error: !!rule.error, result: rule.error ?? rule.out });
 `;
 const rules = (...r: Rule[]) => writeFileSync(join(dir, "rules.json"), JSON.stringify(r));
-const calls = (): { cli: string; account: string; args: string[]; told: string; cwd: string }[] => (existsSync(join(dir, "calls.jsonl")) ? readFileSync(join(dir, "calls.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []);
+/** Whole lines only: a CLI may be writing its own right now. */
+const calls = (): { cli: string; account: string; args: string[]; told: string; cwd: string }[] => (existsSync(join(dir, "calls.jsonl")) ? readFileSync(join(dir, "calls.jsonl"), "utf8").split("\n").slice(0, -1).map((l) => JSON.parse(l)) : []);
 const NOTE = "你在旁听", noted = (cards: object[] = [], o: object = {}) => JSON.stringify({ name: "shop talk", now: -1, cards: cards.map((c) => ({ at: -1, ...c })), ...o });
 const FLOW: Flat = { type: "flow", title: "Checkout", items: [{ label: "cart", icon: "box" }, { label: "pay", icon: "money", value: "12 USD" }] };
 
