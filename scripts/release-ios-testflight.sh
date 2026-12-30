@@ -62,6 +62,39 @@ security list-keychains -d user -s "$keychain" $(security list-keychains -d user
 identity=$(security find-identity -v -p codesigning "$keychain" | awk '/Apple Distribution/ && !n++ { print $2 }')
 [ -n "$identity" ] || { echo "no valid Apple Distribution identity in IOS_CERT_P12" >&2; exit 1; }
 
+# The watch companion, when its two profiles are in the testflight environment. Without them the iPhone app ships alone.
+watch="$app/Watch/NoobWatch.app"
+widget="$watch/PlugIns/NoobWatchWidget.appex"
+if [ -d "$watch" ] && [ -n "${IOS_WATCH_PROFILE:-}" ] && [ -n "${IOS_WATCH_WIDGET_PROFILE:-}" ]; then
+  sign_watch() {
+    local bundle="$1" profile="$2" id="$3"
+    base64 --decode <<< "$profile" > "$bundle/embedded.mobileprovision"
+    security cms -D -i "$bundle/embedded.mobileprovision" > "$work/watch.plist"
+    [ "$(plist Entitlements:application-identifier "$work/watch.plist")" = "$team.$id" ] || { echo "the profile is not for $id" >&2; exit 1; }
+    cat > "$work/watch-entitlements.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>application-identifier</key><string>$team.$id</string>
+  <key>com.apple.developer.team-identifier</key><string>$team</string>
+  <key>beta-reports-active</key><true/>
+  <key>get-task-allow</key><false/>
+  <key>com.apple.security.application-groups</key>
+  <array><string>group.com.lvtomatoj.noop</string></array>
+</dict>
+</plist>
+EOF
+    codesign -f -s "$identity" --keychain "$keychain" --entitlements "$work/watch-entitlements.plist" --generate-entitlement-der "$bundle"
+  }
+  [ -d "$widget" ] && sign_watch "$widget" "$IOS_WATCH_WIDGET_PROFILE" com.lvtomatoj.noop.watchkitapp.widget
+  sign_watch "$watch" "$IOS_WATCH_PROFILE" com.lvtomatoj.noop.watchkitapp
+  echo "watch: signed"
+else
+  rm -rf "$app/Watch"
+  echo "watch: skipped"
+fi
+
 # What the app embeds first, then the app.
 find "$app" -mindepth 1 \( -name '*.framework' -o -name '*.dylib' -o -name '*.appex' \) -print0 |
   xargs -0 -I{} codesign -f -s "$identity" --keychain "$keychain" {}

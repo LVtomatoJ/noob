@@ -5,10 +5,18 @@ use nsh_core::prelude::*;
 
 #[cfg(target_os = "ios")]
 mod ios;
+#[cfg(target_os = "ios")]
+mod watch;
 
-/// Exports nothing: the entry is where a crate can watch the app start.
+/// The entry is where a crate can watch the app start. Watch.share is what the iPhone app calls.
 #[native_module("noob-push-answers")]
-fn native(_registry: &mut Registry) {
+fn native(registry: &mut Registry) {
     #[cfg(target_os = "ios")]
-    ios::install();
+    {
+        ios::install();
+        watch::install();
+        registry.module::<watch::Watch>();
+    }
+    #[cfg(not(target_os = "ios"))]
+    let _ = registry;
 }

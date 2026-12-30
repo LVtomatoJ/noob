@@ -1,0 +1,584 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		05054183BF0EA848859696B9 /* Complications.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C4FE772F0B3F405A911E539 /* Complications.swift */; };
+		08880CF20730B56C2D4A7F84 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6452FF67D7EFE8D48E2A372E /* RootView.swift */; };
+		0AD9049357459E262F8FBDF5 /* DecisionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7010B3F63BFE9538A2D9C534 /* DecisionsView.swift */; };
+		0D59952BDC72F0E8849A00A2 /* SessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 994952D1DE04479CAAAC417B /* SessionStore.swift */; };
+		14854979AD75BC763D4C6C90 /* SessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 994952D1DE04479CAAAC417B /* SessionStore.swift */; };
+		18FFE61DD7D5802D9BBA84E6 /* Cards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 172E5F366C7CFE2CDE104400 /* Cards.swift */; };
+		193C69D3C8B1A7E131F00134 /* NoobWatchWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = D480B16147B9B503BE00ED7A /* NoobWatchWidget.swift */; };
+		222F5F9F435090348E0F0C73 /* TasksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE41F4C9A3B2D0926550493F /* TasksView.swift */; };
+		228EF3ED5F6D8FBB9DA30BBD /* WatchStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12C81C5D58077518D034D29B /* WatchStore.swift */; };
+		2638F97718578585FBA2A40E /* ComposeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13F00C5BB66E189AF7319261 /* ComposeView.swift */; };
+		42675167CC269D068620D394 /* HubClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D53BE5F9E51CFDAE4841B85 /* HubClient.swift */; };
+		45927CCB76AA8E3D9B891D91 /* NoobWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7004529C3CA06CF26DBDDD60 /* NoobWatchApp.swift */; };
+		4ECAA7AAC6CE90E1EDCA2376 /* WatchLogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C52CA240BF8962478595B04 /* WatchLogicTests.swift */; };
+		4FEFA312D19788156B2C2F50 /* L10n.swift in Sources */ = {isa = PBXBuildFile; fileRef = 257589CA2C9939ED2AF3E0B5 /* L10n.swift */; };
+		52AD76DFECFB0FE97500DEB9 /* DemoData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B6921B4D156022DD25664EF /* DemoData.swift */; };
+		559615A8DA5C4D63DF9F67DD /* HubClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D53BE5F9E51CFDAE4841B85 /* HubClient.swift */; };
+		ACE45273CE61F7F74EFA240E /* Complications.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C4FE772F0B3F405A911E539 /* Complications.swift */; };
+		BE5B6DBF81E99253F465AB65 /* DemoData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B6921B4D156022DD25664EF /* DemoData.swift */; };
+		D4A209E619488DF635ED1717 /* Cards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 172E5F366C7CFE2CDE104400 /* Cards.swift */; };
+		D6157AAD8A81F88BF0E6E013 /* L10n.swift in Sources */ = {isa = PBXBuildFile; fileRef = 257589CA2C9939ED2AF3E0B5 /* L10n.swift */; };
+		E0347970C2E1F8408438DB8D /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = F16254E780145403F6DB3920 /* Models.swift */; };
+		E5BB3527677032D0065F9CD2 /* SessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 994952D1DE04479CAAAC417B /* SessionStore.swift */; };
+		E7235D49E138142B85BE79C8 /* PhoneLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2786927017BAC9FCE41D308 /* PhoneLink.swift */; };
+		E7DF828247ECF1B1E2B96B29 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 23326728472090C0AB6077D4 /* Assets.xcassets */; };
+		EAC14F03B7A91D9EEF4D3699 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = F16254E780145403F6DB3920 /* Models.swift */; };
+		F61443D53AE4D963BB1B1D5A /* NoobWatchWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 20536F6905B765ADA4C3E32D /* NoobWatchWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		F69C011E8DADE92A057941B1 /* DemoData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B6921B4D156022DD25664EF /* DemoData.swift */; };
+		FD844385D589D794D416C18F /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = F16254E780145403F6DB3920 /* Models.swift */; };
+		FE022F3FA8254E2F2E662530 /* L10n.swift in Sources */ = {isa = PBXBuildFile; fileRef = 257589CA2C9939ED2AF3E0B5 /* L10n.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		C7C336501CFB33A5466BA61D /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F83CF2A83EFBFFDAA3E830E6 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 0B2BDFC952C2E808E600873A;
+			remoteInfo = NoobWatchWidget;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		2984E46B51533D22E567D901 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				F61443D53AE4D963BB1B1D5A /* NoobWatchWidget.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		10BF32C4CEDFE16C36BC5A9C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		12C81C5D58077518D034D29B /* WatchStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchStore.swift; sourceTree = "<group>"; };
+		13F00C5BB66E189AF7319261 /* ComposeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposeView.swift; sourceTree = "<group>"; };
+		172E5F366C7CFE2CDE104400 /* Cards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Cards.swift; sourceTree = "<group>"; };
+		1D53BE5F9E51CFDAE4841B85 /* HubClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HubClient.swift; sourceTree = "<group>"; };
+		20536F6905B765ADA4C3E32D /* NoobWatchWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NoobWatchWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		23326728472090C0AB6077D4 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		257589CA2C9939ED2AF3E0B5 /* L10n.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = L10n.swift; sourceTree = "<group>"; };
+		2B6921B4D156022DD25664EF /* DemoData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoData.swift; sourceTree = "<group>"; };
+		307E0D989F4476B14F80A8AC /* NoobWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NoobWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		631AF76055EE19420748D57D /* NoobWatchWidget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NoobWatchWidget.entitlements; sourceTree = "<group>"; };
+		6452FF67D7EFE8D48E2A372E /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		7004529C3CA06CF26DBDDD60 /* NoobWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoobWatchApp.swift; sourceTree = "<group>"; };
+		7010B3F63BFE9538A2D9C534 /* DecisionsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecisionsView.swift; sourceTree = "<group>"; };
+		7C52CA240BF8962478595B04 /* WatchLogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchLogicTests.swift; sourceTree = "<group>"; };
+		9469AB8703CE0EA1F7BDB18F /* NoobWatch.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NoobWatch.entitlements; sourceTree = "<group>"; };
+		994952D1DE04479CAAAC417B /* SessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionStore.swift; sourceTree = "<group>"; };
+		9C4FE772F0B3F405A911E539 /* Complications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Complications.swift; sourceTree = "<group>"; };
+		A208B72CDC193F2B55705981 /* NoobWatchLogicTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NoobWatchLogicTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B2786927017BAC9FCE41D308 /* PhoneLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneLink.swift; sourceTree = "<group>"; };
+		CE6E9BB2B929E98948772135 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		D480B16147B9B503BE00ED7A /* NoobWatchWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoobWatchWidget.swift; sourceTree = "<group>"; };
+		F16254E780145403F6DB3920 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		FE41F4C9A3B2D0926550493F /* TasksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TasksView.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		1B20E8326B776F69BF5928B0 /* NoobWatchWidget */ = {
+			isa = PBXGroup;
+			children = (
+				10BF32C4CEDFE16C36BC5A9C /* Info.plist */,
+				631AF76055EE19420748D57D /* NoobWatchWidget.entitlements */,
+				D480B16147B9B503BE00ED7A /* NoobWatchWidget.swift */,
+			);
+			path = NoobWatchWidget;
+			sourceTree = "<group>";
+		};
+		40CE7EF820F92E0F883BD0E0 /* NoobWatchTests */ = {
+			isa = PBXGroup;
+			children = (
+				7C52CA240BF8962478595B04 /* WatchLogicTests.swift */,
+			);
+			path = NoobWatchTests;
+			sourceTree = "<group>";
+		};
+		4706CDE189AFD119F6D0888B = {
+			isa = PBXGroup;
+			children = (
+				C436C679AEF1A8512D10C53E /* NoobWatch */,
+				40CE7EF820F92E0F883BD0E0 /* NoobWatchTests */,
+				1B20E8326B776F69BF5928B0 /* NoobWatchWidget */,
+				E62C8D6935CE9628D8E11578 /* Shared */,
+				FAD284B3F6511E963670D299 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		C436C679AEF1A8512D10C53E /* NoobWatch */ = {
+			isa = PBXGroup;
+			children = (
+				23326728472090C0AB6077D4 /* Assets.xcassets */,
+				13F00C5BB66E189AF7319261 /* ComposeView.swift */,
+				7010B3F63BFE9538A2D9C534 /* DecisionsView.swift */,
+				CE6E9BB2B929E98948772135 /* Info.plist */,
+				9469AB8703CE0EA1F7BDB18F /* NoobWatch.entitlements */,
+				7004529C3CA06CF26DBDDD60 /* NoobWatchApp.swift */,
+				B2786927017BAC9FCE41D308 /* PhoneLink.swift */,
+				6452FF67D7EFE8D48E2A372E /* RootView.swift */,
+				FE41F4C9A3B2D0926550493F /* TasksView.swift */,
+				12C81C5D58077518D034D29B /* WatchStore.swift */,
+			);
+			path = NoobWatch;
+			sourceTree = "<group>";
+		};
+		E62C8D6935CE9628D8E11578 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				172E5F366C7CFE2CDE104400 /* Cards.swift */,
+				9C4FE772F0B3F405A911E539 /* Complications.swift */,
+				2B6921B4D156022DD25664EF /* DemoData.swift */,
+				1D53BE5F9E51CFDAE4841B85 /* HubClient.swift */,
+				257589CA2C9939ED2AF3E0B5 /* L10n.swift */,
+				F16254E780145403F6DB3920 /* Models.swift */,
+				994952D1DE04479CAAAC417B /* SessionStore.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		FAD284B3F6511E963670D299 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				307E0D989F4476B14F80A8AC /* NoobWatch.app */,
+				A208B72CDC193F2B55705981 /* NoobWatchLogicTests.xctest */,
+				20536F6905B765ADA4C3E32D /* NoobWatchWidget.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		0B2BDFC952C2E808E600873A /* NoobWatchWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 229F5092AEBFB8E27D156B54 /* Build configuration list for PBXNativeTarget "NoobWatchWidget" */;
+			buildPhases = (
+				C1341A364AD082A08CBBFC02 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = NoobWatchWidget;
+			packageProductDependencies = (
+			);
+			productName = NoobWatchWidget;
+			productReference = 20536F6905B765ADA4C3E32D /* NoobWatchWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		1468FB57E64079B0F849CDF8 /* NoobWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 97A3B56708248DC3B203DBE2 /* Build configuration list for PBXNativeTarget "NoobWatch" */;
+			buildPhases = (
+				94D8FF68ACAAAA0C7A3A7669 /* Sources */,
+				4AE0D0510AF134196E851B7B /* Resources */,
+				2984E46B51533D22E567D901 /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				5C39D02FAC2FF47D534FCD77 /* PBXTargetDependency */,
+			);
+			name = NoobWatch;
+			packageProductDependencies = (
+			);
+			productName = NoobWatch;
+			productReference = 307E0D989F4476B14F80A8AC /* NoobWatch.app */;
+			productType = "com.apple.product-type.application";
+		};
+		5A47E59AA9BDF19B5C5407F8 /* NoobWatchLogicTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D4CE7230567519CEE036C1AB /* Build configuration list for PBXNativeTarget "NoobWatchLogicTests" */;
+			buildPhases = (
+				BD8C9500A9D88FCD9E6533EE /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = NoobWatchLogicTests;
+			packageProductDependencies = (
+			);
+			productName = NoobWatchLogicTests;
+			productReference = A208B72CDC193F2B55705981 /* NoobWatchLogicTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		F83CF2A83EFBFFDAA3E830E6 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+				};
+			};
+			buildConfigurationList = 9AF75B7E479892FABDFAD6CA /* Build configuration list for PBXProject "NoobWatch" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 4706CDE189AFD119F6D0888B;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = FAD284B3F6511E963670D299 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				1468FB57E64079B0F849CDF8 /* NoobWatch */,
+				0B2BDFC952C2E808E600873A /* NoobWatchWidget */,
+				5A47E59AA9BDF19B5C5407F8 /* NoobWatchLogicTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		4AE0D0510AF134196E851B7B /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E7DF828247ECF1B1E2B96B29 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		94D8FF68ACAAAA0C7A3A7669 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				18FFE61DD7D5802D9BBA84E6 /* Cards.swift in Sources */,
+				05054183BF0EA848859696B9 /* Complications.swift in Sources */,
+				2638F97718578585FBA2A40E /* ComposeView.swift in Sources */,
+				0AD9049357459E262F8FBDF5 /* DecisionsView.swift in Sources */,
+				BE5B6DBF81E99253F465AB65 /* DemoData.swift in Sources */,
+				559615A8DA5C4D63DF9F67DD /* HubClient.swift in Sources */,
+				FE022F3FA8254E2F2E662530 /* L10n.swift in Sources */,
+				E0347970C2E1F8408438DB8D /* Models.swift in Sources */,
+				45927CCB76AA8E3D9B891D91 /* NoobWatchApp.swift in Sources */,
+				E7235D49E138142B85BE79C8 /* PhoneLink.swift in Sources */,
+				08880CF20730B56C2D4A7F84 /* RootView.swift in Sources */,
+				14854979AD75BC763D4C6C90 /* SessionStore.swift in Sources */,
+				222F5F9F435090348E0F0C73 /* TasksView.swift in Sources */,
+				228EF3ED5F6D8FBB9DA30BBD /* WatchStore.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BD8C9500A9D88FCD9E6533EE /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D4A209E619488DF635ED1717 /* Cards.swift in Sources */,
+				F69C011E8DADE92A057941B1 /* DemoData.swift in Sources */,
+				42675167CC269D068620D394 /* HubClient.swift in Sources */,
+				4FEFA312D19788156B2C2F50 /* L10n.swift in Sources */,
+				EAC14F03B7A91D9EEF4D3699 /* Models.swift in Sources */,
+				E5BB3527677032D0065F9CD2 /* SessionStore.swift in Sources */,
+				4ECAA7AAC6CE90E1EDCA2376 /* WatchLogicTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C1341A364AD082A08CBBFC02 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				ACE45273CE61F7F74EFA240E /* Complications.swift in Sources */,
+				52AD76DFECFB0FE97500DEB9 /* DemoData.swift in Sources */,
+				D6157AAD8A81F88BF0E6E013 /* L10n.swift in Sources */,
+				FD844385D589D794D416C18F /* Models.swift in Sources */,
+				193C69D3C8B1A7E131F00134 /* NoobWatchWidget.swift in Sources */,
+				0D59952BDC72F0E8849A00A2 /* SessionStore.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		5C39D02FAC2FF47D534FCD77 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 0B2BDFC952C2E808E600873A /* NoobWatchWidget */;
+			targetProxy = C7C336501CFB33A5466BA61D /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		3A79D9A0911CC78D6DB79A6D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = NoobWatchWidget/NoobWatchWidget.entitlements;
+				INFOPLIST_FILE = NoobWatchWidget/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.lvtomatoj.noop.watchkitapp.widget;
+				PRODUCT_NAME = NoobWatchWidget;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 4;
+			};
+			name = Release;
+		};
+		3BF159558D14A31AC12E2F6B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.0.1;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				WATCHOS_DEPLOYMENT_TARGET = 11.0;
+			};
+			name = Release;
+		};
+		47EFA6940F45F1DA63C6E913 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = NoobWatchWidget/NoobWatchWidget.entitlements;
+				INFOPLIST_FILE = NoobWatchWidget/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.lvtomatoj.noop.watchkitapp.widget;
+				PRODUCT_NAME = NoobWatchWidget;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 4;
+			};
+			name = Debug;
+		};
+		92DCCE21EA1F682EB5CEC6E9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.0.1;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				WATCHOS_DEPLOYMENT_TARGET = 11.0;
+			};
+			name = Debug;
+		};
+		B48868E961179AAD2AEA7C7B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = NoobWatch/NoobWatch.entitlements;
+				INFOPLIST_FILE = NoobWatch/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = com.lvtomatoj.noop.watchkitapp;
+				PRODUCT_NAME = NoobWatch;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 4;
+			};
+			name = Release;
+		};
+		C6AE33C953C42C99770B56A2 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = NoobWatch/NoobWatch.entitlements;
+				INFOPLIST_FILE = NoobWatch/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = com.lvtomatoj.noop.watchkitapp;
+				PRODUCT_NAME = NoobWatch;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 4;
+			};
+			name = Debug;
+		};
+		F8C587DA573CA335B9049B43 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.lvtomatoj.noop.watch.tests;
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		FB980EB125CD2C119A7B0E98 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.lvtomatoj.noop.watch.tests;
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		229F5092AEBFB8E27D156B54 /* Build configuration list for PBXNativeTarget "NoobWatchWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				47EFA6940F45F1DA63C6E913 /* Debug */,
+				3A79D9A0911CC78D6DB79A6D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		97A3B56708248DC3B203DBE2 /* Build configuration list for PBXNativeTarget "NoobWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C6AE33C953C42C99770B56A2 /* Debug */,
+				B48868E961179AAD2AEA7C7B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		9AF75B7E479892FABDFAD6CA /* Build configuration list for PBXProject "NoobWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				92DCCE21EA1F682EB5CEC6E9 /* Debug */,
+				3BF159558D14A31AC12E2F6B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		D4CE7230567519CEE036C1AB /* Build configuration list for PBXNativeTarget "NoobWatchLogicTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FB980EB125CD2C119A7B0E98 /* Debug */,
+				F8C587DA573CA335B9049B43 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = F83CF2A83EFBFFDAA3E830E6 /* Project object */;
+}
