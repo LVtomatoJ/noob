@@ -8,7 +8,8 @@ const demo = (more: object = {}) => open("./App.tsx", { storage: { "hub.url": "h
 
 // a server of our own, for what the demo never does: fail, wait for the owner, hold more than a page of tasks
 
-const ago = (min: number) => new Date(Date.now() - min * 60000).toISOString();
+const NOW = Date.now(); // one moment for all: two of the same age a millisecond apart would swap places
+const ago = (min: number) => new Date(NOW - min * 60000).toISOString();
 type Req = { url: string; body?: string | null };
 const project = (slug: string, over: object = {}) => ({ slug, name: slug, goal: `Goal of ${slug}`, status: "active", created: ago(900), last_activity: ago(60), stale: false, count: 0, refs: [] as string[], items: [], repos: [], notes: "", ...over });
 const task = (id: string, state: string, over: object = {}) => ({ id, title: `Task ${id}`, agent: "noob", state, updated: ago(30), channels: ["shop"], ...over });

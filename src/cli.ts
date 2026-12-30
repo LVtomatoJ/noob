@@ -34,7 +34,7 @@ import { bridgeRestart, stayAwake } from "./awake";
 import { computeMetrics, evolutionMetrics } from "./metrics";
 import { writeUsageReport } from "./usage-report";
 import { checkUnrunnable, supervise } from "./supervisor";
-import { collect, HISTORY_OFF, LEARN_PROMPT, mayRead } from "./sessions";
+import { AGY_HISTORY_OFF, collect, hasAgyHistory, HISTORY_OFF, LEARN_PROMPT, mayRead, mayReadAgy } from "./sessions";
 import { medic } from "./medic";
 import { githubStarved, refreshOpenPulls, taskPulls } from "./github";
 import { prMergeCmd, pushCmd } from "./merge";
@@ -2214,7 +2214,7 @@ const HELP = `Noob — an AI agent that works on your own machines and asks you 
   (-w exclusive: starts only on an idle host and nothing else starts there while it runs; -r bench: one per host, beside other tasks)
   noob bench [--max 20] -- <cmd>  run one measurement with the other agents on this host paused (resumed after)
   noob decide D-0001 "A"      answer a decision from the terminal
-  noob learn [--full] [--dry]  learn the owner from local Claude/Codex sessions (digest stays local; principles go to memory)
+  noob learn [--full] [--dry]  learn the owner from local Claude/Codex/Antigravity sessions (digest stays local; principles go to memory)
   noob skill …                the fleet's shared skills: list · show · propose · rollback (noob skill --help)
   noob recall "words"         what memory, past lessons and your answers say about something
   noob edit [config.toml|config.local.toml|settings.json|policies/<name>.md]   change a rule in your editor; also safe while tasks run
@@ -2324,6 +2324,7 @@ async function main() {
     case "status": return void (await status(cfg, rest.includes("--brief")));
     case "learn": {
       if (!mayRead(cfg)) console.log(HISTORY_OFF());
+      if (!mayReadAgy(cfg) && hasAgyHistory(cfg)) console.log(AGY_HISTORY_OFF());
       const d = collect(cfg, { full: rest.includes("--full") });
       if (!d.file) return void console.log(`no new sessions (${d.sessions})`);
       console.log(`${d.turns} owner turns from ${d.sessions} sessions → ${d.file}`);

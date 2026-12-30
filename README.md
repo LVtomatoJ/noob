@@ -37,7 +37,7 @@ It serves one person: you, the owner. There is no shared service and no account 
 curl -fsSL https://raw.githubusercontent.com/LVtomatoJ/noob/main/install.sh | bash -s -- --primary
 ```
 
-This installs Noob in `~/.noob`, deploys a Worker to your Cloudflare account and starts the background service. It asks which language Noob should write to you in, and whether it may learn your preferences from your Claude Code and Codex conversations on this machine. Say no, or install without a terminal, and it leaves them alone. If you are not signed in to Cloudflare on that machine, it says so and goes on without the Worker: the next step deploys it.
+This installs Noob in `~/.noob`, deploys a Worker to your Cloudflare account and starts the background service. It asks which language Noob should write to you in, and whether it may learn your preferences from your Claude Code and Codex conversations on this machine. If you have used Antigravity there, it asks about that separately. Say no, or install without a terminal, and it leaves them alone. If you are not signed in to Cloudflare on that machine, it says so and goes on without the Worker: the next step deploys it.
 
 On macOS, install from a terminal in your logged-in desktop session. Noob starts at login and prevents idle sleep while it runs. Keep that Mac logged in and awake: sleep, logout or a closed lid pauses the work until it is back.
 

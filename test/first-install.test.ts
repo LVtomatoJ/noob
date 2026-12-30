@@ -49,6 +49,17 @@ test.skipIf(process.platform === "win32")("a new install asks for the language, 
   for (const x of [yes, no, enter, next]) rmSync(x.home, { recursive: true, force: true });
 }, 60_000);
 
+// where Antigravity was used, it has a question of its own: a yes to the other two is not one to it
+test.skipIf(process.platform === "win32")("a new install asks about Antigravity separately, where it was used", async () => {
+  const used = () => { const home = mkdtempSync(join(tmpdir(), "noob-first-")); mkdirSync(join(home, ".gemini", "antigravity-cli"), { recursive: true }); writeFileSync(join(home, ".gemini", "antigravity-cli", "history.jsonl"), ""); return home; };
+  const [without, no, yes] = await Promise.all([install(["2", "y"]), install(["2", "y", ""], undefined, used()), install(["1", "n", "y"], undefined, used())]);
+  expect([without.local.learn, without.out.includes("Antigravity")]).toEqual([{ history: true, antigravity: false }, false]);
+  expect([no.local.learn, no.left]).toEqual([{ history: true, antigravity: false }, []]);
+  expect(no.out).toContain("set antigravity = true");
+  expect([yes.local.learn, yes.left]).toEqual([{ history: false, antigravity: true }, []]);
+  for (const x of [without, no, yes]) rmSync(x.home, { recursive: true, force: true });
+}, 60_000);
+
 test("with nobody to ask, the conversations are left alone, and the output says how to change that", async () => {
   const r = await install();
   expect([r.config.owner.language, r.local.learn.history]).toEqual([undefined, false]);
