@@ -89,17 +89,24 @@ EOF
   }
   [ -d "$widget" ] && sign_watch "$widget" "$IOS_WATCH_WIDGET_PROFILE" com.lvtomatoj.noop.watchkitapp.widget
   sign_watch "$watch" "$IOS_WATCH_PROFILE" com.lvtomatoj.noop.watchkitapp
-  echo "watch: signed"
 else
   rm -rf "$app/Watch"
   echo "watch: skipped"
 fi
 
-# What the app embeds first, then the app.
-find "$app" -mindepth 1 \( -name '*.framework' -o -name '*.dylib' -o -name '*.appex' \) -print0 |
+# What the app embeds first, then the app. The watch app is signed already: once more without its entitlements would take
+# the App Group from the widget.
+find "$app" -mindepth 1 -path "$app/Watch" -prune -o \( -name '*.framework' -o -name '*.dylib' -o -name '*.appex' \) -print0 |
   xargs -0 -I{} codesign -f -s "$identity" --keychain "$keychain" {}
 codesign -f -s "$identity" --keychain "$keychain" --entitlements "$work/entitlements.plist" --generate-entitlement-der "$app"
 codesign --verify --strict "$app"
+if [ -d "$watch" ]; then
+  for bundle in "$watch" "$widget"; do
+    codesign --verify --strict "$bundle"
+    codesign -d --entitlements - --xml "$bundle" 2> /dev/null | grep group.com.lvtomatoj.noop > /dev/null || { echo "$bundle lost its App Group" >&2; exit 1; }
+  done
+  echo "watch: signed"
+fi
 unreadable=$(find "$app" ! -perm -444)
 [ -z "$unreadable" ] || { printf 'not readable by everyone:\n%s\n' "$unreadable" >&2; exit 1; }
 bash "$repo/scripts/check-ios-sdk.sh" "$app/$(plist CFBundleExecutable "$app/Info.plist")"
