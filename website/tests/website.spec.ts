@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 
 const scripts = 'https://raw.githubusercontent.com/LVtomatoJ/noob/main';
+const appStore = 'https://apps.apple.com/app/id6851003689', testFlight = 'https://testflight.apple.com/join/Mkv2UKZP';
 const primaryCommand = `curl -fsSL ${scripts}/install.sh | bash -s -- --primary`;
 
 test('English and Chinese routes keep correct links, language and metadata', async ({ page }) => {
@@ -41,20 +42,29 @@ test('published installers are the repository installers', async ({ page }) => {
   }
 });
 
-test('the seven places are described in both languages, in the order of the app', async ({ page }) => {
-  // PLACES in app/desk.ts, with the names the app gives them
+test('the eight places are described in both languages, in the groups of the app', async ({ page }) => {
+  // PLACES in app/desk.ts with the names the app gives them, in the two groups of its sidebar
   for (const [route, name, order] of [
-    ['./', 'One app, seven places', ['Today', 'Projects', 'Automations', 'Skills', 'Knowledge', 'Machines', 'Chat']],
-    ['./zh-CN/', '一个应用，七个页面', ['今天', '项目', '自动化', 'Skills', '知识库', '执行节点', '对话']],
+    ['./', 'One app, eight places', ['Today', 'Projects', 'Automations', 'Chat', 'Ideas', 'Skills', 'Knowledge', 'Machines']],
+    ['./zh-CN/', '一个应用，八个页面', ['今天', '项目', '自动化', '对话', '想法', 'Skills', '知识库', '执行节点']],
   ] as const) {
     await page.goto(route);
     const places = page.getByRole('region', { name });
-    await expect(places.getByRole('listitem')).toHaveCount(7);
+    await expect(places.getByRole('listitem')).toHaveCount(8);
     await expect(places.getByRole('heading', { level: 3 })).toHaveText([...order]);
   }
 });
 
-for (const [width, count] of [[390, 3], [1280, 4]]) for (const colorScheme of ['light', 'dark'] as const) {
+test('Ideas has a section of its own with its picture', async ({ page }) => {
+  for (const [route, name, picture] of [['./', 'Think it through first.', /ideas-en-/], ['./zh-CN/', '先想清楚，再动手', /ideas-zh-/]] as const) {
+    await page.goto(route);
+    const ideas = page.getByRole('region', { name });
+    await expect(ideas.locator('dt')).toHaveCount(4);
+    await expect(ideas.locator('img:visible')).toHaveAttribute('src', picture);
+  }
+});
+
+for (const [width, count] of [[390, 4], [1280, 5]]) for (const colorScheme of ['light', 'dark'] as const) {
   test(`the pictures of the app load at ${width}px in ${colorScheme}, in the page's language`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ colorScheme });
@@ -155,10 +165,30 @@ test('text has enough contrast in both appearances', async ({ page }) => {
   }
 });
 
-test('nothing on the site links to a store or asks for sponsorship', async ({ page }) => {
+test('the iPhone app is linked in the App Store and as a public test, beside the desktop downloads and among the apps', async ({ page }) => {
+  for (const [route, apps] of [['./', 'Apps'], ['./zh-CN/', '应用']]) {
+    await page.goto(route);
+    await expect(page.locator('#app-store')).toBeVisible();
+    await expect(page.locator('#app-store')).toHaveAttribute('href', appStore);
+    await expect(page.locator('#app-store')).not.toHaveClass(/\bkey\b/);
+    const note = page.locator('.get-app-note .iphone');
+    await expect(note.getByRole('link')).toHaveCount(2);
+    await expect(note.getByRole('link', { name: 'App Store' })).toHaveAttribute('href', appStore);
+    await expect(note.getByRole('link', { name: /TestFlight/ })).toHaveAttribute('href', testFlight);
+    await page.getByRole('tab', { name: apps, exact: true }).click();
+    const panel = page.getByRole('tabpanel');
+    await expect(panel.getByRole('link', { name: 'App Store' })).toHaveAttribute('href', appStore);
+    await expect(panel.getByRole('link', { name: /TestFlight/ })).toHaveAttribute('href', testFlight);
+    await expect(panel).toContainText('watchOS 11');
+  }
+});
+
+test('nothing on the site links to another store, a loose package or asks for sponsorship', async ({ page }) => {
   for (const route of ['./', './zh-CN/']) {
     await page.goto(route);
-    await expect(page.locator('a[href*="apps.apple.com"], a[href*="/sponsors/"], a[href$=".apk"], a[href$=".ipa"]')).toHaveCount(0);
+    const stores = await page.locator('a[href*="apple.com"], a[href*="play.google.com"]').evaluateAll(links => [...new Set(links.map(link => link.getAttribute('href')))]);
+    expect(stores.sort()).toEqual([appStore, testFlight]);
+    await expect(page.locator('a[href*="/sponsors/"], a[href$=".apk"], a[href$=".ipa"]')).toHaveCount(0);
   }
 });
 
@@ -200,7 +230,7 @@ test('tabs switch with mouse and keyboard and copy the chosen command', async ({
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('./');
   const first = page.getByRole('tab', { name: 'First machine', exact: true });
-  const client = page.getByRole('tab', { name: 'Desktop app', exact: true });
+  const client = page.getByRole('tab', { name: 'Apps', exact: true });
   await expect(first).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('tabpanel')).toHaveCount(1);
   await first.focus();
@@ -284,16 +314,38 @@ test('keyboard reaches skip link and download buttons', async ({ page }) => {
   await page.keyboard.press('Tab');
   await expect(page.locator('#desktop-download')).toBeFocused();
   await page.keyboard.press('Tab');
+  await expect(page.locator('#app-store')).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(page.locator('#set-up')).toBeFocused();
 });
 
-for (const [device, userAgent] of [['iPhone', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148'], ['Android', 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36']]) {
-  test(`${device} hides the desktop download and highlights setting up`, async ({ browser }) => {
-    const context = await browser.newContext({ userAgent, viewport: { width: 390, height: 844 }, baseURL: 'http://127.0.0.1:4327/noob/' });
+const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15';
+for (const [device, userAgent, width, platform, touches] of [
+  ['iPhone', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148', 390, 'iPhone', 5],
+  // Safari on an iPad calls itself a Mac
+  ['iPad', MAC, 820, 'MacIntel', 5],
+  ['Mac', MAC, 1280, 'MacIntel', 0],
+  ['Android', 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36', 390, 'Linux armv81', 5],
+] as const) {
+  test(`${device} gets its own main button`, async ({ browser }) => {
+    const context = await browser.newContext({ userAgent, viewport: { width, height: 844 }, baseURL: 'http://127.0.0.1:4327/noob/' });
+    await context.addInitScript(([platform, touches]) => {
+      Object.defineProperty(navigator, 'platform', { get: () => platform });
+      Object.defineProperty(navigator, 'maxTouchPoints', { get: () => touches });
+      Object.defineProperty(navigator, 'userAgentData', { get: () => undefined });
+    }, [platform, touches] as const);
     const page = await context.newPage();
-    await page.goto('./');
-    await expect(page.locator('#desktop-download')).toBeHidden();
-    await expect(page.locator('#set-up')).toHaveClass(/\bkey\b/);
+    for (const route of ['./', './zh-CN/']) {
+      await page.goto(route);
+      const main = device === 'Mac' ? '#desktop-download' : device === 'Android' ? '#set-up' : '#app-store';
+      await expect(page.locator('.buttons .key:visible')).toHaveCount(1);
+      await expect(page.locator(main)).toHaveClass(/\bkey\b/);
+      await expect(page.locator('#desktop-download')).toBeVisible({ visible: device === 'Mac' });
+      await expect(page.locator('#app-store')).toBeVisible({ visible: device !== 'Android' });
+      // the public test stays the quiet second way, on a phone too
+      await expect(page.locator('.get-app-note').getByRole('link', { name: /TestFlight/ })).toBeVisible({ visible: device !== 'Android' });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    }
     await context.close();
   });
 }

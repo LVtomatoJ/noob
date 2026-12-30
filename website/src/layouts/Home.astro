@@ -21,6 +21,9 @@ const desktop = [
   { id: 'windows', label: 'Windows', href: `${latest}/noop-windows-x86_64.zip` },
   { id: 'linux', label: 'Linux', href: `${latest}/noop-linux-x86_64.tar.gz` },
 ];
+// Without a country: Apple sends everybody to their own store.
+const appStore = 'https://apps.apple.com/app/id6851003689';
+const testFlight = 'https://testflight.apple.com/join/Mkv2UKZP';
 const deployUrl = `https://deploy.workers.cloudflare.com/?url=${repo}/tree/main/deploy/cloudflare`;
 const panels = [
   { id: 'first', label: t.first, note: t.firstNote, requirements: t.requirements, rows: [{ label: 'macOS / Linux', script: 'install.sh', command: `curl -fsSL ${scripts}/install.sh | bash -s -- --primary` }] },
@@ -34,19 +37,21 @@ const panels = [
   { id: 'client', label: t.client, note: t.clientNote, rows: [
     { label: 'macOS / Linux', script: 'install-client.sh', command: `curl -fsSL ${scripts}/install-client.sh | bash` },
     { label: 'Windows', script: 'install-client.ps1', command: `irm ${scripts}/install-client.ps1 | iex` },
-  ], downloads: [{ label: t.intelMac, href: `${latest}/noop-macos-x86_64.zip` }] },
+  ], downloads: [{ label: t.intelMac, href: `${latest}/noop-macos-x86_64.zip` }], iphone: [{ label: 'App Store', href: appStore }, { label: t.beta, href: testFlight }] },
 ];
-// The places' icons, as the app draws them (app/ui/icons.tsx), in the order of its sidebar.
+// The places' icons, as the app draws them (app/ui/icons.tsx), in the order of the texts.
 const icons = [
   'M3 13.5 5.6 5.8A2 2 0 0 1 7.5 4.5h9a2 2 0 0 1 1.9 1.3L21 13.5V17a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17zM3 13.5h5.2a3.8 3.8 0 0 0 7.6 0H21',
   'M3 7.5A2.5 2.5 0 0 1 5.5 5h3.4l2 2.2h7.6A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z',
   'M4.2 9.2A8.5 8.5 0 1 1 3.5 13M4 4.5v4.8h4.8M12 8v4.4l3 1.8',
+  'M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4A2 2 0 0 1 4 14z',
+  'M9.5 17.5h5M10.2 20.5h3.6M8.8 14.9a6 6 0 1 1 6.4 0c-.5.4-.7.9-.7 1.4v1.2h-5v-1.2c0-.5-.2-1-.7-1.4z',
   'M4 5.5h6v6H4zM4 14h6v6H4zM12.5 14h6v6h-6zM15.5 3.2l4.3 4.3-4.3 4.3-4.3-4.3z',
   'M12 6.5C10 5 7 4.5 3.5 4.7v13.5c3.5-.2 6.5.3 8.5 1.8 2-1.5 5-2 8.5-1.8V4.7C17 4.5 14 5 12 6.5zM12 6.5V20',
   'M5.5 4.5h13A1.5 1.5 0 0 1 20 6v3.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 9.5V6a1.5 1.5 0 0 1 1.5-1.5zM5.5 13h13a1.5 1.5 0 0 1 1.5 1.5V18a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18v-3.5A1.5 1.5 0 0 1 5.5 13zM7.5 7.8h.01M7.5 16.3h.01',
-  'M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4A2 2 0 0 1 4 14z',
 ];
-const groups = [t.places.slice(0, 3), t.places.slice(3)];
+// Skills, Knowledge and Machines stand under Noob in the app's sidebar, the others above.
+const groups = [t.places.slice(0, 5), t.places.slice(5)];
 ---
 <!doctype html>
 <html lang={language} data-theme="dark">
@@ -100,9 +105,10 @@ const groups = [t.places.slice(0, 3), t.places.slice(3)];
           <div class="get-app">
             <div class="buttons" role="group" aria-label={t.storeLinks}>
               <a class="button key" id="desktop-download" href={desktop[0].href} data-platform="macos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg><span>{t.downloadFor} <b id="desktop-label">macOS</b></span></a>
+              <a class="button" id="app-store" href={appStore}>{t.iphoneApp}</a>
               <a class="button" id="set-up" href="#install">{t.setUp}</a>
             </div>
-            <p class="get-app-note"><span>{t.desktopAll} {desktop.map(({ label, href }, index) => <>{index > 0 && ' · '}<a href={href}>{label}</a></>)}</span><span>{t.phone}</span></p>
+            <p class="get-app-note"><span>{t.desktopAll} {desktop.map(({ label, href }, index) => <>{index > 0 && ' · '}<a href={href}>{label}</a></>)}</span><span class="iphone">{t.iphoneAll} <a href={appStore}>App Store</a>{t.noStore} · <a href={testFlight}>{t.beta}</a>{t.betaWatch}</span><span>{t.android}</span></p>
           </div>
         </div>
         <Shot name="today" alt={t.shots.today} language={language} class="phone" />
@@ -111,10 +117,12 @@ const groups = [t.places.slice(0, 3), t.places.slice(3)];
         <div class="install-heading"><h2 id="install-title">{t.terminal}</h2><div class="tabs" role="tablist" aria-label={t.tabs}>
           {panels.map(({ id, label }, index) => <button id={`tab-${id}`} type="button" role="tab" aria-controls={`panel-${id}`} aria-selected={index === 0 ? 'true' : 'false'} tabindex={index === 0 ? 0 : -1}>{label}</button>)}
         </div></div>
-        {panels.map(({ id, note, requirements, rows, downloads, deploy }, index) => <div id={`panel-${id}`} role="tabpanel" aria-labelledby={`tab-${id}`} tabindex="0" hidden={index !== 0}>
+        {panels.map(({ id, note, requirements, rows, downloads, deploy, iphone }, index) => <div id={`panel-${id}`} role="tabpanel" aria-labelledby={`tab-${id}`} tabindex="0" hidden={index !== 0}>
           {deploy && <div class="command-row"><div class="command-label"><span>{t.cloudflareFirst}</span><a href={`${repo}/tree/main/deploy/cloudflare`}>{t.cloudflareSource} ↗</a></div><a class="button small" href={deploy} target="_blank" rel="noopener">{t.cloudflareButton}</a></div>}
           {rows.map(({ label, script, command }, row) => <div class="command-row"><div class="command-label"><span>{label}</span><a href={`${repo}/blob/main/${script}`}>{t.readScript} ↗</a></div><div class="command-block"><pre id={`command-${id}-${row}`}><code>{command}</code></pre><button type="button" class="button small copy-button" data-copy={`command-${id}-${row}`} data-copied={t.copied} data-error={t.copyFailed}>{t.copy}</button></div></div>)}
+          {iphone && <div class="command-row"><div class="command-label"><span>{t.iphone}</span></div><div class="stores">{iphone.map(({ label, href }) => <a class="button small" href={href}>{label}</a>)}</div></div>}
           <p class="fine">{note}{downloads?.map(({ label, href }) => <> <a href={href}>{label} ↓</a></>)}</p>{requirements && <p class="fine">{requirements}</p>}
+          {iphone && <><p class="fine">{t.iphoneNote}</p><p class="fine">{t.betaNote}</p></>}
         </div>)}
         <p id="copy-status" class="sr-only" role="status" aria-live="polite"></p>
         <p class="fine"><a href={`${repo}#install`}>{t.guide} ↗</a></p>
@@ -123,7 +131,11 @@ const groups = [t.places.slice(0, 3), t.places.slice(3)];
         <h2 id="places-title">{t.placesTitle}</h2><p class="lead">{t.placesIntro}</p>
         <Shot name="window" alt={t.shots.window} language={language} class="window" />
         <Shot name="today" alt={t.shots.today} language={language} class="phone narrow" />
-        <div class="groups">{groups.map((places, g) => <div><p class="group-title" id={`group-${g}`}>{t.groups[g]}</p><ul class="card rows" aria-labelledby={`group-${g}`}>{places.map(([title, body], i) => <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d={icons[g * 3 + i]} /></svg><div><h3>{title}</h3><p>{body}</p></div></li>)}</ul></div>)}</div>
+        <div class="groups">{groups.map((places, g) => <div><p class="group-title" id={`group-${g}`}>{t.groups[g]}</p><ul class="card rows" aria-labelledby={`group-${g}`}>{places.map(([title, body], i) => <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d={icons[g * 5 + i]} /></svg><div><h3>{title}</h3><p>{body}</p></div></li>)}</ul></div>)}</div>
+      </section>
+      <section id="ideas" class="beside picture-first" aria-labelledby="ideas-title">
+        <div><h2 id="ideas-title">{t.ideasTitle}</h2><p class="lead">{t.ideasIntro}</p><dl>{t.ideas.map(([title, body]) => <div><dt>{title}</dt><dd>{body}</dd></div>)}</dl></div>
+        <Shot name="ideas" alt={t.shots.ideas} language={language} class="phone" />
       </section>
       <section id="workflow" class="beside">
         <div>
@@ -149,10 +161,16 @@ const groups = [t.places.slice(0, 3), t.places.slice(3)];
       const ua = `${navigator.userAgentData?.platform ?? ''} ${navigator.platform} ${navigator.userAgent}`;
       const detected = /Win/i.test(ua) ? 'windows' : /Linux|X11/i.test(ua) && !/Android/i.test(ua) ? 'linux' : 'macos';
       const target = desktop.find(item => item.id === detected);
-      // Phones can't use a desktop download: hide it and highlight setting Noob up.
-      if (/Android|iPhone|iPad|iPod/i.test(ua) && desktopLink) {
+      const storeLink = document.querySelector('#app-store');
+      const android = /Android/i.test(ua);
+      // Safari on an iPad says that it runs on a Mac; no Mac has a touch screen.
+      const ios = /iPhone|iPad|iPod/i.test(ua) || (/Mac/i.test(navigator.platform) && navigator.maxTouchPoints > 1);
+      // Phones can't use a desktop download: an iPhone gets the App Store as its main button, Android setting Noob up.
+      if ((ios || android) && desktopLink && storeLink) {
         desktopLink.hidden = true;
-        document.querySelector('#set-up')?.classList.add('key');
+        storeLink.hidden = android;
+        (ios ? storeLink : document.querySelector('#set-up'))?.classList.add('key');
+        document.documentElement.classList.toggle('ios', ios);
       } else if (desktopLink && target) {
         desktopLink.href = target.href;
         desktopLink.dataset.platform = target.id;
