@@ -12,7 +12,7 @@ import { ideaCode, isCopy } from "../src/idea-code";
 import { type Flat, type IdeaHub, ideaEngine, looks, merge, needs, split, toBlock, toFlat } from "../src/ideas";
 
 const dir = mkdtempSync(join(tmpdir(), "ideas-engine-")), bin = join(dir, "bin"), PATH = process.env.PATH!;
-const sh = (cwd: string, ...cmd: string[]) => { const r = Bun.spawnSync(cmd, { cwd, stderr: "pipe", env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" } }); if (r.exitCode) throw new Error(`${cmd.join(" ")}: ${r.stderr}`); };
+const sh = (cwd: string, ...cmd: string[]) => { const r = Bun.spawnSync(cmd, { cwd, stderr: "pipe", env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } }); if (r.exitCode) throw new Error(`${cmd.join(" ")}: ${r.stderr}`); };
 
 // A CLI answers with the first rule whose words are all in what it was told, and writes down how it was started.
 type Rule = { cli?: string; account?: string; has?: string[]; out?: string; error?: string; look?: boolean; wait?: string };

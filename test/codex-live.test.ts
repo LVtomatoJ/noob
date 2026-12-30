@@ -109,9 +109,9 @@ live("a thread can read and change nothing, and one that could do more is not us
 
 test.skipIf(process.platform !== "linux")("its own program is found among its processes, for the commands it starts", async () => {
   const file = join(folder("own"), "codex");
-  copyFileSync(Bun.which("sleep")!, file); chmodSync(file, 0o755);
-  const p = Bun.spawn(["sh", "-c", `${file} 30; true`], { detached: true }), other = Bun.spawn([file, "30"], { detached: true });
-  try { let at: string | undefined; await until(() => (at = program(p.pid))); expect(at).toBe(file); expect(program(process.pid)).toBeUndefined(); } finally { process.kill(-p.pid, "SIGKILL"); other.kill(); }
+  copyFileSync(Bun.which("bash")!, file); chmodSync(file, 0o755); // not `sleep`: where that is one program with many names, it refuses this one
+  const p = Bun.spawn(["sh", "-c", `${file} -c 'sleep 30; true'; true`], { detached: true }), other = Bun.spawn([file, "-c", "sleep 30; true"], { detached: true });
+  try { let at: string | undefined; await until(() => (at = program(p.pid))); expect(at).toBe(file); expect(program(process.pid)).toBeUndefined(); } finally { for (const g of [p, other]) process.kill(-g.pid, "SIGKILL"); }
 });
 
 live("an answer arrives whole: in pieces, before its turn is known, in a shape", async () => {
