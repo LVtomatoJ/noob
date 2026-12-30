@@ -4,7 +4,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { P } from "../src/core";
-import { collect, ownerText, readClaude, readCodex, redact } from "../src/sessions";
+import { collect, ownerText, readClaude, readCodex, redact, strippers } from "../src/sessions";
 
 // Fake values, assembled so the source never holds anything key-shaped.
 const body = (n: number) => "aB3".repeat(n).slice(0, n);
@@ -99,6 +99,39 @@ test("ownerText: machine-written turns are dropped", () => {
 test("ownerText: wrappers are removed and the owner's words kept", () => {
   expect(ownerText('<in-app-browser-context source="x">state</in-app-browser-context>\n把按钮对齐')).toBe("把按钮对齐");
   expect(ownerText("# Files mentioned by the user:\n\n## a.jpg: /tmp/a.jpg\n\n## My request for Codex:\n这张图的边距不对\n")).toBe("这张图的边距不对");
+});
+
+test("[learn] strip: what other tools wrote as the user is cut, in order, and the owner's words stay", () => {
+  const { learn } = Bun.TOML.parse(String.raw`
+[learn]
+strip = ['^Summary so far:[\s\S]*\n\nTyped:\n', '(?:^|\n\n)\[bot message\][\s\S]*', '(']`) as any;
+  const strip = strippers({ learn }), bot = "[bot message]\n\nThe build is done.";
+  expect(strip).toHaveLength(2); // one that is no regular expression is skipped, the others still work
+  expect(ownerText(bot, strip)).toBeNull();
+  expect(ownerText(`颜色再淡一点\n\n${bot}`, strip)).toBe("颜色再淡一点");
+  expect(ownerText(`Summary so far:${"\nhistory".repeat(500)}\n\nTyped:\nold\n\nTyped:\n先别发布，再看一遍`, strip)).toBe("先别发布，再看一遍");
+  expect(ownerText(`Summary so far:\n\nTyped:\n${bot}`, strip)).toBeNull();
+  expect(ownerText("Summary so far:\n\nTyped:\n<task-notification>done</task-notification>", strip)).toBeNull();
+  expect(ownerText(`看看这段\n<pasted_content id="1">\n\n${bot}\n</pasted_content id="1">\n为什么这么说？`, strip)).toBe("看看这段\n[pasted]\n为什么这么说？");
+  expect(readClaude(jsonl([claudeUser(bot), claudeUser("继续做这个功能")]), "proj", strip).map((t) => t.text)).toEqual(["继续做这个功能"]);
+  expect(readCodex(jsonl([codexMsg("user", bot), codexMsg("user", "继续做这个功能")]), strip).map((t) => t.text)).toEqual(["继续做这个功能"]);
+  expect(strippers({})).toEqual([]);
+  expect(ownerText(bot)).toBe(bot); // nothing is cut unless the owner says so
+});
+
+test("collect: a card's line says how it was answered", () => {
+  const dir = mkdtempSync(join(tmpdir(), "noob-learn-"));
+  mkdirSync(P("decisions", "closed"), { recursive: true });
+  const cards = [["D-9001", "owner(cli@box)"], ["D-9002", "owner(chat)"], ["D-9003", "judge"]].map(([id, by]) => {
+    const f = P("decisions", "closed", `${id}.md`);
+    writeFileSync(f, `---\nid: ${id}\nquestion: Ship ${id}?\nanswer: A\nanswered: 2099-01-01T00:00:00Z\nanswered_by: ${by}\n---\n`);
+    return f;
+  });
+  const digest = readFileSync(collect({ learn: { history: false, claude_dir: dir, codex_dir: dir } } as any, { full: true }).file!, "utf8");
+  for (const f of cards) rmSync(f);
+  expect(digest).toMatch(/hub-decision D-9001 .*→ owner\(cli@box\): \*\*A\*\*/);
+  expect(digest).toMatch(/hub-decision D-9002 .*→ owner\(chat\): \*\*A\*\*/);
+  expect(digest).not.toContain("D-9003");
 });
 
 test("ownerText: a secret across the length cap is redacted, not cut", () => {

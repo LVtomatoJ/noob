@@ -120,7 +120,7 @@ Installations from before skills had agents with roles. `noob migrate` shows wha
 | `src/secrets.ts`, `src/security.ts` | shared keys on this machine, `noob security` |
 | `src/visual.ts` | headless GUI sessions for runs that must see an app |
 | `src/medic.ts` | AI self-repair for install/update/daemon failures |
-| `src/sessions.ts` | learning the owner from local Claude/Codex history (redacted, never uploaded raw; each machine asks at its install, `[learn] history` in `config.local.toml`) |
+| `src/sessions.ts` | learning the owner from local Claude/Codex history (redacted, never uploaded raw; each machine asks at its install, `[learn] history` in `config.local.toml`; `[learn] strip` cuts what other tools write into a session as the user) |
 | `src/setup.ts` | init, join, install as a service, self-update with rollback |
 | `src/migrate.ts` | `noob migrate`: from roles to skills |
 | `src/env.ts` | `NOOP_*` environment variables fill `NOOB_*` and the other way round |

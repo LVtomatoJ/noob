@@ -18,7 +18,7 @@ function hubInteractions(since: string): string {
     if (!m.answered || m.answered < since || !/^owner/.test(m.answered_by ?? "")) continue;
     const shadow = m.shadow_verdict ? ` · judge would have: ${m.shadow_verdict} "${m.shadow_answer ?? ""}"` : "";
     const over = m.overridden_judge ? ` · OVERRODE judge's "${m.overridden_judge}"` : "";
-    out.push(`- [${m.answered.slice(0, 16)} hub-decision ${m.id} · ${m.kind ?? areaOf(m)}] Q: ${redact(m.question ?? "")} · options: ${redact(m.options ?? m.items ?? "")} · recommended: ${m.recommendation ?? "-"} → owner: **${redact(m.answer ?? "")}**${shadow}${over}`);
+    out.push(`- [${m.answered.slice(0, 16)} hub-decision ${m.id} · ${m.kind ?? areaOf(m)}] Q: ${redact(m.question ?? "")} · options: ${redact(m.options ?? m.items ?? "")} · recommended: ${m.recommendation ?? "-"} → ${m.answered_by}: **${redact(m.answer ?? "")}**${shadow}${over}`);
   }
   for (const p of list(P("tasks", "rejected"), /^T-.*\.md$/)) {
     const m = readDoc(p).meta;
@@ -76,15 +76,24 @@ function clean(text: string): string {
     .trim();
 }
 
-export function ownerText(raw: string): string | null {
+/** `[learn] strip`: what the owner's other tools write into a session as the user. Each match is cut, in order; what is left is the owner's. */
+export function strippers(cfg: Cfg): RegExp[] {
+  return [cfg.learn?.strip ?? []].flat().flatMap((p) => {
+    try { return [new RegExp(String(p), "g")]; } catch (e) { console.error(`[learn] strip: ${(e as Error).message}, skipped`); return []; }
+  });
+}
+
+export function ownerText(raw: string, strip: RegExp[] = []): string | null {
   if (!raw || FLEET_PROMPT.test(raw) || INJECTED.test(raw.trim())) return null;
-  const t = redact(clean(raw)); // before truncating: a cut secret no longer matches its pattern
+  const own = strip.reduce((s, re) => s.replace(re, "").trim(), clean(raw));
+  if (strip.length && INJECTED.test(own)) return null; // what was in front of it hid it
+  const t = redact(own); // before truncating: a cut secret no longer matches its pattern
   if (t.length < 4 || /^\[pasted\]$/.test(t) || /^\[Image #\d+\]$/.test(t)) return null;
   return t.length > 1500 ? t.slice(0, 1500) + " …" : t;
 }
 
 // ---------------------------------------------------------------- readers
-export function readClaude(file: string, project: string): Turn[] {
+export function readClaude(file: string, project: string, strip: RegExp[] = []): Turn[] {
   const out: Turn[] = [];
   let lastAssistant = "";
   let fleet = false;
@@ -101,13 +110,13 @@ export function readClaude(file: string, project: string): Turn[] {
     const c = l.message?.content;
     const raw = typeof c === "string" ? c : Array.isArray(c) ? c.filter((x: any) => x.type === "text").map((x: any) => x.text).join("\n") : "";
     if (FLEET_PROMPT.test(raw)) { fleet = true; break; } // whole session is a fleet agent run
-    const t = ownerText(raw);
+    const t = ownerText(raw, strip);
     if (t) out.push({ ts: l.timestamp ?? "", project, tool: "claude", text: t, prev: redact(lastAssistant).slice(-400) });
   }
   return fleet ? [] : out;
 }
 
-export function readCodex(file: string): Turn[] {
+export function readCodex(file: string, strip: RegExp[] = []): Turn[] {
   const out: Turn[] = [];
   let project = "codex", lastAssistant = "";
   for (const line of readFileSync(file, "utf8").split("\n")) {
@@ -121,7 +130,7 @@ export function readCodex(file: string): Turn[] {
     if (p.role === "assistant") { lastAssistant = txt; continue; }
     if (p.role !== "user") continue;
     if (FLEET_PROMPT.test(txt)) return [];
-    const t = ownerText(txt);
+    const t = ownerText(txt, strip);
     if (t) out.push({ ts: l.timestamp ?? "", project, tool: "codex", text: t, prev: redact(lastAssistant).slice(-400) });
   }
   return out;
@@ -145,7 +154,7 @@ export function collect(cfg: Cfg, opts: { full?: boolean; maxChars?: number } = 
   const codexDir = (roots.codex_dir ?? join(homedir(), ".codex", "sessions")).replace(/^~/, homedir());
   // without their yes, only what they wrote and answered in Noob
   const files = !mayRead(cfg) ? [] : [...walk(claudeDir, /\.jsonl$/).map((f) => ["claude", f] as const), ...walk(codexDir, /\.jsonl$/).map((f) => ["codex", f] as const)];
-  const turns: Turn[] = [];
+  const turns: Turn[] = [], strip = strippers(cfg);
   let sessions = 0;
   for (const [tool, f] of files) {
     const m = statSync(f).mtimeMs;
@@ -154,7 +163,7 @@ export function collect(cfg: Cfg, opts: { full?: boolean; maxChars?: number } = 
     if (Date.now() - m < 10 * 60_000) continue; // skip live sessions
     const project = tool === "claude" ? basename(join(f, "..")).replace(/^-(home|Users)-[^-]+-/, "").replace(/^work-/, "").replace(/--claude-worktrees-.*$/, "") : "";
     // Anything appended (compaction, attachments) bumps mtime; only turns written after the last read are new.
-    const t = (tool === "claude" ? readClaude(f, project) : readCodex(f)).filter((x) => !seen || Date.parse(x.ts) > seen);
+    const t = (tool === "claude" ? readClaude(f, project, strip) : readCodex(f, strip)).filter((x) => !seen || Date.parse(x.ts) > seen);
     state[f] = m;
     if (t.length) { sessions++; turns.push(...t); }
   }
@@ -204,7 +213,8 @@ Distill durable, actionable knowledge — how the owner works, judges and decide
    release announced, build and test habits): change the skill that covers it with \`noob skill propose\`, naming the sessions
    as evidence. A preference belongs in memory, a method in a skill.
 6. From the Noob section: per kind of decision, how often did the owner pick the recommendation, override the judge, or
-   reject proposals? Record rules in memory/principles.md so the judge can decide them next time, and say in your summary
+   reject proposals? An answer by owner(cli@…) was typed at a command line, perhaps by one of the owner's AI sessions: find
+   out before you count it. Record rules in memory/principles.md so the judge can decide them next time, and say in your summary
    which automations or projects look ready for more autonomy. Only the owner grants it: never change config or settings.
 
 Rules: merge with existing entries (strengthen counts/dates) instead of appending duplicates; keep each file < 200 lines; date everything;
