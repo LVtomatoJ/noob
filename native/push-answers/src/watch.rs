@@ -7,11 +7,13 @@ mod link;
 #[cfg(target_os = "ios")]
 pub use link::install;
 
+/// The watch paired with this iPhone.
 #[module]
 pub struct Watch;
 
 #[module]
 impl Watch {
+    /// Sends the session to the watch, now and whenever one is paired or asks.
     pub fn share(url: String, token: String, demo: bool) {
         #[cfg(target_os = "ios")]
         link::share(url, token, demo);
