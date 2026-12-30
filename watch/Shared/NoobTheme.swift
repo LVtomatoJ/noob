@@ -114,12 +114,14 @@ struct Words: View {
                 .lineLimit(whole || !long ? nil : 3)
                 .fixedSize(horizontal: false, vertical: true)
             if long {
-                Button(whole ? L10n.t("Less", "收起") : L10n.t("More", "展开")) { whole.toggle() }
-                    .buttonStyle(.plain)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Noob.fg)
-                    .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
-                    .contentShape(Rectangle())
+                Button { whole.toggle() } label: {
+                    Text(whole ? L10n.t("Less", "收起") : L10n.t("More", "展开"))
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Noob.fg)
+                        .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                        .contentShape(Rectangle()) // inside the label: outside it, only the two characters take a press
+                }
+                .buttonStyle(.plain)
             }
         }
     }

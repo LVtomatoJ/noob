@@ -60,6 +60,13 @@ final class CardTests: XCTestCase {
         XCTAssertEqual(Cards.answered(in: [HubEvent(id: "x", kind: "owner", text: "P-0003 1,2")]), ["P-0003"])
     }
 
+    func testChineseRightAfterAnIdOrALink() {
+        let said = [HubEvent(id: "a", kind: "owner", text: "D-0001选A"), HubEvent(id: "b", kind: "owner", text: "D-0002_A")]
+        XCTAssertEqual(Cards.answered(in: said), ["D-0001"])
+        let d = DecisionLine(id: "D-0003", kind: "decision", question: "看 https://github.com/x/noob/pull/7/files#r1现在合并吗？", held: true)
+        XCTAssertEqual(Cards.card(d, nil).question, "看 noob#7现在合并吗？")
+    }
+
     func testTheQuestionIsNotSaidTwice() {
         let d = DecisionLine(id: "D-0001", kind: "decision", question: "Merge PR #42?", held: true)
         let card = Cards.card(d, decision("Merge PR #42? Tests pass, see https://github.com/LVtomatoJ/noob/pull/42.\n\nRecommended: *A*", ["A: Merge", "B: Wait"]))

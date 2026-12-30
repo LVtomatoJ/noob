@@ -161,11 +161,14 @@ struct AnswerNote: View {
 
     var body: some View {
         let failed = answer.state == .failed
+        let said = failed ? L10n.t("Not sent: \(answer.words)", "没有发出去：\(answer.words)") : L10n.t("Answered: \(answer.words)", "已答复：\(answer.words)")
         HStack(spacing: 8) {
-            Text(failed ? L10n.t("Not sent: \(answer.words)", "没有发出去：\(answer.words)") : L10n.t("Answered: \(answer.words)", "已答复：\(answer.words)"))
+            Text(failed ? "\(said)" : "\(Image(systemName: "checkmark")) \(answer.words)")
                 .font(.caption2.weight(.medium))
                 .foregroundStyle(failed ? Noob.warn : Noob.fg)
-                .lineLimit(2)
+                .lineLimit(3)
+                .minimumScaleFactor(0.8) // the longest short name, beside the button on a 40mm watch
+                .accessibilityLabel(said)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button { failed ? store.deliver(answer) : store.takeBack() } label: {
                 Text(failed ? L10n.t("Retry", "重试") : L10n.t("Undo", "撤回"))

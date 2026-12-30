@@ -49,17 +49,19 @@ enum Cards {
                     task: d.task, event: e, options: e.map(options(of:)) ?? [], items: items)
     }
 
+    // `(?DW)`: letters and digits are those of the phone's patterns, so a Chinese character ends a word.
+
     /// The ids the owner has answered, from the owner's own messages. A list takes only a pick from it as an answer.
     static func answered(in events: [HubEvent]) -> Set<String> {
         let lists = Set(events.filter { $0.items?.isEmpty == false }.compactMap(\.ref))
         func settles(_ ref: String, _ said: some StringProtocol) -> Bool {
             !(lists.contains(ref) || ref.hasPrefix("P-"))
-                || trim(said).firstMatch(of: #/^(?i:all|none|全部|都不要|忽略|\d[\d\s,，]*)\s*(?:$|[:：])/#) != nil
+                || trim(said).firstMatch(of: #/(?D)^(?i:all|none|全部|都不要|忽略|\d[\d\s,，]*)\s*(?:$|[:：])/#) != nil
         }
         var done = Set<String>()
         for e in events where e.kind == "owner" && e.mode != "do" {
             if let ref = e.ref, settles(ref, e.text) { done.insert(ref) }
-            if let m = e.text.prefixMatch(of: #/\s*([DLP]-[A-Z]?\d{4,})(?!\w)/#), settles(String(m.1), e.text[m.range.upperBound...]) {
+            if let m = e.text.prefixMatch(of: #/(?DW)\s*([DLP]-[A-Z]?\d{4,})(?!\w)/#), settles(String(m.1), e.text[m.range.upperBound...]) {
                 done.insert(String(m.1))
             }
         }
@@ -143,7 +145,7 @@ enum Cards {
         let options = e.options ?? [], numbers = Set(options.compactMap { $0.prefixMatch(of: #/\s*(\d+)\b/#).map { String($0.1) } })
         var seen = Set<Int>()
         return (options + lines(e.text)).compactMap { raw in
-            guard let m = trim(raw.replacing("**", with: "")).wholeMatch(of: #/(\d+)(?:[.、:：)]|\s)\s*(?:\[[\w-]+\]\s*)?(.+?)\\?\s*/#),
+            guard let m = trim(raw.replacing("**", with: "")).wholeMatch(of: #/(?DW)(\d+)(?:[.、:：)]|\s)\s*(?:\[[\w-]+\]\s*)?(.+?)\\?\s*/#),
                   let n = Int(m.1), n > 0, numbers.isEmpty || numbers.contains(String(m.1)), seen.insert(n).inserted else { return nil }
             return ProposalItem(n: n, title: String(m.2))
         }
@@ -199,6 +201,6 @@ enum Cards {
     }
     /// A GitHub PR or issue URL reads as "noob#64".
     private static func shortRefs(_ s: String) -> String {
-        s.replacing(#/https:\/\/github\.com\/[\w.-]+\/([\w.-]+)\/(?:pull|issues)\/(\d+)(?:\/[\w\/-]*)?(?:#[\w-]+)?/#) { "\($0.1)#\($0.2)" }
+        s.replacing(#/(?DW)https:\/\/github\.com\/[\w.-]+\/([\w.-]+)\/(?:pull|issues)\/(\d+)(?:\/[\w\/-]*)?(?:#[\w-]+)?/#) { "\($0.1)#\($0.2)" }
     }
 }
