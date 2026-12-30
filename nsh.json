@@ -23,8 +23,12 @@
   ],
   "updater": {
     "url": "https://noop.lvtomatoj.stream/api/updates/direct/latest.json",
+    "channels": {
+      "nightly": "https://noop.lvtomatoj.stream/api/updates/nightly/latest.json"
+    },
     "publicKey": "z9WrqZoptMTDtrJmVsyozoMnMSQhYj3hon8F+sZD5S4=",
     "packages": {
+      "source": "runtime",
       "roots": [
         "Clk2OSzWUHyYzo738UGPyIpighmr9PmheSwhteiI7aU="
       ]

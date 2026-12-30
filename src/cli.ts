@@ -46,7 +46,9 @@ import { chatQueue } from "./chat-queue";
 import { ChatSessions } from "./chat-sessions";
 import type { ChatLookup, ChatStage } from "../app/chat-progress";
 import { type Effort, findModel, isEffort, modelCatalog, modelChoice, modelId, parseModelId, validModelId, withModelFallbacks } from "../app/models";
-import { type OwnerTask, ackInbound, beforeTurn, chatProgress, chatStatus, answerFromChat, appendEvent, cancelTask, feed, forwardEvent, handleOwnerMessage, mediaDays, wordsToAnsweredCard, pendingInbound, pruneMedia, recentChatRows, routineTitle, setApplyOp, setCancelTask, setRestoreTask, setRetryTask, setUpdateFleet, setRunRoutine, onSettingsSaved, startServer, status as hubStatus, uploadMedia } from "./server";
+import { type OwnerTask, ackInbound, beforeTurn, chatProgress, chatStatus, answerFromChat, appendEvent, cancelTask, feed, forwardEvent, handleOwnerMessage, mediaDays, wordsToAnsweredCard, pendingInbound, pruneMedia, recentChatRows, routineTitle, setApplyOp, setCancelTask, setRestoreTask, setRetryTask, setUpdateFleet, setRunRoutine, onSettingsSaved, startServer, status as hubStatus, updateFleet, uploadMedia } from "./server";
+import { releaseChannel } from "./release-channel";
+import { ensureWebClient } from "./webclient";
 import { addFollowUp, hasFollowUp, isAck, pickedModel, type Model, hearsWhileRunning, reopenTask, replyWhileRunning, routeWithoutModel, type BrainOut, createChatModel, closeChatSpares, systemPrompt, dataActs, localStore, githubItem, logBrain, think, warmLines } from "./brain";
 import { TASK_ID, isWrite, parseTaskBody, readRunLog, restoreTarget, runLogPath, runTool, type ToolStore } from "../cloud/src/tools";
 import { cloudDeploy, lastDeployError, startCloudBridge } from "./cloud";
@@ -939,6 +941,7 @@ async function ownerUpdate(c: Cfg, host: string) {
     journal(host, `⬆️ already at ${now7}; ${err ? `redeploying the Worker failed: ${err.replace(/\s+/g, " ").slice(-300)}` : "redeployed the Worker and the web app"}`);
     await report(err ? "failed" : "current", err ? L(`Code is current, redeploy failed: ${err.replace(/\s+/g, " ").slice(0, 120)}`, `代码已是最新，重新发布线上失败：${err.replace(/\s+/g, " ").slice(0, 120)}`) : L("Redeployed", "已重新发布线上"));
   } else {
+    if (isPrimary(c, host)) await ensureWebClient(); // what its own server hands out, also when only the channel changed
     journal(host, stale ? `⬆️ not updated (still running ${before}; failing tests or a git error)` : `⬆️ already at ${now7}`);
     await report(stale ? "failed" : "current", stale ? L("Local changes or failing tests, still running the old code", "有本地改动或测试没通过，仍在运行旧代码") : undefined);
   }
@@ -2027,7 +2030,7 @@ async function daemon(cfg: Cfg) {
   process.on("uncaughtException", (e) => console.error("uncaught exception", e));
   // the first check comes as soon as the host is idle, whatever the file says; the file only times the busy one
   if (!lastUpdateCheck()) noteUpdateCheck();
-  let lastUpdate = 0, failures = 0;
+  let lastUpdate = 0, failures = 0, channel = releaseChannel();
   for (;;) {
     const started = Date.now();
     await locked(guardRules); // before this tick reads them
@@ -2043,6 +2046,10 @@ async function daemon(cfg: Cfg) {
       const force = readFileSync(RESTART_FLAG(), "utf8").includes("force");
       if (restartAllowed(force)) { unlinkSync(RESTART_FLAG()); void drainAndExit("restart", host); }
     }
+    // Another channel, from the app or by hand in config.toml, is an "update every machine": the Worker and the web client take it too.
+    const wanted = releaseChannel();
+    if (wanted !== channel && isPrimary(c, host)) await updateFleet().catch((e) => console.error(`update channel: ${e}`));
+    channel = wanted;
     if (!draining && !updating) await ownerUpdate(c, host);
     await locked(() => guardMemory(host)); // damage sync reported since the last tick; the daily memory snapshot
     try { await tick(c, true, loadConfig); failures = 0; } catch (e) {
@@ -2112,8 +2119,8 @@ async function status(cfg: Cfg, brief = false) {
   try { beat = JSON.parse(readFileSync(P("fleet", "hosts", `${host}.json`), "utf8")); } catch {}
   const stale = !beat || Date.now() - Date.parse(beat.seen) > 5 * 60_000;
   row("heartbeat", beat ? `${(stale ? C.yellow : C.green)(ago(beat.seen))}${beat.busy ? `  ${C.dim("·")} ${C.cyan(`${beat.busy} task${beat.busy === 1 ? "" : "s"} running`)}` : C.dim("  · idle")}` : C.yellow("none yet"));
-  const rev = runningRev().rev;
-  row("version", rev ? `${rev.slice(0, 7)}${beat?.rev && beat.rev !== rev ? C.yellow(`  (the running service reports ${beat.rev.slice(0, 7)})`) : ""}` : C.dim("unknown"));
+  const { rev, release } = runningRev();
+  row("version", rev ? `${release ? `${release} · ` : ""}${rev.slice(0, 7)}${releaseChannel() === "nightly" ? " · Nightly" : ""}${beat?.rev && beat.rev !== rev ? C.yellow(`  (the running service reports ${beat.rev.slice(0, 7)})`) : ""}` : C.dim("unknown"));
   const u = updateState();
   if (u?.state && u.state !== "done") row("update", C.yellow(String(u.state)));
 

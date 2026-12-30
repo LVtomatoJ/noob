@@ -3,10 +3,13 @@
 import { $ } from "bun";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
+import { releaseChannel } from "./release-channel";
 
 const ASSET = "noop-web.tar.gz";
 const WEB_DIR = join(import.meta.dir, "..", "app", "dist", "web");
 const LATEST = "https://github.com/LVtomatoJ/noob/releases/latest/download";
+/** One pre-release that always holds the newest release's files (scripts/latest-nightly.sh). */
+const NIGHTLY = "https://github.com/LVtomatoJ/noob/releases/download/latest-nightly";
 
 /** The headers of a file of the web client: what `nsh package` names by its content (`NoobSans-Bold.0123456789.woff2`)
  *  never changes, so a browser keeps it. The Worker does the same: `hashedAsset` and `app/web/_headers`. */
@@ -21,19 +24,28 @@ const fetched = async (url: string, seconds: number) => {
 /**
  * Brings the web client up to the latest release's, verified against its sha256sums. A client built locally
  * (one with no record of a release) stays. Returns whether a client is in place: a failed download keeps the
- * one there, so this never throws or leaves less than it found.
+ * one there, so this never throws or leaves less than it found. An older release never replaces a newer one: back on
+ * stable, the client waits as the machine does. `first`: for a machine without any, before there is a Nightly.
  */
-export async function ensureWebClient(dir = WEB_DIR, base = process.env.NOOB_CLIENT_BASE_URL ?? LATEST): Promise<boolean> {
+export async function ensureWebClient(dir = WEB_DIR, base = process.env.NOOB_CLIENT_BASE_URL ?? (releaseChannel() === "nightly" ? NIGHTLY : LATEST), first = base === NIGHTLY ? LATEST : base): Promise<boolean> {
   const client = join(dir, "noop");
   const record = join(dir, ".release"); // beside the client: the Worker uploads everything inside it
   const present = () => existsSync(join(client, "index.html"));
   if (present() && !existsSync(record)) return true;
   const work = join(dir, `.download-${process.pid}`);
   try {
-    const sums = await (await fetched(`${base}/sha256sums`, 15)).text();
-    const expected = sums.split("\n").map((l) => l.trim().split(/\s+\*?/)).find(([, name]) => name === ASSET)?.[0];
+    const res = await fetched(`${base}/sha256sums`, 15).catch((e) => {
+      if (present() || first === base) throw e;
+      return fetched(`${base = first}/sha256sums`, 15);
+    });
+    const files = (await res.text()).split("\n").map((l) => l.trim().split(/\s+\*?/));
+    const expected = files.find(([, name]) => name === ASSET)?.[0];
     if (!expected) throw new Error(`${ASSET} is not in the release`);
-    if (present() && readFileSync(record, "utf8").trim() === expected) return true;
+    const version = files.map(([, name]) => name?.match(/^noop-(\d+\.\d+\.\d+)\.nshpkg$/)?.[1]).find(Boolean);
+    if (present()) {
+      const [sum, had] = readFileSync(record, "utf8").trim().split(" ");
+      if (sum === expected || (had && version && Bun.semver.order(version, had) < 0)) return true;
+    }
     const bytes = await (await fetched(`${base}/${ASSET}`, 180)).arrayBuffer();
     const actual = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
     if (actual !== expected) throw new Error(`${ASSET}: checksum ${actual}, expected ${expected}`);
@@ -45,7 +57,7 @@ export async function ensureWebClient(dir = WEB_DIR, base = process.env.NOOB_CLI
     if (tar.exitCode !== 0 || !existsSync(join(out, "index.html"))) throw new Error(`${ASSET}: not a web client`);
     rmSync(client, { recursive: true, force: true });
     renameSync(out, client);
-    writeFileSync(record, `${expected}\n`);
+    writeFileSync(record, `${[expected, version].filter(Boolean).join(" ")}\n`);
     console.log(`web client updated (${expected.slice(0, 7)})`);
     return true;
   } catch (e) {

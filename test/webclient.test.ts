@@ -17,7 +17,7 @@ describe("ensureWebClient", () => {
   const index = () => readFileSync(join(dir, "noop", "index.html"), "utf8");
 
   /** Publishes a release whose client's index.html says `text`. */
-  async function release(text: string, sum?: string) {
+  async function release(text: string, sum?: string, version?: string) {
     const src = join(root, `src-${text}`);
     mkdirSync(src);
     writeFileSync(join(src, "index.html"), text);
@@ -27,7 +27,7 @@ describe("ensureWebClient", () => {
     await $`tar -czf ${name} -C ${`src-${text}`} .`.cwd(root).quiet();
     const bytes = new Uint8Array(await Bun.file(tarball).arrayBuffer());
     assets["noop-web.tar.gz"] = bytes;
-    assets.sha256sums = `${sum ?? new Bun.CryptoHasher("sha256").update(bytes).digest("hex")}  noop-web.tar.gz\n`;
+    assets.sha256sums = `${sum ?? new Bun.CryptoHasher("sha256").update(bytes).digest("hex")}  noop-web.tar.gz\n${version ? `${"0".repeat(64)}  noop-${version}.nshpkg\n` : ""}`;
   }
 
   beforeEach(() => {
@@ -74,6 +74,26 @@ describe("ensureWebClient", () => {
     await release("two");
     await ensureWebClient(dir, base());
     expect(index()).toBe("two");
+  }, TAR);
+
+  test("never replaces a newer release's client with an older one, as when the fleet goes back to stable", async () => {
+    await release("nightly", undefined, "1.2.10");
+    await ensureWebClient(dir, base());
+    await release("stable", undefined, "1.2.9");
+    expect(await ensureWebClient(dir, base())).toBe(true);
+    expect(index()).toBe("nightly");
+    await release("next", undefined, "1.2.11");
+    await ensureWebClient(dir, base());
+    expect(index()).toBe("next");
+  }, TAR);
+
+  test("without any client it takes the stable one while there is no Nightly", async () => {
+    await release("stable");
+    expect(await ensureWebClient(dir, `${base()}/nightly`, base())).toBe(true);
+    expect(index()).toBe("stable");
+    await release("newer");
+    await ensureWebClient(dir, `${base()}/nightly`, base()); // one is there: it waits for Nightly
+    expect(index()).toBe("stable");
   }, TAR);
 
   test("refuses a download that fails its checksum, keeping the client", async () => {

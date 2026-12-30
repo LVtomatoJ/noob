@@ -48,7 +48,8 @@ Step "Noob"
 if (Test-Path "$App\.git") {
   $dirty = & { $ErrorActionPreference = "Continue"; git -C $App status --porcelain --untracked-files=no 2>$null }
   if ($dirty) { Run { git -C $App stash push -q -m "install: local edits before update" } }
-  Run { git -C $App pull -q --ff-only --no-rebase }
+  # As in install.sh: on Nightly the checkout may have left main, and `noob update` moves it on
+  try { Run { git -C $App pull -q --ff-only --no-rebase } } catch {}
 } else { Run { git clone -q https://github.com/LVtomatoJ/noob.git $App } }
 Push-Location $App; Run { bun install --frozen-lockfile }; Pop-Location
 # the noob command: bin\noob.cmd, on the user's PATH from the next terminal on and in this one now

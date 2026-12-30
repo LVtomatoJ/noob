@@ -77,7 +77,7 @@ Run the fork's full gate on the merged tree: only there do the fork's callers of
 
 ## Land
 
-- Name the fork: `gh pr create -R <fork> --base main --head <branch>`. Without `-R`, in a clone that has an `upstream` remote, gh may pick the parent repository, and the PR appears there in public.
+- Name the fork and the branch it takes new work on (`nightly` where there is one, as in Noob's own repository, else `main`): `gh pr create -R <fork> --base <base> --head <branch>`. Without `-R`, in a clone that has an `upstream` remote, gh may pick the parent repository, and the PR appears there in public.
 - Land with a merge commit. A squash drops the link to upstream, so the next sync meets all the same conflicts again. Write it into the first option of the card, because GitHub offers whatever button was used last. After the approval: `gh pr merge <n> -R <fork> --merge --match-head-commit <sha>`. In a repo open to agent merges: `noob pr merge <url> --method merge`, which squashes without that flag.
 - The card says what users gain, what was left out and why, which conflicts were decided by hand, what is untested, and what the next deploy has to do (migrations, new settings).
 - Releasing the result is a separate decision (skill release-window). The fork's version follows its own last release, not upstream's tag.

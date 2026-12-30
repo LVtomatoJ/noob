@@ -1,6 +1,7 @@
 // Fleet metrics → fleet/metrics.json, per area of work (work.ts areaOf); the evolve routines read them.
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { followedBranch, releaseChannel } from "./release-channel";
 import { type Cfg, CODE, P, list, loadConfig, readDoc, hostCaps, knownHostCaps, unrunnableReason } from "./core";
 import { judgeAccuracy, proposalPicks, routinesAwaitingApproval } from "./autonomy";
 import { choice } from "./waits";
@@ -8,8 +9,9 @@ import { areaOf, routineOf } from "./work";
 
 // Which code produced these numbers. Twice now a host reported a healthy fleet while the daemon was still running a
 // checkout pinned 20+ commits back by local edits, so every fix merged upstream was inert there and every figure below
-// was computed by the old formula. `behind_origin` compares against the last fetched `origin/main` (no network here).
-export function codeState(root = CODE) {
+// was computed by the old formula. `behind_origin` compares against the last fetched branch of the
+// fleet's update channel, `origin/main` on stable (no network here).
+export function codeState(root = CODE, channel = releaseChannel()) {
   // 3 s killed plain `git rev-parse` on a loaded host (load 30+) and the empty output was reported as "no checkout"/unknown
   // drift — it also failed the provenance test well inside its 120 s guard. Leave git room; a missing repo still fails fast.
   const git = (...a: string[]) => {
@@ -18,7 +20,7 @@ export function codeState(root = CODE) {
   };
   const commit = git("rev-parse", "--short", "HEAD");
   if (!commit) return null; // no git checkout (source tarball, container image with .git stripped)
-  const behind = git("rev-list", "--count", "HEAD..origin/main");
+  const behind = git("rev-list", "--count", `HEAD..${followedBranch(root, channel)}`);
   const dirty = git("status", "--porcelain", "--untracked-files=no").split("\n").filter(Boolean).length;
   return { commit, behind_origin: /^\d+$/.test(behind) ? Number(behind) : null, dirty_files: dirty, origin_fetched_minutes: refAgeMinutes(root) };
 }

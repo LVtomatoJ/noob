@@ -1,7 +1,7 @@
 // A machine reports the account it will use. A change made here can be ahead of that report until the next sync.
 import { Clipboard, effect, openUrl, signal, windowSize } from "nsh";
 import type { Desk } from "../desk";
-import { cliName, updateLine } from "../hub";
+import { cliName, codeOf, updateLine } from "../hub";
 import { L } from "../i18n";
 import { ago, PrimaryBadge, stateText } from "../parts";
 import { QuotaCompact } from "../quota-view";
@@ -96,7 +96,7 @@ function About(props: { desk: Desk; h: Machine; now: number }) {
       <Group title={L("About this machine", "关于这台机器")}>
         <If when={oldSlots()}><V style={{ paddingHorizontal: dense() ? 14 : 16 }}><Slots h={h()} /></V></If>
         <If when={tools(h()).length}><Row title={L("Tools", "工具")} sub={tools(h()).join(L(", ", "、"))} subLines={0} /></If>
-        <If when={h().rev}><Row testID={`rev-${h().host}`} title={L("Version", "版本")} end={<T t="subh" mono c={colors.muted}>{h().rev!.slice(0, 7)}</T>}
+        <If when={h().rev}><Row testID={`rev-${h().host}`} title={L("Version", "版本")} end={<T t="subh" mono c={colors.muted}>{codeOf(h())}</T>}
           go={!!h().rev_url} onPress={h().rev_url ? () => void openUrl(h().rev_url!).catch(() => {}) : undefined} /></If>
         <If when={update()}>{(u) => <Row title={u().text} lines={0} c={u().tone === "bad" ? colors.warn : colors.muted} />}</If>
         <If when={h().lan}>

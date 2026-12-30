@@ -4,13 +4,13 @@ import * as nshUpdater from "nsh/updater";
 import { View, openUrl, signal, cleanup, platform } from "nsh";
 import { runningPackage } from "nsh/updater";
 import type { Desk } from "../desk";
-import { type HostInfo, type FleetRequest, type UpdateLine, osOf, requestLine, updateSummary, updateLine } from "../hub";
+import { type HostInfo, type FleetRequest, type UpdateChannel, type UpdateLine, codeOf, osOf, patches, requestLine, updateSummary, updateLine } from "../hub";
 import { L } from "../i18n";
 import { type Hub } from "../look";
 import { openPrivacy, showAlert } from "../parts";
 import { DEVICES } from "../push";
 import { ShellUpdate } from "../shell-update";
-import { Button, Cap, colors, dense, Group, H, Row, Spinner, T, V } from "../ui";
+import { Button, Cap, colors, dense, Group, H, Row, Segmented, Spinner, T, V } from "../ui";
 import { type ShellInfo, shellLine } from "../update";
 import { updates, appUpdate, shellUpdate, promptForUpdate, askForUpdate } from "../updates-view";
 import { CLIENT_VERSION } from "../version";
@@ -49,6 +49,13 @@ export async function updateAllMachines(hub: Hub) {
   if (!res.ok) fleetRequest.set({ since: Date.now(), error: res.status ? L(`the server answered ${res.status}`, `服务器返回 ${res.status}`) : L("couldn't reach the server", "连不上服务器") });
 }
 
+const TESTFLIGHT = "https://testflight.apple.com/join/Mkv2UKZP";
+/** The channel as it was last set here, before the machines have heard of it; undefined while the primary knows of none. */
+const channelOf = (d: Desk): UpdateChannel | undefined => {
+  const now = d.hub.status()?.channel, saved = (d.settings.view()?.current.update as { channel?: UpdateChannel } | undefined)?.channel;
+  return now && (saved ?? now);
+};
+
 export function VersionSettings(props: { desk: Desk }) {
   const d = props.desk;
   const hosts = () => d.hub.status()?.hosts ?? [];
@@ -78,13 +85,20 @@ export function VersionSettings(props: { desk: Desk }) {
         </V>
         <View style={{ flexGrow: d.wide() ? 0 : 1, flexShrink: 0 }}><Button testID="update-fleet" icon="refresh" size={d.wide() ? "md" : "lg"} label={summary()?.busy ? L("Updating…", "正在更新…") : L("Update all machines", "更新所有机器")} loading={summary()?.busy} disabled={!!summary()?.busy} onPress={() => void updateAllMachines(d.hub)} /></View>
       </H>
+      <If when={channelOf(d)}>{(channel) =>
+        <Group title={L("Updates", "更新")} foot={L("For all machines and apps. Nightly is the newest and less tested.", "所有机器和 App 一起切换。Nightly 最新，测试较少。")}>
+          <Row title={L("Channel", "更新通道")} end={<Segmented<UpdateChannel> label={L("Channel", "更新通道")} value={channel()} onChange={(to) => void d.settings.save(patches.channel(to))}
+            options={[{ value: "stable", label: L("Stable", "稳定版"), testID: "channel-stable" }, { value: "nightly", label: "Nightly", testID: "channel-nightly" }]} />} />
+          <If when={platform.os === "ios" && channel() === "nightly"}><Row testID="testflight" title={L("Get Nightly in TestFlight", "在 TestFlight 里安装 Nightly")} go onPress={() => void openUrl(TESTFLIGHT).catch(() => {})} /></If>
+        </Group>}
+      </If>
       <If when={hosts().length || away().length}>
         <Group title={L("Machines", "机器")} foot={UPDATE_HINT()}>
           <Each of={hosts()} key={(h) => h.host}>
             {(h) => {
               const line = () => updateLine(h(), request(), clock());
-              return <Row testID={`version-${h().host}`} icon={h().primary ? "laptop" : "machine"} title={h().host} sub={[h().primary ? L("Primary", "主控机") : "", OS[osOf(h())] ?? osOf(h())].filter(Boolean).join(" · ")} label={[h().host, h().rev?.slice(0, 7), line()?.text].filter(Boolean).join(L(", ", "，"))}
-                end={<T t="subh" mono c={colors.muted}>{h().rev?.slice(0, 7) ?? L("Unknown", "未知")}</T>} go onPress={() => d.open({ name: "host", host: h().host })}
+              return <Row testID={`version-${h().host}`} icon={h().primary ? "laptop" : "machine"} title={h().host} sub={[h().primary ? L("Primary", "主控机") : "", OS[osOf(h())] ?? osOf(h())].filter(Boolean).join(" · ")} label={[h().host, codeOf(h()), line()?.text].filter(Boolean).join(L(", ", "，"))}
+                end={<T t="subh" mono c={colors.muted}>{codeOf(h()) ?? L("Unknown", "未知")}</T>} go onPress={() => d.open({ name: "host", host: h().host })}
                 below={<If when={line()}>{(l) => <H gap={6} testID={`update-${h().host}`} style={{ paddingTop: 2 }}><If when={l().busy}><Spinner size={12} tint={colors.muted} /></If><T t="subh" c={l().tone === "bad" ? colors.warn : l().tone === "ok" ? colors.text : colors.muted} style={{ flexShrink: 1 }}>{l().text}</T></H>}</If>} />;
             }}
           </Each>
