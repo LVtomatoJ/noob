@@ -18,7 +18,7 @@ function hubInteractions(since: string): string {
     if (!m.answered || m.answered < since || !/^owner/.test(m.answered_by ?? "")) continue;
     const shadow = m.shadow_verdict ? ` · judge would have: ${m.shadow_verdict} "${m.shadow_answer ?? ""}"` : "";
     const over = m.overridden_judge ? ` · OVERRODE judge's "${m.overridden_judge}"` : "";
-    out.push(`- [${m.answered.slice(0, 16)} hub-decision ${m.id} · ${m.kind ?? areaOf(m)}] Q: ${redact(m.question ?? "")} · options: ${redact(m.options ?? m.items ?? "")} · recommended: ${m.recommendation ?? "-"} → owner: **${redact(m.answer ?? "")}**${shadow}${over}`);
+    out.push(`- [${m.answered.slice(0, 16)} hub-decision ${m.id} · ${m.kind ?? areaOf(m)}] Q: ${redact(m.question ?? "")} · options: ${redact(m.options ?? m.items ?? "")} · recommended: ${m.recommendation ?? "-"} → ${m.answered_by}: **${redact(m.answer ?? "")}**${shadow}${over}`);
   }
   for (const p of list(P("tasks", "rejected"), /^T-.*\.md$/)) {
     const m = readDoc(p).meta;
@@ -66,6 +66,20 @@ export function redact(s: string): string {
 const FLEET_PROMPT = /^You are \*\*[^*]+\*\*, a permanent member|^You are Noob, |You are the owner's JUDGE|^\[SYSTEM NOTIFICATION|^You place tasks for an AI agent fleet|^You are the Noo[bp] MEDIC/;
 const INJECTED = /^(<environment_context>|<user_instructions>|# AGENTS\.md|<permissions instructions>|<local-command|<command-name>|<command-message>|<task-notification>|<bash-|<agent-message|Caveat:|\[Request interrupted|This session is being continued|<artifact-content-authored-by-others|<turn_aborted>|<external_codex_apps_open_page|The following is the Codex agent history)/;
 
+// T3 Code hosts these sessions and writes into them as the user. What it puts around the owner's words is peeled off;
+// what others sent goes. Only a pull request update has a marked end; after any other message nothing can be told apart.
+const REPLAYED = /^\[Historical user; [^\n]*\]\n/;
+const CONTEXT = /^(?:Ultrathink:\s*)?(?:Context handoff \(|Note: (?:T3 Code|the T3 server) |The preceding assistant response in this thread )/;
+const TYPED = "\n\nUser message:\n";
+const PR_UPDATE = /(^|\n\n)(?:Ultrathink:\s*)?Update on pull request #\d+ \([^)\n]*\), which T3 Code is watching[\s\S]*?(?:returns to their inbox\.|to watch it again\.|$)/g;
+const NOT_OWNER = /(?:^|\n\n)(?:Ultrathink:\s*)?(?:\[T3 Code: [^\]\n]*\bnot (?:from )?the user\b[^\]\n]*\]|Delegated task node:|Context handoff \()[\s\S]*/;
+
+function unwrap(raw: string): string {
+  const t = raw.trim().replace(REPLAYED, "");
+  const at = CONTEXT.test(t) ? t.lastIndexOf(TYPED) : -1;
+  return at < 0 ? t : t.slice(at + TYPED.length);
+}
+
 function clean(text: string): string {
   return text
     .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "")
@@ -73,12 +87,15 @@ function clean(text: string): string {
     .replace(/<pasted_content[\s\S]*?<\/pasted_content[^>]*>/g, "[pasted]")
     .replace(/^\s*# Files mentioned by the user:[\s\S]*?^## My request[^\n]*\n/m, "") // Codex attachment header: local paths, not the owner's words
     .replace(/```[\s\S]{600,}?```/g, "[long code block]")
+    .replace(PR_UPDATE, "")
+    .replace(NOT_OWNER, "") // after the pastes: a message the owner quoted is no reason to drop what they say about it
     .trim();
 }
 
 export function ownerText(raw: string): string | null {
-  if (!raw || FLEET_PROMPT.test(raw) || INJECTED.test(raw.trim())) return null;
-  const t = redact(clean(raw)); // before truncating: a cut secret no longer matches its pattern
+  const own = unwrap(raw ?? "");
+  if (!own || FLEET_PROMPT.test(own) || INJECTED.test(own)) return null;
+  const t = redact(clean(own)); // before truncating: a cut secret no longer matches its pattern
   if (t.length < 4 || /^\[pasted\]$/.test(t) || /^\[Image #\d+\]$/.test(t)) return null;
   return t.length > 1500 ? t.slice(0, 1500) + " …" : t;
 }
@@ -204,7 +221,8 @@ Distill durable, actionable knowledge — how the owner works, judges and decide
    release announced, build and test habits): change the skill that covers it with \`noob skill propose\`, naming the sessions
    as evidence. A preference belongs in memory, a method in a skill.
 6. From the Noob section: per kind of decision, how often did the owner pick the recommendation, override the judge, or
-   reject proposals? Record rules in memory/principles.md so the judge can decide them next time, and say in your summary
+   reject proposals? An answer by owner(cli@…) was typed at a command line, perhaps by one of the owner's AI sessions: find
+   out before you count it. Record rules in memory/principles.md so the judge can decide them next time, and say in your summary
    which automations or projects look ready for more autonomy. Only the owner grants it: never change config or settings.
 
 Rules: merge with existing entries (strengthen counts/dates) instead of appending duplicates; keep each file < 200 lines; date everything;

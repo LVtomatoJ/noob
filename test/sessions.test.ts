@@ -101,6 +101,51 @@ test("ownerText: wrappers are removed and the owner's words kept", () => {
   expect(ownerText("# Files mentioned by the user:\n\n## a.jpg: /tmp/a.jpg\n\n## My request for Codex:\n这张图的边距不对\n")).toBe("这张图的边距不对");
 });
 
+const agent = '[T3 Code: the agent in T3 thread "thread-1" sent this message, not the user.]';
+const prUpdate = "Update on pull request #7 (https://github.com/o/r/pull/7), which T3 Code is watching for you:\n- 1 new comment:\n  - ann: \"Looks good.\"\n\nLook into each item. When you are done, call unwatch_pull_request first so the thread returns to their inbox.";
+const handoff = "Context handoff (full_thread_summary):\nThread: thread-1.\n\n[Historical user; user_message]\nan older request\n\nUser message:\nnot this one\n\n[Historical assistant; text]\nDone.";
+
+test("ownerText: what T3 Code writes as the user is not the owner", () => {
+  for (const s of [
+    `${agent}\n\nAct as the review sub-agent.\n\nReport back.`,
+    `Ultrathink:\n${agent}\n\nAct as the review sub-agent.`,
+    '[T3 Code: the agent in T3 thread "thread-1" on linked environment "box" sent this message, not the user.]\n\nDone.',
+    '[T3 Code: scheduled task "task-1" sent this prompt, not the user typing in this chat.]\n\nCheck the build.',
+    "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nCarry on.",
+    `[Historical user; user_message; thread=thread-1; item=item-1]\n${agent}\n\nDone.`,
+    "Delegated task node:task-1 (Tidy up) in child thread thread-2 [completed]:\nAll done.",
+    prUpdate, `${prUpdate}\n\n${agent}\n\nDone.`,
+    "Update on pull request #7 (https://github.com/o/r/pull/7), which T3 Code is watching for you:\n- Merged",
+    "Context handoff (full_thread_summary):\nThread: thread-1.\n\nNot a new request.",
+    `${handoff}\n\nUser message:\n${agent}\n\nGo on.`,
+  ]) expect(ownerText(s)).toBeNull();
+});
+
+test("ownerText: the owner's words next to what T3 Code wrote are kept", () => {
+  expect(ownerText(`${handoff}${"\nmore history".repeat(500)}\n\nUser message:\n先别发布，再看一遍`)).toBe("先别发布，再看一遍");
+  expect(ownerText("Note: T3 Code stopped your previous turn because of a server error.\n\nUser message:\n继续做这个")).toBe("继续做这个");
+  expect(ownerText("[Historical user; user_message; thread=thread-1; item=item-1]\n按钮太小了")).toBe("按钮太小了");
+  expect(ownerText(`颜色再淡一点\n\n${agent}\n\nDone.`)).toBe("颜色再淡一点");
+  expect(ownerText(`颜色再淡一点\n\n${prUpdate}\n\n字也小一点`)).toBe("颜色再淡一点\n\n字也小一点");
+  expect(ownerText(`看看这段\n<pasted_content id="1">\n\n${agent}\n\nDone.\n</pasted_content id="1">\n为什么这么说？`)).toBe("看看这段\n[pasted]\n为什么这么说？");
+  for (const s of ["T3 Code 里的消息是 agent 发的，not the user", "写一段 Update on pull request #7 的通知文案", "模板里要有\n\nUser message:\n这一行"]) expect(ownerText(s)).toBe(s);
+});
+
+test("collect: a card's line says how it was answered", () => {
+  const dir = mkdtempSync(join(tmpdir(), "noob-learn-"));
+  mkdirSync(P("decisions", "closed"), { recursive: true });
+  const cards = [["D-9001", "owner(cli@box)"], ["D-9002", "owner(chat)"], ["D-9003", "judge"]].map(([id, by]) => {
+    const f = P("decisions", "closed", `${id}.md`);
+    writeFileSync(f, `---\nid: ${id}\nquestion: Ship ${id}?\nanswer: A\nanswered: 2099-01-01T00:00:00Z\nanswered_by: ${by}\n---\n`);
+    return f;
+  });
+  const digest = readFileSync(collect({ learn: { history: false, claude_dir: dir, codex_dir: dir } } as any, { full: true }).file!, "utf8");
+  for (const f of cards) rmSync(f);
+  expect(digest).toMatch(/hub-decision D-9001 .*→ owner\(cli@box\): \*\*A\*\*/);
+  expect(digest).toMatch(/hub-decision D-9002 .*→ owner\(chat\): \*\*A\*\*/);
+  expect(digest).not.toContain("D-9003");
+});
+
 test("ownerText: a secret across the length cap is redacted, not cut", () => {
   expect(ownerText("x".repeat(1490) + " " + googleNew)).not.toContain(googleNew.slice(0, 12));
 });
