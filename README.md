@@ -118,6 +118,10 @@ irm https://raw.githubusercontent.com/LVtomatoJ/noob/main/install-client.ps1 | i
 
 After that it downloads new versions itself and offers a restart. The [release archives](https://github.com/LVtomatoJ/noob/releases/latest) keep their `noop-*` filenames for existing download links. On a Mac, a code-only update leaves the installed filename alone. Install the full app update or run the installer again to get the new name. The macOS app is not notarized, so macOS stops a copy downloaded with a browser until you allow it in System Settings › Privacy & Security.
 
+### Stable and Nightly
+
+Noob has two update channels. Stable is the default. Nightly gets new work first and is less tested. **Settings › Version** switches all your machines, their server and the desktop apps at once. Going back to stable never installs an older version: Noob waits until stable has caught up. On iPhone and iPad, stable is the App Store and Nightly is the public test.
+
 To look around first, install any of these apps and choose **Try the demo** on its sign-in screen. It runs on your device with made-up data.
 
 ## Use
