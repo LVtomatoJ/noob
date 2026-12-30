@@ -1,7 +1,7 @@
 // The engine behind Ideas (src/ideas.ts, src/idea-code.ts) with a hub in memory, CLIs that say what a test wants, and
 // projects in local repositories.
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Block } from "../app/blocks";
@@ -95,7 +95,7 @@ test("the words first, then the cards, then rest; what the cards are made from s
   expect(notes.told).toContain("查到：the cart goes to pay");
   // it reads files and nothing more: no shell, no network, no settings of its own or of what it reads
   expect(answers.args.join(" ")).toContain("--tools Read,Grep,Glob --strict-mcp-config --setting-sources  ");
-  expect(answers.cwd).toBe(join(HOME_DIR, "ideas", "code"));
+  expect(answers.cwd).toBe(realpathSync(join(HOME_DIR, "ideas", "code")));
   expect(notes.args.join(" ")).toContain("--tools  --strict-mcp-config");
   expect(e.busy()).toBe(false);
 });
