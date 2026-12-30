@@ -8,6 +8,7 @@ struct NoobWatchApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(store)
+                .preferredColorScheme(.dark)
                 .onAppear { store.start() }
         }
     }

@@ -38,6 +38,8 @@ targets:
       - path: Shared/DemoData.swift
       - path: Shared/SessionStore.swift
       - path: Shared/Complications.swift
+      - path: Shared/NoobTheme.swift
+      - path: Shared/NoobMark.swift
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.lvtomatoj.noop.watchkitapp.widget
       PRODUCT_NAME: NoobWatchWidget
@@ -52,7 +54,7 @@ targets:
     sources:
       - path: NoobWatchTests
       - path: Shared
-        excludes: [Complications.swift]
+        excludes: [Complications.swift, NoobMark.swift, NoobTheme.swift]
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.lvtomatoj.noop.watch.tests
       GENERATE_INFOPLIST_FILE: YES
