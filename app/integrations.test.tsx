@@ -254,20 +254,20 @@ describe("integrations", () => {
     const puts: any[] = [];
     const app = await open("./App.tsx", { ...wide, network: {
       ...server(puts),
-      [`GET ${URL}/api/settings`]: () => ({ body: { ...view([]), current: { mcp_servers: [{ name: "tape", type: "http", url: "https://strategy.example/mcp" }] } } }),
-      [`GET ${URL}/api/mcp-oauth`]: () => ({ body: { servers: puts.length ? [] : [{ name: "tape", signed_in: true, renewable: true }] } }),
+      [`GET ${URL}/api/settings`]: () => ({ body: { ...view([]), current: { mcp_servers: [{ name: "acme", type: "http", url: "https://tools.example/mcp" }] } } }),
+      [`GET ${URL}/api/mcp-oauth`]: () => ({ body: { servers: puts.length ? [] : [{ name: "acme", signed_in: true, renewable: true }] } }),
     } });
     await go(app, "settings");
     await app.press("id:settings-tab-mcp");
-    await app.waitFor("id:mcp-signout-tape");
-    await app.press("id:mcp-edit-tape");
+    await app.waitFor("id:mcp-signout-acme");
+    await app.press("id:mcp-edit-acme");
     await app.waitFor("id:mcp-editor");
     await app.clear("id:mcp-url");
     await app.type("id:mcp-url", "https://desk.example/mcp");
     await app.press("id:mcp-save");
     await app.waitUntil(() => puts.length === 1);
-    await app.waitFor("id:mcp-signin-tape");
-    expect(app.shows("id:mcp-signout-tape")).toBe(false);
+    await app.waitFor("id:mcp-signin-acme");
+    expect(app.shows("id:mcp-signout-acme")).toBe(false);
   });
 
   test("settings adds, replaces and deletes shared keys without ever showing a value", async () => {

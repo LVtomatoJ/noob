@@ -45,6 +45,7 @@ One general agent does every task. A skill holds method, `memory/` and `knowledg
 - The API the app uses has three implementations: `cloud/src/index.ts`, `src/server.ts` and `handle()` in `app/demo.ts`. Change them together.
 - An app or a machine is often newer than the Worker it talks to. It must work there: a 404 or a missing field means "not there yet".
 - `skills/` ships to every install. Private skills, memory and what an owner prepared for `noob migrate` never enter this repository.
+- This repository is public and other people run Noob. What belongs to one owner never enters its code, tests, commits, branch names or pull requests: the names and text formats of tools only they use, their private projects, machines, task and card numbers, figures from their data. What one owner needs becomes a general setting, empty by default, and their values stay in their own `config.toml`.
 
 ## Names
 

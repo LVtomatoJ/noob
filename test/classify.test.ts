@@ -46,11 +46,11 @@ test("an MCP server refusing a tool call does not park the model account", () =>
     "McpError: request failed\nError: HTTP 401 Unauthorized",
     "rmcp::transport::streamable_http_client: unexpected HTTP 401 Unauthorized",
     "WARN rmcp::transport::streamable_http_client\nHTTP 401 Unauthorized",
-    "Failed to call mcp__tape_strategy__history: 401",
+    "Failed to call mcp__acme_tools__history: 401",
     "tools/call returned 401: authentication required",
     "Tool returned HTTP 401: token_expired",
     "Error calling tool: MCP request failed\nHTTP 401 Unauthorized: token_expired",
-    JSON.stringify({ status: "failed", summary: 'Tape MCP returned 401 {"error":"token_expired"}' }),
+    JSON.stringify({ status: "failed", summary: 'Acme MCP returned 401 {"error":"token_expired"}' }),
     JSON.stringify({ status: "failed", summary: "The export endpoint returned HTTP 401 token_expired." }),
     JSON.stringify({ type: "agent_message", text: 'The tool returned 401 {"error":"token_expired"}' }),
     JSON.stringify({ type: "tool_result", is_error: true, content: "401 Unauthorized" }),
@@ -82,7 +82,7 @@ test("MCP configuration and assistant metadata cannot hide a provider login fail
 });
 
 test("a separate provider failure still counts alongside an MCP error", () => {
-  const tool = "tape-mcp: 401 token_expired";
+  const tool = "acme-mcp: 401 token_expired";
   expect(classify(`${tool}\nAPI Error: 401 unauthorized`)).toBe("auth");
   expect(classify(`ERROR: authentication required\n${tool}`)).toBe("auth");
   expect(classify(`${tool}\nNot logged in · Please run /login`)).toBe("auth");

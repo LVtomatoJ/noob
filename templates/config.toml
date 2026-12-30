@@ -212,6 +212,9 @@ Memory: which entries are wrong, outdated or duplicated? Keep what is in force s
 Owner's time: which questions do they always answer the same way, which automation produces nothing, where do the numbers support more
 autonomy? Bring those as one card with the evidence. Do the first two yourself through proposals and edits."""
 
+# [learn]                             # text your other tools write into a session as if you had typed it: regular expressions,
+# strip = ['^\[bot message\][\s\S]*']   # cut in this order before "learn" reads what you said. Write them in single quotes.
+
 [email]                               # Used for: owner login codes on the cloud client (`to` = who may log in,
                                       # comma-separated) and the token-changed notice. `noob cloud deploy` copies this
                                       # section into Worker secrets — rerun it after edits.

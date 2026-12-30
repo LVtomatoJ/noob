@@ -7,7 +7,7 @@ afterEach(() => { globalThis.fetch = realFetch; });
 
 const grant: OAuthState = {
   meta: { authorization_endpoint: "https://auth.example/authorize", token_endpoint: "https://auth.example/token", revocation_endpoint: "https://auth.example/revoke" },
-  resource: "https://strategy.example/mcp", client: { client_id: "client" },
+  resource: "https://tools.example/mcp", client: { client_id: "client" },
   tokens: { access_token: "old-access", refresh_token: "old-refresh", expires_at: 1 },
 };
 
@@ -42,7 +42,7 @@ async function startSignIn({ owner, hub }: Awaited<ReturnType<typeof localHub>>)
 
 test("concurrent machine reads exchange a rotating refresh token once and share the result", async () => {
   const { hub, machine } = await localHub();
-  await hub.mcpOAuthWrite("tape-strategy", grant);
+  await hub.mcpOAuthWrite("acme-tools", grant);
   const refreshes: string[] = [];
   globalThis.fetch = (async (url: string, init: RequestInit) => {
     refreshes.push(`${url} ${new URLSearchParams(String(init.body)).get("refresh_token")}`);
@@ -50,9 +50,9 @@ test("concurrent machine reads exchange a rotating refresh token once and share 
     return Response.json({ access_token: "live", refresh_token: "rotated", expires_in: 600 });
   }) as typeof fetch;
   const reads = await Promise.all(Array.from({ length: 8 }, () => machine("/api/secrets/values")));
-  for (const r of [...reads, await machine("/api/secrets/values")]) expect(r.json.values).toEqual({ NOOP_OAUTH_TAPE_STRATEGY: "live" });
+  for (const r of [...reads, await machine("/api/secrets/values")]) expect(r.json.values).toEqual({ NOOP_OAUTH_ACME_TOOLS: "live" });
   expect(refreshes).toEqual(["https://auth.example/token old-refresh"]);
-  expect((await hub.mcpOAuthRead("tape-strategy")).tokens).toMatchObject({ refresh_token: "rotated", ttl_ms: 600_000 });
+  expect((await hub.mcpOAuthRead("acme-tools")).tokens).toMatchObject({ refresh_token: "rotated", ttl_ms: 600_000 });
 });
 
 test("refreshes are scoped to a server and a transient failure releases the lock", async () => {
@@ -74,7 +74,7 @@ test("refreshes are scoped to a server and a transient failure releases the lock
 
 test("invalid_grant clears the sealed tokens, signs out the server and notifies the owner once", async () => {
   const { hub, machine, owner } = await localHub(":memory:", { HUB_LANG: "en" });
-  await hub.mcpOAuthWrite("tape-strategy", grant);
+  await hub.mcpOAuthWrite("acme-tools", grant);
   let calls = 0;
   globalThis.fetch = (async (_url: string) => {
     calls++;
@@ -83,12 +83,12 @@ test("invalid_grant clears the sealed tokens, signs out the server and notifies 
   expect((await owner("/api/mcp-oauth")).json.servers[0].signed_in).toBe(true);
   for (let i = 0; i < 2; i++) expect((await machine("/api/secrets/values")).json.values).toEqual({});
   expect(calls).toBe(1);
-  expect((await hub.mcpOAuthRead("tape-strategy")).tokens).toBeUndefined();
+  expect((await hub.mcpOAuthRead("acme-tools")).tokens).toBeUndefined();
   expect((await owner("/api/mcp-oauth")).json.servers[0]).toMatchObject({ signed_in: false, renewable: false });
   const events = (await owner("/api/feed")).json.events;
   expect(events).toHaveLength(1);
   expect(events[0]).toMatchObject({ from: "hub", kind: "notice" });
-  expect(events[0].text).toMatch(/tape-strategy.*sign in/i);
+  expect(events[0].text).toMatch(/acme-tools.*sign in/i);
   expect(JSON.stringify(events)).not.toMatch(/old-access|old-refresh|sensitive detail/);
 });
 
@@ -315,8 +315,8 @@ test("settings invalidate only changed endpoints, removed servers and entries th
 test("a new resource on the same issuer never inherits the old grant, even during sign-in", async () => {
   const { hub, owner } = await localHub();
   const resource = "https://desk.example/mcp";
-  hub.set("settings", { current: { mcp_servers: [{ name: "tape", type: "http", url: resource }] } });
-  await hub.mcpOAuthWrite("tape", grant);
+  hub.set("settings", { current: { mcp_servers: [{ name: "acme", type: "http", url: resource }] } });
+  await hub.mcpOAuthWrite("acme", grant);
   const exchangeStarted = Promise.withResolvers<void>(), finish = Promise.withResolvers<Response>();
   globalThis.fetch = (async (url: string) => {
     if (url === resource) return new Response(null, { status: 401 });
@@ -325,16 +325,16 @@ test("a new resource on the same issuer never inherits the old grant, even durin
     if (url === grant.meta.token_endpoint) { exchangeStarted.resolve(); return finish.promise; }
     return new Response(null, { status: 404 });
   }) as typeof fetch;
-  const start = await owner("/api/mcp-oauth/start", { body: { name: "tape" } });
+  const start = await owner("/api/mcp-oauth/start", { body: { name: "acme" } });
   const auth = new URL(start.json.url);
   expect(auth.searchParams.get("scope")).toBe("desk");
-  expect((await hub.mcpOAuthRead("tape")).tokens).toBeUndefined();
+  expect((await hub.mcpOAuthRead("acme")).tokens).toBeUndefined();
   const url = new URL(auth.searchParams.get("redirect_uri")!);
   url.searchParams.set("state", auth.searchParams.get("state")!);
   url.searchParams.set("code", "temporary");
   const callback = hub.fetch(new Request(url.href));
   await exchangeStarted.promise;
-  expect((await owner("/api/mcp-oauth?name=tape", { method: "DELETE" })).json.servers).toEqual([]);
+  expect((await owner("/api/mcp-oauth?name=acme", { method: "DELETE" })).json.servers).toEqual([]);
   finish.resolve(Response.json({ access_token: "late", refresh_token: "new", expires_in: 600 }));
   expect((await callback).status).toBe(400);
   expect((await owner("/api/mcp-oauth")).json.servers).toEqual([]);

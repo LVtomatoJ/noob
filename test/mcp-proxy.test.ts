@@ -36,14 +36,14 @@ test("only this run's loopback bearer reaches the configured MCP endpoint", asyn
   expect(requests).toHaveLength(0);
   const r = await fetch(`${proxy.url}events?resume=one%2Btwo`, { headers: {
     authorization, "Mcp-Protocol-Version": "2025-06-18", "Mcp-Session-Id": "s1", "Last-Event-ID": "1",
-    "X-Team": "tape", cookie: "local=1", "proxy-authorization": "private", "x-forwarded-host": "local",
+    "X-Team": "acme", cookie: "local=1", "proxy-authorization": "private", "x-forwarded-host": "local",
   } });
   expect(await r.text()).toBe("ok");
   expect(r.headers.get("mcp-session-id")).toBe("s2");
   expect(r.headers.has("set-cookie")).toBe(false);
   expect(requests[0].url).toBe(`${remote}/api/mcp/events?tenant=a&resume=one%2Btwo`);
   expect(Object.fromEntries(requests[0].headers)).toMatchObject({
-    authorization: "Bearer first", "mcp-protocol-version": "2025-06-18", "mcp-session-id": "s1", "last-event-id": "1", "x-team": "tape",
+    authorization: "Bearer first", "mcp-protocol-version": "2025-06-18", "mcp-session-id": "s1", "last-event-id": "1", "x-team": "acme",
   });
   for (const k of ["cookie", "proxy-authorization", "x-forwarded-host"]) expect(requests[0].headers.has(k)).toBe(false);
   token = "second";
@@ -124,14 +124,14 @@ test("Claude and Codex get private endpoints, share live Worker tokens and stop 
   const cloud = listen((r) => {
     if (new URL(r.url).pathname !== "/api/secrets/values" || r.headers.get("authorization") !== "Bearer machine") return new Response(null, { status: 403 });
     reads++;
-    return Response.json({ values: { NOOP_OAUTH_TAPE_DESK: token, NOOP_OAUTH_OWN: "unused", OWN: "own-key", PATH_ID: "desk" } });
+    return Response.json({ values: { NOOP_OAUTH_ACME_DESK: token, NOOP_OAUTH_OWN: "unused", OWN: "own-key", PATH_ID: "desk" } });
   });
   const remote = listen((r) => {
     seen.push(`${new URL(r.url).pathname} ${r.headers.get("authorization")}`);
     return r.headers.get("authorization") === "Bearer live-access" ? new Response("done") : new Response(null, { status: 401 });
   });
   const cfg = { cloud: { url: cloud }, server: { token: "machine" }, mcp_servers: [
-    { name: "tape-desk", type: "http", url: remote + "/${PATH_ID}" },
+    { name: "acme-desk", type: "http", url: remote + "/${PATH_ID}" },
     { name: "own", type: "http", url: remote + "/own", headers: { authorization: "Bearer ${OWN}" } },
   ] };
   await sharedSecrets(cfg);
@@ -141,7 +141,7 @@ test("Claude and Codex get private endpoints, share live Worker tokens and stop 
   const file = readFileSync(claude.file!, "utf8");
   expect(file).not.toContain("startup-access");
   expect(file).not.toContain("cached-access");
-  const servers = JSON.parse(file).mcpServers, desk = servers["tape-desk"];
+  const servers = JSON.parse(file).mcpServers, desk = servers["acme-desk"];
   expect(servers.own).toMatchObject({ url: remote + "/own", headers: { authorization: "Bearer own-key" } });
   expect(desk.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/);
   token = "live-access";
@@ -152,7 +152,7 @@ test("Claude and Codex get private endpoints, share live Worker tokens and stop 
   const codex = await mcpLaunch("codex", cfg);
   cleanup.push(codex.close!);
   const args = codex.args.join(" ");
-  const local = args.match(/tape-desk=\{url="([^"]+)",bearer_token_env_var="([^"]+)"/)!;
+  const local = args.match(/acme-desk=\{url="([^"]+)",bearer_token_env_var="([^"]+)"/)!;
   const bearer = codex.env[local[2]];
   expect(bearer).toMatch(/^[a-f0-9]{48}$/);
   expect(JSON.stringify(codex)).not.toContain("live-access");
@@ -163,13 +163,13 @@ test("Claude and Codex get private endpoints, share live Worker tokens and stop 
   token = undefined;
   await sharedSecrets(cfg, fetch, 0);
   // A removed Worker grant must not fall back to an unrelated credential in the host environment.
-  const prev = process.env.NOOP_OAUTH_TAPE_DESK;
+  const prev = process.env.NOOP_OAUTH_ACME_DESK;
   try {
-    process.env.NOOP_OAUTH_TAPE_DESK = "ambient";
+    process.env.NOOP_OAUTH_ACME_DESK = "ambient";
     expect((await fetch(desk.url, { headers: desk.headers })).status).toBe(401);
   } finally {
-    if (prev === undefined) delete process.env.NOOP_OAUTH_TAPE_DESK;
-    else process.env.NOOP_OAUTH_TAPE_DESK = prev;
+    if (prev === undefined) delete process.env.NOOP_OAUTH_ACME_DESK;
+    else process.env.NOOP_OAUTH_ACME_DESK = prev;
   }
   expect(seen).toHaveLength(3);
   await claude.close!();
