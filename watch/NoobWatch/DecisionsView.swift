@@ -35,7 +35,7 @@ struct DecisionsView: View {
                     PillButton(title: L10n.t("Leave the demo", "退出演示")) { store.use(.empty); store.ask() }
                 }
             }
-            .padding(.horizontal, 4)
+            .page()
         }
     }
 }

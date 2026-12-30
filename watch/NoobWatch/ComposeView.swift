@@ -8,6 +8,14 @@ struct ComposeView: View {
     @State private var busy = false
     @State private var sent: Bool?
 
+    /// How it went stands on the button: a line under it is off a 40mm screen.
+    private var words: String {
+        switch sent {
+        case true?: L10n.t("Sent", "已送出")
+        case false?: L10n.t("Not sent, try again", "没有送到，重试")
+        case nil: L10n.t("Send", "送出")
+        }
+    }
     private var said: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
@@ -18,7 +26,7 @@ struct ComposeView: View {
                     .accessibilityAddTraits(.isHeader)
                 TextField(L10n.t("Tap to speak", "点一下说话"), text: $text, axis: .vertical)
                     .onChange(of: text) { if !text.isEmpty { sent = nil } }
-                PillButton(title: L10n.t("Send", "送出"), kind: .key) {
+                PillButton(title: words, kind: .key) {
                     Task {
                         busy = true
                         let ok = await store.say(said, id: id)
@@ -28,11 +36,6 @@ struct ComposeView: View {
                     }
                 }
                 .disabled(busy || said.isEmpty)
-                if let sent {
-                    Text(sent ? L10n.t("Sent", "已送出") : L10n.t("The message did not go through.", "消息没有送到。"))
-                        .font(.footnote)
-                        .foregroundStyle(sent ? Noob.muted : Noob.warn)
-                }
             }
             .padding(.horizontal, 4)
         }

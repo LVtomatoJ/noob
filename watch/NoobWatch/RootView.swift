@@ -1,4 +1,5 @@
 import SwiftUI
+import WatchKit
 
 struct RootView: View {
     @EnvironmentObject var store: WatchStore
@@ -39,6 +40,14 @@ struct RootView: View {
         case "widget": WidgetPreview()
         default: DecisionsView()
         }
+    }
+}
+
+extension View {
+    /// The rows of a page, always longer than the screen: the TabView takes a page that was short at first for one that
+    /// does not scroll, and once it had grown a swipe turned to the next page instead of showing the rest.
+    func page() -> some View {
+        padding(.horizontal, 4).frame(minHeight: WKInterfaceDevice.current().screenBounds.height, alignment: .top)
     }
 }
 

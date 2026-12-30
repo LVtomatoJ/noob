@@ -17,7 +17,7 @@ struct TasksView: View {
                     Blank(words: L10n.t("No tasks yet", "还没有任务"))
                 }
             }
-            .padding(.horizontal, 4)
+            .page()
         }
     }
 
