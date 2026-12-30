@@ -121,8 +121,8 @@ export function startCloudBridge(cfg: Cfg, ready: Promise<unknown> = Promise.res
     if (busy) return; busy = true;
     try {
       await flush();
-      // the Slack connection's state is in the settings view: push it when it changes (connect/disconnect, a batch)
-      const sk = JSON.stringify([slackStatus(), discordStatus()]);
+      // the Slack connection's state is in the settings view, and so is an automation made in the chat: push it when they change
+      const sk = JSON.stringify([slackStatus(), discordStatus(), Object.keys(loadConfig().routines ?? {})]);
       const pushed = warm && await pushStatus(n++ % 300 === 0 || sk !== lastSlack); // a forced re-push every ~15 min; the Worker skips unchanged writes
       if (pushed) lastSlack = sk;
       if (!live && Date.now() - lastDrain > 60_000) void drain(); // no socket: poll the inbox once a minute

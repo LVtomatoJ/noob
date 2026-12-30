@@ -6,6 +6,8 @@
 // owner→fleet inbox — so a write has exactly one implementation, on the machine that owns the data.
 // Never exposed here: merge, release, settings, machine credentials (policies/autonomy.md hard gates).
 
+import { validEvery } from "../../app/schedule";
+
 export type Ev = { id: string; ts: string; from: string; kind: string; text: string; ref?: string; [k: string]: unknown };
 export type FileRow = { path: string; text: string; updated: string };
 
@@ -18,7 +20,9 @@ export type WriteOp =
   | { tool: "set_priority"; id: string; priority: Priority }
   | { tool: "remember"; text: string; file: string }
   | { tool: "edit_memory"; file: string; match: string; text: string }
-  | { tool: "answer_decision"; id: string; answer: string };
+  | { tool: "answer_decision"; id: string; answer: string }
+  | ({ tool: "create_project" } & ChannelEdit)
+  | { tool: "create_automation"; name: string; prompt: string; every: string; /** A slug or a name, or a project to open with it (`projectPick`). */ project?: unknown };
 
 export interface ToolStore {
   /** One data-repo file (path relative to the data root), or null. */
@@ -509,6 +513,12 @@ export const TOOLS: Tool[] = [
   { name: "answer_decision", title: "Answer a decision", annotations: RW, write: true,
     inputSchema: obj({ id: str("Decision id, e.g. D-0025"), answer: str("An option letter (A, B, …) or a free-text answer") }, ["id", "answer"]),
     description: "Answer a decision card (or change the answer the owner gave minutes ago), exactly like tapping an option in the Noob app. For a proposals card (P-…) or a card whose items are picked by number, the answer must start with the item numbers to do, all or none, then a colon and the owner's words: \"1,3: skip the rest\", \"2: not 1\"." },
+  { name: "create_project", title: "Open a project", annotations: RW, write: true, only: "brain",
+    inputSchema: obj({ name: str("What the owner calls it"), goal: str("One sentence: what belongs there"), repos: { type: "array", description: "owner/name", items: { type: "string" }, maxItems: 20 } }, ["name", "goal"]),
+    description: "Open a project the owner asks for, without work in it yet. name: what they call it. goal: one sentence, from what they said, about what belongs there. repos: the repositories they named, as owner/name." },
+  { name: "create_automation", title: "Create an automation", annotations: RW, write: true, only: "brain",
+    inputSchema: obj({ name: str("Short title"), prompt: str("What to do each time"), every: str("When it runs"), project: str("Slug of the project it reports to") }, ["name", "prompt", "every"]),
+    description: "Have work done again and again by itself, on from now on. name: a short title, without the time. prompt: what to do each time, without the time, in the owner's words; add no steps they did not ask for. every: \"30m\", \"2h\", \"1d\", \"daily 08:00\", \"weekdays 09:30\" or \"weekly FRI 17:00\", by the clock in Now. project: the slug it reports to, by the goals or because this chat is in it; leave it out when none fits." },
 ];
 
 export const toolsFor = (where: "mcp" | "brain") => TOOLS.filter((t) => !t.only || t.only === where);
@@ -568,6 +578,18 @@ export function writeOp(name: string, a: any, st: ToolStore): WriteOp | string {
       if (!DECISION_ID.test(id) || !answer) return "id (D-…) and answer required";
       if (!has(`decisions/open/${id}.md`) && !has(`decisions/closed/${id}.md`)) return `decision ${id} not found`;
       return { tool: name, id, answer: answer.slice(0, 5000) };
+    }
+    case "create_project": {
+      const e = newProject(a, st);
+      return typeof e === "string" ? e : { tool: name, ...e };
+    }
+    case "create_automation": {
+      const title = s(a.name).replace(/\s+/g, " ").slice(0, 80), prompt = s(a.prompt).slice(0, 4000), every = s(a.every), project = s(a.project) || a.project;
+      if (!title || !prompt) return "name and prompt required";
+      if (!validEvery(every)) return `every: "${every}" is no schedule. Forms: 30m, 2h, 1d, daily 08:00, weekdays 09:30, weekly FRI 17:00. When the owner gave no clear time, ask them; when what they want fits none of these, say so`;
+      const same = listRoutines(st).find((r) => [r.name, r.about].some((x) => x?.toLowerCase() === title.toLowerCase()));
+      if (same) return `the automation "${title}" exists already (${same.every ?? same.at}${same.enabled ? "" : ", off"}): make no second one, tell the owner`;
+      return { tool: name, name: title, prompt, every, ...(project ? { project } : {}) };
     }
   }
   return `unknown tool: ${name}`;
@@ -705,6 +727,24 @@ export function channelEdit(b: any): ChannelEdit | string {
   return { slug, ...(b.slug ? {} : { create: true as const }), ...(name ? { name } : {}), ...(line(b.goal, 500) !== undefined ? { goal: line(b.goal, 500) } : {}),
     ...(typeof b.notes === "string" ? { notes: b.notes.trim().slice(0, 8000) } : {}), ...(repos ? { repos } : {}), ...(typeof b.archived === "boolean" ? { archived: b.archived } : {}),
     ...(b.due !== undefined ? { due: b.due } : {}) };
+}
+
+/** A project as a write names it, `{name, goal, repos}`; null without a name or a goal, so that a typo opens none. */
+export function projectPick(p: any): ChannelEdit | null {
+  const e = channelEdit({ name: p?.name, goal: p?.goal, repos: [p?.repos ?? []].flat() });
+  return typeof e === "string" || !e.goal ? null : e;
+}
+/** The same when it is to be opened: what the Projects page would save, or what stands against it. */
+export function newProject(p: any, st: ToolStore): ChannelEdit | string {
+  const e = projectPick(p), name = e?.name?.toLowerCase();
+  if (!e) return "a new project needs its name and its goal, one sentence from what the owner said";
+  if (e.repos!.length !== [p.repos ?? []].flat().length) return "repos: owner/name, 20 at most";
+  const same = listChannelRows(st).find((c) => c.slug === e.slug || c.name.toLowerCase() === name);
+  if (same) return same.name.toLowerCase() === name
+    ? `the project "${same.name}" (\`${same.slug}\`) exists already${same.status === "archived" ? ", archived: the owner restores it on the Projects page" : ""}. Open no second one and tell the owner; work for it takes its slug`
+    : `"${e.name}" is too close to the project "${same.name}": ask for a name with other letters or digits`;
+  if (listRoutines(st).some((r) => r.name === e.slug)) return `an automation is called "${e.slug}": ask for another name`; // they would share their runners and their autonomy
+  return e;
 }
 
 export function listChannelRows(st: ToolStore): ChannelRow[] {

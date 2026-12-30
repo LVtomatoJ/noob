@@ -24,12 +24,13 @@ in the Noob app, and receive live events.
 | `answer_decision` | Answers a card, like tapping an option |
 | `search` / `fetch` | ChatGPT connector / deep research shape over tasks and decisions |
 
-Not exposed: merge, release, settings, machine credentials, and changes to skills. But a connected client speaks for you:
+Not exposed: merge, release, settings, machine credentials, opening a project, making an automation, and changes to skills. But a connected client speaks for you:
 its tasks count as your own request and start without approval, and its answer to a card is your answer, also on a card
 that asks for a merge or a release. Connect only clients you trust with that.
 
 The tools are defined and implemented once, in `cloud/src/tools.ts`; the chat brain on the primary (`src/brain.ts`) uses
-the same module (`wait_for_events` and `send_message` exist only over MCP, `github_status` only in the chat). Over MCP,
+the same module (`wait_for_events` and `send_message` exist only over MCP, `github_status`, `create_project` and
+`create_automation` only in the chat). Over MCP,
 reads come from the Worker: its mirror of the data files and its skill store. Writes other than `send_message` /
 `answer_decision` are queued on the owner→fleet inbox and performed by the primary daemon (it owns the data), so they
 answer `{queued: true}` and show up in the feed within seconds while the primary is online.

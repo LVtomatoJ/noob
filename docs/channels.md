@@ -29,7 +29,9 @@ project there. The slug comes from the name once and never changes, so links and
   project.
 - An automation names it (`project = "<slug>"`).
 - Otherwise the chat chooses by the goals; the planner does for a task nobody filed; and a run names the projects its result
-  is about. So a goal should say in one sentence what belongs there. Only you open a project: when none fits, the task has none.
+  is about. So a goal should say in one sentence what belongs there. Only you open a project: on the Projects page,
+  or by telling the chat ("open a project for X and do Y in it"), which files that work there. The planner, runs and
+  automations open none: when none fits, the task has none.
 - An automation that names a project reports to that project and the main chat, whatever else its run looked at. One
   without a project goes where its result says, never where the planner guesses.
 - A followup goes to the project the run names for it, else to its task's when that has just one. What an automation finds

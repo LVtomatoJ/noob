@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { P, list, now, readDoc, writeDoc } from "./core";
 import { routineOf } from "./work";
-import { CHANNEL_SLUG, type ChannelEdit, type ChannelRow, isDate, parseChannel, slugify } from "../cloud/src/tools";
+import { CHANNEL_SLUG, type ChannelEdit, type ChannelRow, isDate, parseChannel, projectPick, slugify } from "../cloud/src/tools";
 
 export function channels(): ChannelRow[] {
   return list(P("channels")).map((f) => parseChannel(`channels/${f.split(/[\\/]/).pop()}`, readFileSync(f, "utf8"))).filter((c): c is ChannelRow => !!c);
@@ -39,8 +39,9 @@ export function updateChannel(slug: string, patch: Partial<Record<keyof ChannelE
 }
 
 /** What the agent picked → slugs on the task: active channels by slug or name. Any other pick is dropped, because only the
- *  owner opens a project: runs that could made one per fix and per chore, until the list was nobody's. */
-export function resolveChannels(picks: unknown): string[] {
+ *  owner opens a project: runs that could made one per fix and per chore, until the list was nobody's.
+ *  `open`: the owner asks for it in the chat, so an object with a name and a goal opens the project it names. */
+export function resolveChannels(picks: unknown, open = false): string[] {
   if (!Array.isArray(picks)) return [];
   const all = channels();
   // a name with other than Latin letters loses them in its slug: "App 文档" must not land in "App 翻译" (both `app`)
@@ -50,8 +51,9 @@ export function resolveChannels(picks: unknown): string[] {
   for (const p of picks.slice(0, 4)) {
     const name = typeof p === "string" ? p : p && typeof p === "object" && typeof (p as any).name === "string" ? (p as any).name : "";
     if (!name.trim()) continue;
-    const hit = find(name.trim());
-    if (hit?.status === "active") out.add(hit.slug);
+    const made = open && typeof p === "object" ? projectPick(p) : null;
+    const hit = find(name.trim()) ?? (made && updateChannel(made.slug, made));
+    if (hit && typeof hit === "object" && hit.status === "active") out.add(hit.slug);
   }
   return [...out];
 }

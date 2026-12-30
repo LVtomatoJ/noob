@@ -1866,7 +1866,7 @@ async function daemon(cfg: Cfg) {
       : "";
     const cont = prevFile && prev ? `\nThis continues ${prev} (${prevFile.split("/").slice(-2, -1)[0]}): read tasks/${prevFile.split("/").slice(-2).join("/")} for what was done and how. If the owner is correcting that result, fix it; if they say to remember something (${L(`"note this", "always do this"`, `"记录下来", "以后都这样"`)}), record it where later work will find it (memory/ for a preference or a fact, a skill proposal for a way of working), not just in this task.\n` : "";
     // said inside a channel: the task belongs to it and its results go back there
-    const assignedChannels = [...new Set([...(m?.channel ? [m.channel] : []), ...resolveChannels(op.channels)])].join(",");
+    const assignedChannels = [...new Set([...(m?.channel ? [m.channel] : []), ...resolveChannels(op.channels, !!m)])].join(",");
     const id = newTask(op.title.slice(0, 80), `${asked}${op.details ? `\n## What the chat understood\n${op.details}\n` : ""}${op.repo ? `\nRepo: ${op.repo}\n` : ""}${context}${cont}\nFind the intent behind the words, then come back with the result (what was done, links, screenshots) or, when it is theirs to decide, a choice with your recommendation. No status chatter and no "should I start?".`,
       { source: m ? "owner@chat" : "owner@mcp", priority: "high", extra: { origin: "owner", ...taskPick(m?.run_model, m?.run_effort), ...(assignedChannels ? { channels: assignedChannels } : {}), ...(op.repo ? { repo: op.repo } : {}), ...(prevFile && prev ? { follows: prev } : {}), ...(m?.message ? { message: m.message } : {}) } });
     journal(host, `💬 ${id} from owner ${m ? "chat" : "MCP"}${prevFile ? ` (follows ${prev})` : ""}: ${op.title.slice(0, 80)}`);

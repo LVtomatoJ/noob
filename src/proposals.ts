@@ -1,8 +1,8 @@
 // What the owner sees and what the machine does with a pick. Keep the prompt on the card, out of the feed.
 import type { ProposalItem } from "../app/hub";
 import { channels, resolveChannels } from "./channels";
-import { L, loadConfig } from "./core";
-import { validEvery } from "./schedule";
+import { type Cfg, L, loadConfig } from "./core";
+import { automationName, validEvery } from "./schedule";
 import { writeSettings } from "./server";
 
 /** `gone`: it names an automation that has been removed since, so it can no longer be picked. */
@@ -50,15 +50,26 @@ export const proposalLine = (p: Proposal) => {
   return text.length > 185 ? text.slice(0, 184) + "…" : text;
 };
 
+/** Names a new automation must not take. Projects and removed automations keep settings under theirs. */
+const takenNames = (cfg: Cfg) => new Set<string>([...cfg.routine.map((r: any) => r.name), ...channels().map((c) => c.slug),
+  ...[cfg.routines, cfg.clis?.areas, cfg.autonomy?.areas].flatMap((a) => Object.keys(a ?? {})), ...(cfg.autonomy?.auto_routines ?? [])]);
+
+/** What the owner asks for in the chat becomes what the app's own form saves, and nothing besides. */
+export function addAutomation(a: { name: string; prompt: string; every: string; project?: unknown }) {
+  const [project] = resolveChannels([a.project], true);
+  if (a.project && !project) throw new Error(`no project ${JSON.stringify(a.project)}`);
+  const taken = takenNames(loadConfig()), name = automationName(a.name, (n) => taken.has(n));
+  writeSettings({ routines: { [name]: { desc: a.name, prompt: a.prompt, every: a.every, enabled: true, ...(project ? { project } : {}) } } });
+  return name;
+}
+
 /** Write only what the card shows and what the owner said with the pick: an automation that exists keeps its instructions,
  *  because the card has no room for new ones. A replay after the write but before the card closed finds the same
  *  item again, even when the owner has since renamed it or a removed automation still occupies its old key. */
 export function schedulePicks(id: string, picks: Proposal[], note = "") {
   const repeating = picks.filter((p) => p.every);
   if (!repeating.length) return;
-  const cfg = loadConfig(), routines: Record<string, unknown> = {};
-  const used = new Set([...cfg.routine.map((r: any) => r.name), ...channels().map((c) => c.slug),
-    ...[cfg.routines, cfg.clis?.areas, cfg.autonomy?.areas].flatMap((a) => Object.keys(a ?? {})), ...(cfg.autonomy?.auto_routines ?? [])]);
+  const cfg = loadConfig(), routines: Record<string, unknown> = {}, used = takenNames(cfg);
   const said = (prompt: string) => note ? `${prompt}\n\n${L("The owner added", "补充要求")} (${id}): ${note}` : prompt;
   for (const p of repeating) {
     const key = `${id}.${p.n}`;

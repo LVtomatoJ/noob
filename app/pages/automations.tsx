@@ -7,6 +7,7 @@ import { L } from "../i18n";
 import { longInstructions } from "../message";
 import { isAgentCli, type ModelPatch } from "../models";
 import { ago, AutonomyPick, Dropdown, Field, FieldLabel, giveUp, RunnerPick, since, TextArea } from "../parts";
+import { automationName } from "../schedule";
 import { BarButton, Button, colors, dense, fieldFocus, float, focusRing, Frame, Group, H, hovered, Icon, IconButton, ListColumn, ListGroup, ListRow, Live, menuBox, menuEnter, MenuPanel, MenuRow, Note, Nothing, Panel, Para, Ring, Row, RowLine, Screen, showAlert, Switch, T, TimeRuler, V, well } from "../ui";
 import { lastSeen, RunButton, RunMessage, running, Runs } from "./automation-runs";
 import { byPrimary, Days, reads, Schedule, zoneNote } from "./automation-schedule";
@@ -24,14 +25,6 @@ const whenOf = (a: Automation, short = false) => {
   return everyLabel(everyOf(plan)) + (a.on_change && !short ? L(" on change", "，有变化才跑") : "") + (a.only_if === "discord" ? L(", needs Discord turned on", "，需要开启 Discord") : "");
 };
 
-// names the primary, its statistics and the settings already give a meaning to
-const TAKEN = /^(?:general|constructor|learn|evolve.*|triage-inbound|daily-report|slack-watch|discord-watch|discord-digest|security-check|usage-report|workflow-coach)$/;
-/** The key of a new automation, made from its description. The primary writes it into task titles and sources, so it keeps the letters of any script. */
-export function automationName(desc: string, used: (name: string) => boolean): string {
-  const words = [...desc.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-")].slice(0, 40).join("").replace(/^-+|-+$/g, "") || "automation";
-  const base = TAKEN.test(words) ? `my-${words}` : words;
-  for (let i = 1; ; i++) { const name = i === 1 ? base : `${base}-${i}`; if (!used(name)) return name; }
-}
 /** Runs that never wait for approval, whatever the level (src/autonomy.ts needsApproval). One that works without a prompt learns from the machine’s own history. */
 const neverWaits = (a: Automation) => !!a.readonly || /^(?:evolve|evolve-deep|triage-inbound|daily-report|learn|workflow-coach)$/.test(a.name) || (!!a.task && !a.prompt);
 // ---------------------------------------------------------------- shared by both pages

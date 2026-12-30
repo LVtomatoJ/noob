@@ -1,4 +1,4 @@
-// When a routine runs: the schedules config.toml and the app may name.
+// When a routine runs: the schedules config.toml and the app may name. And what a new one is called.
 /** Interval schedules in minutes: "15m", "2h", "1d", "hourly"; undefined for clock schedules. */
 function intervalMinutes(every: string): number | undefined {
   const s = every.trim();
@@ -60,4 +60,13 @@ export function nextRun(every: string, last: string | undefined, t = new Date())
   const [h, m] = every.trim().split(/\s+/).at(-1)!.split(":").map(Number), at = new Date(t);
   at.setHours(h, m, 0, 0);
   for (let i = 0; i < 9; i++, at.setDate(at.getDate() + 1)) if (at > t && due(every, new Date(+at - 60_000).toISOString(), at)) return at.toISOString();
+}
+
+// names the primary, its statistics and the settings already give a meaning to
+const TAKEN = /^(?:general|constructor|learn|evolve.*|triage-inbound|daily-report|slack-watch|discord-watch|discord-digest|security-check|usage-report|workflow-coach)$/;
+/** The key of a new automation, made from its description. The primary writes it into task titles and sources, so it keeps the letters of any script. */
+export function automationName(desc: string, used: (name: string) => boolean): string {
+  const words = [...desc.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-")].slice(0, 40).join("").replace(/^-+|-+$/g, "") || "automation";
+  const base = TAKEN.test(words) ? `my-${words}` : words;
+  for (let i = 1; ; i++) { const name = i === 1 ? base : `${base}-${i}`; if (!used(name)) return name; }
 }
