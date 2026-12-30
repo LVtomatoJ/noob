@@ -182,6 +182,8 @@ describe("eval 3: upstream merge and fork invariants (AGENTS.md)", () => {
     expect(read("app/settings/accounts.tsx")).toContain('"agy"');
     expect(walkFiles("src").some((f) => f.endsWith(".ts") && read(f).includes("owner_approval_required"))).toBe(true);
     expect(JSON.parse(read("nsh.json")).updater.url).toBe("https://noop.lvtomatoj.stream/api/updates/direct/latest.json");
+    expect(JSON.parse(read("nsh.json")).updater.channels.nightly).toBe("https://noop.lvtomatoj.stream/api/updates/nightly/latest.json");
+    expect(read("app/updates-view.tsx")).toContain(`NIGHTLY = "${JSON.parse(read("nsh.json")).updater.channels.nightly}"`);
     expect(read("src/webclient.ts")).toContain("LVtomatoJ/noob");
     expect(read("install-client.sh")).toContain("LVtomatoJ/noob");
     expect(read("install-client.ps1")).toContain("LVtomatoJ/noob");

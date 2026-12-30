@@ -1,6 +1,7 @@
 # Packages the client apps. A tag `vX.Y.Z` publishes them as a GitHub release; pull requests touching this and
 # running it by hand only build them (workflow artifacts). Asset names carry no version, so
 # `releases/latest/download/<asset>`, which install-client.sh, install-client.ps1 and src/webclient.ts use, always resolves.
+# A tag that `main` does not have becomes a pre-release, for Nightly; scripts/promote-release.sh makes it the stable one.
 name: release
 on:
   push:
@@ -278,6 +279,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # whether main has this commit
       - uses: native-shell/setup-nsh@v1
         with:
           version: ${{ env.NSH_REF }}
@@ -346,11 +349,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          kind=$(bash scripts/release-kind.sh "$GITHUB_SHA")
+          flags=()
+          [ "$kind" = stable ] || flags=(--prerelease)
           cd assets
           sha256sum * > sha256sums
           cat sha256sums
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            [ "$kind" = stable ] || gh release edit "$GITHUB_REF_NAME" --prerelease
             gh release upload "$GITHUB_REF_NAME" * --clobber
           else
-            gh release create "$GITHUB_REF_NAME" * --verify-tag --generate-notes --title "Noob $GITHUB_REF_NAME"
+            gh release create "$GITHUB_REF_NAME" * --verify-tag --generate-notes --title "Noob $GITHUB_REF_NAME" "${flags[@]}"
           fi
+
+  nightly:
+    if: github.ref_type == 'tag'
+    needs: publish
+    permissions:
+      contents: write
+    uses: ./.github/workflows/nightly.yml

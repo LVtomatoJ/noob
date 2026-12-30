@@ -20,6 +20,9 @@ prefer_wait_minutes = 10              # wait for a preferred machine only while 
 # host_parallel = { "my-linux-pc" = "auto", "my-laptop" = 1, "spare" = 0 }  # 0 pauses new tasks
 
 [update]
+# channel = "nightly"                 # the whole fleet, its Worker and its apps: "stable" (default) or "nightly", the newest and less
+                                      # tested. Also in the app: Settings › Version, which wins over this line. Nothing goes back to
+                                      # an older version: a fleet that returns to stable waits until stable has caught up
 check_minutes = 30                    # self-update framework code (git ff + bun test, auto-rollback)
 busy_hours = 6                        # a machine that is never idle checks after this long, then restarts once its running tasks finish
 
@@ -200,7 +203,8 @@ name = "evolve"
 every = "daily 03:30"
 prompt = """Learn from the last 7 days. The metrics and records below list what failed, what the owner corrected or turned down,
 what runs noted and how the skills did. For what has a cause we can fix, change that cause: propose a new version of the skill
-that misled or was missing (`noob skill propose`), correct or merge the memory entry, or open a pull request for a defect of Noob itself.
+that misled or was missing (`noob skill propose`), correct or merge the memory entry, or open a pull request for a defect of Noob itself
+(to the branch nightly of its repository, if there is one).
 Permissions, policies and settings are the owner's: propose those as a card. Changing nothing is a good result when the evidence is thin."""
 
 [[routine]]

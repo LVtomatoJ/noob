@@ -433,6 +433,7 @@ export type HostBeat = { host: string; caps: string[]; seen: string; busy: numbe
   /** How many tasks it may run at once, and how many more it would take now. */ slots?: number; free?: number; capacity?: Capacity;
   /** True when this host has disabled task execution; older heartbeats omit it. */ worker_disabled?: boolean;
   /** The noob code this host runs: its commit and that commit's page. */ rev?: string; rev_url?: string;
+  /** The version of that code: the release it is, or comes after ("1.2.3+4": 4 commits after 1.2.3). */ release?: string;
   /** Its private IPv4 address on the local network; absent when none can be found. */ lan?: string;
   /** How this host is doing with the owner's latest "update every machine". */ update?: UpdateState;
   /** Per running task: when its agent last showed a sign of life and what it was doing. */ activity?: Record<string, Activity>;
@@ -474,13 +475,25 @@ export function updateState(): UpdateState | undefined {
 }
 
 /** The commit of the code this process runs (read once: an update restarts the daemon) and its GitHub page. */
-let codeRev: { rev?: string; rev_url?: string } | undefined;
-export function runningRev(): { rev?: string; rev_url?: string } {
+let codeRev: { rev?: string; rev_url?: string; release?: string } | undefined;
+export function runningRev(): { rev?: string; rev_url?: string; release?: string } {
   if (codeRev) return codeRev;
   const git = (...a: string[]) => { try { return Bun.spawnSync(["git", "-C", CODE, ...a], { stdout: "pipe", stderr: "ignore" }).stdout.toString().trim(); } catch { return ""; } };
   const rev = git("rev-parse", "HEAD") || undefined;
   const repo = git("remote", "get-url", "origin").match(/github\.com[:/]([\w.-]+\/[\w.-]+?)(\.git)?$/)?.[1];
-  return (codeRev = { rev, rev_url: rev && repo ? `https://github.com/${repo}/commit/${rev}` : undefined });
+  codeRev = { rev, rev_url: rev && repo ? `https://github.com/${repo}/commit/${rev}` : undefined };
+  readRelease();
+  return codeRev;
+}
+/** A release's tag comes after its commit, so a running process reads its version again after a fetch. */
+export function readRelease() { if (codeRev?.rev) codeRev.release = releaseOf(CODE, codeRev.rev); }
+/** The version of `commit`: its nearest `v*` tag, and how many commits it is ahead of that. */
+export function releaseOf(dir: string, commit: string): string | undefined {
+  try {
+    const out = Bun.spawnSync(["git", "-C", dir, "describe", "--tags", "--match", "v[0-9]*", commit], { stdout: "pipe", stderr: "ignore" }).stdout.toString().trim();
+    const m = out.match(/^v(\d+\.\d+\.\d+)(?:-(\d+)-g[0-9a-f]+)?$/);
+    return m ? m[1] + (m[2] ? `+${m[2]}` : "") : undefined;
+  } catch { return undefined; }
 }
 
 /** The owner's "update every machine" (fleet/update.json, synced): each host updates once per request. */

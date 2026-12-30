@@ -513,6 +513,59 @@ describe("version", () => {
     expect(calls).not.toContain("install");
   });
 
+  const onChannel = (channel?: string) => ({ [`GET ${URL}/api/status`]: { body: { ...status, channel, hosts: [{ ...status.hosts[0], release: "1.2.1627+3" }] } } });
+
+  test("one switch moves the fleet to Nightly, and a machine shows its version instead of a commit", async () => {
+    const puts: unknown[] = [];
+    const app = await open("./App.tsx", { ...desk, network: { ...settingsServer(puts), ...onChannel("stable") } });
+    await section(app, "version");
+    await app.waitFor("id:version-linux-box >> text:1.2.1627+3");
+    expect(app.shows("text:/c1cc085/")).toBe(false);
+    await app.press("id:channel-nightly");
+    await app.waitUntil(() => puts.length === 1);
+    expect(puts).toEqual([{ update: { channel: "nightly" } }]);
+    expect(app.shows("id:testflight")).toBe(false); // only an iPhone has two apps to choose from
+  });
+
+  test("a primary that knows no channels gets no switch", async () => {
+    const app = await open("./App.tsx", { ...desk, network: { ...settingsServer([]), ...onChannel() } });
+    await section(app, "version");
+    await app.waitFor("id:version-linux-box");
+    expect(app.shows("id:channel-nightly")).toBe(false);
+  });
+
+  test("on Nightly the iPhone app leads to the public TestFlight", async () => {
+    const app = await open("./App.tsx", { ...phone, network: { ...settingsServer([]), ...onChannel("nightly") } });
+    await section(app, "version");
+    await app.waitFor("id:testflight");
+    await app.press("id:testflight");
+    expect(app.openedUrls()).toEqual(["https://testflight.apple.com/join/Mkv2UKZP"]);
+  });
+
+  for (const known of [true, false])
+    test(known ? "on Nightly the app looks for its updates there" : "an app installed before there was a Nightly goes on updating from stable, without a word", async () => {
+      const calls: unknown[] = [], prompts: unknown[] = [];
+      const source = (what: string, result: unknown) => (options?: { channel?: string; url?: string }) => {
+        const nightly = options?.channel ?? options?.url;
+        calls.push(nightly ? `${what} ${nightly}` : what);
+        if (nightly && !known) throw new Error("the package declares no such channel");
+        return result;
+      };
+      const app = await open("./App.tsx", { ...desk, network: { ...settingsServer([]), ...onChannel("nightly") }, modules: { "nsh/updater": {
+        shellInfo: { version: "0.3.18", build: 18, nshVersion: "0.11.1", packages: true }, runningPackage: null,
+        checkForPackage: source("package", null), checkForUpdate: source("shell", { version: "0.3.19", url: "https://example.com/noob.zip", canInstall: true, shell: true }),
+        promptForUpdate: (options: unknown) => { prompts.push(options); },
+      } } });
+      await section(app, "version");
+      await app.waitFor("Update shell to 0.3.19", { timeout: 15000 });
+      const url = "https://noop.lvtomatoj.stream/api/updates/nightly/latest.json";
+      expect(calls).toEqual(known ? [`package ${url}`, "shell nightly"] : [`package ${url}`, "package", "shell nightly", "shell"]);
+      await app.press("label:Update shell to 0.3.19");
+      await app.waitUntil(() => prompts.some((o) => (o as { quiet?: boolean }).quiet === false));
+      expect(prompts.at(-1)).toEqual({ quiet: false, locale: "en", ...(known ? { channel: "nightly" } : {}) });
+      expect(app.shows("text:/no such channel/")).toBe(false);
+    });
+
   test("the iPhone app says who updates it, with no check and no warning", async () => {
     const app = await open("./App.tsx", {
       ...phone, network: noSettings(),

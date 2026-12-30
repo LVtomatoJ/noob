@@ -44,7 +44,7 @@ const home = zh ? `${base}/zh-CN/` : `${base}/`;
       <p class="updated">{zh ? '最近更新：2026 年 12 月 30 日' : 'Last updated: December 30, 2026'}</p>
 
       {zh ? <>
-      <p>Noob 运行在你自己的电脑和你自己的 Cloudflare 账号里。本政策适用于电脑上的服务、你自己的服务器提供的网页版、macOS、Windows 和 Linux 桌面应用（Windows 和 Linux 仍显示旧名 Noop）、通过 App Store 或 TestFlight 安装的 iPhone 和 iPad 应用，以及本网站。</p>
+      <p>Noob 运行在你自己的电脑和你自己的 Cloudflare 账号里。本政策适用于电脑上的服务、你自己的服务器提供的网页版、macOS、Windows 和 Linux 桌面应用（Windows 和 Linux 仍显示旧名 Noop）、通过 App Store 或 TestFlight 安装的 iPhone 和 iPad 应用及其 Apple Watch 应用，以及本网站。</p>
 
       <h2>我们不收集你的个人数据</h2>
       <p>你的数据不经过 Noob 的开发者。开发者不收集、不存储、不出售，也不分享这些数据。服务、应用和本网站都没有使用统计、广告或跟踪代码。</p>
@@ -57,6 +57,7 @@ const home = zh ? `${base}/zh-CN/` : `${base}/`;
         <li><strong>更新。</strong>你的机器从本项目的 GitHub 仓库获取新版本。桌面应用向开发者维护的一个地址查询最新版本，这个地址只负责转到 GitHub。这些请求不带个人数据；和任何网络请求一样，对方服务器能看到你的 IP 地址。</li>
         <li><strong>修复。</strong>如果更新因为 Noob 自身的问题而失败，负责修复的 Agent 可能会用你的 GitHub 账号，在本项目的公开仓库提交带有修复的 PR。在 config.toml 的 <code>[medic]</code> 下写 <code>push = false</code> 即可关闭。</li>
         <li><strong>在你的设备上。</strong>服务器地址、邮箱地址、登录状态、应用偏好、最近的搜索，以及最近消息和任务的一份副本保存在设备上。退出登录会清除登录状态、搜索和副本，其余的留到下次登录。删除 iPhone 或 iPad 应用会全部清除；桌面应用删除后会留下数据文件夹，可以自行删除。</li>
+        <li><strong>在 Apple Watch 上。</strong>手表应用从 iPhone 取得服务器地址和登录状态，只和你的服务器通信；它在手表上只保存这两样，以及表盘要显示的待答和进行中的数量，在 iPhone 上退出登录后，下次打开手表应用时会全部清除。</li>
         <li><strong>语音输入。</strong>使用麦克风按钮时，语音由设备自带的语音识别转成文字，可能由 Apple、Google 或 Microsoft 按它们的隐私政策处理。Noob 不录音，也不保存音频。</li>
         <li><strong>打电话。</strong>在「想法」里打电话时，声音在你的设备和 OpenAI 之间直接传送，用的是你机器上登录的 ChatGPT 账号，并遵循 OpenAI 的隐私政策。通话只在你按下电话键之后开始。Noob 不录音；说过的话会以文字保存在你的服务器上。</li>
         <li><strong>照片和文件。</strong>应用只读取你自己选择的图片或文件，而且只用于发到你的服务器。</li>
@@ -75,7 +76,7 @@ const home = zh ? `${base}/zh-CN/` : `${base}/`;
       <h2>联系方式</h2>
       <p>Noob 的开发地址是 <a href="https://github.com/LVtomatoJ/noob">github.com/LVtomatoJ/noob</a>，可以在那里联系开发者。</p>
       </> : <>
-      <p>Noob runs on your own computers and your own Cloudflare account. This policy covers the service on your computers, the web app your own server serves, the desktop apps for macOS, Windows and Linux (Windows and Linux still use the earlier name, Noop), the iPhone and iPad app from the App Store or TestFlight, and this website.</p>
+      <p>Noob runs on your own computers and your own Cloudflare account. This policy covers the service on your computers, the web app your own server serves, the desktop apps for macOS, Windows and Linux (Windows and Linux still use the earlier name, Noop), the iPhone and iPad app from the App Store or TestFlight with its Apple Watch app, and this website.</p>
 
       <h2>We do not collect your personal data</h2>
       <p>Your data does not pass through the developer of Noob. The developer does not collect, store, sell or share any of it. There are no usage statistics, no advertising and no tracking code in the service, the apps or this website.</p>
@@ -88,6 +89,7 @@ const home = zh ? `${base}/zh-CN/` : `${base}/`;
         <li><strong>Updates.</strong> Your machines get new versions from this project's repository on GitHub. The desktop apps ask an address run by the developer for the latest version; it only redirects to GitHub. No personal data is sent with these requests; as with any request, the servers see your IP address.</li>
         <li><strong>Repairs.</strong> When an update breaks because of a fault in Noob itself, its repair agent may open a pull request with the fix in the project's public repository, using your GitHub account. You can turn this off with <code>push = false</code> under <code>[medic]</code> in config.toml.</li>
         <li><strong>On your device.</strong> The server address, your email address, your sign-in session, app preferences, recent searches and a copy of your latest messages and tasks are stored on the device. Signing out removes the session, the searches and the copy; the rest stays for your next sign-in. Deleting the iPhone or iPad app removes everything; the desktop apps leave their data folder, which you can delete.</li>
+        <li><strong>On your Apple Watch.</strong> The watch app gets the server address and your sign-in session from the iPhone and talks only to your server; it keeps just these on the watch, with the numbers of waiting questions and running tasks for the watch face, and after you sign out on the iPhone it removes them the next time it opens.</li>
         <li><strong>Dictation.</strong> If you use the microphone button, speech is turned into text by your device's built-in speech recognition, which may be processed by Apple, Google or Microsoft under their own privacy policies. Noob does not record or keep audio.</li>
         <li><strong>Calls.</strong> When you call Noob in Ideas, the sound goes straight between your device and OpenAI, with the ChatGPT account signed in on your machine and under OpenAI’s privacy policy. A call starts only after you press the call button. Noob records no audio; what was said is kept as text on your server.</li>
         <li><strong>Photos and files.</strong> The app only reads images or files you pick yourself, and only to send them to your server.</li>

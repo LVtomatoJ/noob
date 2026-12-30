@@ -32,6 +32,7 @@ import { REPORT_INDEX_BYTES, type SearchMessage, type SearchReport, type SearchR
 import { attachmentName, docTitle, reportTitles } from "../app/files";
 import { channelDigest, channelEdit, channelFeed, channelRefs, channelsView, feedLimit, historyQuery, parseTaskBody, retryPlacement, TASK_ID, taskHistory, taskInfo, taskOrigin, taskPlan, taskProducts } from "../cloud/src/tools";
 import { channels, updateChannel } from "./channels";
+import { isChannel, releaseChannel } from "./release-channel";
 import { type ChatFields, type Effort, isEffort, modelCatalog, modelPatchProblem, retryModelProblem, runnerOrders, validModelId } from "../app/models";
 import { modelSettings } from "./model-routing";
 import { chatChoices, localStore, taskBrief } from "./brain";
@@ -452,13 +453,15 @@ export function status() {
     taskModels: cfg ? taskChoices(cfg) : undefined,
     taskOrders: cfg ? { ...cfg.clis?.areas, general: allowedClis({}, cfg) } : undefined,
     hosts: hostViews(active, others.filter((t) => t.state === "done" || t.state === "failed"), cfg, hosts),
+    /** The update channel of the whole fleet; the app looks for its own updates there too. */
+    channel: releaseChannel(),
     /** The owner's latest "update every machine" (each host reports its progress on it in `hosts[].update`). */
     update: (() => { try { return { at: String(JSON.parse(readFileSync(UPDATE_REQUEST(), "utf8")).at ?? "") }; } catch { return undefined; } })(),
   };
 }
 
 // ---------------------------------------------------------------- settings (UI-adjustable, shared via data repo)
-const SETTABLE = ["clis", "router", "autonomy", "routines", "host", "idle", "judge", "resources", "notify_prefs", "commands", "media_days", "mcp_servers", "fleet", "slack", "discord", "claude_accounts"]; // claude_accounts: { <account>: { label, priority, enabled } }; whitelisted (fleet: only assignment and retry settings; slack: only its rules, never a token) top-level keys
+const SETTABLE = ["clis", "router", "autonomy", "routines", "host", "idle", "judge", "resources", "notify_prefs", "commands", "media_days", "mcp_servers", "fleet", "slack", "discord", "claude_accounts", "update"]; // update: only { channel }; claude_accounts: { <account>: { label, priority, enabled } }; whitelisted (fleet: only assignment and retry settings; slack: only its rules, never a token) top-level keys
 
 /** An automation's name in the fleet's language: the owner's own, else what the shipped ones are called. */
 export const routineTitle = (r: any): string => String(r.desc || L(TITLES[r.name]?.en ?? "", TITLES[r.name]?.zh ?? "")).trim();
@@ -594,6 +597,10 @@ export function writeSettings(patch: Record<string, unknown>) {
     if (Object.keys(prio).length) fleet.host_priority = prio;
     if (Object.keys(tags).length) fleet.host_tags = tags;
     if (Object.keys(fleet).length) clean.fleet = fleet; else delete clean.fleet;
+  }
+  if ("update" in clean) {
+    const channel = (clean.update as { channel?: unknown } | null)?.channel;
+    if (isChannel(channel)) clean.update = { channel }; else delete clean.update;
   }
   if ("slack" in clean) clean.slack = slackRules(clean.slack);
   if ("discord" in clean) clean.discord = discordRules(clean.discord); // rules only; the bot token is a shared key

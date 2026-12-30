@@ -1,0 +1,18 @@
+# `main` is what every stable machine follows: only `nightly` and hotfixes of this repository go into it.
+name: target
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited] # edited: the pull request was moved to another branch
+
+permissions: {}
+
+jobs:
+  target:
+    if: >-
+      github.base_ref == 'main' && (github.event.pull_request.head.repo.full_name != github.repository ||
+      (github.head_ref != 'nightly' && !startsWith(github.head_ref, 'hotfix/')))
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "::error::New work goes into the branch nightly: change the base of this pull request. Into main go only nightly itself and hotfix/* branches."
+          exit 1

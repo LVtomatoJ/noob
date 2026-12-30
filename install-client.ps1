@@ -1,10 +1,12 @@
 # Installs the Noop client app, or updates it (Windows):
 #   irm https://raw.githubusercontent.com/LVtomatoJ/noob/main/install-client.ps1 | iex
-# $env:NOOP_CLIENT_BASE_URL  where the release assets are (default: the latest GitHub release)
+# $env:NOOB_CLIENT_CHANNEL   "nightly" for the newest version instead of the stable one
+# $env:NOOP_CLIENT_BASE_URL  where the release assets are (default: the latest GitHub release of that channel)
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"  # the progress bar slows downloads down a lot
 
-$Base = if ($env:NOOP_CLIENT_BASE_URL) { $env:NOOP_CLIENT_BASE_URL } else { "https://github.com/LVtomatoJ/noob/releases/latest/download" }
+$Release = if ($env:NOOB_CLIENT_CHANNEL -eq "nightly") { "download/latest-nightly" } else { "latest/download" }
+$Base = if ($env:NOOP_CLIENT_BASE_URL) { $env:NOOP_CLIENT_BASE_URL } else { "https://github.com/LVtomatoJ/noob/releases/$Release" }
 $Asset = "noop-windows-x86_64.zip"
 $Dir = Join-Path $env:LOCALAPPDATA "Programs\Noop"
 $Work = Join-Path ([IO.Path]::GetTempPath()) ("noop-" + [IO.Path]::GetRandomFileName())
