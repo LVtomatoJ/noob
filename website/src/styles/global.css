@@ -103,6 +103,7 @@ h1 span { display: inline-block; white-space: nowrap; }
 .intro { font-size: 19px; line-height: 1.55; max-width: 33em; margin-top: 24px; }
 .buttons { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 32px; }
 .get-app-note { display: grid; gap: 2px; margin-top: 18px; font-size: 14px; }
+.get-app-note a { white-space: nowrap; }
 /* Let the full screenshot size the row. Keep the setup command close on shorter screens. */
 .hero .phone { place-self: center; width: 100%; max-width: clamp(224px, 30svh, 332px); margin-block: 18px 30px; }
 
@@ -119,6 +120,7 @@ h1 span { display: inline-block; white-space: nowrap; }
 .command-block { display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 18px; border-radius: 26px; background: var(--well); box-shadow: var(--well-edge); }
 .command-block pre { flex: 1; min-width: 0; padding: 5px 0; }
 .copy-button { min-width: 84px; }
+.stores { display: flex; flex-wrap: wrap; gap: 10px; }
 
 .places, .beside, .guest { margin-top: 112px; }
 .window { margin-top: 36px; }
@@ -163,8 +165,9 @@ footer > .shell { display: flex; justify-content: space-between; flex-wrap: wrap
   .intro { font-size: 16px; line-height: 1.45; margin-top: 12px; }
   .buttons { gap: 10px; margin-top: 16px; }
   .buttons .button { flex: 1; padding: 0 12px; }
-  /* Desktop downloads are of no use on a phone; the command stays in the first screen. */
-  .get-app-note { display: none; }
+  /* Desktop downloads are of no use on a phone; the command stays in the first screen. An iPhone keeps its own line. */
+  .get-app-note, .get-app-note span { display: none; }
+  .ios .get-app-note, .ios .get-app-note .iphone { display: block; }
   .install { padding: 16px 16px 20px; }
   .install-heading h2 { font-size: 20px; }
   .tabs { display: grid; grid-template-columns: 1fr 1fr; margin-top: 10px; }

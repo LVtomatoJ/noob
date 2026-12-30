@@ -4,7 +4,7 @@
 
 An AI agent that does the work on your own machines and asks you for the decisions.
 
-[Install](#install) · [Desktop app](#apps) · [How it works](docs/architecture.md) · [Contributing](CONTRIBUTING.md)
+[Install](#install) · [App Store](https://apps.apple.com/app/id6851003689) · [Desktop app](#desktop) · [How it works](docs/architecture.md) · [Contributing](CONTRIBUTING.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="website/public/shots/window-en-dark.webp" />
@@ -92,7 +92,17 @@ Email codes, language and updates work differently for such a Worker: see [deplo
 
 ## Apps
 
-Your Noob address works in any browser. On a phone, add it to the home screen and turn on notifications there; there is no Android or iPhone app to download. A notification opens the question it is about, and some browsers let you answer on the notification itself.
+Your Noob address works in any browser, and that is the way on Android: add it to the home screen and turn on notifications there. A notification opens the question it is about, and some browsers let you answer on the notification itself.
+
+### iPhone and iPad
+
+**[Noob on the App Store](https://apps.apple.com/app/id6851003689)** is free and needs iOS 15 or later. It is there in every country but mainland China. It shows notifications while it is open. For notifications at any time, also add your Noob address to the home screen in Safari and turn them on there.
+
+**[Public test (TestFlight)](https://testflight.apple.com/join/Mkv2UKZP)** is for those who want new things early.
+
+The Apple Watch app (watchOS 11 or later) comes only with the public test for now. It shows what waits for you, and you answer in one press. You can look at tasks, retry a failed one and dictate something to do, and a complication shows the numbers.
+
+### Desktop
 
 The desktop app is optional. The Mac installer places **Noob.app** in Applications. It can upgrade an existing Noop.app without changing the app ID or the folder that holds your sign-in. Windows and Linux still use the earlier name, **Noop**.
 
@@ -108,7 +118,7 @@ irm https://raw.githubusercontent.com/LVtomatoJ/noob/main/install-client.ps1 | i
 
 After that it downloads new versions itself and offers a restart. The [release archives](https://github.com/LVtomatoJ/noob/releases/latest) keep their `noop-*` filenames for existing download links. On a Mac, a code-only update leaves the installed filename alone. Install the full app update or run the installer again to get the new name. The macOS app is not notarized, so macOS stops a copy downloaded with a browser until you allow it in System Settings › Privacy & Security.
 
-To look around first, install the app and choose **Try the demo** on its sign-in screen. It runs on your device with made-up data.
+To look around first, install any of these apps and choose **Try the demo** on its sign-in screen. It runs on your device with made-up data.
 
 ## Use
 
@@ -126,7 +136,7 @@ Say what you need, in your own words. Noob makes it a task, works on it and repo
 
 On a task's page you can ask about it at any time, and one press hands it what should change. The agent takes that in while it works: Claude Code and Codex at their next step, Antigravity as soon as it has finished what it is doing. A failed task can run again, and a cancelled one can come back. One search finds tasks, projects, reports and what was said.
 
-In **Settings → Models & accounts**, choose the order for chat and planning, task execution, and automatic reviews separately. Chat and reviews run on the primary. Each machine tries its accounts in priority order within a runner. Open an account to see where it is signed in and when its quota returns.
+In **Settings → Models & accounts**, choose the order of models for chat and planning, for task execution and for decision review separately. Chat and decision review run on the primary. Each machine tries its accounts in priority order within a runner. Open an account to see where it is signed in and when its quota returns.
 
 In a conversation, pick a model by provider or search, star your favorites and arrange them on this device. Noob asks the installed runners on the primary which models the current accounts can use. If a model supports **Reasoning effort**, you can choose a level in the same picker. **Default** keeps the existing settings. A task or project chat follows the main chat until you choose a different model or effort there.
 
@@ -161,7 +171,7 @@ Noob collects no usage statistics. It talks to:
 - the AI providers, through the command-line tools and accounts you signed in to;
 - GitHub: every machine updates itself from this repository, and work on repositories uses your `gh` login;
 - the services you connect, such as Slack or Discord;
-- the push service of your browser, when you turn on notifications;
+- the push service of your browser, or Apple's for the iPhone app where your Worker is set up for it, when you turn on notifications;
 - the update address built into the desktop app (`updater` in `nsh.json`), which redirects to this repository's latest release.
 
 When an install or update breaks and the cause is in Noob's own code, the repair agent may open a pull request here with your GitHub account. Set `push = false` under `[medic]` in `config.toml` to keep it local.
@@ -179,7 +189,7 @@ noob migrate --apply   # on the primary; what it replaces is kept in ~/.noop/mig
 
 Noob began as a fork of [huacnlee/noop](https://github.com/huacnlee/noop) by Jason Lee, whose code much of it still is. It is now a separate product with its own design and releases; please do not report its problems there.
 
-Some things keep the old name so that existing installs go on working: this repository, the release files (`noop-*`), the desktop app, the Worker `noop` and `noop.toml`.
+Some things keep the old name so that existing installs go on working: the release files (`noop-*`), the Windows and Linux apps, the Worker `noop` and `noop.toml`.
 
 ## License
 
