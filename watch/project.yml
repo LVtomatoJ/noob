@@ -33,13 +33,7 @@ targets:
     platform: watchOS
     sources:
       - path: NoobWatchWidget
-      - path: Shared/L10n.swift
-      - path: Shared/Models.swift
-      - path: Shared/DemoData.swift
-      - path: Shared/SessionStore.swift
-      - path: Shared/Complications.swift
-      - path: Shared/NoobTheme.swift
-      - path: Shared/NoobMark.swift
+      - path: Shared
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.lvtomatoj.noop.watchkitapp.widget
       PRODUCT_NAME: NoobWatchWidget
@@ -55,6 +49,7 @@ targets:
       - path: NoobWatchTests
       - path: Shared
         excludes: [Complications.swift, NoobMark.swift, NoobTheme.swift]
+      - path: NoobWatch/WatchStore.swift
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.lvtomatoj.noop.watch.tests
       GENERATE_INFOPLIST_FILE: YES

@@ -12,8 +12,20 @@ struct GlanceProvider: TimelineProvider {
         completion(Glance(date: Date(), snapshot: context.isPreview ? DemoData.snapshot() : SessionStore.loadSnapshot()))
     }
     func getTimeline(in context: Context, completion: @escaping (Timeline<Glance>) -> Void) {
-        let snap = SessionStore.loadSnapshot()
-        completion(Timeline(entries: [Glance(date: Date(), snapshot: snap)], policy: .after(Date().addingTimeInterval(30 * 60))))
+        Task {
+            let snapshot = await latest()
+            completion(Timeline(entries: [Glance(date: Date(), snapshot: snapshot)], policy: .after(Date().addingTimeInterval(30 * 60))))
+        }
+    }
+
+    /// One request each half hour, 48 a day, and no row written (docs/watch.md). Right after the app has read, its count is taken.
+    private func latest() async -> Snapshot {
+        let kept = SessionStore.loadSnapshot(), session = SessionStore.load()
+        guard session.ready, Date().timeIntervalSince(kept.at) > 5 * 60,
+              let status = try? await HubClient(session: session).status() else { return kept }
+        let now = Snapshot(pending: status.decisions.filter(\.waits).count, running: status.active.count, at: Date())
+        SessionStore.saveSnapshot(now)
+        return now
     }
 }
 
@@ -21,6 +33,7 @@ struct NoobWatchWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "NoobGlance", provider: GlanceProvider()) { entry in
             GlanceView(snapshot: entry.snapshot)
+                .containerBackground(.clear, for: .widget)
         }
         .configurationDisplayName("Noob")
         .description(L10n.t("Pending decisions and running tasks.", "待决定的事和进行中的任务。"))

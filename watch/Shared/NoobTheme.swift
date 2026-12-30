@@ -50,6 +50,7 @@ struct NoobCard<Content: View>: View {
 
 struct PillButton: View {
     enum Kind { case you, key, raised }
+    @Environment(\.isEnabled) private var enabled
     var title: String
     var kind: Kind = .raised
     var action: () -> Void
@@ -59,9 +60,11 @@ struct PillButton: View {
             Text(title)
                 .font(.body.weight(.semibold))
                 .multilineTextAlignment(.center)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, minHeight: 44)
-                .foregroundStyle(kind == .raised ? Noob.fg : (kind == .you ? Color.white : Noob.ink))
-                .background(fill, in: Capsule())
+                .foregroundStyle(!enabled ? Noob.faint : kind == .raised ? Noob.fg : (kind == .you ? Color.white : Noob.ink))
+                .background(enabled ? fill : Noob.field, in: RoundedRectangle(cornerRadius: 22, style: .continuous)) // a pill until the words need two lines
         }
         .buttonStyle(.plain)
     }
@@ -72,5 +75,58 @@ struct PillButton: View {
         case .key: return Noob.fg
         case .raised: return Noob.raised
         }
+    }
+}
+
+/// The one large thing of a page: the state in words, with its figure.
+struct Headline: View {
+    var count: Int
+    var words: String
+    var mine = false
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text("\(count)")
+                .font(.system(size: 28, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(mine ? Noob.youText : Noob.fg)
+            Text(words)
+                .font(.headline)
+                .foregroundStyle(Noob.muted)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// An agent's words, all of them: the first lines, the rest on a press.
+struct Words: View {
+    var text: String
+    @State private var whole = false
+
+    private var long: Bool { Cards.room(text) > 70 || text.split(separator: "\n").count > 3 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(Words.marked(text))
+                .font(.footnote)
+                .foregroundStyle(Noob.muted)
+                .lineLimit(whole || !long ? nil : 3)
+                .fixedSize(horizontal: false, vertical: true)
+            if long {
+                Button(whole ? L10n.t("Less", "收起") : L10n.t("More", "展开")) { whole.toggle() }
+                    .buttonStyle(.plain)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Noob.fg)
+                    .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+        }
+    }
+
+    /// Bold, code and links as they are meant; a heading without its marks.
+    static func marked(_ text: String) -> AttributedString {
+        let plain = text.replacing(#/(?m)^#{1,6}\s+/#, with: "")
+        return (try? AttributedString(markdown: plain, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(plain)
     }
 }

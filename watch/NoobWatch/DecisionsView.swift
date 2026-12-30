@@ -1,152 +1,189 @@
 import SwiftUI
+import WatchKit
 
 struct DecisionsView: View {
     @EnvironmentObject var store: WatchStore
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 6) {
-                    hero
-                    if store.loading && store.cards.isEmpty {
-                        ProgressView().tint(Noob.muted)
-                    } else if store.cards.isEmpty {
-                        empty
-                    } else {
-                        ForEach(store.cards) { card in
-                            NavigationLink(value: card.id) { cardRow(card) }
-                                .buttonStyle(.plain)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                if store.cards.isEmpty {
+                    Blank(words: L10n.t("Nothing waits for you", "没有事等你"))
+                } else {
+                    Headline(count: store.cards.count, words: L10n.t("waiting for you", "件等你"), mine: true)
+                    Stale()
+                    ForEach(store.cards) { card in
+                        NavigationLink(value: card) {
+                            NoobCard {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(card.question)
+                                        .font(.callout.weight(.medium))
+                                        .lineLimit(4)
+                                    if !card.items.isEmpty {
+                                        Text(card.items.map(\.title).joined(separator: L10n.t(", ", "，")))
+                                            .font(.caption2)
+                                            .foregroundStyle(Noob.muted)
+                                            .lineLimit(2)
+                                    }
+                                }
+                            }
                         }
-                    }
-                    HStack(spacing: 8) {
-                        NavigationLink { TasksView() } label: { chip(L10n.t("Tasks", "任务")) }
-                        NavigationLink { ComposeView() } label: { chip(L10n.t("Dictate", "听写")) }
+                        .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 2)
+                if store.session.demo {
+                    PillButton(title: L10n.t("Leave the demo", "退出演示")) { store.use(.empty); store.ask() }
+                }
             }
-            .navigationDestination(for: String.self) { id in
-                if let card = store.cards.first(where: { $0.id == id }) { DecisionDetail(card: card) }
-            }
+            .padding(.horizontal, 4)
         }
-    }
-
-    private var hero: some View {
-        let n = store.cards.count
-        return HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text("\(n)")
-                .font(.system(size: 26, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(n > 0 ? Noob.youText : Noob.fg)
-            Text(n == 0 ? L10n.t("clear", "无待办") : L10n.t("waiting", "件等你"))
-                .font(.headline)
-                .foregroundStyle(Noob.muted)
-            Spacer(minLength: 0)
-        }
-        .padding(.top, 2)
-    }
-
-    private var empty: some View {
-        VStack(spacing: 8) {
-            NoobMark(size: 28)
-            Text(store.note.isEmpty ? L10n.t("Nothing waiting.", "没有要你处理的事。") : store.note)
-                .font(.footnote)
-                .foregroundStyle(Noob.muted)
-                .multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
-    }
-
-    private func cardRow(_ card: Card) -> some View {
-        NoobCard {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(card.question)
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(Noob.fg)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.85)
-            }
-        }
-    }
-
-    private func chip(_ title: String) -> some View {
-        Text(title)
-            .font(.caption.weight(.semibold))
-            .frame(maxWidth: .infinity, minHeight: 36)
-            .foregroundStyle(Noob.fg)
-            .background(Noob.raised, in: Capsule())
     }
 }
 
 struct DecisionDetail: View {
     @EnvironmentObject var store: WatchStore
-    let card: Card
-    @State private var busy = false
-    @State private var result = ""
+    @Environment(\.dismiss) private var dismiss
+    let asked: Card
+    @State private var looking = false
+    @State private var answered = false
+    /// What is approved of a list: all of a proposal to begin with, nothing of a menu.
+    @State private var picked: Set<Int>?
+
+    private var open: Card? { store.cards.first { $0.id == asked.id } }
+    private var card: Card { open ?? asked }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
                 Text(card.question)
                     .font(.headline)
-                    .foregroundStyle(Noob.fg)
                     .fixedSize(horizontal: false, vertical: true)
-                if let summary = summary {
-                    Text(summary)
-                        .font(.caption)
-                        .foregroundStyle(Noob.muted)
-                        .lineLimit(2)
-                }
-                if card.kind == "login" {
-                    Text(L10n.t("Finish this sign-in on iPhone.", "请在 iPhone 上完成这次登录。"))
-                        .font(.footnote)
-                        .foregroundStyle(Noob.youText)
-                } else if let event = card.event {
-                    ForEach(Cards.offered(event), id: \.self) { choice in
-                        PillButton(
-                            title: words(event, choice),
-                            kind: Cards.recommended(event) == choice ? .you : .raised
-                        ) {
-                            Task { await tap(choice) }
-                        }
-                        .disabled(busy)
-                    }
+                    .accessibilityAddTraits(.isHeader)
+                if !card.body.isEmpty { Words(text: card.body) }
+                if open == nil && !answered {
+                    quiet(L10n.t("No longer waiting", "不用再答复了"))
+                } else if !card.items.isEmpty {
+                    list
+                } else if card.options.isEmpty {
+                    if looking { ProgressView() } else { quiet(L10n.t("Open this card on iPhone.", "请在 iPhone 上打开这张卡片。")) }
+                } else if card.pressable {
+                    buttons
                 } else {
-                    Text(L10n.t("Open this card on iPhone.", "请在 iPhone 上打开这张卡片。"))
-                        .font(.footnote)
-                        .foregroundStyle(Noob.muted)
-                }
-                if !result.isEmpty {
-                    Text(result)
-                        .font(.caption)
-                        .foregroundStyle(result == L10n.t("Answered", "已回答") ? Noob.muted : Noob.warn)
+                    whole
                 }
             }
-            .padding(.horizontal, 2)
+            .padding(.horizontal, 4)
+        }
+        .task {
+            looking = true
+            await store.complete(card)
+            looking = false
         }
     }
 
-    private var summary: String? {
-        let text = plain(card.text)
-        let rest = text.hasPrefix(card.question) ? String(text.dropFirst(card.question.count)) : text
-        let clean = rest.trimmingCharacters(in: .whitespacesAndNewlines)
-        return clean.isEmpty || clean == card.question ? nil : clean
+    private func quiet(_ words: String) -> some View {
+        Text(words).font(.footnote).foregroundStyle(Noob.muted)
     }
 
-    private func words(_ event: HubEvent, _ choice: String) -> String {
-        Cards.optionText(event, choice).replacingOccurrences(of: #"^\s*[A-Z0-9]+\s*[:：.、)]\s*"#, with: "", options: .regularExpression)
+    /// Short names on the buttons, and under them all that the names leave out.
+    @ViewBuilder private var buttons: some View {
+        ForEach(card.options) { o in
+            PillButton(title: o.label, kind: o.best ? .you : .raised) { answer(o.id, o.label) }
+                .accessibilityLabel(o.best ? L10n.t("\(o.label), recommended", "\(o.label)，推荐") : o.label)
+        }
+        ForEach(card.options.filter { $0.label != $0.whole }) { o in
+            VStack(alignment: .leading, spacing: 2) {
+                Text(o.name).font(.footnote.weight(.semibold))
+                Text(Words.marked(o.more)).font(.footnote).foregroundStyle(Noob.muted)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 4)
+        }
     }
 
-    private func tap(_ choice: String) async {
-        busy = true
-        let ok = await store.answer(card, choice)
-        result = ok ? L10n.t("Answered", "已回答") : L10n.t("The answer did not go through.", "回答没有送到。")
-        busy = false
+    /// Options that are whole instructions: each is pressed where all of it can be read.
+    private var whole: some View {
+        ForEach(card.options) { o in
+            Button { answer(o.id, o.name.isEmpty ? o.whole : o.name) } label: {
+                NoobCard {
+                    VStack(alignment: .leading, spacing: 3) {
+                        if o.best {
+                            Text(L10n.t("Recommended", "推荐")).font(.caption2.weight(.semibold)).foregroundStyle(Noob.youText)
+                        }
+                        if !o.name.isEmpty { Text(o.name).font(.footnote.weight(.semibold)) }
+                        if !o.more.isEmpty { Text(Words.marked(o.more)).font(.footnote).foregroundStyle(o.name.isEmpty ? Noob.fg : Noob.muted) }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .buttonStyle(.plain)
+        }
     }
 
-    private func plain(_ text: String) -> String {
-        text.replacingOccurrences(of: #"\n*(?:建议：|Recommended: )\*[^*\n]+\*"#, with: "", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+    @ViewBuilder private var list: some View {
+        let proposal = card.kind == "proposals"
+        let on = picked ?? (proposal ? Set(card.items.map(\.n)) : [])
+        ForEach(card.items) { item in
+            Button { picked = on.symmetricDifference([item.n]) } label: {
+                NoobCard {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Image(systemName: on.contains(item.n) ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(on.contains(item.n) ? Noob.fg : Noob.faint)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title).font(.footnote.weight(.medium))
+                            if let why = item.why, !why.isEmpty { Text(why).font(.caption2).foregroundStyle(Noob.muted) }
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(on.contains(item.n) ? .isSelected : [])
+        }
+        let yes = L10n.t("Approve \(on.count)", "批准 \(on.count) 件"), no = L10n.t("None", "都不要")
+        PillButton(title: yes, kind: .you) { answer(on.sorted().map(String.init).joined(separator: ","), yes) }
+            .disabled(on.isEmpty)
+        PillButton(title: no) { answer(proposal ? "none" : "都不要", no) }
+    }
+
+    private func answer(_ choice: String, _ words: String) {
+        answered = true
+        store.answer(card, choice, words)
+        WKInterfaceDevice.current().play(.success)
+        dismiss()
+    }
+}
+
+/// What was just answered, for as long as it can be taken back; or that it did not arrive.
+struct AnswerNote: View {
+    @EnvironmentObject var store: WatchStore
+    let answer: Answer
+
+    var body: some View {
+        let failed = answer.state == .failed
+        HStack(spacing: 8) {
+            Text(failed ? L10n.t("Not sent: \(answer.words)", "没有发出去：\(answer.words)") : L10n.t("Answered: \(answer.words)", "已答复：\(answer.words)"))
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(failed ? Noob.warn : Noob.fg)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button { failed ? store.deliver(answer) : store.takeBack() } label: {
+                Text(failed ? L10n.t("Retry", "重试") : L10n.t("Undo", "撤回"))
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Noob.ink)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 36)
+                    .background(Noob.fg, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 6)
+        .padding(.vertical, 6)
+        .background(Noob.raised, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Noob.line, lineWidth: 1))
+        .padding(.horizontal, 4)
+        .padding(.top, 28)
+        .background(LinearGradient(colors: [.clear, Noob.bg], startPoint: .top, endPoint: .center).ignoresSafeArea()) // the rows end under it
     }
 }

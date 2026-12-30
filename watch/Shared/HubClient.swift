@@ -29,22 +29,23 @@ struct HubClient {
     func task(_ id: String) async throws -> TaskInfo {
         if session.demo {
             let s = DemoData.status()
-            if let t = (s.active + (s.recent ?? [])).first(where: { $0.id == id }) { return t }
+            if let t = (s.active + s.recent).first(where: { $0.id == id }) { return t }
             throw HubError.refused(404, "not found")
         }
-        return try await get("/api/tasks/get?id=\(id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? id)")
+        return try await get("/api/tasks/get?id=\(id)")
     }
 
-    func answer(id: String, choice: String) async throws {
-        if session.demo { return }
-        try await post("/api/messages", Cards.answerBody(id: id, choice: choice))
+    /// A task's whole conversation: a question older than the feed is still there.
+    func conversation(_ id: String) async throws -> [HubEvent] {
+        if session.demo { return DemoData.events() }
+        let feed: Feed = try await get("/api/tasks/get?id=\(id)")
+        return feed.events
     }
 
-    func say(_ text: String, replyTo: String? = nil) async throws {
+    /// `id` is the message's own: sent again after a lost reply, the Worker knows it.
+    func say(_ text: String, id: String) async throws {
         if session.demo { return }
-        var body = ["text": text]
-        if let replyTo { body["reply_to"] = replyTo }
-        try await post("/api/messages", body)
+        try await post("/api/messages", ["text": text, "client_id": id])
     }
 
     func retry(_ id: String) async throws {

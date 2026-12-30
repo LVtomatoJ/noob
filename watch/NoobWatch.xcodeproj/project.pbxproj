@@ -15,6 +15,8 @@
 		14854979AD75BC763D4C6C90 /* SessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 994952D1DE04479CAAAC417B /* SessionStore.swift */; };
 		18FFE61DD7D5802D9BBA84E6 /* Cards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 172E5F366C7CFE2CDE104400 /* Cards.swift */; };
 		193C69D3C8B1A7E131F00134 /* NoobWatchWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = D480B16147B9B503BE00ED7A /* NoobWatchWidget.swift */; };
+		1C06202E7C41A20C96FB9752 /* HubClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D53BE5F9E51CFDAE4841B85 /* HubClient.swift */; };
+		215CE16679E994CF1A205067 /* WatchStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12C81C5D58077518D034D29B /* WatchStore.swift */; };
 		222F5F9F435090348E0F0C73 /* TasksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE41F4C9A3B2D0926550493F /* TasksView.swift */; };
 		228EF3ED5F6D8FBB9DA30BBD /* WatchStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12C81C5D58077518D034D29B /* WatchStore.swift */; };
 		2638F97718578585FBA2A40E /* ComposeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13F00C5BB66E189AF7319261 /* ComposeView.swift */; };
@@ -29,6 +31,7 @@
 		A2C7C03C1244000FDF2F4F4B /* NoobTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFAD9E884582579CC50C0E82 /* NoobTheme.swift */; };
 		ACE45273CE61F7F74EFA240E /* Complications.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C4FE772F0B3F405A911E539 /* Complications.swift */; };
 		BE5B6DBF81E99253F465AB65 /* DemoData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B6921B4D156022DD25664EF /* DemoData.swift */; };
+		C211EE078A4CCAC00AB846B8 /* Cards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 172E5F366C7CFE2CDE104400 /* Cards.swift */; };
 		D4A209E619488DF635ED1717 /* Cards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 172E5F366C7CFE2CDE104400 /* Cards.swift */; };
 		D6157AAD8A81F88BF0E6E013 /* L10n.swift in Sources */ = {isa = PBXBuildFile; fileRef = 257589CA2C9939ED2AF3E0B5 /* L10n.swift */; };
 		E0347970C2E1F8408438DB8D /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = F16254E780145403F6DB3920 /* Models.swift */; };
@@ -303,6 +306,7 @@
 				EAC14F03B7A91D9EEF4D3699 /* Models.swift in Sources */,
 				E5BB3527677032D0065F9CD2 /* SessionStore.swift in Sources */,
 				4ECAA7AAC6CE90E1EDCA2376 /* WatchLogicTests.swift in Sources */,
+				215CE16679E994CF1A205067 /* WatchStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -310,8 +314,10 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C211EE078A4CCAC00AB846B8 /* Cards.swift in Sources */,
 				ACE45273CE61F7F74EFA240E /* Complications.swift in Sources */,
 				52AD76DFECFB0FE97500DEB9 /* DemoData.swift in Sources */,
+				1C06202E7C41A20C96FB9752 /* HubClient.swift in Sources */,
 				D6157AAD8A81F88BF0E6E013 /* L10n.swift in Sources */,
 				FD844385D589D794D416C18F /* Models.swift in Sources */,
 				06CD75725881B57833005301 /* NoobMark.swift in Sources */,

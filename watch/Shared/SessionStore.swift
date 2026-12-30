@@ -1,5 +1,6 @@
 import Foundation
 
+/// Shared with the complication through the App Group.
 enum SessionStore {
     static let suite = "group.com.lvtomatoj.noop"
     static let sessionKey = "watch.session"
@@ -7,34 +8,24 @@ enum SessionStore {
 
     static var defaults: UserDefaults { UserDefaults(suiteName: suite) ?? .standard }
 
-    static func load() -> Session {
-        guard let data = defaults.data(forKey: sessionKey), let s = try? JSONDecoder().decode(Session.self, from: data) else { return .empty }
-        return s
-    }
+    static func load() -> Session { read(sessionKey) ?? .empty }
+    static func loadSnapshot() -> Snapshot { read(snapshotKey) ?? .empty }
+    static func saveSnapshot(_ snapshot: Snapshot) { write(snapshot, snapshotKey) }
 
+    /// Signed out, the watch face counts nothing either.
     static func save(_ session: Session) {
-        defaults.set(try? JSONEncoder().encode(session), forKey: sessionKey)
+        if session.ready { return write(session, sessionKey) }
+        defaults.removeObject(forKey: sessionKey)
+        defaults.removeObject(forKey: snapshotKey)
     }
 
-    static func clear() { defaults.removeObject(forKey: sessionKey) }
-
-    static func loadSnapshot() -> Snapshot {
-        guard let data = defaults.data(forKey: snapshotKey), let s = try? JSONDecoder().decode(Snapshot.self, from: data) else { return .empty }
-        return s
-    }
-
-    static func saveSnapshot(_ snapshot: Snapshot) {
-        defaults.set(try? JSONEncoder().encode(snapshot), forKey: snapshotKey)
-    }
-
-    static func apply(_ payload: [String: Any]) -> Session {
-        let demo = (payload["demo"] as? Bool) ?? ((payload["demo"] as? String) == "1")
-        let session = Session(url: payload["url"] as? String ?? "", token: payload["token"] as? String ?? "", demo: demo)
-        if session.ready { save(session) } else { clear() }
+    /// The iPhone's word on its session (native/push-answers/src/watch/link.rs): empty when it signed out, nil when it said nothing.
+    static func session(from payload: [String: Any]) -> Session? {
+        guard let url = payload["url"] as? String, let token = payload["token"] as? String else { return nil }
+        let session = Session(url: url, token: token, demo: payload["demo"] as? String == "1")
         return session.ready ? session : .empty
     }
 
-    static func payload(of session: Session) -> [String: Any] {
-        ["url": session.url, "token": session.token, "demo": session.demo]
-    }
+    private static func read<T: Decodable>(_ key: String) -> T? { defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(T.self, from: $0) } }
+    private static func write(_ value: some Encodable, _ key: String) { defaults.set(try? JSONEncoder().encode(value), forKey: key) }
 }

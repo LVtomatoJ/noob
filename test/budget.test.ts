@@ -28,7 +28,10 @@ const MCP_ROTATIONS = 2 * Math.ceil(DAY_MIN * 60 / 400);
 // The primary relays up to 32 tiny stage frames per turn over its existing socket only while watched.
 // Nothing while idle, no extra status fetches, history, or event rows regardless of the number of viewers.
 const CHAT_REQUESTS = Math.ceil(50 * 32 / 20);
-const OTHER_REQUESTS = SKILL_REQUESTS + CHANNEL_REQUESTS + CHAT_REQUESTS + (HOSTS.length * TASKS_PER_HOST * 2 + 96) + 50 * 3 + Math.ceil(DAY_MIN / 20) + 50;
+/** An Apple Watch: the count on its face is read once each half hour, and looking at the app 100 times a day costs two reads
+ *  each (docs/watch.md). Neither writes a row. */
+const WATCH_REQUESTS = 48 + 100 * 2;
+const OTHER_REQUESTS = WATCH_REQUESTS + SKILL_REQUESTS + CHANNEL_REQUESTS + CHAT_REQUESTS + (HOSTS.length * TASKS_PER_HOST * 2 + 96) + 50 * 3 + Math.ceil(DAY_MIN / 20) + 50;
 /** Three guest workers running as services all day (src/guest.ts): one request per idle ask, and the Worker rewrites
  *  each guest's last_seen (no index on it) at most once a minute, so at most one row per ask. */
 const GUESTS = 3, GUEST_ASKS = GUESTS * Math.ceil(DAY_MIN * 60_000 / GUEST_IDLE_MS);
