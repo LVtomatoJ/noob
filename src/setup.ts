@@ -3,7 +3,8 @@ import { $ } from "bun";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, win32 } from "node:path";
-import { type Cfg, CODE, DATA, HOME_DIR, L, P, commitPush, hostName, isCloudDeployHost, journal, loadConfig, pull } from "./core";
+import { followedBranch, updateTarget } from "./release-channel";
+import { type Cfg, CODE, DATA, HOME_DIR, L, P, commitPush, hostName, isCloudDeployHost, journal, loadConfig, pull, readRelease } from "./core";
 import { acceptNew, acceptRule } from "./guard";
 import { machineName } from "./machine";
 import { sample } from "./resources";
@@ -276,12 +277,14 @@ export async function selfUpdate(opts: { busy?: number; force?: boolean; deploy?
   const g = (...a: string[]) => $`git ${a}`.cwd(CODE).quiet().nothrow();
   if (!existsSync(join(CODE, ".git"))) return false;
   await g("fetch", "-q", "origin");
-  // The install must track main. A task that branched inside it (e.g. an evolve PR) leaves it following that
-  // branch, which reads as "already current" forever. Go back to main; the branch keeps its commits.
+  readRelease(); // a tag may have come for the commit this process runs
+  // The install stays on its branch main, whichever channel it follows. A task that branched inside it (e.g. an evolve
+  // PR) leaves it following that branch, which reads as "already current" forever. Go back; the branch keeps its commits.
   const branch = (await g("rev-parse", "--abbrev-ref", "HEAD")).stdout.toString().trim();
   const onOtherBranch = !!branch && branch !== "main" && (await g("rev-parse", "--verify", "-q", "origin/main")).exitCode === 0;
   let head = (await g("rev-parse", "HEAD")).stdout.toString().trim();
-  const target = onOtherBranch ? "origin/main" : "@{u}";
+  const followed = followedBranch();
+  const target = updateTarget(CODE, followed === "origin/main" && !onOtherBranch ? "@{u}" : followed);
   const up = (await g("rev-parse", target)).stdout.toString().trim();
   if (!up || (head === up && !onOtherBranch)) return false;
   if (!opts.force && updateRejected(up)) return false; // already failed its tests here; wait for the next release
@@ -330,7 +333,7 @@ export async function selfUpdate(opts: { busy?: number; force?: boolean; deploy?
       try { journal(hostName(cfg), `⏳ self-update to ${up.slice(0, 7)} deferred — ${what} ${hostLoad(cfg)}, which measures this machine, not the release. Retrying in ${TIMEOUT_RETRY_MS / 3600_000} h, or run \`noob update\` once the machine is free.`); } catch {}
       return false;
     }
-    try { journal(hostName(cfg), `❌ self-update to ${up.slice(0, 7)} failed its tests: this machine stays on ${head.slice(0, 7)} until main moves on or you run \`noob update\``); } catch {}
+    try { journal(hostName(cfg), `❌ self-update to ${up.slice(0, 7)} failed its tests: this machine stays on ${head.slice(0, 7)} until ${followed.slice(7)} moves on or you run \`noob update\``); } catch {}
     const { medic } = await import("./medic");
     void medic(`self-update ${head.slice(0, 7)} → ${up.slice(0, 7)} failed (deps exit ${deps.exitCode}, tests exit ${test.exitCode}); rolled back.\n${test.stdout.toString().slice(-3000)}${test.stderr.toString().slice(-3000)}`,
       cfg, { auto: true, kind: "update" });

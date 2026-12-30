@@ -12,6 +12,8 @@ Accepted:
 
 Everything else is declined: new features, and changes to the product's design, scheduling, workflows or details. Keep a fix to the existing behavior and do not bundle anything else with it.
 
+Open the pull request against `nightly`, where all new work goes. `main` is the stable version that every machine follows by default; a check refuses anything there but `nightly` itself and the owner's `hotfix/*` branches.
+
 ## Principles
 
 - One owner. Noob serves one person, on their own machines and their own Cloudflare Worker. There is no multi-tenant or shared service.
@@ -54,9 +56,9 @@ The website is separate: [website/README.md](website/README.md). `website/` is t
 
 ## Releasing the client apps
 
-Machines and their Worker follow `main`, without a release. A release is for the desktop apps and the web client.
+Machines and their Worker follow a branch, without a release: `main` on the stable channel, `nightly` on Nightly. A release is for the desktop apps and the web client.
 
-Push a tag on a commit of `main`: `vX.Y.Z`, higher than the last one. [AGENTS.md](AGENTS.md) ("Client releases") says how the number is made. The update window in the app shows GitHub's generated notes. To write your own, create a draft release for the tag first (`gh release create vX.Y.Z --draft --notes-file <file>`). The workflow adds the files to that draft but leaves it a draft: publish it when the run is done (`gh release edit vX.Y.Z --draft=false`).
+Push a tag on a commit of `nightly`, or of `main` after a hotfix: `vX.Y.Z`, higher than the last one. A commit that `main` has becomes a stable release, any other a pre-release for the Nightly channel. [AGENTS.md](AGENTS.md) ("Client releases") says how the number is made. The update window in the app shows GitHub's generated notes. To write your own, create a draft release for the tag first (`gh release create vX.Y.Z --draft --notes-file <file>`). The workflow adds the files to that draft but leaves it a draft: publish it when the run is done (`gh release edit vX.Y.Z --draft=false`).
 
 [release.yml](.github/workflows/release.yml) then does the rest:
 
@@ -65,7 +67,12 @@ Push a tag on a commit of `main`: `vX.Y.Z`, higher than the last one. [AGENTS.md
   - `noop-linux-x86_64.tar.gz`, `noop-windows-x86_64.zip`, `noop-macos-arm64.zip`, `noop-macos-x86_64.zip` and `noop-web.tar.gz`, whose names never change: the installers, the machines and the Worker template download these;
   - `noop-<version>-…` archives and `noop-<version>.nshpkg`, which installed apps update from;
   - `direct-latest.json` with its signature, the update manifest, and `sha256sums`.
+- `nightly` copies the newest version's files, stable or not, to the pre-release `latest-nightly`, where the Nightly channel reads them.
 - `ios` and `testflight` build the iPhone app and upload it to the TestFlight account of this repository's owner. It is not part of the public release, and a failure there does not hold the release back.
+
+A Nightly version that proved itself becomes the stable one without a new build: `bash scripts/promote-release.sh vX.Y.Z` checks it and shows what would happen, `--yes` moves `main` forward to its commit and makes its pre-release the latest release.
+
+After a hotfix on `main`, merge `main` into `nightly` and tag a new version there.
 
 The tag sets the version. The build number is `BUILD_BASE` plus the run number; installed apps refuse a build older than one they ran, so `BUILD_BASE` never goes down. A release that changes only the app's TypeScript reaches installed apps as the small signed package; one that needs a newer NSH runtime replaces the whole app.
 

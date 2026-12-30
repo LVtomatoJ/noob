@@ -114,6 +114,9 @@ export default {
       const name = direct[1].startsWith("latest.") ? "direct-" + direct[1] : direct[1];
       return Response.redirect("https://github.com/LVtomatoJ/noob/releases/latest/download/" + name, 302);
     }
+    const nightly = /^\/api\/updates\/nightly\/(latest\.json(?:\.sig)?|noop-[a-z0-9_.-]+)$/.exec(url.pathname);
+    if (nightly && (req.method === "GET" || req.method === "HEAD"))
+      return Response.redirect("https://github.com/LVtomatoJ/noob/releases/download/latest-nightly/" + nightly[1].replace(/^latest\./, "direct-latest."), 302);
     // IP allow-list (HUB_ALLOW_IPS): everything else, static assets included
     if (env.HUB_ALLOW_IPS?.trim()) {
       const { nets, bad } = parseAllowList(env.HUB_ALLOW_IPS);

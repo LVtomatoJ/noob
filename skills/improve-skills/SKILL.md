@@ -31,7 +31,7 @@ phrase, or "nothing new" or 「没有新…」, anywhere in the summary keeps it
 | A repeatable method, a trap, a command that works | skill |
 | A dated fact, a preference the owner confirmed, a question they always answer the same way | `memory/`; facts about one project or tool to `knowledge/<name>.md` |
 | What may be done without asking, an approval, a limit, a setting | the owner. Return `needs_decision` with the exact diff; an edit made in a run without their answer is undone |
-| A rule that a test, a lint or the program itself can enforce | pull request to that repository; for Noob's own code, to the Noob repository |
+| A rule that a test, a lint or the program itself can enforce | pull request to that repository; for Noob's own code, to the Noob repository, into its branch `nightly` if there is one |
 | A chore the owner keeps doing by hand | a card that offers one automation, ready to switch on |
 
 A skill or a memory entry never loosens a permission. "Usually approved, so go ahead" is a policy change in disguise.

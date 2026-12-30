@@ -9,9 +9,10 @@ import { docTitle, reportTitles } from "./files";
 import { isAck, isQuestion, settles } from "./answers";
 import type { Block } from "./blocks";
 import { L } from "./i18n";
-import { type Automation, type HubEvent, type Status, type TaskInfo, settingsShown, type SettingsView, timeOf } from "./hub";
+import { type Automation, type HubEvent, type Status, type TaskInfo, type UpdateChannel, settingsShown, type SettingsView, timeOf } from "./hub";
 import { type Channel, channelDigest, slugify } from "./channels";
 import { createDemoSkills } from "./demo-skills";
+import { CLIENT_VERSION } from "./version";
 
 /** normalizeUrl("demo"): the address that selects the demo. */
 export const DEMO_URL = "http://demo";
@@ -386,7 +387,7 @@ show();
         recent: tasks.filter((t) => t.host === name && t.state === "done").slice(0, 3).map((t) => ({ id: t.id, title: t.title, state: "done", finished: t.finished })),
         slots, free, capacity: { ...policy, reason }, worker_disabled: !slots || undefined,
         update: update && fleetWaits && active.some((t) => t.host === name) ? { ...update, state: "waiting" } : update,
-        rev: "e2ddc14b7f0c3d9a8e6f5b4c3d2e1f0a9b8c7d6e", rev_url: "https://github.com/LVtomatoJ/noob",
+        rev: "e2ddc14b7f0c3d9a8e6f5b4c3d2e1f0a9b8c7d6e", rev_url: "https://github.com/LVtomatoJ/noob", release: CLIENT_VERSION,
       };
     };
     return {
@@ -395,6 +396,7 @@ show();
       recent: tasks.filter((t) => t.state !== "active" && t.state !== "cancelled" && !t.quiet).sort((a, b) => String(b.updated).localeCompare(String(a.updated))),
       decisions: cards.filter((c) => c.open).map(({ id, kind, question, held, task }) => ({ id, kind, question, held, ...(task ? { task } : {}) })),
       hosts: [host("studio", "macos", "arm64", ["claude", "codex", "agy"], true), host("linux-box", "linux", "x64", ["claude", "codex"], false)],
+      channel: (settingsView.current.update as { channel?: UpdateChannel } | undefined)?.channel ?? "stable",
       update, skills: skills.status(), chat: chat(), taskModels: modelCatalog(routing()), taskOrders: routing().orders,
       hub: { online: true, seen: iso(0), asks: true, models: true, effort: true },
     };
@@ -614,7 +616,7 @@ show();
           return o;
         };
         settingsView = { ...settingsView, current: deep(settingsView.current, b) };
-        if (b.host || b.fleet || b.resources || b.clis || b.router || b.judge) pushStatus();
+        if (b.host || b.fleet || b.resources || b.clis || b.router || b.judge || b.update) pushStatus();
         return ok(settingsView);
       }
       case "GET /api/tasks": {

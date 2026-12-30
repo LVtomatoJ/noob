@@ -1,14 +1,16 @@
 name: ci
 on: [push, pull_request]
 
-# A same-repo PR into main tests the merge of a commit that push just queued.
-# Let only the PR replace that push. Keep standalone pushes, tags, main and forks independent.
+# A same-repo PR into main or nightly tests the merge of a commit that push just queued.
+# Let only the PR replace that push. Keep standalone pushes, tags, main, nightly and forks independent.
 concurrency:
   group: >-
     ci-${{ github.head_ref || github.ref_name }}-${{
-      github.event_name == 'pull_request' && github.base_ref == 'main' &&
+      github.event_name == 'pull_request' &&
+      (github.base_ref == 'main' || github.base_ref == 'nightly') &&
       github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha ||
-      github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name != 'main' && github.sha ||
+      github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name != 'main' &&
+      github.ref_name != 'nightly' && github.sha ||
       github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 

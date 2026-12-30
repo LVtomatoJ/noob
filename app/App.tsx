@@ -19,7 +19,7 @@ import { Shell } from "./shell";
 import { Login } from "./sign-in";
 import { type TrayChat, keepMainWindow, setupTray } from "./tray";
 import { size, scrollbarTheme, colors, words } from "./ui";
-import { watchUpdates, promptForUpdate, askForUpdate, updates } from "./updates-view";
+import { watchUpdates, promptForUpdate, askForUpdate, followChannel, updates } from "./updates-view";
 
 // ---------------------------------------------------------------- app
 
@@ -34,6 +34,7 @@ function Connected(props: { config: Config; boxes: Boxes; openRef: string | null
   effect(() => {
     if (hub.conn() === "unauthorized") props.onExpired();
   });
+  effect(() => { const s = hub.status(); if (s && !isDemo(props.config.url)) followChannel(s.channel ?? "stable"); });
   return (
     <Shell
       hub={hub}

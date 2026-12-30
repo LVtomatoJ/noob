@@ -122,6 +122,7 @@ Installations from before skills had agents with roles. `noob migrate` shows wha
 | `src/medic.ts` | AI self-repair for install/update/daemon failures |
 | `src/sessions.ts` | learning the owner from local Claude/Codex/Antigravity history (redacted, never uploaded raw; each machine asks at its install, `[learn] history` in `config.local.toml` for Claude Code and Codex, and `[learn] antigravity`, off unless it says `true`, for what was typed to Antigravity; `[learn] strip` cuts what other tools write into a session as the user) |
 | `src/setup.ts` | init, join, install as a service, self-update with rollback |
+| `src/release-channel.ts` | stable or Nightly: which branch the machines follow, and that none goes back |
 | `src/migrate.ts` | `noob migrate`: from roles to skills |
 | `src/env.ts` | `NOOP_*` environment variables fill `NOOB_*` and the other way round |
 | `cloud/src/index.ts` | the Worker's routes, sign-in and feed |
@@ -195,7 +196,7 @@ Auth: `Authorization: Bearer` with the machine key or an owner session from sign
 | `GET /api/secrets/values`, `POST /api/host/allow-ips` | machine | the values for runs; how applying the address list went |
 | `/api/guests*`, `/api/guest/*` | see [guest-workers.md](guest-workers.md) | guest machines |
 | `/mcp`, `/oauth/*`, `/.well-known/*` | see [mcp.md](mcp.md) | Claude and ChatGPT as clients |
-| `GET /api/updates/direct/*` | public | where installed apps look for an update; redirects to the latest GitHub release |
+| `GET /api/updates/direct/*`, `/api/updates/nightly/*` | public | where installed apps look for an update; redirects to the latest GitHub release, or to the newest version for the Nightly channel |
 
 Everything fits the Cloudflare Free plan with room for the owner's other projects: no polling where the Worker can push, and no history for logs. Once a day passes 70 % of what the plan allows (`SHED`), the Worker drops routine notices and puts off journals and heartbeats. The owner's messages, tasks and cards go on, and so do notices about a task and Noob's answers to the owner.
 

@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Installs the Noob client app, or updates it (Linux / macOS):
 #   curl -fsSL https://raw.githubusercontent.com/LVtomatoJ/noob/main/install-client.sh | bash
-# NOOP_CLIENT_BASE_URL  where the release assets are (default: the latest GitHub release)
+# NOOB_CLIENT_CHANNEL   "nightly" for the newest version instead of the stable one: … | NOOB_CLIENT_CHANNEL=nightly bash
+# NOOP_CLIENT_BASE_URL  where the release assets are (default: the latest GitHub release of that channel)
 # NOOB_CLIENT_APPS_DIR  macOS Applications directory (default: /Applications or ~/Applications)
 set -euo pipefail
 
-BASE="${NOOP_CLIENT_BASE_URL:-https://github.com/LVtomatoJ/noob/releases/latest/download}"
+RELEASE=latest/download
+[ "${NOOB_CLIENT_CHANNEL:-}" != nightly ] || RELEASE=download/latest-nightly
+BASE="${NOOP_CLIENT_BASE_URL:-https://github.com/LVtomatoJ/noob/releases/$RELEASE}"
 
 fail() { printf "Noob: %s\n" "$*" >&2; exit 1; }
 sha256() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }

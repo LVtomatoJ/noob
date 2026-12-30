@@ -60,5 +60,8 @@ test("existing desktop clients can fetch both Mac updates after the Noob.app ren
     const res = await worker.fetch(new Request(`https://example.test/api/updates/direct/${name}`), {});
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe("https://github.com/LVtomatoJ/noob/releases/latest/download/" + (name.startsWith("latest.") ? "direct-" : "") + name);
+    // Nightly reads the same names from the pre-release that holds the newest version, also behind an IP allow-list
+    const nightly = await worker.fetch(new Request(`https://example.test/api/updates/nightly/${name}`), { HUB_ALLOW_IPS: "10.0.0.1" });
+    expect([nightly.status, nightly.headers.get("location")]).toEqual([302, "https://github.com/LVtomatoJ/noob/releases/download/latest-nightly/" + (name.startsWith("latest.") ? "direct-" : "") + name]);
   }
 });

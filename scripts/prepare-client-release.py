@@ -26,6 +26,7 @@ if args.channel == 'direct' and args.target == 'macos':
     config['name'] = 'Noob'
 if args.channel == 'store':
     config['id'] = 'dev.huacnlee.noop'
+    del config['updater']['channels'], config['updater']['packages']['source']  # Nightly is the direct app
     config['updater']['url'] = 'https://github.com/LVtomatoJ/noob/releases/latest/download/store-latest.json'
     # The Mac App Store takes only sandboxed apps; the direct download stays unsandboxed.
     config.setdefault('macos', {})['entitlements'] = {

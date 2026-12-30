@@ -63,6 +63,8 @@ export type HostInfo = {
   /** The code the machine runs: its git commit, and that commit on GitHub. */
   rev?: string;
   rev_url?: string;
+  /** The version of that code: the release it is, or comes after ("1.2.3+4"). Absent from an older machine. */
+  release?: string;
   /** Its progress on the owner's latest "update every machine". */
   update?: { at: string; ts: string; state: string; detail?: string; from?: string };
   /** How many tasks it may run at once, and how many more it would take now. */
@@ -210,6 +212,7 @@ export function taskConversation(task: TaskInfo, events: HubEvent[]): HubEvent[]
   return all.sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
 }
 
+export type UpdateChannel = "stable" | "nightly";
 export type Status = {
   channels_revision?: string;
   tasks: Record<"proposed" | "inbox" | "active" | "blocked" | "failed" | "done", number>;
@@ -219,6 +222,8 @@ export type Status = {
   hosts: HostInfo[];
   /** The owner's latest "update every machine" request. */
   update?: { at: string };
+  /** The update channel of the whole fleet. Absent on an older primary. */
+  channel?: UpdateChannel;
   /** The skill store: `rev` moves with every change, `pending` changes wait for the owner. Absent on an older Worker. */
   skills?: { rev: number; mode: "review" | "auto"; pending: number };
   /** The models the owner may pick for the chat, the usual one first. Absent on an older primary. */
@@ -742,6 +747,7 @@ export const patches = {
   maxParallel: (n: number | null) => ({ host: { max_parallel: n } }),
   hostParallel: (name: string, n: HostLimit) => ({ fleet: { host_parallel: { [name]: n } } }),
   mediaDays: (days: number) => ({ media_days: days }),
+  channel: (channel: UpdateChannel) => ({ update: { channel } }),
   hostPriority: (host: string, priority: number) => ({ fleet: { host_priority: { [host]: priority } } }),
   /** The whole list: an array replaces the saved one. */
   commands: (list: Command[]) => ({ commands: list }),
@@ -870,6 +876,9 @@ export const needsWords = (needs?: string) => needsLabel(needs).replace(/^A /, "
 /** Not finished and not running now: queued, waiting on sub-tasks or something slow, or waiting for a machine that can run it. */
 export const isQueued = (state?: string) => state === "inbox" || state === "waiting" || state === "parked" || state === "nohost";
 
+/** What a machine runs, as the owner reads it: the version, or the commit from one that reports no version. */
+export const codeOf = (h: HostInfo): string | undefined => h.release ?? h.rev?.slice(0, 7);
+
 /** A machine's line under 版本 while (and after) an update runs; `busy` while it is still on the way. */
 export type UpdateLine = { text: string; tone: "muted" | "ok" | "bad" | "busy"; busy: boolean };
 
@@ -895,7 +904,7 @@ export function updateLine(h: HostInfo, request: string | undefined, now = Date.
     case "waiting": return { text: `${u.detail ?? L("Restarting once running tasks finish", "等运行中的任务跑完后重启")}…`, tone: "busy", busy: true };
     case "restarting": return { text: L("Restarting…", "正在重启…"), tone: "busy", busy: true };
     case "deploying": return { text: L("Redeploying…", "正在重新发布线上…"), tone: "busy", busy: true };
-    case "done": return { text: L(`Updated to ${u.detail ?? h.rev?.slice(0, 7) ?? "latest"}`, `已更新到 ${u.detail ?? h.rev?.slice(0, 7) ?? "最新"}`), tone: "ok", busy: false };
+    case "done": return { text: L(`Updated to ${h.release ?? u.detail ?? codeOf(h) ?? "latest"}`, `已更新到 ${h.release ?? u.detail ?? codeOf(h) ?? "最新"}`), tone: "ok", busy: false };
     case "current": return { text: u.detail ? L(`Up to date · ${u.detail}`, `已是最新 · ${u.detail}`) : L("Up to date", "已是最新"), tone: "ok", busy: false };
     case "failed": return { text: L(`Update failed: ${u.detail ?? "unknown reason"}`, `更新失败：${u.detail ?? "原因未知"}`), tone: "bad", busy: false };
     default: return { text: u.state, tone: "muted", busy: false };
