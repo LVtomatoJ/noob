@@ -10,8 +10,11 @@ watch="$repo/watch"
 version="${VERSION:-1.0.1}"
 build="${BUILD:-1}"
 
-command -v xcodegen > /dev/null || { echo "xcodegen is required to build the watch app" >&2; exit 1; }
-(cd "$watch" && xcodegen generate --spec project.yml > /dev/null)
+# The committed project is enough to build. xcodegen refreshes it when a developer has the tool.
+if command -v xcodegen > /dev/null; then
+  (cd "$watch" && xcodegen generate --spec project.yml > /dev/null)
+fi
+[ -d "$watch/NoobWatch.xcodeproj" ] || { echo "watch/NoobWatch.xcodeproj is missing" >&2; exit 1; }
 
 derived="$repo/.nsh/watch-derived"
 mkdir -p "$derived"
