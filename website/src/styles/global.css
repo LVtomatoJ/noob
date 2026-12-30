@@ -168,6 +168,7 @@ footer > .shell { display: flex; justify-content: space-between; flex-wrap: wrap
   /* Desktop downloads are of no use on a phone; the command stays in the first screen. An iPhone keeps its own line. */
   .get-app-note, .get-app-note span { display: none; }
   .ios .get-app-note, .ios .get-app-note .iphone { display: block; }
+  html:not(.ios) #app-store { display: none; } /* a third button would push the command off the first screen */
   .install { padding: 16px 16px 20px; }
   .install-heading h2 { font-size: 20px; }
   .tabs { display: grid; grid-template-columns: 1fr 1fr; margin-top: 10px; }
