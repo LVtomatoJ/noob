@@ -81,6 +81,14 @@ test("ownerText: a pasted CLI login URL drops its challenge", () => {
   expect(redact("https://docs.example.test/guide?cli=install")).toBe("https://docs.example.test/guide?cli=install");
 });
 
+test("redact: a password named without a colon, and the code of an OAuth callback", () => {
+  for (const s of ["账号 `me`，密码 `Zx9kQw7Lm2`", "密碼是 Zx9kQw7Lm2，別外傳", "口令：Zx9kQw7Lm2", "the password is Zx9kQw7Lm2", "password `Zx9kQw7Lm2`", "用这个 pk_Zx9kQw7Lm2abcdefghijkl", "http://localhost:8976/oauth/callback?code=Zx9kQw7Lm2abc&state=1"]) {
+    expect(redact(s)).not.toContain("Zx9kQw7Lm2");
+    expect(redact(s)).toContain("[REDACTED]");
+  }
+  for (const s of ["密码是什么？", "密码错误了，再试一次", "密钥 rotation 要自动", "the password is wrong", "https://shop.example/?code=SAVE10"]) expect(redact(s)).toBe(s);
+});
+
 test("redact: ordinary text is left alone", () => {
   for (const s of ["see the FAQ.md section", "AQ. is short", "AWS regions", "https://github.com/o/r/pull/1", "AIza is a prefix"]) expect(redact(s)).toBe(s);
 });

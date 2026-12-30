@@ -35,9 +35,12 @@ type Turn = { ts: string; project: string; tool: "claude" | "codex" | "agy"; tex
 // ---------------------------------------------------------------- redaction
 const SECRET = [
   /\b(sk-(?:ant|proj|live|test)?-?[\w-]{16,})/g, /\b(gh[pousr]_[A-Za-z0-9]{20,})/g, /\b(xox[abpr]-[\w-]{10,})/g,
-  /\b(github_pat_\w{20,})/g, /\b(glpat-[\w-]{15,})/g, /\b(npm_[A-Za-z0-9]{30,})/g, /\b(hf_[A-Za-z0-9]{25,})/g, /\b([rs]k_(?:live|test)_\w{10,})/g,
+  /\b(github_pat_\w{20,})/g, /\b(glpat-[\w-]{15,})/g, /\b(npm_[A-Za-z0-9]{30,})/g, /\b(hf_[A-Za-z0-9]{25,})/g, /\b([rs]k_(?:live|test)_\w{10,})/g, /\b[prs]k_(?=[\w-]*\d)[\w-]{20,}/g,
   /\b(AIza[\w-]{30,})/g, /\b(AQ\.[\w.-]{20,})/g, /\b(ya29\.[\w.-]{20,})/g, /\b(GOCSPX-[\w-]{15,})/g, // Google: API keys (old and new format), OAuth
   /\b((?:AKIA|ASIA)[0-9A-Z]{16})\b/g, /\b(eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,})/g, /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+  // a password named in passing, without a colon: in quotes, or a run of ASCII with a digit in it, so that prose stays
+  /(?:密码|密碼|口令|密钥|密鑰|令牌|\bpassword|\bpasswd)\s*(?:是|为|為|\bis\b)?\s*[:=：]?\s*(?:`[^`\s]{4,}`|"[^"\s]{4,}"|'[^'\s]{4,}'|(?=[!-~]*\d)[!-~]{6,})/gi,
+  /([?&]code=)[^\s&"'`<>)]{12,}/gi, // the one-time code in an OAuth callback
   /\bBearer\s+[\w.~+\/-]{16,}=*/g, /\b[a-z][a-z0-9+.-]*:\/\/[^\s:\/@]+:[^\s\/@]+@/gi,
   /((?:password|passwd|secret|token|api[_-]?key|access[_-]?key)["']?\s*[:=：]\s*)(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\S+)/gi, /\b[0-9a-f]{32,}\b/gi,
 ];
