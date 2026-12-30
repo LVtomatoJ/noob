@@ -163,7 +163,7 @@ Auth: `Authorization: Bearer` with the machine key or an owner session from sign
 | Route | Who | Purpose |
 |---|---|---|
 | `POST /api/auth/start`, `/verify`, `/logout` | public | sign-in with an emailed code and the authenticator |
-| `GET /api/feed`, `WS /api/stream?v=2` | both | chat timeline and live status, with optional progress via `&chat=1` |
+| `GET /api/feed`, `WS /api/stream?v=2` | both | chat timeline and live status, with optional progress via `&chat=1` and the talks of Ideas via `&ideas=1` |
 | `POST /api/messages` | owner | a message, or the answer to a card |
 | `GET /api/status`, `/api/settings` | both | dashboard, UI-adjustable settings |
 | `PUT /api/settings` | owner | change them |
@@ -171,6 +171,8 @@ Auth: `Authorization: Bearer` with the machine key or an owner session from sign
 | `GET /api/tasks`, `/api/tasks/get` | both | task list and one task |
 | `POST /api/tasks/cancel`, `/retry`, `/restore`, `/api/routines/run` | owner | cancel a task, run a failed one again, take a cancel back, start an automation now |
 | `GET /api/search` | owner | words in the messages and reports |
+| `GET /api/ideas`, `/api/ideas/get` | both | the talks of Ideas ([ideas.md](ideas.md)) |
+| `POST /api/ideas` | both | the owner's changes to a talk, or the primary's |
 | `GET /api/channels`, `/api/channels/feed` | both | projects and their digest |
 | `POST /api/channels` | owner | open, edit, archive a project |
 | `POST /api/uploads`, `/api/media`, `GET /media/<id>` | both | images sent with a message, screenshots and recordings |

@@ -8,6 +8,7 @@ SCRIPT = Path(__file__).with_name('prepare-client-release.py')
 CONFIG = SCRIPT.parent.parent / 'nsh.json'
 PUSH = CONFIG.parent / 'app' / 'native-push.ts'
 WATCH = CONFIG.parent / 'app' / 'native-watch.ts'
+CALL = CONFIG.parent / 'app' / 'native-call.ts'
 PAGE = CONFIG.parent / 'app' / 'web-page.tsx'
 
 class ReleaseMetadataTest(unittest.TestCase):
@@ -26,6 +27,7 @@ class ReleaseMetadataTest(unittest.TestCase):
                 self.assertIn('publicKey', config['updater'])
                 self.assertEqual(config['dependencies'], original['dependencies'])
                 self.assertNotIn('rust', config)
+                self.assertEqual(config.get('ios'), original.get('ios'))  # no calls
                 endpoint = 'store-latest.json' if channel == 'store' else '/direct/latest.json'
                 self.assertTrue(config['updater']['url'].endswith(endpoint))
                 self.assertIn('"1.0.1"', (app / 'version.ts').read_text())
@@ -62,6 +64,7 @@ class ReleaseMetadataTest(unittest.TestCase):
             (app / 'nsh.json').write_text(json.dumps(original))
             (app / 'native-push.ts').write_text(PUSH.read_text())
             (app / 'native-watch.ts').write_text(WATCH.read_text())
+            (app / 'native-call.ts').write_text(CALL.read_text())
             subprocess.run(['python3', str(SCRIPT), '--app', directory, '--config', str(app / 'nsh.json'), '--version', '1.0.1', '--build', '3', '--channel', 'testflight'], check=True)
             config = json.loads((app / 'nsh.json').read_text())
             self.assertEqual((config['id'], config['version'], config['build']), ('com.lvtomatoj.noop', '1.0.1', 3))
@@ -73,6 +76,9 @@ class ReleaseMetadataTest(unittest.TestCase):
             self.assertTrue((CONFIG.parent / config['rust'] / 'Cargo.toml').is_file())
             self.assertIn('Push: NativePush | null = native;', (app / 'native-push.ts').read_text())
             self.assertIn('Watch: NativeWatch | null = native;', (app / 'native-watch.ts').read_text())
+            self.assertIn('Call: CallLine | null = native;', (app / 'native-call.ts').read_text())
+            self.assertEqual(config['ios']['infoPlist']['UIBackgroundModes'], ['audio', 'voip'])
+            self.assertIn('call', config['ios']['infoPlist']['NSMicrophoneUsageDescription'])
 
     def test_bad_metadata_does_not_mutate_files(self):
         with tempfile.TemporaryDirectory() as directory:

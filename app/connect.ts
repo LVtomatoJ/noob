@@ -5,6 +5,7 @@ import { isDemo, DEMO_URL, DEMO_TOKEN, type Socket, hubFetch, openSocket } from 
 import { asksOf, type ChatChoice, type ModelSelection, normalizeUrl, tidyTitles, type HubEvent, type Status, merge, wsUrl, type Attachment, type SettingsView } from "./hub";
 import { type ChatFields, findModel, isEffort } from "./models";
 import { LANG_KEY, lang, L } from "./i18n";
+import { IDEA_ID, type IdeaFrame } from "./ideas";
 import { themePref } from "./look";
 import { failure } from "./parts";
 import { revealed, PRIVATE_KEY } from "./settings/parts";
@@ -50,7 +51,9 @@ export const modelNow = (s: Status | null, url = "", box?: string): ChatChoice |
 
 // ---------------------------------------------------------------- settings & connection
 
-type Page = { origin?: string; theme?: string | null; ref?: string | null };
+type Page = { origin?: string; theme?: string | null; ref?: string | null; idea?: string | null; call?: boolean };
+/** The talk the browser was opened for by the desktop app, which hands its call over; `id` is "" for a new one. The shell opens it once. */
+export const opening = signal<{ id: string; call: boolean } | null>(null);
 
 /** A function of the page's host (host.js on the web: push, badge, ...); null where there is none or it failed. */
 export async function hostCall<T>(name: string, args?: Record<string, unknown>): Promise<T | null> {
@@ -69,6 +72,7 @@ type Boot = { config: Config | null; suggested: string; served: boolean; email: 
 
 export async function loadConfig(): Promise<Boot> {
   const page = (await hostCall<Page>("page")) ?? {};
+  if (page.idea === "" || IDEA_ID.test(page.idea ?? "")) opening.set({ id: page.idea!, call: !!page.call });
   if (page.theme === "light" || page.theme === "dark") setColorScheme(page.theme);
   else {
     const saved = await Storage.getItem(KEYS.theme);
@@ -175,7 +179,11 @@ export function createHub(cfg: Config) {
     const pending = current.filter((p) => !done.has(p.id));
     if (pending.length < current.length) progress.set(pending);
   });
+  /** Who hears what changed in a talk (app/ideas-store.ts). */
+  const ideaFrames = new Set<(f: IdeaFrame) => void>();
   const conn = signal<Conn>("connecting");
+  /** How often the socket opened: `conn` stays "live" through a short break, in which frames are missed all the same. */
+  const opened = signal(0);
   const blockedIp = signal("");
   const loaded = signal(false);
   const headers = { Authorization: `Bearer ${cfg.token}`, "Content-Type": "application/json" };
@@ -291,7 +299,7 @@ export function createHub(cfg: Config) {
 
   function stream() {
     if (disposed || untracked(conn) === "unauthorized" || (socket && socket.readyState < 2)) return;
-    const ws = openSocket(wsUrl(cfg.url, cfg.token) + "&chat=1");
+    const ws = openSocket(wsUrl(cfg.url, cfg.token) + "&chat=1&ideas=1");
     socket = ws;
     ws.onopen = () => {
       const reconnect = openedOnce;
@@ -301,6 +309,7 @@ export function createHub(cfg: Config) {
       hear();
       trying.set(false);
       conn.set("live");
+      opened.update((n) => n + 1);
       // Initial boot already requested /api/status alongside /api/feed; only re-fetch on reconnect or if stale/unloaded.
       if (reconnect || !untracked(status) || Date.now() - statusAt > 5_000) void loadStatus();
     };
@@ -308,11 +317,12 @@ export function createHub(cfg: Config) {
       if (ws === socket) { lastFrame = Date.now(); hear(); }
       if (m.data === "pong") return;
       try {
-        const d = tidyTitles(JSON.parse(String(m.data)) as HubEvent & { $status?: Status; $chat?: unknown });
+        const d = tidyTitles(JSON.parse(String(m.data)) as HubEvent & { $status?: Status; $chat?: unknown; $idea?: IdeaFrame });
         if ("$chat" in d) {
           const p = readProgress(d.$chat);
           if (p && !untracked(events).some((e) => e.re === p.id)) progress.update((xs) => [...xs.filter((x) => x.id !== p.id).slice(-31), p]);
-        } else if (d.$status) setStatus(d.$status);
+        } else if (d.$idea) for (const hears of ideaFrames) hears(d.$idea);
+        else if (d.$status) setStatus(d.$status);
         else events.update((evs) => merge(evs, [d]));
       } catch {
         /* not JSON */
@@ -453,5 +463,5 @@ export function createHub(cfg: Config) {
   };
   /** Nothing said now would arrive: an answer is not offered. False during a short reconnect, which it survives. */
   const offline = computed(() => asOf() !== null && cut());
-  return { events, status, progress, conn, asOf, offline, trying, reconnect, blockedIp, loaded, send, settings, api, logout, dispose, cfg };
+  return { ideaFrames, opened, events, status, progress, conn, asOf, offline, trying, reconnect, blockedIp, loaded, send, settings, api, logout, dispose, cfg };
 }

@@ -76,7 +76,7 @@ export const here = (f: string) => decodeURIComponent(new (globalThis as any).UR
 
 type App = { press: (what: string) => Promise<unknown>; shows: (what: string) => boolean; waitFor: (what: string) => Promise<unknown>; waitUntil: (ok: () => boolean) => Promise<unknown> };
 /** Goes to a place the way the owner does: by the sidebar of a window, by the tabs of a phone. */
-export async function go(app: App, place: "today" | "projects" | "automations" | "skills" | "knowledge" | "machines" | "chat" | "settings") {
+export async function go(app: App, place: "today" | "projects" | "automations" | "skills" | "knowledge" | "machines" | "chat" | "ideas" | "settings") {
   await app.waitUntil(() => app.shows("id:sidebar") || app.shows("id:tab-noob") || app.shows("id:back"));
   if (app.shows("id:sidebar")) return void (await app.press(`id:nav-${place}`));
   // a page over the tabs hides them

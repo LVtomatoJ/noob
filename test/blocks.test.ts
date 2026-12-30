@@ -1,7 +1,7 @@
 // What an agent may have drawn under a message: read apart from its result, and never trusted (app/blocks.ts).
 import { expect, test } from "bun:test";
-import { amount, change, checkCounts, readBlocks, siteOf } from "../app/blocks";
-import { parseResult } from "../src/runner";
+import { amount, change, checkCounts, readBlock, readBlocks, siteOf } from "../app/blocks";
+import { buildPrompt, parseResult } from "../src/runner";
 
 const compare = { type: "compare", from: "Before", to: "After", rows: [{ label: "Images", from: 14.2, to: 3.1, unit: "MB" }] };
 const sources = (x: object) => readBlocks([{ type: "sources", items: [{ title: "PR 1", ...x }] }]).blocks[0];
@@ -89,6 +89,60 @@ test("times and words are plain lines, in the order given", () => {
     { time: "23:59", text: "Start now" }, { time: "时".repeat(15) + "…", text: "文".repeat(119) + "…" },
   ] });
   for (const x of [{ time: " " }, { text: "\u200b" }]) expect(readBlocks({ type: "timeline", items: [first, { ...next, ...x }] }).blocks).toEqual([]);
+});
+
+const arch = { type: "arch", places: [{ label: "Phone", icon: "phone" }, { label: "Cloud" }], parts: [{ label: "App", note: "iOS and web", place: "Phone" }, { label: "API", place: "Cloud" }], links: [{ from: "App", to: "API", label: "requests" }, { from: "API", to: "App" }] };
+
+test("a system's picture is read only when every part has a place and every line two parts", () => {
+  const read = (x: object) => readBlocks({ ...arch, ...x }).blocks[0];
+  expect(read({})).toEqual(arch as any);
+  const [phone, cloud] = arch.places, [app, api] = arch.parts, many = (n: number) => Array.from({ length: n }, (_, i) => ({ label: `P${i}`, place: "Phone" }));
+  const line = (n: number) => Array(n).fill({ from: "P0", to: "P1" });
+  expect(read({ parts: many(16), links: line(20) })).toBeDefined();
+  for (const x of [
+    { links: [{ from: "App", to: "Database" }] }, { links: [{ from: "app", to: "API" }] }, { links: [{ from: "App", to: "App" }] }, { links: [] }, { links: undefined },
+    { parts: [app, { ...api, place: "Server" }] }, { parts: [app, api, app] }, { parts: [app] }, { parts: many(17), links: line(1) }, { parts: many(2), links: line(21) },
+    { places: [phone, cloud, phone] }, { places: [] }, { places: [phone, cloud, ..."abcd"].map((p) => (typeof p === "string" ? { label: p } : p)) },
+  ]) expect(read(x)).toBeUndefined();
+  // a picture nobody has is no reason to lose the drawing, and a place with nothing in it is no band
+  expect(read({ places: [{ label: "Phone", icon: "constructor" }, cloud, { label: "Empty" }] })).toEqual({ ...arch, places: [{ label: "Phone" }, cloud] } as any);
+  expect(read({ parts: [{ ...app, note: "n".repeat(50) }, api], links: [{ from: "App", to: "API", label: "l".repeat(20) }] })).toMatchObject({ parts: [{ note: `${"n".repeat(39)}…` }, {}], links: [{ label: `${"l".repeat(15)}…` }] });
+});
+
+test("steps, topics and lines of code keep to their limits, and code stays as it was written", () => {
+  const read = (x: object) => readBlocks(x).blocks[0], step = { label: "Pay", icon: "money", value: "3 left" }, topic = { label: "Shop", points: ["Gift cards"] };
+  for (const [type, min, max, item] of [["flow", 2, 6, step], ["ideas", 1, 6, topic]] as const) {
+    for (const n of [min, max]) expect(read({ type, items: Array(n).fill(item) })).toEqual({ type, items: Array(n).fill(item) } as any);
+    for (const items of [Array(min - 1).fill(item), Array(max + 1).fill(item), [...Array(min).fill(item), {}], "x"]) expect(read({ type, items })).toBeUndefined();
+  }
+  expect(read({ type: "ideas", items: [{ label: "Later", points: [] }] })).toBeDefined();
+  for (const points of [undefined, Array(7).fill("a"), ["a", ""]]) expect(read({ type: "ideas", items: [{ label: "Later", points }] })).toBeUndefined();
+
+  const code = { type: "code", file: "src/a.ts", at: 12, lines: ["if (a) {", "", "\treturn 1;  // \u202eone\u200b\u001b[31m", "x".repeat(300)] };
+  expect(read(code)).toEqual({ ...code, lines: ["if (a) {", "", "  return 1;  // one[31m", `${"x".repeat(219)}…`] } as any);
+  for (const x of [{ file: "" }, { at: 0 }, { at: 1.5 }, { at: "12" }, { at: 1e6 }, { lines: [] }, { lines: Array(41).fill("a") }, { lines: ["a", 2] }]) expect(read({ ...code, ...x })).toBeUndefined();
+});
+
+test("the largest system fits into a message; the most code there may be fits only on a card of its own", () => {
+  const name = (i: number) => `${"n".repeat(22)}${String(i).padStart(2, "0")}`, place = (i: number) => `${"p".repeat(15)}${i % 5}`;
+  const full = { type: "arch", title: "t".repeat(80), places: [0, 1, 2, 3, 4].map((i) => ({ label: place(i), icon: "computer" })), parts: Array.from({ length: 16 }, (_, i) => ({ label: name(i), note: "o".repeat(40), place: place(i) })),
+    links: Array.from({ length: 20 }, (_, i) => ({ from: name(i % 16), to: name((i + 1) % 16), label: "l".repeat(16) })) };
+  expect(readBlocks(full)).toEqual({ blocks: [full as any], dropped: 0 });
+  const code = { type: "code", file: "a.ts", at: 1, lines: Array(40).fill("x".repeat(220)) };
+  expect(readBlock(code)).toEqual(code as any);
+  expect(readBlocks(code)).toEqual({ blocks: [], dropped: 1 });
+});
+
+test("the side that was chosen is from or to, and anything else is no choice", () => {
+  expect(readBlocks({ ...compare, pick: "from" }).blocks).toEqual([{ ...compare, pick: "from" } as any]);
+  for (const pick of ["Before", "", null, 1]) expect(readBlocks({ ...compare, pick }).blocks).toEqual([compare as any]);
+});
+
+test("the drawings agents are shown can be read as they stand there", () => {
+  const prompt = buildPrompt({ id: "T-1", title: "x" }, "b", {} as any);
+  const shown = [...prompt.matchAll(/^ (\{"type":"(?:arch|flow)".*\}),? \/\//gm)].map((m) => JSON.parse(m[1]));
+  expect(shown.map((b) => b.type)).toEqual(["arch", "flow"]);
+  expect(readBlocks(shown)).toEqual({ blocks: shown, dropped: 0 });
 });
 
 test("a source names the site it really leads to, over http only", () => {

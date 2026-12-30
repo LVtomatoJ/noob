@@ -156,6 +156,18 @@ export function IconButton(props: {
   );
 }
 
+/** A way to talk: a picture without words, large enough to hit without looking. `main` is the black key; `off`: pressed in. */
+export function BigKey(props: { icon: IconName; label: string; width: number; /** 64 unless said. */ height?: number; glyph?: number; main?: boolean; off?: boolean; disabled?: boolean; onPress: () => void; testID: string }) {
+  const height = () => props.height ?? 64;
+  return (
+    <View role="button" testID={props.testID} accessibilityLabel={props.label} accessibilityState={props.disabled ? { disabled: true } : undefined} tooltip={touch ? undefined : <Tooltip label={props.label} />}
+      onPress={() => !props.disabled && props.onPress()} hoverStyle={props.disabled ? undefined : { opacity: 0.86 }} activeStyle={props.disabled ? undefined : { opacity: 0.78, transform: [{ scale: give.control }] }} focusStyle={focusRing()}
+      style={{ width: props.width, height: height(), borderRadius: height() / 2, borderCurve: "continuous", flexShrink: 0, alignItems: "center", justifyContent: "center", cursor: "default", opacity: props.disabled ? DISABLED : 1, ...(props.main ? key() : props.off ? { backgroundColor: colors.wash } : soft()) }}>
+      <Icon name={props.icon} size={props.glyph ?? 26} weight={2} tint={props.main ? colors.onAccent : props.off ? colors.muted : colors.text} />
+    </View>
+  );
+}
+
 export type BadgeVariant = "neutral" | "accent" | "info" | "warn" | "danger" | "ok" | "you";
 
 /** A short tag. Most stay neutral; `you` only on what waits for the owner. */

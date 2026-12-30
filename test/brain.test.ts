@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { type Model, addFollowUp, context, createChatModel, dataActs, localStamp, localStore, reopenTask, replyWhileRunning, parseTurn, think, warmLines } from "../src/brain";
+import { type Model, addFollowUp, chatRecords, context, createChatModel, dataActs, localStamp, localStore, reopenTask, replyWhileRunning, parseTurn, think, warmLines } from "../src/brain";
 import { type Cfg, DATA, HOME_DIR, readDoc } from "../src/core";
 import { ChatSessions } from "../src/chat-sessions";
 import { claudeDisallowed } from "../src/gates";
@@ -39,6 +39,16 @@ test("tool list: one list, MCP and brain views differ only by transport-bound to
   for (const t of TOOLS) expect(t.annotations.readOnlyHint).toBe(!t.write);
   expect(TOOLS.find((t) => t.name === "cancel_task")!.annotations.destructiveHint).toBe(true);
   for (const banned of ["merge", "release", "deploy", "settings"]) expect(TOOLS.some((t) => t.name.includes(banned))).toBe(false);
+});
+
+test("the days of the journal are found behind thousands of other files", async () => {
+  const root = mkdtempSync(join(tmpdir(), "brain-journal-"));
+  mkdirSync(join(root, "journal"));
+  for (let i = 0; i < 2001; i++) writeFileSync(join(root, "journal", `T-${10_000 + i}.md`), "");
+  writeFileSync(join(root, "journal", "2026-11-03.md"), "- 10:05 [pc] ✅ T-0100 done\n");
+  const r = await runTool(localStore({ acts: {}, status: () => ({}), feed: () => [], root }), "search_journal", { query: "t-0100" });
+  rmSync(root, { recursive: true, force: true });
+  expect(r.ok && r.data.lines).toEqual([{ day: "2026-11-03", line: "- 10:05 [pc] ✅ T-0100 done" }]);
 });
 
 test("read tools over the local data repo", async () => {
@@ -489,6 +499,14 @@ test("a running task's heartbeat activity reaches get_task and the chat context"
   const q = await runTool(st, "get_task", { id: "T-0190" }); // queued: no activity
   expect(q.ok && q.data.activity).toBeUndefined();
   expect(context(st, { text: "T-0184 进度？" } as any)).toContain("T-0184 [active on h1] noob: MCP server — last activity 3 min ago (26 steps): Bash · cargo test");
+  // Ideas starts from the same and looks things up by the same tools, but changes nothing
+  const ideas = chatRecords(st), all = context(st, { text: "T-0184 进度？" } as any);
+  for (const part of ideas.now()) if (/^[A-Z][a-z ]+:/.test(part)) expect(all).toContain(part);
+  expect(ideas.now().join("\n")).toContain("T-0184 [active on h1]");
+  expect(ideas.tools).toContain("- get_task:");
+  expect(ideas.tools).not.toMatch(/\[w\]|create_task: |answer_decision: /);
+  const found = await ideas.look([{ tool: "answer_decision", args: { id: "D-0001", answer: "yes" } }, { tool: "get_task", args: { id: "T-0184" } }]);
+  expect(found).toMatch(/^get_task\(.*MCP server[\s\S]*answer_decision: ERROR no such tool$/);
 });
 
 test("chat checks live activity without rebuilding the dashboard or forwarding a previous run's heartbeat", async () => {

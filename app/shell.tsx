@@ -9,12 +9,13 @@ import type { MenuChat } from "./app-menu";
 import { badgeCount, isWaiting } from "./badge";
 import { type Boxes, composerNow, written } from "./composer";
 import { conversationNow } from "./conversation";
-import { hostCall } from "./connect";
+import { hostCall, opening } from "./connect";
 import { type Desk, type Place, type Route, sameRoute, type Tab, tabOf, type Waiting } from "./desk";
 import { DropTarget } from "./drop";
 import { HelpSheet } from "./help";
-import { asksOf, choicesOf, choiceLabel, type HubEvent, loginOpen, offered } from "./hub";
+import { asksOf, choicesOf, choiceLabel, type HubEvent, ideasOn, loginOpen, offered } from "./hub";
 import { L, lang } from "./i18n";
+import { createIdeas } from "./ideas-store";
 import { type Hub, READER_WIDTH, toggleTheme } from "./look";
 import { answerText, optionName, type Outgoing, pressable } from "./message";
 import { Push as phonePush } from "./native-push";
@@ -196,10 +197,10 @@ export function Shell(props: { hub: Hub; boxes: Boxes; openRef?: string | null; 
   const called = (ref: string) => { front(); goto(ref); props.onOpened?.(); };
   /** What was sent leaves before this session ends. True once it did, or when the owner goes all the same: `then` says what becomes of the rest. */
   const leave = async (then: string) => {
-    await Promise.race([sender.flush(), new Promise((r) => setTimeout(r, 8000))]);
-    const left = untracked(sender.outbox);
+    await Promise.race([Promise.all([sender.flush(), desk.ideas.flush()]), new Promise((r) => setTimeout(r, 8000))]);
+    const left = [...untracked(sender.outbox).map((o) => (isAnswer(o) ? `${o.text.split(" ")[0]} ${answerText(o.text)}` : o.text.split("\n")[0] || L("An image", "图片"))), ...desk.ideas.unsent().map((x) => x.split("\n")[0]!)];
     if (!left.length) return true;
-    const lines = left.slice(-3).map((o) => (isAnswer(o) ? `${o.text.split(" ")[0]} ${answerText(o.text)}` : o.text.split("\n")[0] || L("An image", "图片")));
+    const lines = left.slice(-3);
     const r = await showAlert({
       title: L(`${left.length} not sent yet`, `还有 ${left.length} 条没发出去`), description: [...lines, "", then].join("\n"),
       actions: [{ id: "stay", label: L("Stay", "先不走"), role: "cancel" }, { id: "leave", label: L("Go on anyway", "仍然继续"), role: "destructive" }],
@@ -208,7 +209,7 @@ export function Shell(props: { hub: Hub; boxes: Boxes; openRef?: string | null; 
   };
   const desk: Desk = {
     workspace: createWorkspace(hub.cfg.url, channels.list, (failure) => settings.toast.show(failure, "danger")),
-    hub, wide, settings, push, skills, reads, sender, boxes, next: createFollowUps(hub, sender),
+    hub, wide, settings, push, skills, ideas: createIdeas(hub), reads, sender, boxes, next: createFollowUps(hub, sender),
     projects: { list: channels.list, error: channels.error, load: channels.load, unread: channels.unread, save: channels.save },
     open, pick, top, show,
     selected: (r) => wide() && sameRoute(pages()[0], r),
@@ -261,6 +262,12 @@ export function Shell(props: { hub: Hub; boxes: Boxes; openRef?: string | null; 
   // ---- notifications, the badge, the tray and the menu
   let wanted = props.openRef ?? null; // opened from a notification (`?ref=`), or one pressed before the feed is here
   effect(() => { if (wanted && hub.loaded()) { const ref = wanted; wanted = null; setTimeout(() => called(ref), 50); } });
+  effect(() => {
+    const o = opening();
+    if (!o || !ideasOn(hub.status())) return;
+    opening.set(null);
+    setTimeout(() => { uncover(); enter("ideas", { name: "idea", id: o.id || desk.ideas.fresh(), ...(o.call ? { call: "ask" } : {}) }); }, 50);
+  });
   if (host.available()) host.on("open", (p) => { const ref = (p as { ref?: string | null } | null)?.ref; if (ref) setTimeout(() => called(ref), 50); });
   effect(() => { const n = count(); push.info(); if (hub.loaded()) setBadge(n); }); // iOS needs the permission, so it follows that too
   if (systemNotifications()) {
@@ -384,7 +391,7 @@ export function Shell(props: { hub: Hub; boxes: Boxes; openRef?: string | null; 
     setTimeout(() => composerNow()?.focus(), 30);
   };
   effect(() => props.onMenu?.({
-    sidebar: !rail(), pending: waiting().length, settings: () => desk.openSettings(), toggleSidebar: fold,
+    sidebar: !rail(), pending: waiting().length, ideas: ideasOn(hub.status()), settings: () => desk.openSettings(), toggleSidebar: fold,
     go: (p) => show({ name: p }), tasks: () => { uncover(); open({ name: "tasks" }); }, next: () => step(1), previous: () => step(-1), reply,
     bottom: () => conversationNow()?.toEnd(), compose: () => desk.ask(), search: desk.search, shortcuts: desk.help,
   }));

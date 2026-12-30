@@ -10,6 +10,8 @@ import { CardPage } from "./card";
 import { ChangePage } from "./change";
 import { ChatPage } from "./chat";
 import { TaskHistory } from "./history";
+import { IdeaPage } from "./idea";
+import { IdeasPage } from "./ideas";
 import { DocPage, firstKnowledge, KnowledgeList, KnowledgeNone, KnowledgePage } from "./knowledge";
 import { MachineDetail } from "./machine";
 import { MachinesPage } from "./machines";
@@ -36,6 +38,7 @@ export const PLACE: Record<Place, PlaceView> = {
   knowledge: { page: (d) => <KnowledgePage desk={d} />, List: (d) => <KnowledgeList desk={d} />, first: firstKnowledge, none: (d) => <KnowledgeNone desk={d} /> },
   machines: { page: (d) => <MachinesPage desk={d} /> },
   chat: { page: (d) => <ChatPage desk={d} /> },
+  ideas: { page: (d) => <IdeasPage desk={d} /> },
   settings: { page: (d) => <SettingsPage desk={d} />, List: (d) => <SettingsList desk={d} />, first: firstSetting },
 };
 
@@ -55,6 +58,7 @@ export function pageOf(d: Desk, r: Route): JSX.Element {
     case "host": return <MachineDetail desk={d} host={r.host} />;
     case "setting": return <SettingPage desk={d} section={r.section} />;
     case "chat": return <ChatPage desk={d} at={r.at} />;
+    case "idea": return <IdeaPage desk={d} id={r.id} call={r.call} />;
     case "noob": return <NoobPage desk={d} />;
     default: return PLACE[r.name].page(d);
   }

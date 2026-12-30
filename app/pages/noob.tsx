@@ -1,7 +1,7 @@
 // The Noob tab: what is waiting, which machines are working and the latest lesson from a task.
 import { cleanup, computed, effect, signal, untracked, windowSize, type JSX } from "nsh";
 import type { Desk } from "../desk";
-import { cliName, type DataFile, stripFrontMatter } from "../hub";
+import { cliName, type DataFile, ideasOn, stripFrontMatter } from "../hub";
 import { L } from "../i18n";
 import { ageLabel, groupKnowledge, type KnowledgeItem } from "../knowledge";
 import { since } from "../parts";
@@ -182,6 +182,7 @@ export function NoobPage(props: { desk: Desk }) {
       </H>
       <Group>
         <Row testID="nav-chat" icon="chat" title={L("Chat", "对话")} trail={unread() ? L(`${unread() > 99 ? "99+" : unread()} unread`, `${unread() > 99 ? "99+" : unread()} 条未读`) : L("All read", "已读")} go onPress={() => d.openChat()} />
+        <If when={ideasOn(d.hub.status())}><Row testID="nav-ideas" icon="idea" title={L("Ideas", "想法")} go onPress={() => d.openPlace("ideas")} /></If>
       </Group>
     </Screen>
   );

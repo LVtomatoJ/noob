@@ -3,6 +3,7 @@ import { type JSX, safeArea, Scroll, signal, View } from "nsh";
 import { ContextMenu } from "nsh/base";
 import { isAvailable as hasWindow, titleBar } from "nsh/desktop";
 import { type Desk, type Place, PLACES } from "./desk";
+import { ideasOn } from "./hub";
 import { L } from "./i18n";
 import { ProjectActions } from "./project-order";
 import { type Form, newProject, ProjectForm } from "./pages/project-about";
@@ -60,7 +61,7 @@ export function Sidebar(props: { desk: Desk; place: () => Place; /** The project
       <Scroll testID="sidebar-scroll" style={{ flex: 1 }}>
         <View role="navigation" testID="side-nav" style={{ width: "100%", paddingHorizontal: props.rail ? 0 : 10, paddingTop: props.rail ? 8 : 0, paddingBottom: 12, gap: props.rail ? 4 : 2 }}>
           <If when={props.rail && lights()}><Item testID="nav-unfold" icon="sidebar" label={L("Show sidebar", "展开侧栏")} rail on={false} onPress={props.onFold} /></If>
-          <Each of={PLACES().filter(([p]) => p === "today" || p === "automations" || p === "chat" || (props.rail && p === "projects"))} key={(p) => p[0]}>{(p) => item(p())}</Each>
+          <Each of={PLACES().filter(([p]) => p === "today" || p === "automations" || p === "chat" || (p === "ideas" && ideasOn(d.hub.status())) || (props.rail && p === "projects"))} key={(p) => p[0]}>{(p) => item(p())}</Each>
           <If when={!props.rail}>
             <If when={!directory()}>
               <View style={{ flexDirection: "row", alignItems: "center", marginTop: 8 }}>

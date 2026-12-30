@@ -46,10 +46,12 @@ import { chatQueue } from "./chat-queue";
 import { ChatSessions } from "./chat-sessions";
 import type { ChatLookup, ChatStage } from "../app/chat-progress";
 import { type Effort, findModel, isEffort, modelCatalog, modelChoice, modelId, parseModelId, validModelId, withModelFallbacks } from "../app/models";
-import { type OwnerTask, ackInbound, beforeTurn, chatProgress, chatStatus, answerFromChat, appendEvent, cancelTask, feed, forwardEvent, handleOwnerMessage, mediaDays, wordsToAnsweredCard, pendingInbound, pruneMedia, recentChatRows, routineTitle, setApplyOp, setCancelTask, setRestoreTask, setRetryTask, setUpdateFleet, setRunRoutine, onSettingsSaved, startServer, status as hubStatus, uploadMedia } from "./server";
-import { addFollowUp, hasFollowUp, isAck, pickedModel, type Model, hearsWhileRunning, reopenTask, replyWhileRunning, routeWithoutModel, type BrainOut, createChatModel, closeChatSpares, systemPrompt, dataActs, localStore, githubItem, logBrain, think, warmLines } from "./brain";
+import { type OwnerTask, ackInbound, beforeTurn, chatProgress, chatStatus, answerFromChat, appendEvent, cancelTask, feed, forwardEvent, handleOwnerMessage, localIdeas, mediaDays, wordsToAnsweredCard, pendingInbound, pruneMedia, recentChatRows, resumeIdeas, routineTitle, setApplyOp, setCancelTask, setIdeas, setRestoreTask, setRetryTask, setUpdateFleet, setRunRoutine, onSettingsSaved, startServer, status as hubStatus, uploadMedia } from "./server";
+import { addFollowUp, hasFollowUp, isAck, pickedModel, type Model, hearsWhileRunning, reopenTask, replyWhileRunning, routeWithoutModel, type BrainOut, createChatModel, closeChatSpares, chatRecords, systemPrompt, dataActs, localStore, githubItem, logBrain, think, warmLines } from "./brain";
 import { TASK_ID, isWrite, parseTaskBody, readRunLog, restoreTarget, runLogPath, runTool, type ToolStore } from "../cloud/src/tools";
-import { cloudDeploy, lastDeployError, startCloudBridge } from "./cloud";
+import { cloudDeploy, cloudIdeas, lastDeployError, startCloudBridge } from "./cloud";
+import { ideaEngine } from "./ideas";
+import type { Plan } from "../app/ideas";
 import { adoptCloudUrl, clockSkewMs, readHubToml } from "./sync";
 import { isPick, judgeAccuracy, level, needsApproval, newerParkedCopy, newestParkedCopies, noteStuckRoutine, proposeBatch, resolveProposals, retireParkedCopy, retireUnrunnableCopy, retireUnrunnableProposed, routineParkedOnDecision, routineQueued, routinesAwaitingApproval, supersedeProposed } from "./autonomy";
 import { agyEligibilityEOF } from "./agy-output";
@@ -859,6 +861,8 @@ let updating = false;
 const RESTART_FLAG = () => P("..", "restart-requested");
 /** Follow-up work a finished task still owes (retry bookkeeping etc.): drain waits for it too. */
 const inflight = new Set<Promise<unknown>>();
+/** Answers what is said in Ideas (docs/ideas.md); on the primary alone. */
+let ideas: ReturnType<typeof ideaEngine> | undefined;
 const track = <T,>(p: Promise<T>) => { inflight.add(p); void p.finally(() => inflight.delete(p)).catch(() => {}); return p; };
 const LAST_RESTART = () => P("logs", "last-restart");
 /** At most one voluntary restart (self-update, `noob restart`) per hour unless forced; signals are never throttled. */
@@ -880,8 +884,11 @@ async function drainAndExit(why: string, host: string) {
   if (draining) return;
   draining = true;
   if (running) console.log(`${why}: waiting for ${running} running task(s) to finish`);
-  // `running` covers each task from claim until its agent process exited and its result was committed
-  while (running > 0 || inflight.size > 0) { await Bun.sleep(3000); await Promise.allSettled([...inflight]); }
+  // `running` covers each task from claim until its agent process exited and its result was committed.
+  // A question in Ideas is finished too, and a call for a while: with the Worker out of reach either could last for ever.
+  const talked = Date.now() + 10 * 60_000;
+  while (running > 0 || inflight.size > 0 || (ideas?.busy() && Date.now() < talked)) { await Bun.sleep(3000); await Promise.allSettled([...inflight]); }
+  await ideas?.leave();
   try {
     mkdirSync(P("logs"), { recursive: true });
     writeFileSync(LAST_RESTART(), new Date().toISOString());
@@ -1903,7 +1910,19 @@ async function daemon(cfg: Cfg) {
   let chatBrain = createChatModel(cfg), routerKey = routingKey(cfg);
   if (isPrimary(cfg, host)) chatBrain.warm(systemPrompt());
   const enqueueChat = chatQueue();
-  process.once("exit", () => { sessions.clear(); closeChatSpares(); });
+  process.once("exit", () => { sessions.clear(); closeChatSpares(); ideas?.close(); });
+  if (isPrimary(cfg, host)) setIdeas(ideas = ideaEngine(cfg, cfg.cloud?.url ? cloudIdeas(cfg) : localIdeas, { createTask: (plan) => track(handOver(plan)), records: chatRecords(store) }));
+  /** A plan from Ideas becomes a task as if the owner had asked for it in the chat, in the project its repository belongs to. */
+  async function handOver(plan: Plan): Promise<string | null> {
+    // the mark finds the task again when this daemon ended between making it and saying so
+    const message = `idea-${Bun.hash(JSON.stringify(plan)).toString(36)}`;
+    const made = ["inbox", "active", "waiting", "blocked"].flatMap((d) => list(P("tasks", d), /^T-.*\.md$/)).map((f) => readDoc(f).meta).find((m) => m.message === message);
+    if (made) return made.id!;
+    const homes = channels().filter((c) => c.status === "active" && c.repos.some((x) => x.toLowerCase() === plan.repo?.toLowerCase())), channel = homes.length === 1 ? homes[0]!.slug : undefined;
+    const { id } = await chatNow.run({ message, text: plan.title, chat: [], channel }, () => createOwnerTask({ title: plan.title, repo: plan.repo, details: `${plan.detail}\n\n${plan.steps.map((s, i) => `${i + 1}. ${s}`).join("\n")}` }));
+    appendEvent({ from: "hub", kind: "system", text: L(`Handed over: ${plan.title}`, `已交代：${plan.title}`), ref: id, ...(channel ? { channel } : {}) });
+    return id;
+  }
   if (isPrimary(cfg, host)) startServer(cfg, async (text, o) => {
     const got = Date.now(), latest = loadConfig();
     const where = o.thread && o.reply ? `task:${o.reply}` : `project:${o.channel ?? ""}`;
@@ -1928,6 +1947,7 @@ async function daemon(cfg: Cfg) {
     }, () => { if (o.message) chatProgress({ id: o.message, stage: "queued" }); });
     void track(turn.catch((e) => console.error(`chat: ${e}`)));
   });
+  if (!cfg.cloud?.url) resumeIdeas(); // with a Worker the bridge does it, once it is connected
   async function answer(cfg: Cfg, text: string, { reply, answered, sentAt, thread, channel, message, running, mode, run_model, run_effort }: Parameters<OwnerTask>[1],
     picked: ReturnType<typeof pickedModel>, brain: ReturnType<typeof createChatModel>, got: number, queued: number, where: string) {
     const model = picked ? brain.prefer(picked.model) : brain.model;
