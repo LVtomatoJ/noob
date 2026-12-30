@@ -1,7 +1,7 @@
 ---
 // A picture of the app in the page's language, once for each appearance. The browser loads only the one that shows.
 // They are made from the demo in the app, never from a real setup (README.md).
-interface Props { name: 'today' | 'window' | 'card' | 'skill'; alt: string; language: 'en' | 'zh-CN'; class?: string }
+interface Props { name: 'today' | 'window' | 'card' | 'skill' | 'ideas'; alt: string; language: 'en' | 'zh-CN'; class?: string }
 const { name, alt, language, class: className } = Astro.props;
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 const [width, height] = name === 'window' ? [1920, 1200] : [780, 1688];

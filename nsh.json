@@ -63,7 +63,12 @@
       "setSession",
       "setBadge",
       "clearNotifications",
-      "vibrate"
+      "vibrate",
+      "callReady",
+      "callOffer",
+      "callAnswer",
+      "callMute",
+      "callEnd"
     ],
     "picker": true,
     "speech": true,

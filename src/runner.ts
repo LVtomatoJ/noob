@@ -16,7 +16,7 @@ import { codexExec, codexMessage, codexTurnError } from "./codex-output";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import {
-  type Cfg, type PlanItem, HOME_DIR, WORK_DIR, L, P, ROOT, agentActivity, isAgentCli, isMemoryArchive, list, readDoc, readPolicies, unshim, which, signature, promptStdin,
+  type Cfg, type PlanItem, HOME_DIR, WORK_DIR, L, P, ROOT, agentActivity, isAgentCli, isMemoryArchive, list, opening, readDoc, readPolicies, unshim, which, signature, promptStdin,
 } from "./core";
 import { agyDenied, claudeDisallowed } from "./gates";
 import { mergePrompt } from "./merge";
@@ -24,7 +24,7 @@ import { projectPrompt } from "./channels";
 import { recall } from "./recall";
 import { AGENT, scopedModel } from "./work";
 import type { Suggestion } from "./proposals";
-import { type Block, readBlocks } from "../app/blocks";
+import { type Block, PICTURES, readBlocks } from "../app/blocks";
 import { type OAuthRoute, canSignIn, claudeMcpConfig, codexMcpLaunch, mcpServers, usableMcp, withOAuth } from "../app/mcp-servers";
 import { startMcpProxy } from "./mcp-proxy";
 import { accountEnv, claudeAuthArgs, claudeAuthSettings, onAccounts } from "./accounts";
@@ -114,6 +114,8 @@ The owner's app can draw a few things under the summary. When one reads faster t
  {"type":"trend","title":"Load","unit":"s","points":[{"label":"Mon","value":4},{"label":"Tue","value":3},{"label":"Wed","value":2}],"limit":3,"limit_label":"Goal"}, // 3-60 numbers, label ≤16, unit ≤12, optional limit and name ≤24
  {"type":"checks","items":[{"label":"Build","state":"failed","note":"Missing SDK"}]}, // 1-12 passed/failed/skipped, label ≤60, note ≤120
  {"type":"timeline","items":[{"time":"09:15","text":"Build started"},{"time":"09:18","text":"Tests passed"}]}, // 2-12 in order, time ≤16, text ≤120
+ {"type":"arch","places":[{"label":"Phone","icon":"phone"},{"label":"Cloud","icon":"cloud"}],"parts":[{"label":"App","note":"iOS and web","place":"Phone"},{"label":"API","place":"Cloud"}],"links":[{"from":"App","to":"API","label":"requests"}]}, // how a system is put together, only what you read in the code: 1-5 places, 2-16 parts, 1-20 links between part labels, each label once, part ≤24, note ≤40, place and link ≤16
+ {"type":"flow","items":[{"label":"Order","icon":"phone","value":"request"},{"label":"Check stock","icon":"data","value":"3 left"},{"label":"Pay"}]}, // how something runs, only what you read in the code: 2-6 steps, label ≤24, value ≤16 (the step's figure, or what it hands on). icon, here and for a place, optional: ${PICTURES.join(" ")}
  {"type": "sources", "items": [{"title": "...", "url": "https://...", "note": "what it shows"}]},   // 1-6; or "ref": "D-0001" for an earlier task or decision
  {"type": "next", "items": ["work that could follow, as the owner would order it"]}]   // 1-4 lines of at most 80 characters, the best first, each saying everything by itself; one over 28 Chinese characters or 56 letters starts with a short name like an option's (<name> — <all of it>), which is what Today shows: one press hands it to this task as it stands; names no D-, P- or L- id; not with needs_decision
 Only figures you measured or read. Notifications, chat apps and the judge get the text alone: the summary stays complete without them, and what a yes approves stands in the option.
@@ -124,13 +126,6 @@ waiting: never sit idle for something slow (CI, a review, a release, a deploy). 
 The run ends when your own turn ends with none of your background tasks left. A sub-agent's background commands are killed then: have sub-agents finish their commands before they report.
 attention puts this result in the owner's Briefing though nobody asked: something is about to break, be lost or cost money (risk), a goal they set is reached (milestone), or work is stuck on something only they can clear (blocker). ${FLAGS_PER_DAY} flags per 24 hours for this kind of work, routines only for blockers. Flagging ordinary progress costs their trust in the next flag.`;
 
-/** The start of a file, whole lines, for text that must stay short in every prompt. */
-const opening = (p: string, max: number) => {
-  const s = existsSync(p) ? readFileSync(p, "utf8").trim() : "";
-  if (s.length <= max) return s;
-  const line = s.lastIndexOf("\n", max), end = line > 0 ? line : max;
-  return `${s.slice(0, end)}\n[… cut: ${s.length - end} more characters in ${p}]`;
-};
 /** Their opening stands in every prompt and names the file when it is cut, so the index below leaves them out. */
 const ALWAYS = ["owner.md", "focus.md"];
 /** What memory holds, by file, so a run can open the one it needs instead of carrying all of them. */

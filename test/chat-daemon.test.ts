@@ -1,6 +1,6 @@
 // The real foreground daemon, local settings, chat queue, model adapters, feed and both generations of WS clients.
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { orderPatch } from "../app/models";
@@ -63,7 +63,7 @@ if (process.argv.includes("exec")) {
     say("private draft");
     if (message === "held") while (existsSync(process.env.HOME) && !existsSync("release")) await Bun.sleep(10);
     if (message === "next" && !lookedUp) say(JSON.stringify({ calls: [{ tool: "get_task", args: { id: "T-0001" } }] }));
-    else if (message === "investigate") say(JSON.stringify({ reply: "Handed over.", calls: [{ tool: "create_task", args: { title: "Investigate missing checks" } }] }));
+    else if (message === "investigate") say(JSON.stringify({ reply: "Handed over.", calls: [{ tool: "create_task", args: { title: "Investigate missing checks", channels: [{ name: "Checks", goal: "CI stays green", repos: ["acme/weekly"] }] } }] }));
     else say(JSON.stringify({ reply: model + ":" + message }));
     emit({ type: "turn.completed" });
   }
@@ -136,9 +136,18 @@ token = "isolated"
   const preload = join(root, "pause.ts");
   writeFileSync(preload, `
 import { mock } from "bun:test";
+import { existsSync, writeFileSync } from "node:fs";
 mock.module(${JSON.stringify(join(import.meta.dir, "../src/awake.ts"))}, () => ({
-  bridgeRestart() {}, stayAwake() { console.log("daemon fixture ready"); return new Promise(() => {}); }
+  bridgeRestart() {}, stayAwake() { console.log("daemon fixture ready"); void overMcp(); return new Promise(() => {}); }
 }));
+// What an MCP client asked for reaches the primary through the Worker's inbox, which hands it to applyOp.
+async function overMcp() {
+  const op = process.env.HOME + "/op.json";
+  while (!existsSync(op)) await Bun.sleep(20);
+  const { applyOp } = await import(${JSON.stringify(join(import.meta.dir, "../src/server.ts"))});
+  const done = await applyOp(await Bun.file(op).json()).catch(String);
+  writeFileSync(process.env.HOME + "/op-done.json", JSON.stringify(done));
+}
 globalThis.fetch = async () => { throw new Error("offline fixture"); };
 `);
   const proc = Bun.spawn([process.execPath, "--preload", preload, join(import.meta.dir, "../src/cli.ts"), "start", "--foreground"], {
@@ -306,8 +315,16 @@ globalThis.fetch = async () => { throw new Error("offline fixture"); };
     const dashboard = await api("status");
     const tasks = [...dashboard.active, ...dashboard.recent].filter(t => t.message === receipt.re);
     expect(tasks).toHaveLength(1);
-    expect(tasks[0]).toMatchObject({ title: "Investigate missing checks", message: request.id });
+    expect(tasks[0]).toMatchObject({ title: "Investigate missing checks", message: request.id, channels: ["checks"] }); // the project it opened
     expect(current.frames.filter(f => f.re === request.id)).toHaveLength(1);
+    // The same from an MCP client is a task and opens no project.
+    writeFileSync(join(root, "op.tmp"), JSON.stringify({ tool: "create_task", title: "From a connector", channels: [{ name: "Sneaked in", goal: "x" }] }));
+    renameSync(join(root, "op.tmp"), join(root, "op.json"));
+    while (!existsSync(join(root, "op-done.json"))) await Bun.sleep(20);
+    expect(readFileSync(join(root, "op-done.json"), "utf8")).toContain('"ok":true');
+    const { active, recent } = await api("status");
+    expect([...active, ...recent].filter(t => t.title === "From a connector").map(t => t.channels ?? [])).toEqual([[]]);
+    expect(readdirSync(join(data, "channels"))).toEqual(["checks.md"]);
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {

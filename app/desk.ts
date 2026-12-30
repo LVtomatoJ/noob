@@ -4,6 +4,7 @@ import type { Channel } from "./channels";
 import type { Boxes } from "./composer";
 import type { HubEvent } from "./hub";
 import { L } from "./i18n";
+import type { Ideas } from "./ideas-store";
 import type { Hub } from "./look";
 import type { Push } from "./push";
 import type { FollowUps, MessageReads } from "./reads";
@@ -23,6 +24,7 @@ export const PLACES = (): [Place, string, IconName][] => [
   ["knowledge", L("Knowledge", "知识库"), "knowledge"],
   ["machines", L("Machines", "执行节点"), "machine"],
   ["chat", L("Chat", "对话"), "chat"],
+  ["ideas", L("Ideas", "想法"), "idea"],
 ];
 export const placeName = (p: Place) => PLACES().find((x) => x[0] === p)?.[1] ?? L("Settings", "设置");
 
@@ -47,6 +49,8 @@ export type Desk = {
   /** `error` says why the list could not be read; null until the first answer. */
   projects: { list: () => Channel[]; error: () => string | null; load: () => unknown; unread: (c: Channel) => number; save: (slug: string | null, patch: ProjectPatch) => Promise<string | null> };
   skills: Skills;
+  /** Talks to think something through, apart from the chat. */
+  ideas: Ideas;
   reads: MessageReads;
   /** What the owner sends: messages and answers on their way. */
   sender: Sender;

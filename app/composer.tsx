@@ -172,7 +172,7 @@ const speechError = (e: string) =>
  * Dictation: nsh-extra's Speech, which uses the system recognizer in the native apps and the browser's speech recognition
  * on the web. Its words land in the box where the caret was (or at the end), live as they are heard; nothing is sent.
  */
-function createDictation(box: Box, caret: () => { start: number; end: number } | null, setCaret: (at: number) => void) {
+export function createDictation(box: Box, caret: () => { start: number; end: number } | null, setCaret: (at: number) => void) {
   const can = signal(false), state = signal<"off" | "on" | "stopping">("off");
   void Speech.available().catch(() => false).then((ok) => can.set(ok));
   let session: SpeechSession | null = null;

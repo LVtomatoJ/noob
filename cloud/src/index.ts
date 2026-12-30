@@ -16,6 +16,8 @@
 // Pushes to the iPhone app: POST /api/push/phone {token, device_label} → {ready}; its endpoint to unsubscribe is
 //   "apns:<token>". A tap on such a notification answers without a session: POST /api/push/answer {ref, answer, token}.
 // Guest workers (low-trust shared machines): /api/guest/* and /api/guests/* — see guests.ts.
+// Ideas (ideas.ts, docs/ideas.md): GET /api/ideas · GET /api/ideas/get?id= · POST /api/ideas {id, ops}; changes reach the
+//   sockets of /api/stream?…&ideas=1.
 // MCP (Claude / ChatGPT connectors): /mcp + OAuth 2.1 at /oauth/* and /.well-known/oauth-* — see mcp.ts and docs/mcp.md.
 // Every other /api/* and /media/* needs Bearer <HUB_TOKEN|session> (or ?token= for WebSocket / <img>).
 import { readProgress } from "../../app/chat-progress";
@@ -26,6 +28,7 @@ import { chatFields, readObject } from "./request";
 import { DurableObject } from "cloudflare:workers";
 import { type CommittedFile, b64dec, b64enc, handleFiles, handleReadFiles, initFilesSchema, writeOwnerFile } from "./files";
 import { BACKFILL_DAILY_STEPS, REPORT_INDEX_BYTES, backfillEvents, ensureBackfillCursor, ftsTokens, indexEvent, indexReport, initSearchSchema, isTextReport, searchHub } from "./search";
+import { PASS_MAX, type IdeaPlace, handleIdeas, ideaTable, initIdeasSchema, passing } from "./ideas";
 import { FREE, LEAN, PLANS, SHED, TARGET, latestOnly } from "./budget";
 import { type ChannelEdit, channelEdit, channelFeed, channelRefs, channelsView, feedLimit, historyQuery, listChannelRows, parseDoc, restoreTarget, TASK_ID, taskHistory, taskInfo } from "./tools";
 import { CODE_RE, newCode, normCode } from "./authcode";
@@ -82,7 +85,7 @@ const STALE_MS = 3 * 60_000;
 const sheddable = (e: Partial<Ev>) => (e.kind === "system" && e.from !== "hub" && !e.re) || e.kind === "daemon" || (e.kind === "notice" && !/^T-/.test(String(e.ref ?? "")));
 const HOT = new Set(["status", "host_seen"]), HOT_PERSIST_MS = 5 * 60_000;
 /** Bump whenever DO tables, columns, indexes or one-shot schema backfills change. */
-const SCHEMA_VERSION = "2";
+const SCHEMA_VERSION = "3";
 const CODE_TTL = 10 * 60_000, CODE_TRIES = 5, RESEND_MS = 60_000, SENDS_PER_HOUR = 10, SEEN_EVERY = 3600_000;
 // Wrong code guesses are capped per UTC day across every code (authcode.ts: 31^8 codes), so guessing can't add up over
 // weeks. Past the cap nobody can verify until 00:00 UTC — a lockout, not a way in.
@@ -201,6 +204,7 @@ type Ev = { id: string; ts: string; from: string; kind: string; text: string; re
 export class Hub extends DurableObject<Env> {
   sql: SqlStorage;
   mcp: Mcp;
+  ideas: IdeaPlace;
   /** Every cursor since the last settle(): their rowsRead / rowsWritten are what Cloudflare bills. */
   cursors: SqlStorageCursor<Record<string, SqlStorageValue>>[] = [];
   usage: Usage = { day: "", requests: 0, rowsRead: 0, rowsWritten: 0, routes: {} };
@@ -242,6 +246,7 @@ export class Hub extends DurableObject<Env> {
       initSkillsSchema(this.sql);
       initSearchSchema(this.sql);
       initMcpSchema(this.sql);
+      initIdeasSchema(this.sql);
       // scope: "owner" (app / browser) or "mcp" (an OAuth access token for a Claude / ChatGPT connector: /mcp only)
       try { this.sql.exec("ALTER TABLE sessions ADD COLUMN scope TEXT"); } catch { /* exists */ }
       // events.ref, indexed: a task's conversation is read by ref, never by scanning every event's JSON (rows_read is billed per row)
@@ -273,6 +278,15 @@ export class Hub extends DurableObject<Env> {
       newSession: (email, ua) => this.newSession(email, ua),
       dropSession: async (raw) => { this.sql.exec("DELETE FROM sessions WHERE id = ?", await sha256(raw)); },
     }, true);
+    this.ideas = {
+      store: ideaTable(this.sql),
+      refuses: (ops) => !ops.length ? null
+        : !this.hostSupports("idea") ? { status: 404, error: L("The primary machine runs an older Noob and has no Ideas yet", "主控机还是旧版 Noob，还没有“想法”") }
+        : ops.some((o) => o.op === "call") && !this.hostOnline() ? { status: 503, error: L("The primary machine is offline, so you cannot call now. What you type is answered when it is back.", "主控机不在线，现在不能通话。可以先打字，它上线后会回答。") }
+        : null,
+      tell: (id, ops) => this.toInbox({ type: "idea", id, ops }),
+      show: (frame) => { const s = JSON.stringify({ $idea: frame }); for (const ws of this.ctx.getWebSockets("ideas")) try { ws.send(s); } catch { /* gone */ } },
+    };
   }
 
   skillsMeta?: { rev: number; mode: Mode; pending: number };
@@ -280,7 +294,7 @@ export class Hub extends DurableObject<Env> {
     return (this.skillsMeta ??= { rev: skillsRev(this.sql), mode: learningMode(this.sql), pending: pendingSkills(this.sql) });
   }
   statusView() {
-    return { ...(this.get("status") ?? {}), hub: { online: this.hostOnline(), seen: this.get("host_seen"), asks: true, models: true, effort: true },
+    return { ...(this.get("status") ?? {}), hub: { online: this.hostOnline(), seen: this.get("host_seen"), asks: true, models: true, effort: true, ideas: true },
       skills: { ...this.skillsSummary() } };
   }
 
@@ -1081,6 +1095,7 @@ export class Hub extends DurableObject<Env> {
       // ?v=2 clients take {"$status": …} frames, so they need not poll /api/status
       const tags = url.searchParams.get("v") === "2" ? ["owner", "v2"] : ["owner"];
       if (url.searchParams.get("chat") === "1") tags.push("chat");
+      if (url.searchParams.get("ideas") === "1") tags.push("ideas");
       this.ctx.acceptWebSocket(server, tags);
       this.tellWatchers();
       return new Response(null, { status: 101, webSocket: client });
@@ -1113,6 +1128,8 @@ export class Hub extends DurableObject<Env> {
       if (!text.trim() && !files.length) return json({ error: "text required" }, 400);
       return json(this.ownerMessage(text, reply_to, files, thread === true && /^T-/.test(reply_to ?? ""), client_id as string | undefined, room, chatFields(mode, model, run_model, effort, run_effort)));
     }
+
+    if (p === "/api/ideas" || p === "/api/ideas/get") { const r = await handleIdeas(req, url, who === "machine" ? "host" : "owner", this.ideas); if (r) return r; }
 
     // The owner's images for a message (paste / drop / pick in the app): images only, ≤ 10 MB, kept with the media.
     if (p === "/api/uploads" && m === "POST") {
@@ -1435,9 +1452,12 @@ export class Hub extends DurableObject<Env> {
 
   webSocketMessage(sender: WebSocket, data: string | ArrayBuffer) {
     this.settle(1 / 20, "ws"); // pings are auto-answered
-    if (typeof data !== "string" || data.length > 320 || !this.ctx.getWebSockets("host").includes(sender)) return;
-    let progress;
-    try { progress = readProgress(JSON.parse(data)?.$chat); } catch { return; }
+    if (typeof data !== "string" || data.length > PASS_MAX || !this.ctx.getWebSockets("host").includes(sender)) return;
+    let d;
+    try { d = JSON.parse(data); } catch { return; }
+    const idea = passing(d?.$idea);
+    if (idea) return this.ideas.show(idea);
+    const progress = data.length <= 320 ? readProgress(d?.$chat) : null;
     if (!progress) return;
     const frame = JSON.stringify({ $chat: progress });
     for (const ws of this.ctx.getWebSockets("chat")) try { ws.send(frame); } catch { /* gone */ }

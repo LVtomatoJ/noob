@@ -41,6 +41,7 @@ Every picture shows the app's built-in demo, never a real setup. There is one fo
 | `public/shots/today-<en\|zh>-<light\|dark>.webp` | Today on a phone | 780×1688 |
 | `public/shots/card-…` | the question at the top of Today, opened | 780×1688 |
 | `public/shots/skill-…` | the waiting change to a skill, opened from Today | 780×1688 |
+| `public/shots/ideas-…` | the talk "A page for new readers" in Ideas, with its plan | 780×1688 |
 | `public/shots/window-…` | Today in a wide window | 1920×1200 |
 | `public/screenshot.png` | the same window, English and light, for link previews and the README | 1920×1200 |
 

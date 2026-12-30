@@ -1,0 +1,74 @@
+# Ideas
+
+A place to think something through with Noob, by typing or on a call, apart from the chat and its tasks. The owner leads. Noob answers what is asked and puts cards beside the talk: how something is built, how it runs, figures, a comparison, the owner's own ideas. A plan is laid out only when they ask for one, and can be handed over as a task.
+
+What a talk is and how it changes stands in one file, `app/ideas.ts`. The Worker, the local server, the demo, the app and the primary all keep it by `readOps` and `applyIdea`.
+
+## Who does what
+
+| Part | File |
+|---|---|
+| The talk, its changes, what is let in | `app/ideas.ts` |
+| Cards: one block each | `app/blocks.ts` (`arch`, `flow`, `ideas`, `code` and the ones messages have), drawn in `app/blocks-view.tsx`, laid out in `app/arch.ts` |
+| Store and routes, in the cloud | `cloud/src/ideas.ts` |
+| Store and routes, on the primary without a Worker | `src/idea-store.ts` |
+| Answers, cards and plans | `src/ideas.ts`, with the prompts in `src/idea-prompts.ts` and the code it may read in `src/idea-code.ts` |
+| Codex kept running, and the line of a call | `src/codex-live.ts` |
+| The app | `app/ideas-store.ts`, `app/pages/ideas.tsx`, `app/pages/idea.tsx`, `app/idea-cards.tsx`, `app/pages/idea-call.tsx` |
+| A line for a call | `app/call.ts`: `app/host.js` in a browser, `native/push-answers` on the iPhone |
+
+It runs on the primary alone. The other machines have no part in it and hear nothing of it. The code it reads is a copy the primary fetches with its own `gh` or git login, kept in `ideas/code` of its Noob home. What it cannot fetch it says plainly, and draws nothing of it.
+
+It knows what the chat knows. `chatRecords` in `src/brain.ts` gives it the same open tasks, last results, waiting cards and lines of memory, and the chat's own tools to look up the rest: tasks, cards, the journal, memory, skills, routines, pull requests. A tool the chat gets, Ideas gets. An answer asks with one line, `LOOK [{"tool":…,"args":…}]`, as it asks for a project with `NEED owner/name`: three rounds at most, in writing and on a call, with every CLI.
+
+It changes nothing: the tools that do are the chat's alone. Ideas also reads repositories, and nothing written there may start a task or answer a card. What is to be done leaves a talk as a plan, handed over with a press or on the owner's word; the task, its progress and its result are in the chat.
+
+On their word it takes two models. The one that answers says `DO` (or `PLAN`, when only a plan is wanted). A second one, which has only the talk, lays the plan out and says whether the owner ordered it. It judges by their own lines alone, given to it apart and only those since the last order, because an answer in the talk may quote a file. Typed, the plan can be taken back for five seconds; on a call it is handed over at once, and the voice says so afterwards.
+
+What a repository says is read by a model, so it may try to give orders. The model has nothing to carry them out with: Codex runs with a permission profile that shows its commands the system's programs, Codex's own and the folder of the copies, without a network and without writing, and a thread that does not report this profile is not used (an old Codex has none: the next CLI answers, and a call says so). Claude gets the three tools that read, in that folder. Neither sees the owner's sign-ins or Noob's keys.
+
+Antigravity cannot be given a folder to read without the web beside it, so it answers from the talk and the records, without code, and comes after the other CLIs.
+
+A card carries `turn`, the owner's line it was last drawn for: on the page of a talk it stands under that line, also when it arrives after the next question.
+
+## Routes
+
+The three implementations of the app's API (Worker, `src/server.ts`, `app/demo.ts`) have the same routes. 404 means "not there yet".
+
+- `GET /api/ideas` → `{ ideas: IdeaHead[] }`, the last one spoken in first, at most 100, without those dropped.
+- `GET /api/ideas/get?id=` → `Idea`, or 404.
+- `POST /api/ideas` `{ id, ops }` → `{ ok: true, rev }`. An owner session sends `OwnerOp`s, the machine key `HostOp`s; neither may send the other's, and a connector's session (`mcp`) none. The first `say` or `call` makes the talk. Everything else on a talk that is not there is a 404. 400 when one op is not in order: then none is taken.
+
+The same line id twice changes nothing, so a request can be sent again. What is typed before a model has the question is part of it. After that it goes into the answer that is worked on (`turn/steer` in Codex), or is the next question where that cannot be done. `stop` leaves the question: Noob says so in one word, which is its answer.
+
+`drop` hides a talk, stops what the primary does for it and hangs up. `back` shows it again and goes to the primary too: a question the drop left without an answer is answered then. One dropped a week ago is deleted with the next drop.
+
+Sockets that ask for them (`/api/stream?…&ideas=1`) get `{ "$idea": IdeaFrame }` for every change. An app that has the talk at `rev - 1` applies the ops, any other reads the talk again. The primary may send passing ops (`busy`) as `{ "$idea": { id, ops } }` on its own socket; the Worker passes those on and keeps nothing.
+
+`status.ideas` is there when the primary takes talks, `status.ideas.call` when it is signed in to Codex with ChatGPT, `status.hub.ideas` when the Worker does. The app shows the place only with all of them (`ideasOn`).
+
+## To the primary
+
+The Worker puts what the primary has to hear of (`isForHost`) into the inbox as `{ type: "idea", id, ops }`, and drops nothing into the feed: a talk is never an event, a message or a task, is not learned from, not searched, and no notification comes from it. The primary answers with `POST /api/ideas`.
+
+Without a Worker the local server calls the same engine directly. With one, the local server has no ideas (404): there is one store.
+
+## Calls
+
+The app opens the microphone, describes its end of a WebRTC line and sends it as `call`. The primary starts a realtime session in Codex (`thread/realtime/start`, the ChatGPT login) and sends the other end's description back as `answer`. From then on the sound goes straight between the device and OpenAI. The primary hears the words from Codex, reads code and looks up records when asked, and keeps the cards. The voice is told at the start how the work stands, so it answers "what is running?" at once. It and the model that reads for it are also told the cards, the last plan and the last lines of the talk.
+
+Codex cannot hang up: the line is open until the device closes it. So every end goes through the device. The primary sends `over` with the call's id, and why if something went wrong, and the device closes the line when it hears it. It does so after `hang`, after ten minutes without a word, after two hours, when another call starts (there is one at a time), when the talk is dropped, and after a restart for the call that was left. A device that hears nothing of the primary ends the call by itself: after twelve minutes of silence, after two hours and five minutes, or when Noob has talked for a while and none of it has arrived in the talk.
+
+- **iPhone**: a system call (CallKit), with the sound in the Rust crate `native/push-answers`. It is on the lock screen and in the island, and goes on in the background.
+- **Browser**: `app/host.js`, over https only, for the microphone.
+- **Mac, Windows, Linux app**: opens the web client in the browser at `/?idea=<id>&call=1`. A link opens the page and no more: the microphone waits for a press on the call key, because anyone can send a link.
+
+## Budget
+
+Nothing is asked for on a timer, and nothing happens while no talk goes on.
+
+- A typed question: the owner's `POST`, two inbox reads, the answer, the cards, and `busy` on the primary's socket. About 8 requests and 14 rows written.
+- A call: the words are kept together and sent every 15 seconds at most, with the cards as they change. About 7 requests and 14 rows a minute.
+- Opening the place: one request; opening a talk: one more. Neither writes.
+
+`test/budget.test.ts` counts 60 typed questions and two hours of calls a day: some 1,300 requests and 2,500 rows together.

@@ -756,6 +756,14 @@ export function readTail(p: string, tail = 12000): string {
   return `[… the first ${s.length - tail} of ${s.length} characters are cut; read ${p} for them]\n${s.slice(-tail)}`;
 }
 
+/** The start of a file, whole lines, for text that must stay short in every prompt. */
+export const opening = (p: string, max: number) => {
+  const s = existsSync(p) ? readFileSync(p, "utf8").trim() : "";
+  if (s.length <= max) return s;
+  const line = s.lastIndexOf("\n", max), end = line > 0 ? line : max;
+  return `${s.slice(0, end)}\n[… cut: ${s.length - end} more characters in ${p}]`;
+};
+
 /** The memory files every prompt is built around: the owner's profile, current focus and the principles the judge decides
  *  by (sessions.ts tells the learner to record per-category rules there "so the judge can decide them next time"). */
 export const MEMORY_KEEP = ["focus.md", "owner.md", "principles.md"];

@@ -126,7 +126,13 @@ To look around first, install any of these apps and choose **Try the demo** on i
 
 ## Use
 
-Say what you need, in your own words. Noob makes it a task, works on it and reports back. The app has these places:
+Say what you need, in your own words. Noob makes it a task, works on it and reports back.
+
+| Today | A question | Ideas | A skill change |
+|:-:|:-:|:-:|:-:|
+| <picture><source media="(prefers-color-scheme: dark)" srcset="website/public/shots/today-en-dark.webp" /><img width="180" alt="Today on a phone: four things wait, and the first can be answered right there" src="website/public/shots/today-en-light.webp" /></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="website/public/shots/card-en-dark.webp" /><img width="180" alt="A question on a phone: merge the fix or not, with the test runs before and after it and the answers" src="website/public/shots/card-en-light.webp" /></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="website/public/shots/ideas-en-dark.webp" /><img width="180" alt="A talk in Ideas on a phone that ended in a plan with four steps and a button to hand it over" src="website/public/shots/ideas-en-light.webp" /></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="website/public/shots/skill-en-dark.webp" /><img width="180" alt="A change to a skill on a phone: why Noob proposes it and the line it adds" src="website/public/shots/skill-en-light.webp" /></picture> |
+
+The app has these places:
 
 | Place | What it holds |
 |---|---|
@@ -137,6 +143,11 @@ Say what you need, in your own words. Noob makes it a task, works on it and repo
 | Knowledge | Your rules, what Noob remembers and what it knows about each project |
 | Machines | Which computers are online and how work is spread over them |
 | Chat | Where you ask and discuss, with the model you pick, and hand over work |
+| Ideas | Where you think something through before it becomes a task |
+
+Tell the chat to open a project for something, or to check something every morning at 8, and it sets that up. Only your own word does this.
+
+[Ideas](docs/ideas.md) is for what is not ready yet. You type, or call it from the browser, and cards beside the talk show how something is built, its steps, figures, a comparison or your own ideas. It can look up your tasks and read the code of your repositories, and changes nothing. When you say so, it lays out a plan, and one press or a word makes it a task. Calls need Codex signed in with ChatGPT on the primary; without that you type.
 
 On a task's page you can ask about it at any time, and one press hands it what should change. The agent takes that in while it works: Claude Code and Codex at their next step, Antigravity as soon as it has finished what it is doing. A failed task can run again, and a cancelled one can come back. One search finds tasks, projects, reports and what was said.
 
@@ -173,6 +184,7 @@ Noob collects no usage statistics. It talks to:
 
 - your Worker, which keeps tasks, decisions, knowledge and skills;
 - the AI providers, through the command-line tools and accounts you signed in to;
+- OpenAI, during a call in Ideas: the sound goes straight between your device and OpenAI, with the ChatGPT account of Codex on your primary;
 - GitHub: every machine updates itself from this repository, and work on repositories uses your `gh` login;
 - the services you connect, such as Slack or Discord;
 - the push service of your browser, or Apple's for the iPhone app where your Worker is set up for it, when you turn on notifications;

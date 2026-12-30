@@ -1,6 +1,6 @@
 import { describe, expect, open, test } from "nsh/test";
 import { needsLabel, settingsShown, timeOf, type Automation, type SettingsView } from "./hub";
-import { automationName } from "./pages/automations";
+import { automationName } from "./schedule";
 import { zoneNote } from "./pages/automation-schedule";
 import { clockOf, everyOf, fleetClock, planOf } from "./pages/automation-time";
 

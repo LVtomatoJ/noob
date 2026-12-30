@@ -23,6 +23,13 @@ const checks = { type: "checks", passed: 4, items: [
 const timeline = { type: "timeline", title: "排查记录", items: [
   { time: "09:23", text: "第一次复现了切换项目时缓存没有清空的问题。" }, { time: "09:56", text: "给缓存键加上项目编号，重新跑了测试。" },
 ] };
+const arch = { type: "arch", title: "一条消息怎么走", places: [{ label: "手机", icon: "phone" }, { label: "云端", icon: "cloud" }, { label: "主机", icon: "computer" }],
+  parts: [{ label: "App", note: "手机、网页、桌面", place: "手机" }, { label: "Worker", note: "登录、收发、推送", place: "云端" }, { label: "收件箱", place: "云端" }, { label: "SQLite", note: "共享状态与历史", place: "云端" },
+    { label: "PaymentOrchestrator", note: "Talks to three payment companies", place: "主机" }, { label: "审核", place: "主机" }],
+  links: [{ from: "App", to: "Worker", label: "请求" }, { from: "Worker", to: "App", label: "推送" }, { from: "Worker", to: "收件箱" }, { from: "收件箱", to: "PaymentOrchestrator", label: "books the amount" }, { from: "PaymentOrchestrator", to: "审核", label: "结果" }, { from: "Worker", to: "SQLite", label: "读写" }] };
+const flow = { type: "flow", title: "下单以后", items: [{ label: "下单", icon: "phone", value: "请求" }, { label: "查库存", icon: "data", value: "剩 3 件" }, { label: "付款", icon: "money" }] };
+const ideas = { type: "ideas", items: [{ label: "店铺", points: ["礼品卡", "按重量算运费，超过二十公斤的分成两个包裹寄出去，再告诉客人分别什么时候到"] }, { label: "以后再说", points: [] }] };
+const code = { type: "code", title: "怎么算折扣", file: "src/price.ts", at: 98, lines: ["export function price(items: Item[]) {", "", `  return ${"items.reduce((sum, x) => sum + x.price, 0) + ".repeat(3)}0;`, "}"] };
 const zh = { ...STORAGE, "hub.lang": "zh" };
 const said = (id: string, blocks: unknown, extra: object = {}) => ({ id, ts: ts(20), from: "dev@linux-box", kind: "notice", ref: "T-0005", text: "图片压好了", blocks, ...extra });
 
@@ -62,6 +69,42 @@ for (const [width, height, platform] of [[1280, 900, "macos"], [402, 874, "ios"]
     expect(note.y + note.height).toBeLessThanOrEqual(ys[1]);
   });
 
+  const within = (app: Awaited<ReturnType<typeof open>>, outer: string, inner: string) => {
+    const [o, i] = [app.layout(outer)!, app.layout(inner)!];
+    return i.x >= o.x && i.y >= o.y && i.x + i.width <= o.x + o.width + 0.5 && i.y + i.height <= o.y + o.height + 0.5;
+  };
+
+  test("a system, its steps, ideas and code stay inside the message, and say in words what they show", async () => {
+    const app = await open("./App.tsx", { storage: zh, network: hub([], [said("b1", [arch, flow]), said("b2", [ideas, code], { ts: ts(21) })]), width, height, platform });
+    await go(app, "chat");
+    await app.waitFor("id:block-code");
+    for (const [message, block] of [["b1", "arch"], ["b1", "flow"], ["b2", "ideas"], ["b2", "code"]]) {
+      expect(within(app, `id:blocks-${message}`, `id:block-${block}`)).toBe(true);
+      expect(app.count(`id:block-${block} >> role:button`)).toBe(0);
+    }
+    const box = app.layout("id:blocks-b1")!;
+    expect(box.x >= 0 && box.x + box.width <= width).toBe(true);
+    expect(app.count("id:arch-part")).toBe(arch.parts.length);
+    for (let i = 0; i < arch.parts.length; i++) expect(within(app, "id:block-arch", `id:arch-part >> nth=${i}`)).toBe(true);
+    expect(app.shows("id:block-arch >> label:/^手机：App（手机、网页、桌面）。云端：Worker.*。App 到 Worker：请求。.*Worker 到 收件箱。/")).toBe(true);
+    // a message is never wide enough for steps side by side
+    expect(app.shows("id:block-flow >> id:flow-down")).toBe(true);
+    expect(app.shows("id:block-flow >> label:1 下单：请求。2 查库存：剩 3 件。3 付款")).toBe(true);
+    expect(app.shows("id:block-ideas >> label:/^店铺：礼品卡、按重量.*以后再说$/")).toBe(true);
+    // the line that is too long moves inside the card, beside its number
+    expect(app.texts("id:code-numbers")).toEqual(["98\n99\n100\n101"]);
+    expect(within(app, "id:block-code", "id:code-lines")).toBe(true);
+    expect(app.texts("id:code-lines")).toEqual([code.lines.join("\n")]);
+  });
+
+  test("the head of a comparison says which side was chosen, if one was", async () => {
+    const app = await open("./App.tsx", { storage: zh, network: hub([], [said("b1", [{ ...compare, pick: "from" }]), said("b2", [compare], { ts: ts(21) })]), width, height, platform });
+    await go(app, "chat");
+    await app.waitFor("id:blocks-b2");
+    expect(app.shows("id:blocks-b1 >> label:之前，选这个")).toBe(true);
+    expect(app.shows("id:blocks-b2 >> label:/选这个/")).toBe(false);
+  });
+
   test("read a trend by pointer or finger without taking over the page", async () => {
     const app = await open("./App.tsx", { storage: zh, network: hub([], [said("week", [trend])]), width, height, platform });
     await go(app, "chat");
@@ -87,6 +130,31 @@ for (const [width, height, platform] of [[1280, 900, "macos"], [402, 874, "ios"]
       expect(app.layout("id:trend-plot")!.y).toBeGreaterThan(plot.y + 40);
     }
     await app.waitFor("id:block-trend >> text:2 秒");
+  });
+
+  test("a comparison stays in its card with the longest heads and values there are", async () => {
+    const long = { type: "compare", from: "PaymentOrchestratorProxy", to: "PaymentOrchestratorLocal", rows: [{ label: "L".repeat(40), from: "f".repeat(40), to: "t".repeat(40) }] };
+    for (const pick of ["from", "to", undefined]) {
+      const app = await open("./App.tsx", { storage: STORAGE, network: hub([], [said("b1", [{ ...long, pick }])]), width, height, platform });
+      await go(app, "chat");
+      await app.waitFor("id:block-compare");
+      const texts = [long.from, long.to, ...Object.values(long.rows[0])];
+      expect([pick, texts.filter((t) => !within(app, "id:block-compare", `id:block-compare >> text:${t}`))]).toEqual([pick, []]);
+      const cell = (t: string) => app.layout(`id:block-compare >> text:${t}`)!, over = (a: string, b: string) => cell(a).x + cell(a).width <= cell(b).x;
+      expect([pick, over(long.from, long.to), over(long.rows[0].label, long.rows[0].from), over(long.rows[0].from, long.rows[0].to)]).toEqual([pick, true, true, true]);
+    }
+  });
+
+  test("on a task's page the steps stand side by side as soon as there is room", async () => {
+    const network = { ...hub([]), [`GET ${URL}/api/tasks/get?*`]: { body: { ...status.recent[0], decisions: [], events: [said("result", [arch, flow])] } } };
+    for (const [at, side] of platform === "macos" ? [[1280, "down"], [1500, "across"]] as const : [[width, "down"]] as const) {
+      const app = await open("./App.tsx", { storage: zh, network, width: at, height: 1500, platform });
+      if (platform === "macos") await app.press("id:today-done");
+      await app.press("id:done-T-0005");
+      await app.waitFor("id:task-page >> id:block-arch");
+      expect([at, within(app, "id:block-flow", `id:flow-${side}`)]).toEqual([at, true]);
+      for (let i = 0; i < arch.parts.length; i++) expect([at, i, within(app, "id:block-arch", `id:arch-part >> nth=${i}`)]).toEqual([at, i, true]);
+    }
   });
 
   test("a finished task leads with its proof once, in order, and computes the changes", async () => {

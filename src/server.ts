@@ -13,6 +13,7 @@
 //   GET  /media/<file>                    → attachment
 //   GET  /api/files/list?prefix=  · GET /api/files/read?path=  · GET /api/files/history?path=  · POST /api/files/revert
 //   GET  /api/search?q=           → { messages, reports }
+//   GET  /api/ideas · GET /api/ideas/get?id= · POST /api/ideas {id, ops}  (docs/ideas.md; 404 when a Worker has them)
 import { chatFields, readObject } from "../cloud/src/request";
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -50,6 +51,10 @@ import { DISCORD_PERMISSIONS, discordRules, discordStatus } from "./discord";
 import type { ChatProgress } from "../app/chat-progress";
 import type { Block } from "../app/blocks";
 import { type McpServer, mcpProblem, mcpServers } from "../app/mcp-servers";
+import type { IdeaOp, OwnerOp } from "../app/ideas";
+import { type IdeaPlace, handleIdeas } from "../cloud/src/ideas";
+import { fileIdeas, ideaHub } from "./idea-store";
+import type { IdeaEngine, IdeaHub } from "./ideas";
 
 export type Event = ChatFields & {
   id: string; ts: string; from: string; kind: "notice" | "decision" | "menu" | "proposals" | "login" | "owner" | "system";
@@ -74,7 +79,8 @@ export const MEDIA = join(DATA, "..", "media");
 const NSH_WEB = join(import.meta.dir, "..", "app", "dist", "web", "noop"); // built NSH web client
 const FEED_DIR = join(DATA, "..", "feed"); // primary-local (next to the data repo), append-only JSONL per day
 /** `status`: the client asked for dashboard frames (?v=2), as the web client always does. */
-type Sock = ServerWebSocket<{ status?: boolean; chat?: boolean }>;
+type SockData = { status?: boolean; chat?: boolean; /** It asked for changes in Ideas (&ideas=1). */ ideas?: boolean };
+type Sock = ServerWebSocket<SockData>;
 const sockets = new Set<Sock>();
 let chatMirror: ((frame: string) => void) | undefined;
 export const setChatMirror = (fn?: (frame: string) => void) => { chatMirror = fn; };
@@ -83,6 +89,29 @@ export function chatProgress(progress: ChatProgress) {
   for (const ws of sockets) if (ws.data?.chat) try { ws.send(frame); } catch { /* gone */ }
   chatMirror?.(frame);
 }
+// ---- Ideas (docs/ideas.md): the engine on this machine answers; the talks are the Worker's, or files here without one
+let ideas: IdeaEngine | null = null, ideasResumed = false;
+export const setIdeas = (engine: IdeaEngine | null) => { ideas = engine; ideasResumed = false; };
+/** What the owner did in a talk, for the engine. Only its error is logged: a call's description is in the ops. */
+export function tellIdeas(id: string, ops: IdeaOp[]) { try { ideas?.take(id, ops as OwnerOp[]); } catch (e) { console.error(`ideas: ${e}`); } }
+/** Once per start, as soon as the talks can be read: what was left without an answer. */
+export function resumeIdeas() {
+  if (!ideas || ideasResumed) return;
+  ideasResumed = true;
+  void ideas.resume().catch((e) => console.error(`ideas: ${e}`));
+}
+const ideaPlace: IdeaPlace = {
+  store: fileIdeas(join(DATA, "..", "ideas")),
+  refuses: (ops) => ops.length && !ideas ? { status: 404, error: "no ideas here" } : null,
+  tell: tellIdeas,
+  show: (frame) => { const s = JSON.stringify({ $idea: frame }); for (const ws of sockets) if (ws.data?.ideas) try { ws.send(s); } catch { /* gone */ } },
+};
+/** For the engine of a primary without a Worker (with one: `cloudIdeas` in src/cloud.ts). */
+export const localIdeas: IdeaHub = ideaHub(ideaPlace);
+let hasWorker = false;
+/** The dashboard as this server gives it: with a Worker the talks are there alone, and an app connected here offers none. */
+const localStatus = async () => ({ ...status(), ...(hasWorker ? { ideas: undefined } : {}), skills: await localSkills() });
+
 /** Owner clients that asked for status frames get the dashboard pushed, as the Cloudflare hub does; without it their
  * badge and "waiting for you" list would only change on reconnect. Change-detected, so a quiet hub sends nothing. */
 const STATUS_PUSH_MS = 5_000;
@@ -96,8 +125,7 @@ async function pushStatus(force = false) {
     statusPushed = "";
     return;
   }
-  const skills = await localSkills();
-  const s = JSON.stringify({ $status: { ...status(), skills } });
+  const s = JSON.stringify({ $status: await localStatus() });
   // A client that just connected has never seen statusPushed (the last change any client saw), so its first frame
   // must be unconditional: otherwise a second phone or a test that opens right after another watcher waits forever
   // for a change that is not coming.
@@ -421,6 +449,7 @@ export function status() {
     channels_revision: JSON.stringify(channels()),
     /** The models the owner may pick for the chat, the usual one first. */
     chat: cfg ? chatChoices(cfg) : undefined,
+    ideas: ideas?.state() ?? undefined,
     taskModels: cfg ? taskChoices(cfg) : undefined,
     taskOrders: cfg ? { ...cfg.clis?.areas, general: allowedClis({}, cfg) } : undefined,
     hosts: hostViews(active, others.filter((t) => t.state === "done" || t.state === "failed"), cfg, hosts),
@@ -1009,6 +1038,7 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask, opts: { statusPush
   if (s.enabled === false) return;
   if (!s.token) { console.error("server: set [server].token in config.local.toml to enable the chat API"); return; }
   ownerTask = onOwnerTask;
+  hasWorker = !!cfg.cloud?.url;
   const auth = (req: Request) => {
     const h = req.headers.get("authorization") ?? "";
     const q = new URL(req.url).searchParams.get("token");
@@ -1018,7 +1048,7 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask, opts: { statusPush
   };
   const json = (d: unknown, status = 200) => Response.json(d, { status });
 
-  const server = Bun.serve<{ status?: boolean; chat?: boolean }>({
+  const server = Bun.serve<SockData>({
     hostname: s.host ?? "0.0.0.0",
     port: s.port ?? 8787,
     async fetch(req, srv) {
@@ -1034,7 +1064,7 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask, opts: { statusPush
       if (url.pathname === "/manifest.webmanifest")
         return new Response(Bun.file(join(import.meta.dir, "..", "web", "manifest.webmanifest")));
       if (!auth(req)) return json({ error: "unauthorized" }, 401);
-      if (url.pathname === "/api/stream" && srv.upgrade(req, { data: { status: url.searchParams.get("v") === "2", chat: url.searchParams.get("chat") === "1" } })) return undefined as unknown as Response;
+      if (url.pathname === "/api/stream" && srv.upgrade(req, { data: { status: url.searchParams.get("v") === "2", chat: url.searchParams.get("chat") === "1", ideas: url.searchParams.get("ideas") === "1" } })) return undefined as unknown as Response;
       if (url.pathname.startsWith("/media/")) {
         const name = mediaFile(url.pathname);
         if (!name) return json({ error: "not found" }, 404);
@@ -1045,7 +1075,9 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask, opts: { statusPush
       }
       if (url.pathname === "/api/feed") return json({ events: feed(url.searchParams.get("since") ?? undefined) });
       if (url.pathname === "/api/search" && req.method === "GET") return json(searchLocal(url.searchParams.get("q") ?? ""));
-      if (url.pathname === "/api/status") return json({ ...status(), skills: await localSkills() });
+      if (url.pathname === "/api/status") return json(await localStatus());
+      // one token here for the owner and the machine: only the owner's changes, the engine on this machine needs no route
+      if (!hasWorker && (url.pathname === "/api/ideas" || url.pathname === "/api/ideas/get")) { const r = await handleIdeas(req, url, "owner", ideaPlace); if (r) return r; }
       if (url.pathname === "/api/files/list" && req.method === "GET") {
         const files = listDataFiles(url.searchParams.get("prefix") ?? "");
         return files ? json({ files }) : json({ error: "prefix not readable" }, 403);

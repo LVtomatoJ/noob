@@ -44,9 +44,14 @@ elif args.channel == 'testflight':
     del config['updater']
     # Answered in the package: the upload-only key of the release job may not answer it in App Store Connect.
     uses = config['store']['ios']['usesNonExemptEncryption']
-    config.setdefault('ios', {}).setdefault('infoPlist', {})['ITSAppUsesNonExemptEncryption'] = uses
-    # Pushes from Apple: nsh-extra's `Push`, and our crate for the buttons on them. Only here: a crate or a part more in
-    # nsh.json changes every desktop build, and the installed apps would refuse the update package.
+    plist = config.setdefault('ios', {}).setdefault('infoPlist', {})
+    plist['ITSAppUsesNonExemptEncryption'] = uses
+    # Calls (native/push-answers/src/call): the sound goes on while the phone is locked ("audio"), and the system takes
+    # calls only from an app that says it makes them ("voip"). NSH adds its own modes to these.
+    plist['UIBackgroundModes'] = ['audio', 'voip']
+    plist['NSMicrophoneUsageDescription'] = 'Noob hears you during a call with it and while you dictate.'
+    # Pushes from Apple: nsh-extra's `Push`, and our crate for the buttons on them, the watch and calls. Only here: a
+    # crate or a part more in nsh.json changes every desktop build, and the installed apps would refuse the update package.
     config['dependencies']['nsh-extra']['features'].append('push')
     config['rust'] = 'native/push-answers'
     source, none = args.app / 'native-push.ts', 'export const Push: NativePush | null = null;'
@@ -59,6 +64,11 @@ elif args.channel == 'testflight':
     if none not in text:
         parser.error(f'{watch} has no line "{none}"')
     watch.write_text(text.replace(none, 'import { Watch as native } from "noob-push-answers";\nexport const Watch: NativeWatch | null = native;'))
+    call, none = args.app / 'native-call.ts', 'export const Call: CallLine | null = null;'
+    text = call.read_text()
+    if none not in text:
+        parser.error(f'{call} has no line "{none}"')
+    call.write_text(text.replace(none, 'import { Call as native } from "noob-push-answers";\nexport const Call: CallLine | null = native;'))
 # The Linux package goes without WebKitGTK, which NSH links in as soon as the app can make a web view: there an agent's
 # page is opened as a file. Installed Linux apps also run the update package, where `WebView.available()` says no.
 if args.target == 'linux':

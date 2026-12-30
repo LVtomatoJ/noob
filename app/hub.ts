@@ -231,7 +231,9 @@ export type Status = {
   taskModels?: ModelChoice[];
   taskOrders?: ModelSettings["orders"];
   /** The server's view of the primary; it is what pushes everything above. `asks`: it passes on what a message says about how to answer it. */
-  hub?: { online: boolean; seen?: string; asks?: boolean; models?: boolean; effort?: boolean };
+  hub?: { online: boolean; seen?: string; asks?: boolean; models?: boolean; effort?: boolean; ideas?: boolean };
+  /** The primary takes talks (app/ideas.ts). `call`: and calls, for which it has to be signed in to Codex with ChatGPT. Absent on an older primary. */
+  ideas?: { call: boolean };
 };
 export type ChatChoice = ModelChoice;
 export type ModelSelection = Pick<ModelChoice, "id" | "effort">;
@@ -249,6 +251,9 @@ export function linkedTasks(s: Status | null, message?: string, ref?: string): T
 
 /** The fleet knows a message that only asks, a press that hands work over, and the owner's pick of a model. An older one takes every message as it always did. */
 export const canAsk = (s: Status | null): boolean => !!s?.chat?.length && (!s.hub || !!s.hub.asks);
+
+/** Both the primary and the server in between know Ideas. */
+export const ideasOn = (s: Status | null): boolean => !!s?.ideas && (!s.hub || !!s.hub.ideas);
 
 /** The usual route has a longer generation window only with an explicit high reasoning setting. */
 const THINKS_MS = 2 * 60_000, THINKS_DEEP_MS = 8 * 60_000;

@@ -1,5 +1,8 @@
 import { describe, expect, open, test } from "nsh/test";
 import { createDemoHub, DEMO_URL, hubFetch, isDemo } from "./demo";
+import { applyIdea, type Idea, type IdeaFrame, type IdeaHead, readCards } from "./ideas";
+import { lang } from "./i18n";
+import { go } from "./testing";
 
 describe("demo server", () => {
   test("demo addresses are recognised, real ones are not", () => {
@@ -119,6 +122,86 @@ describe("demo server", () => {
   });
 });
 
+describe("ideas in the demo", () => {
+  /** The cards as the app would read them off the wire. */
+  const drawn = (cards: unknown) => JSON.parse(JSON.stringify(readCards(cards)));
+  const ID = "talk-by-a-test";
+  const start = () => {
+    const hub = createDemoHub({ pace: 0 }), frames: IdeaFrame[] = [];
+    hub.connect((f) => { const x = JSON.parse(f); if (x.$idea) frames.push(x.$idea); });
+    let line = 0;
+    return {
+      hub, frames,
+      list: async () => ((await hub.handle("GET", "/api/ideas")).data as { ideas: IdeaHead[] }).ideas,
+      get: async (id: string) => (await hub.handle("GET", `/api/ideas/get?id=${id}`)).data as Idea,
+      post: (ops: unknown, id = ID) => hub.handle("POST", "/api/ideas", { id, ops }),
+      say: (text: string, id = ID) => hub.handle("POST", "/api/ideas", { id, ops: [{ op: "say", line: { id: `test-line-${++line}`, text } }] }),
+    };
+  };
+
+  test("starts with finished talks whose cards can all be drawn, in both languages", async () => {
+    for (const l of ["en", "zh"] as const) {
+      lang.set(l);
+      const d = start(), rows = await d.list();
+      expect(rows.length).toBe(3);
+      expect(rows.map((x) => x.at)).toEqual(rows.map((x) => x.at).sort().reverse());
+      for (const x of rows) {
+        const talk = await d.get(x.id);
+        expect(drawn(talk.cards)).toEqual(talk.cards);
+        expect(talk.lines.at(-1)!.who).toBe("noob");
+      }
+      expect(new Set(rows.flatMap((x) => x.kinds))).toEqual(new Set(["arch", "flow", "compare", "ideas"]));
+    }
+    lang.set("en");
+  });
+
+  test("answers with words, then a card that can be drawn; the frames give the same talk", async () => {
+    const d = start();
+    for (const [text, kind] of [["How is Noob built?", "arch"], ["How does a picture get there?", "flow"], ["Repository or service?", "compare"], ["How many are there?", "stats"], ["Show me the code", "code"], ["A letter once a month", "ideas"], ["And a page about us", "ideas"]] as const) {
+      const res = await d.say(text);
+      expect(res.status).toBe(200);
+      const x = await d.get(ID);
+      expect([x.lines.at(-1)!.who, x.cards[x.now].type]).toEqual(["noob", kind]);
+      expect(drawn(x.cards)).toEqual(x.cards);
+    }
+    const x = await d.get(ID), kept = d.frames.filter((f) => f.rev !== undefined);
+    expect(x.cards.length).toBe(6); // the second idea went to the first one's card
+    expect(kept.map((f) => f.rev)).toEqual(kept.map((_, i) => i + 1));
+    expect(kept.reduce((was, f) => applyIdea(was, f.ops, f.at), { ...x, rev: 0, title: "", lines: [], cards: [], plans: [] } as Idea)).toMatchObject({ rev: x.rev, title: x.title, now: x.now, lines: x.lines.map(({ id, text }) => ({ id, text })) });
+  });
+
+  test("a plan when asked, and told to get it done it makes a task", async () => {
+    const d = start(), last = async () => (await d.get(ID)).plans.at(-1)!;
+    expect((await d.post([{ op: "give" }])).status).toBe(404); // nothing was said yet
+    await d.say("A page for new readers");
+    await d.say("Lay it out as a plan");
+    expect((await last()).steps.length).toBeGreaterThan(1);
+    const done = d.hub.status().tasks.done;
+    expect((await last()).task).toBeUndefined();
+    await d.say("Good, go ahead");
+    const { task, title, steps } = await last();
+    expect((await d.list()).find((x) => x.id === ID)!.task).toBe(task!);
+    const made = (await d.hub.handle("GET", `/api/tasks/get?id=${task}`)).data as { title: string; request: string };
+    expect([made.title, steps.map((x) => made.request.split(`- ${x}`).length)]).toEqual([title, steps.map(() => 2)]); // each step once
+    expect(d.hub.status().tasks.done).toBe(done + 1);
+    await d.post([{ op: "give" }]);
+    expect([(await last()).task, d.hub.status().tasks.done]).toEqual([task, done + 1]); // once
+  });
+
+  test("deletes and brings back, refuses what is not in order, and has no calls", async () => {
+    const d = start(), [{ id }] = await d.list();
+    await d.post([{ op: "drop" }], id);
+    expect([(await d.list()).length, (await d.hub.handle("GET", `/api/ideas/get?id=${id}`)).status, (await d.say("Still there?", id)).status]).toEqual([2, 404, 404]);
+    await d.post([{ op: "back" }], id);
+    expect((await d.list()).length).toBe(3);
+    for (const ops of [[], "say", [{ op: "said", line: {} }], [{ op: "say", line: { id: "x", text: "" } }]]) expect((await d.post(ops)).status).toBe(400);
+    expect((await d.post([{ op: "drop" }], "../x")).status).toBe(400);
+    expect(d.hub.status().ideas).toEqual({ call: false });
+    await d.post([{ op: "call", call: "call-0001", sdp: "v=0" }], id);
+    expect(d.frames.at(-1)!.ops[0].op).toBe("over");
+  });
+});
+
 describe("demo in the app", () => {
   test("the test account opens the demo at once, without codes or any network", async () => {
     const app = await open("./App.tsx", { network: {} });
@@ -150,5 +233,29 @@ describe("demo in the app", () => {
     await app.type("id:totp", "000000");
     await app.type("id:code", "DEMO2026");
     await app.waitFor("id:today");
+  });
+
+  test("Ideas: a talk opens, and one can be deleted and brought back", async () => {
+    const app = await open("./App.tsx", { width: 402, height: 874, platform: "ios", clock: {}, network: {} });
+    await app.waitFor("id:try-demo");
+    await app.press("id:try-demo");
+    await app.waitFor("id:today");
+    await go(app, "ideas");
+    await app.waitFor("id:idea-demo-idea-readers");
+    await app.press("id:idea-delete-demo-idea-readers");
+    await app.waitFor("id:idea-dropped");
+    await app.press("id:note-action");
+    await app.waitFor("id:idea-demo-idea-readers");
+    await app.press("id:idea-demo-idea-noob");
+    await app.waitFor("id:page-idea");
+    await app.waitFor("text:/What happens to a job/");
+    // Typed: the words come after a moment, their card after another.
+    await app.type("id:idea-field", "How many pictures are there?");
+    await app.press("id:idea-send");
+    await app.waitFor("id:idea-busy");
+    await app.waitFor("text:/412 pictures/");
+    expect(app.shows("text:The pictures now")).toBe(false);
+    await app.waitFor("text:The pictures now");
+    await app.waitUntil(() => !app.shows("id:idea-busy"));
   });
 });

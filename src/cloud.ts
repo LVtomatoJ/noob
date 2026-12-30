@@ -16,11 +16,13 @@ import { ensureWebClient } from "./webclient";
 import { checkSlack, slackStatus } from "./slack";
 import { discordStatus } from "./discord";
 import { acceptRule } from "./guard";
-import { type Event, MEDIA, appendEvent, applyOp, handleOwnerMessage, saveSettings, setMirror, setChatMirror, settingsView, status, cancelTask, restoreTask, retryTask, setHostAuth, updateFleet, runRoutineNow } from "./server";
+import { type HostOp, IDEA_ID, readOps } from "../app/ideas";
+import type { IdeaHub } from "./ideas";
+import { type Event, MEDIA, appendEvent, applyOp, handleOwnerMessage, saveSettings, setMirror, setChatMirror, settingsView, status, cancelTask, restoreTask, retryTask, setHostAuth, updateFleet, runRoutineNow, resumeIdeas, tellIdeas } from "./server";
 
 /** Inbox item types this primary handles beyond the baseline set, reported on PUT /api/host/state so a newer Worker can
  *  tell whether the primary understands a new button (and answer 404 instead of silently dropping it on an older machine). */
-export const HOST_INBOX = ["retry", "restore", "run_queued", "task_models", "model_effort"] as const;
+export const HOST_INBOX = ["retry", "restore", "run_queued", "task_models", "model_effort", "idea"] as const;
 
 const base = (cfg: Cfg) => String(cfg.cloud?.url ?? "").replace(/\/$/, "");
 const headers = (cfg: Cfg) => ({ Authorization: `Bearer ${cfg.server?.token}`, "Content-Type": "application/json" });
@@ -36,6 +38,35 @@ export async function cloudMedia(cfg: Cfg, path: string): Promise<Uint8Array | n
   if (!/^\/media\/[\w.\-]+$/.test(path)) return null;
   const r = await fetch(base(cfg) + path, { headers: { Authorization: `Bearer ${cfg.server?.token}` }, signal: AbortSignal.timeout(60_000) }).catch(() => null);
   return r?.ok ? new Uint8Array(await r.arrayBuffer()) : null;
+}
+
+/** The bridge's socket to the Worker while it is open. */
+let hostSocket: WebSocket | null = null;
+/** The talks of Ideas are the Worker's: how the engine here reads and changes them. */
+export function cloudIdeas(cfg: Cfg, pause = 2_000): IdeaHub {
+  /** Asks until the Worker has decided; null when there is no such talk or it does not take this. */
+  const ask = async (path: string, body?: { id: string; ops: HostOp[] }) => {
+    for (let wait = pause; ; wait = Math.min(wait * 2, 5 * 60_000)) {
+      const r = await fetch(base(cfg) + path, { method: body ? "POST" : "GET", body: body && JSON.stringify(body), headers: headers(cfg), signal: AbortSignal.timeout(30_000) }).catch(() => null);
+      const d = r?.ok ? await r.json().catch(() => null) as any : null;
+      if (d) return d;
+      if (r?.status === 404) return null;
+      if (r?.status === 400 || r?.status === 413) { console.error(`ideas: the Worker refused ${body?.ops.map((o) => o.op).join(" ") ?? path}: HTTP ${r.status}`); return null; }
+      await Bun.sleep(wait);
+    }
+  };
+  const last = new Map<string, Promise<boolean>>(); // per talk: what was sent first arrives first
+  return {
+    list: async () => (await ask("/api/ideas"))?.ideas ?? [],
+    get: (id) => ask(`/api/ideas/get?id=${encodeURIComponent(id)}`),
+    put(id, ops) {
+      const sent = (last.get(id) ?? Promise.resolve()).then(async () => !!(await ask("/api/ideas", { id, ops })));
+      last.set(id, sent);
+      void sent.then(() => { if (last.get(id) === sent) last.delete(id); });
+      return sent;
+    },
+    pass(id, ops) { try { hostSocket?.send(JSON.stringify({ $idea: { id, ops } })); } catch { /* it only passes */ } },
+  };
 }
 
 /** Fields that change on every heartbeat (host `seen`, `stats`, capacity details) or live run tick (`activity` / `findings`)
@@ -121,11 +152,12 @@ export function startCloudBridge(cfg: Cfg, ready: Promise<unknown> = Promise.res
     if (busy) return; busy = true;
     try {
       await flush();
-      // the Slack connection's state is in the settings view: push it when it changes (connect/disconnect, a batch)
-      const sk = JSON.stringify([slackStatus(), discordStatus()]);
+      // the Slack connection's state is in the settings view, and so is an automation made in the chat: push it when they change
+      const sk = JSON.stringify([slackStatus(), discordStatus(), Object.keys(loadConfig().routines ?? {})]);
       const pushed = warm && await pushStatus(n++ % 300 === 0 || sk !== lastSlack); // a forced re-push every ~15 min; the Worker skips unchanged writes
       if (pushed) lastSlack = sk;
       if (!live && Date.now() - lastDrain > 60_000) void drain(); // no socket: poll the inbox once a minute
+      if (live && !draining) resumeIdeas(); // after what waited in the inbox
     } catch (err) { console.error(`cloud bridge: ${err}`); }
     busy = false;
   };
@@ -156,6 +188,9 @@ export function startCloudBridge(cfg: Cfg, ready: Promise<unknown> = Promise.res
     } else if (it.type === "allow_ips" && typeof it.value === "string") {
       const error = await applyAllowIps(cfg, it.value);
       if (error) await call(cfg, "/api/host/allow-ips", { method: "POST", body: JSON.stringify({ value: it.value, error }) });
+    } else if (it.type === "idea" && typeof it.id === "string" && IDEA_ID.test(it.id)) {
+      const ops = readOps(it.ops, "owner");
+      if (ops) tellIdeas(it.id, ops); // returns at once: a talk never holds up the owner's messages
     } else if (it.type === "auth") {
       await setHostAuth(it.host, it.cli, it.mode);
     } else if (it.type === "brief" && typeof it.agent === "string") {
@@ -198,7 +233,7 @@ export function startCloudBridge(cfg: Cfg, ready: Promise<unknown> = Promise.res
       if (live && watchers > 0 && chatWatchers > 0) try { ws.send(frame); } catch { /* progress is best-effort */ }
     });
     ws.onopen = () => {
-      live = true; backoff = 5_000; pong = Date.now();
+      live = true; backoff = 5_000; pong = Date.now(); hostSocket = ws;
       // keep NAT paths open and notice a dead link; the Worker answers "ping" without waking up
       ping = setInterval(() => { if (Date.now() - pong > 150_000) ws.close(); else try { ws.send("ping"); } catch {} }, 60_000);
       void drain(); // whatever arrived while disconnected
@@ -210,7 +245,7 @@ export function startCloudBridge(cfg: Cfg, ready: Promise<unknown> = Promise.res
       else if (d?.type === "watchers" && typeof d.n === "number") { const was = watchers; watchers = d.n; chatWatchers = d.chat ?? 0; if (d.n > was) void pushStatus(true); }
     };
     ws.onclose = () => {
-      live = false; clearInterval(ping);
+      live = false; clearInterval(ping); if (hostSocket === ws) hostSocket = null;
       setTimeout(connect, backoff); backoff = Math.min(backoff * 2, 5 * 60_000);
     };
     ws.onerror = () => {};

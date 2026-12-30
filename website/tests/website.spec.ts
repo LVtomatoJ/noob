@@ -42,20 +42,29 @@ test('published installers are the repository installers', async ({ page }) => {
   }
 });
 
-test('the seven places are described in both languages, in the groups of the app', async ({ page }) => {
+test('the eight places are described in both languages, in the groups of the app', async ({ page }) => {
   // PLACES in app/desk.ts with the names the app gives them, in the two groups of its sidebar
   for (const [route, name, order] of [
-    ['./', 'One app, seven places', ['Today', 'Projects', 'Automations', 'Chat', 'Skills', 'Knowledge', 'Machines']],
-    ['./zh-CN/', '一个应用，七个页面', ['今天', '项目', '自动化', '对话', 'Skills', '知识库', '执行节点']],
+    ['./', 'One app, eight places', ['Today', 'Projects', 'Automations', 'Chat', 'Ideas', 'Skills', 'Knowledge', 'Machines']],
+    ['./zh-CN/', '一个应用，八个页面', ['今天', '项目', '自动化', '对话', '想法', 'Skills', '知识库', '执行节点']],
   ] as const) {
     await page.goto(route);
     const places = page.getByRole('region', { name });
-    await expect(places.getByRole('listitem')).toHaveCount(7);
+    await expect(places.getByRole('listitem')).toHaveCount(8);
     await expect(places.getByRole('heading', { level: 3 })).toHaveText([...order]);
   }
 });
 
-for (const [width, count] of [[390, 3], [1280, 4]]) for (const colorScheme of ['light', 'dark'] as const) {
+test('Ideas has a section of its own with its picture', async ({ page }) => {
+  for (const [route, name, picture] of [['./', 'Think it through first.', /ideas-en-/], ['./zh-CN/', '先想清楚，再动手', /ideas-zh-/]] as const) {
+    await page.goto(route);
+    const ideas = page.getByRole('region', { name });
+    await expect(ideas.locator('dt')).toHaveCount(4);
+    await expect(ideas.locator('img:visible')).toHaveAttribute('src', picture);
+  }
+});
+
+for (const [width, count] of [[390, 4], [1280, 5]]) for (const colorScheme of ['light', 'dark'] as const) {
   test(`the pictures of the app load at ${width}px in ${colorScheme}, in the page's language`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ colorScheme });

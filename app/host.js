@@ -1,9 +1,10 @@
 // The web page's host (nsh.json `web.host`): what the app asks of the browser it runs in.
-// - page: where the app was served from (it talks to the hub that serves it), `?theme=`, and `?ref=`
-//   (a notification opened the app on an event).
+// - page: where the app was served from (it talks to the hub that serves it), `?theme=`, `?ref=`
+//   (a notification opened the app on an event), and `?idea=` with `&call=1` (a desktop app hands a call over).
 // - Web Push: the service worker (sw.js, next to index.html), the permission, the subscription,
 //   the login session kept in IndexedDB for the worker, the app badge and the document title.
-// Events to the app: `open` { ref } when a notification is clicked while the app is open.
+// - The browser's end of a call (app/call.ts): microphone, WebRTC line and sound.
+// Events to the app: `open` { ref } when a notification is clicked while the app is open, `call` (`LineEvent`) from a line.
 
 const DB = "noop"; // the old name: a browser with notifications on keeps its login session in it
 const STORE = "kv";
@@ -76,7 +77,133 @@ async function pushState() {
   return state;
 }
 
+// ---- a call: one line at a time. The sound goes straight between this page and OpenAI; nothing is recorded.
+const callReady = () => window.isSecureContext && !!navigator.mediaDevices?.getUserMedia && "RTCPeerConnection" in window && "AudioContext" in window;
+/** Louder than this is somebody speaking. */
+const LOUD = 0.02;
+
+function createCalls(tell) {
+  let line = null;
+  function end() {
+    const l = line;
+    if (!l) return;
+    line = null;
+    l.gone.abort();
+    clearInterval(l.tick);
+    clearTimeout(l.lost);
+    l.mic?.getTracks().forEach((t) => t.stop()); // the microphone's light goes out
+    l.pc.close();
+    l.audio.pause();
+    l.audio.srcObject = null;
+    l.ac.close().catch(() => {});
+    l.awake?.release().catch(() => {});
+  }
+  const over = (l, why) => {
+    if (l !== line) return;
+    end();
+    tell(why ? { type: "over", why } : { type: "over" });
+  };
+  /** How loud a stream is now: its highest sample, 0 to 1. */
+  function meter(l, stream) {
+    const a = l.ac.createAnalyser(), d = new Float32Array(a.fftSize);
+    l.ac.createMediaStreamSource(stream).connect(a);
+    return () => { a.getFloatTimeDomainData(d); return Math.min(1, d.reduce((m, x) => Math.max(m, Math.abs(x)), 0)); };
+  }
+  /** The voice goes on for a second or two after it is cut in on. It is silenced here once two bits of the owner's words
+   *  have arrived (words, not loudness: a noisy room must not silence it), until it has paused: what it says next is its
+   *  answer. The words come up to three seconds late: in that pause they count for nothing. On the iPhone: `Quiet` in line.rs. */
+  function hush(l) {
+    const now = Date.now();
+    if (now - l.spoke >= 800) l.words = [];
+    const last = l.words.at(-1) ?? 0;
+    l.audio.muted = l.audio.muted ? now - last < 2500 : now - last < 300 && l.words.filter((t) => now - t < 1200).length > 1;
+  }
+  function beat(l) {
+    const me = l.me(), noob = l.noob?.() ?? 0;
+    if (noob > LOUD) l.spoke = Date.now();
+    hush(l);
+    if (l.live) tell({ type: "level", me, noob: l.audio.muted ? 0 : noob });
+  }
+
+  function offer() {
+    end();
+    const l = (line = { pc: new RTCPeerConnection(), ac: new AudioContext(), audio: new Audio(), gone: new AbortController(), words: [], spoke: 0 });
+    const heard = { signal: l.gone.signal };
+    // Safari plays only what a press has started: this runs within the one that called, any later one tries again.
+    const play = () => { l.ac.resume().catch(() => {}); l.audio.play().catch(() => {}); };
+    l.audio.srcObject = new MediaStream();
+    play();
+    addEventListener("pointerdown", play, heard);
+    addEventListener("pagehide", () => over(l), heard);
+    const awake = () => {
+      if (document.visibilityState === "visible") navigator.wakeLock?.request("screen").then((w) => { if (l === line) l.awake = w; else w.release(); }).catch(() => {});
+    };
+    document.addEventListener("visibilitychange", awake, heard); // a hidden page loses it
+    // A closed connection leaves what it was doing without an answer.
+    return Promise.race([describe(l, play, awake), new Promise((_, no) => l.gone.signal.addEventListener("abort", () => no(new Error("over"))))]);
+  }
+  async function describe(l, play, awake) {
+    let mic;
+    try {
+      mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    } catch (e) { // the app ends the line, as after any offer that failed
+      throw new Error(e.name === "NotAllowedError" || e.name === "SecurityError" ? "denied" : e.name === "NotFoundError" ? "missing" : "busy");
+    }
+    // hung up while the browser was still asking
+    if (l !== line) { mic.getTracks().forEach((t) => t.stop()); throw new Error("over"); }
+    l.mic = mic;
+    const [track] = mic.getAudioTracks();
+    track.onended = () => over(l, "microphone"); // unplugged, or no longer allowed
+    play();
+    awake();
+    l.me = meter(l, mic);
+    l.tick = setInterval(() => beat(l), 100);
+    l.pc.addTrack(track, mic);
+    l.pc.createDataChannel("oai-events").onmessage = (e) => {
+      try { if (JSON.parse(e.data).type !== "input_transcript.added") return; } catch { return; }
+      l.words = [...l.words.slice(-3), Date.now()];
+      hush(l);
+    };
+    l.pc.ontrack = (e) => {
+      const stream = e.streams[0] ?? new MediaStream([e.track]);
+      l.audio.srcObject = stream;
+      play();
+      l.noob = meter(l, stream);
+    };
+    l.pc.onconnectionstatechange = () => {
+      const s = l.pc.connectionState;
+      clearTimeout(l.lost);
+      if (s === "connected" && !l.live) { l.live = true; tell({ type: "live" }); }
+      if (s === "disconnected") l.lost = setTimeout(() => over(l, "network"), 5000); // it often comes back by itself
+      if (s === "failed") over(l, "network");
+    };
+    await l.pc.setLocalDescription(await l.pc.createOffer());
+    // The offer leaves once, so with the ways to this device in it.
+    await new Promise((ok) => {
+      const all = () => l.pc.iceGatheringState === "complete" && ok();
+      l.pc.onicegatheringstatechange = all;
+      setTimeout(ok, 2000);
+      all();
+    });
+    return l.pc.localDescription.sdp;
+  }
+  return {
+    offer, end,
+    async answer(sdp) {
+      if (!line) throw new Error("over");
+      await line.pc.setRemoteDescription({ type: "answer", sdp });
+    },
+    mute(on) {
+      const [track] = line?.mic?.getAudioTracks() ?? [];
+      if (!track) return;
+      track.enabled = !on;
+      tell({ type: "muted", on });
+    },
+  };
+}
+
 export function createHost(player) {
+  const calls = createCalls((e) => player.hostEvent("call", e));
   const title = typeof document === "undefined" ? "" : document.title || "noob";
   if (supported()) {
     navigator.serviceWorker.addEventListener("message", (e) => {
@@ -91,9 +218,9 @@ export function createHost(player) {
       switch (name) {
         case "page": {
           const q = new URLSearchParams(location.search);
-          const ref = q.get("ref");
-          if (ref) history.replaceState(null, "", location.pathname); // opened from a notification: once
-          return { origin: location.origin, theme: q.get("theme"), ref };
+          const ref = q.get("ref"), idea = q.get("idea");
+          if (ref || idea !== null) history.replaceState(null, "", location.pathname); // opened from a notification or for a call: once
+          return { origin: location.origin, theme: q.get("theme"), ref, idea, call: q.get("call") === "1" };
         }
         case "pushState":
           return pushState();
@@ -136,6 +263,19 @@ export function createHost(player) {
           try {
             navigator.vibrate?.(args.pattern ?? [40, 60, 40]);
           } catch {}
+          return {};
+        case "callReady":
+          return callReady();
+        case "callOffer":
+          return calls.offer();
+        case "callAnswer":
+          await calls.answer(args.sdp);
+          return {};
+        case "callMute":
+          calls.mute(!!args.on);
+          return {};
+        case "callEnd":
+          calls.end();
           return {};
         default:
           throw new Error(`unknown host function ${name}`);

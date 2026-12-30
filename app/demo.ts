@@ -11,6 +11,7 @@ import type { Block } from "./blocks";
 import { L } from "./i18n";
 import { type Automation, type HubEvent, type Status, type TaskInfo, type UpdateChannel, settingsShown, type SettingsView, timeOf } from "./hub";
 import { type Channel, channelDigest, slugify } from "./channels";
+import { createDemoIdeas } from "./demo-ideas";
 import { createDemoSkills } from "./demo-skills";
 import { CLIENT_VERSION } from "./version";
 
@@ -82,6 +83,13 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
   const say = (e: Omit<HubEvent, "id" | "ts">) => { const ev = emit(e); push(ev); return ev; };
   const pushStatus = () => push({ $status: status() });
   const later = (ms: number, fn: () => void) => (pace ? setTimeout(fn, ms * pace) : fn());
+  const ideas = createDemoIdeas({ iso, push, later, handOver: (plan) => {
+    const t = newTask(plan.title, `${plan.detail}\n\n${plan.steps.map((s) => `- ${s}`).join("\n")}`);
+    t.activity!.plan = plan.steps.map((text, i) => ({ text, state: i ? "todo" : "active" }));
+    pushStatus();
+    run(t, plan.title, plan.title);
+    return t.id;
+  } });
 
   /** When an automation last ran and runs next, by the clock on this device: every day at `hour`, or on one weekday (1 is Monday). */
   const clock = (hour: number, day?: number) => {
@@ -398,7 +406,7 @@ show();
       hosts: [host("studio", "macos", "arm64", ["claude", "codex", "agy"], true), host("linux-box", "linux", "x64", ["claude", "codex"], false)],
       channel: (settingsView.current.update as { channel?: UpdateChannel } | undefined)?.channel ?? "stable",
       update, skills: skills.status(), chat: chat(), taskModels: modelCatalog(routing()), taskOrders: routing().orders,
-      hub: { online: true, seen: iso(0), asks: true, models: true, effort: true },
+      ideas: { call: false }, hub: { online: true, seen: iso(0), asks: true, models: true, effort: true, ideas: true },
     };
   }
 
@@ -578,6 +586,12 @@ show();
           ...(Array.isArray(b.attachments) && b.attachments.length ? { attachments: b.attachments as string[] } : {}), ...(b.thread ? { thread: true } : {}), ...(b.channel ? { channel: String(b.channel) } : {}), ...chatFields(b.mode, typeof b.model === "string" && findModel(chat(), b.model) ? b.model : undefined, b.run_model, b.effort, b.run_effort) });
         work(ev);
         return ok(ev);
+      }
+      case "GET /api/ideas": return ok(ideas.list());
+      case "GET /api/ideas/get": { const x = ideas.get(q("id")); return x ? ok(x) : notFound; }
+      case "POST /api/ideas": {
+        const r = ideas.post(b.id, b.ops);
+        return r ? ok(r) : r === null ? { status: 400, data: { error: "id and ops required" } } : notFound;
       }
       case "POST /api/uploads": return ok({ url: `/media/upload-${++seq}.png` });
       case "GET /api/settings": return ok(settingsView);

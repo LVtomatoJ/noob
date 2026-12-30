@@ -27,6 +27,7 @@ on:
       - install-client.ps1
       - nsh.json
       - app/build-web.sh
+      - app/native-call.ts
       - app/native-push.ts
       - app/web-page.tsx
       - native/**

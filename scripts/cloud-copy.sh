@@ -4,7 +4,7 @@ set -uo pipefail
 S=$1 D=$2 TOK=$3; H="Authorization: Bearer $TOK"; tmp=$(mktemp -d); chmod 700 $tmp
 curl -sf "$S/api/host/export" -H "$H" > $tmp/t.json
 for t in $(jq -r '.tables|keys[]' $tmp/t.json); do
-  n=$(jq -r --arg t $t '.tables[$t]' $tmp/t.json); lim=200; case $t in media) lim=2;; files|history) lim=50;; esac
+  n=$(jq -r --arg t $t '.tables[$t]' $tmp/t.json); lim=200; case $t in media|ideas) lim=2;; files|history) lim=50;; esac
   off=0; after=0; reset=true
   [ $n = 0 ] && { jq -n --arg t $t '{table:$t,rows:[],reset:true}' | curl -sf -XPOST "$D/api/host/import" -H "$H" --data-binary @- >/dev/null; }
   while [ $off -lt $n ]; do

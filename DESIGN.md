@@ -8,6 +8,7 @@ How Noob looks and why. [`app/ui/README.md`](app/ui/README.md) covers the compon
 - **Red means one thing: it is the owner's turn.** A decision, a proposal, a change to a skill, a sign-in. Nothing else is red: errors are amber, a deletion is asked about in words, unread counts are neutral. Whoever sees red knows there is something to answer; whoever sees none knows there is not.
 - The main action of a screen is the black key (white in the dark). At most one per screen, and none where there is a red answer.
 - What an agent drew under its words (`app/blocks-view.tsx`) keeps plain colours because the claims are the agent's. No line of text says so.
+- A drawing of a system or of steps is something to look at: nothing in it moves or can be pressed, the text's own black marks where it leads, and its label says all of it in words. `app/arch.ts` places a system's parts, so that no line runs behind a part and no word is lost at any width.
 - Green and red as added and removed appear only in a diff.
 
 ## Words first

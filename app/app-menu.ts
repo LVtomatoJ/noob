@@ -10,6 +10,8 @@ import { L } from "./i18n";
 export type MenuChat = {
   /** The sidebar shows (wide windows). */
   sidebar: boolean;
+  /** The server and the primary know Ideas (`ideasOn`). */
+  ideas?: boolean;
   /** Decisions are waiting: the decision items can act. */
   pending: number;
   settings: () => void;
@@ -112,7 +114,7 @@ export function appMenu(chat: MenuChat | null, app: MenuApp): MenuItem[] {
     {
       label: L("Go", "前往"),
       submenu: [
-        ...PLACES().map(([place, label]) => ({ label, disabled: off, onSelect: () => chat?.go(place) })),
+        ...PLACES().filter(([place]) => place !== "ideas" || chat?.ideas).map(([place, label]) => ({ label, disabled: off, onSelect: () => chat?.go(place) })),
         { label: L("All Tasks", "全部任务"), disabled: off, onSelect: () => chat?.tasks() },
         sep,
         { label: L("Next Thing Waiting", "下一件等你的事"), shortcut: "alt+j", disabled: noDecision, onSelect: () => chat?.next() },

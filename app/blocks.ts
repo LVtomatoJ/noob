@@ -2,13 +2,25 @@
 // in; how it looks, where a link goes and what a press does belong to the app (app/blocks-view.tsx). Read here on the machine
 // that ran the agent and again in the app, because the server in between passes on whatever it is sent. No UI in this file.
 
+/** What a part or a step can be drawn as (app/ui/icons.tsx has them all). */
+export const PICTURES = ["phone", "computer", "cloud", "mic", "chat", "doc", "key", "person", "noob", "web", "clock", "money", "box", "sum", "chart", "groups", "filter", "data", "bell", "shield", "bolt"] as const;
+export type Picture = typeof PICTURES[number];
+
 export type Block =
-  | { type: "compare"; title?: string; from: string; to: string; rows: { label: string; from: string | number; to: string | number; unit?: string }[] }
+  | { type: "compare"; title?: string; from: string; to: string; rows: { label: string; from: string | number; to: string | number; unit?: string }[]; /** The one that was chosen. */ pick?: "from" | "to" }
   | { type: "bars"; title?: string; unit?: string; items: { label: string; value: number }[] }
   | { type: "stats"; title?: string; from?: string; items: { label: string; value: number | string; unit?: string; before?: number; max?: number }[] }
   | { type: "trend"; title: string; unit?: string; points: { label: string; value: number }[]; limit?: number; limit_label?: string }
   | { type: "checks"; title?: string; items: { label: string; state: "passed" | "failed" | "skipped"; note?: string }[] }
   | { type: "timeline"; title?: string; items: { time: string; text: string }[] }
+  /** How a system is put together: its places (a phone, the cloud, a machine), the parts in them, and who hands what to whom. */
+  | { type: "arch"; title?: string; places: { label: string; icon?: Picture }[]; parts: { label: string; note?: string; place: string }[]; links: { from: string; to: string; label?: string }[] }
+  /** How something runs, or how a figure is worked out, step by step. `value`: the step's figure in the example, or what it hands on. */
+  | { type: "flow"; title?: string; items: { label: string; icon?: Picture; value?: string }[] }
+  /** What somebody thinks of doing, by topic. */
+  | { type: "ideas"; title?: string; items: { label: string; points: string[] }[] }
+  /** Lines of a file as they are, copied by the machine that read it, never by a model. `at`: the first one's number. */
+  | { type: "code"; title?: string; file: string; at: number; lines: string[] }
   | { type: "sources"; title?: string; items: { title: string; note?: string; url?: string; ref?: string }[] }
   | { type: "next"; items: string[] };
 
@@ -23,6 +35,7 @@ export function checkCounts(b: Extract<Block, { type: "checks" }>) {
 const MAX_BLOCKS = 3, MAX_ROWS = 8;
 /** Of all blocks of a message together, as JSON: a machine's queue to the server stops at an event it refuses. */
 const MAX_SIZE = 6000;
+const PARTS = 16, LINKS = 20, CODE_LINES = 40, CODE_WIDTH = 220;
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === "object" ? (v as Obj) : {});
@@ -43,7 +56,10 @@ function rows<T>(v: unknown, min: number, max: number, read: (x: unknown) => T |
   return out.every((x) => x !== null) ? (out as T[]) : null;
 }
 
-function readBlock(v: unknown, ask: boolean): Block | null {
+const picture = (v: unknown) => PICTURES.find((p) => p === v);
+
+/** One block, or null when it cannot be drawn. */
+export function readBlock(v: unknown, ask = false): Block | null {
   const b = obj(v), title = line(b.title) || undefined;
   if (b.type === "compare") {
     const from = line(b.from, 24), to = line(b.to, 24), value = (x: unknown) => (number(x) ? x : line(x, 40));
@@ -51,7 +67,8 @@ function readBlock(v: unknown, ask: boolean): Block | null {
       const r = obj(x), label = line(r.label, 40), a = value(r.from), z = value(r.to), unit = line(r.unit, 12) || undefined;
       return label && a !== "" && z !== "" ? { label, from: a, to: z, unit } : null;
     });
-    return from && to && list ? { type: "compare", title, from, to, rows: list } : null;
+    const pick = b.pick === "from" || b.pick === "to" ? b.pick : undefined;
+    return from && to && list ? { type: "compare", title, from, to, rows: list, ...(pick ? { pick } : {}) } : null;
   }
   if (b.type === "bars") {
     const items = rows(b.items, 2, MAX_ROWS, (x) => { const r = obj(x), label = line(r.label, 40); return label && number(r.value) && r.value >= 0 ? { label, value: r.value } : null; });
@@ -92,6 +109,43 @@ function readBlock(v: unknown, ask: boolean): Block | null {
       return time && text ? { time, text } : null;
     });
     return items ? { type: "timeline", title, items } : null;
+  }
+  if (b.type === "arch") {
+    const places = rows(b.places, 1, 5, (x) => { const r = obj(x), label = line(r.label, 16); return label ? { label, icon: picture(r.icon) } : null; });
+    const names = new Set(places?.map((p) => p.label)), known = new Set<string>();
+    const parts = rows(b.parts, 2, PARTS, (x) => {
+      const r = obj(x), label = line(r.label, 24), place = line(r.place, 16);
+      if (!label || !names.has(place) || known.has(label)) return null;
+      known.add(label);
+      return { label, note: line(r.note, 40) || undefined, place };
+    });
+    const links = rows(b.links, 1, LINKS, (x) => {
+      const r = obj(x), from = line(r.from, 24), to = line(r.to, 24);
+      return known.has(from) && known.has(to) && from !== to ? { from, to, label: line(r.label, 16) || undefined } : null;
+    });
+    // a place with nothing in it would be an empty band
+    return places && names.size === places.length && parts && links ? { type: "arch", title, places: places.filter((p) => parts.some((n) => n.place === p.label)), parts, links } : null;
+  }
+  if (b.type === "flow") {
+    const items = rows(b.items, 2, 6, (x) => { const r = obj(x), label = line(r.label, 24); return label ? { label, icon: picture(r.icon), value: line(r.value, 16) || undefined } : null; });
+    return items ? { type: "flow", title, items } : null;
+  }
+  if (b.type === "ideas") {
+    const items = rows(b.items, 1, 6, (x) => {
+      const r = obj(x), label = line(r.label, 24), points = rows(r.points, 0, 6, (p) => line(p, 40) || null);
+      return label && points ? { label, points } : null;
+    });
+    return items ? { type: "ideas", title, items } : null;
+  }
+  if (b.type === "code") {
+    // Kept as they are, spaces and all: only what turns text around or hides it goes, and a very long line shows that it was cut.
+    const lines = rows(b.lines, 1, CODE_LINES, (x) => {
+      if (typeof x !== "string") return null;
+      const s = [...x.replaceAll("\t", "  ").replace(/[\p{Default_Ignorable_Code_Point}\u0000-\u001f\u007f-\u009f\u2028\u2029\u061c]/gu, "")];
+      return s.length > CODE_WIDTH ? `${s.slice(0, CODE_WIDTH - 1).join("")}…` : s.join("");
+    });
+    const file = line(b.file, 160);
+    return lines && file && Number.isInteger(b.at) && (b.at as number) > 0 && (b.at as number) < 1e6 ? { type: "code", title, file, at: b.at as number, lines } : null;
   }
   if (b.type === "sources") {
     const items = rows(b.items, 1, 6, (x) => {

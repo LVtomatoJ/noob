@@ -6,7 +6,7 @@ import { Dialog, Input } from "nsh/base";
 import { Blocks } from "../blocks-view";
 import { searchKey } from "../connect";
 import { type Desk, type Place, PLACES, placeName, type Route, type Section } from "../desk";
-import { automationOf, automationTitle, cliName, commandItems, doing, everyLabel, groupRules, type HubEvent, isQueued, RULE_PREFIXES, type TaskInfo, whyFailed } from "../hub";
+import { automationOf, automationTitle, cliName, commandItems, doing, everyLabel, groupRules, type HubEvent, ideasOn, isQueued, RULE_PREFIXES, type TaskInfo, whyFailed } from "../hub";
 import { L } from "../i18n";
 import { toggleTheme } from "../look";
 import { askLine, shortGitHubRefs } from "../message";
@@ -89,8 +89,8 @@ const SETTINGS = (): [Section, string, string][] => [
   ["account", L("Account and connection", "账号与连接"), "server sign out logout ip privacy 服务器 退出 登录 白名单 隐私"],
 ];
 const page = (id: string, icon: IconName, title: string, to: Route, sub?: string): Hit => ({ id: `page:${id}`, kind: "app", icon, title, to, sub });
-const PAGES = (): (Hit & { more?: string })[] => [
-  ...PLACES().map(([p, name, icon]) => page(p, icon, name, { name: p })),
+const PAGES = (d: Desk): (Hit & { more?: string })[] => [
+  ...PLACES().filter(([p]) => p !== "ideas" || ideasOn(d.hub.status())).map(([p, name, icon]) => page(p, icon, name, { name: p })),
   page("tasks", "layers", L("All tasks", "全部任务"), { name: "tasks" }), page("reports", "document", L("Reports", "报告"), { name: "reports" }), page("settings", "settings", placeName("settings"), { name: "settings" }),
 ];
 const command = (id: string, icon: IconName, title: string, sub: string, run: () => unknown): Hit => ({ id: `run:${id}`, kind: "app", icon, title, sub, text: sub, run, what: L("Command", "指令"), verb: L("Run", "执行") });
@@ -128,7 +128,7 @@ function here(d: Desk, words: string[]): Hit[] {
     out.push({ id: `skill:${k.id}`, kind: "skill", icon: "skill", title: k.name, sub: [k.status === "archived" ? L("Archived", "已归档") : "", skillSummary(k)].filter(Boolean).join(" · "), to: { name: "skill", id: k.id }, text: skillSummary(k),
       facts: [[L("Used in", "用在"), project(d, k.scope) ?? L("Every project", "所有项目")], [L("Used", "用过"), L(`${k.uses} ${k.uses === 1 ? "time" : "times"}`, `${k.uses} 次`)], [L("Version", "版本"), [`v${k.version}`, from[k.origin]].filter(Boolean).join(" · ")]] });
   if (words.length) for (const e of d.hub.events().toReversed()) if (!["system", "login", "daemon"].includes(e.kind) && has(words, e.text)) out.push(saidHit(d, e, words));
-  for (const p of PAGES()) if (has(words, p.title, p.id)) out.push(p);
+  for (const p of PAGES(d)) if (has(words, p.title, p.id)) out.push(p);
   if (words.length) {
     for (const [id, name, more] of SETTINGS()) if (has(words, name, id, more, placeName("settings"))) out.push(page(id, "settings", name, { name: "setting", section: id }, placeName("settings")));
     for (const h of s?.hosts ?? []) if (has(words, h.host)) out.push(page(h.host, "machine", h.host, { name: "host", host: h.host }, placeName("machines")));
@@ -233,7 +233,7 @@ function model(d: Desk) {
   const opened = computed((): Hit[] => { if (!open() || words().length) return []; const now = here(d, []); return old().opened.map((o) => now.find((h) => h.id === o.id) ?? { ...o, sub: KINDS().find((k) => k[0] === o.kind)?.[2] }).map((h) => ({ ...h, forget: () => forget("opened", h.id) })); });
   const again = (): Hit[] => old().words.map((w) => ({ id: `word:${w}`, kind: "app", icon: "clock", title: w, what: L("Searched", "找过"), verb: L("Search again", "再找一次"), run: () => query.set(w), stay: true, forget: () => forget("words", w) }));
   /** The rows in the order the keys go through them. */
-  const rows = computed((): Hit[] => (!open() ? [] : words().length ? [...groups().flatMap((g) => [...g.hits, ...unfold(g)]), ...(isWide() ? [handOver(d)] : [])] : [...opened(), ...again(), ...(isWide() ? [...PAGES(), ...COMMANDS(d), handOver(d)] : [])]));
+  const rows = computed((): Hit[] => (!open() ? [] : words().length ? [...groups().flatMap((g) => [...g.hits, ...unfold(g)]), ...(isWide() ? [handOver(d)] : [])] : [...opened(), ...again(), ...(isWide() ? [...PAGES(d), ...COMMANDS(d), handOver(d)] : [])]));
   const at = () => rows().find((h) => h.id === picked()) ?? rows()[0];
   const lines = new Map<string, ViewRef>();
   const step = (by: number) => {

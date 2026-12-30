@@ -2,7 +2,7 @@
 // machines ticking every minute, three idle guest workers, each writing a heartbeat and journal lines and working through tasks — must stay
 // under TARGET (a fifth of the free plan) in requests and rows written. Raising a pace or adding a sync round trip
 // that breaks this needs a design change, not a bigger number here.
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, setSystemTime, test } from "bun:test";
 import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +10,7 @@ import { GUEST_IDLE_MS, LAZY_PUSH_MS, PULL_MIN_MS, TARGET } from "../cloud/src/b
 import { BACKFILL_BATCH, BACKFILL_DAILY_STEPS } from "../cloud/src/search";
 import * as sync from "../src/sync";
 import { runLogPath } from "../cloud/src/tools";
+import { localHub } from "./hub-local";
 
 const HOSTS = ["h1", "h2", "h3"], TASKS_PER_HOST = 40, DAY_MIN = 24 * 60;
 /** Cloudflare bills index rows too: files (pk + rev index) and history (pk + path index) roughly triple SQLite's count. */
@@ -43,6 +44,48 @@ const LOG_ROWS = HOSTS.length * TASKS_PER_HOST * (1 + 4);
 // most BACKFILL_DAILY_STEPS steps a day (a row per message and the cursor).
 const SEARCH_ROWS = 400 + 20 * 2 + BACKFILL_DAILY_STEPS * (BACKFILL_BATCH + 1);
 const OTHER_ROWS = SEARCH_ROWS + RECEIPT_ROWS + (HOSTS.length * TASKS_PER_HOST * 2 + 96) * 2 + 50 * 6 + 2_000; // + events the fleet reports
+
+/** Ideas (docs/ideas.md): 60 typed questions and two hours on calls, asked of the whole Worker as the apps and the primary do. */
+async function ideasDay() {
+  const { hub, owner, machine } = await localHub(), rows = () => Number(hub.sql.exec("SELECT total_changes() AS n").toArray()[0].n), before = rows();
+  let clock = Date.parse("2026-11-07T08:00:00Z"), requests = 0, n = 0, seq = 0;
+  const ok = async (r: Promise<{ status: number }>) => { requests++; expect((await r).status).toBe(200); };
+  const post = (as: typeof owner, id: string, ...ops: unknown[]) => ok(as("/api/ideas", { body: { id, ops } }));
+  /** The primary reads its inbox twice for what the owner did: the item, then that there is no more. */
+  const heard = async () => { await ok(machine(`/api/host/inbox?after=${seq}`)); await ok(machine(`/api/host/inbox?after=${++seq}`)); };
+  const frames = (k: number) => { requests += k / 20; }; // on the primary's socket: kept nowhere
+  const said = (who: "me" | "noob") => ({ op: "said", line: { id: `line-${String(n++).padStart(5, "0")}`, at: new Date(clock).toISOString(), who, text: "Some words.", spoken: true } });
+  const cards = () => ({ op: "cards", cards: [{ type: "stats", items: [{ label: "Parts", value: n }] }], now: 0 });
+  try {
+    for (let q = 0; q < 60; q++) {
+      setSystemTime(clock += 3 * 60_000);
+      const id = `typed-${String(q >> 2).padStart(4, "0")}`; // four questions in a talk
+      await ok(owner("/api/ideas"));
+      await post(owner, id, { op: "say", line: { id: `asked-${String(q).padStart(4, "0")}`, text: "How is it built?" } });
+      await ok(owner(`/api/ideas/get?id=${id}`));
+      await heard();
+      frames(4);
+      await post(machine, id, said("noob"));
+      await post(machine, id, cards()); await post(machine, id, cards());
+    }
+    for (let c = 0; c < 12; c++) {
+      const id = `call-${String(c).padStart(4, "0")}`;
+      await post(owner, id, { op: "call", call: "call-0001", sdp: "v=0" });
+      await heard();
+      frames(2);
+      for (let s = 0; s < 10 * 60; s += 15) {
+        setSystemTime(clock += 15_000);
+        await post(machine, id, said("me"), said("noob"), cards());
+        if (s % 30 === 0) await post(machine, id, cards()); // what it looked up in between
+      }
+      await post(owner, id, { op: "hang", call: "call-0001" });
+      await heard();
+    }
+  } finally { setSystemTime(); }
+  // Measured in workerd: a talk that is spoken in is billed as 2 rows (it moves in the list), its cards alone as 1, a new one as 3,
+  // an item in the inbox as 2 and taking it out as 1, the Worker's own counters as 2. So twice the rows changed is not too low.
+  return { requests: Math.ceil(requests), rowsWritten: (rows() - before) * 2 };
+}
 
 let W = "", t: sync.Transport;
 const saved = { ...sync.syncTiming };
@@ -93,8 +136,10 @@ test("a fleet day stays under the free-plan target", async () => {
   }
 
   expect((await t("/api/skills"))!.json.skills[0].uses).toBe(HOSTS.length * TASKS_PER_HOST); // the day did record its skill use
-  const requests = t.meter!.requests + OTHER_REQUESTS + GUEST_ASKS + MCP_REQUESTS;
-  const rowsWritten = t.meter!.rowsWritten * INDEX_FACTOR + LOG_ROWS + OTHER_ROWS + GUEST_ASKS + MCP_ROTATIONS;
+  const ideas = await ideasDay();
+  console.log(`ideas: ${ideas.requests} requests, ~${ideas.rowsWritten} rows written`);
+  const requests = t.meter!.requests + ideas.requests + OTHER_REQUESTS + GUEST_ASKS + MCP_REQUESTS;
+  const rowsWritten = t.meter!.rowsWritten * INDEX_FACTOR + ideas.rowsWritten + LOG_ROWS + OTHER_ROWS + GUEST_ASKS + MCP_ROTATIONS;
   console.log(`fleet day: ${requests} requests (target ${TARGET.requests}), ~${rowsWritten} rows written (target ${TARGET.rowsWritten})`);
   expect(requests).toBeLessThanOrEqual(TARGET.requests);
   expect(rowsWritten).toBeLessThanOrEqual(TARGET.rowsWritten);
