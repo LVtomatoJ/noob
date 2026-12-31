@@ -402,3 +402,112 @@ fn a_change_of_network_takes_a_new_socket_under_the_old_name() {
     assert_ne!(ways.open[0].socket.local_addr().unwrap().port(), port);
     assert_eq!(ways.open[0].known, known);
 }
+
+/// One way out that goes no further than this machine, and another socket there.
+fn at_home() -> (Ways, SocketAddr, UdpSocket) {
+    let [socket, other] = [(); 2].map(|()| UdpSocket::bind("127.0.0.1:0").unwrap());
+    socket.set_nonblocking(true).unwrap();
+    let known = socket.local_addr().unwrap();
+    let way = Way {
+        socket,
+        ip: known.ip(),
+        known,
+    };
+    let ways = Ways {
+        open: vec![way],
+        pipes: Vec::new(),
+    };
+    (ways, known, other)
+}
+
+/// The next packet, waited for as the line does.
+fn next(ways: &mut Ways, buf: &mut [u8]) -> (usize, Protocol) {
+    let late = Instant::now() + 5 * SECOND;
+    while Instant::now() < late {
+        ways.wait(SECOND);
+        if let Some((n, proto, ..)) = ways.read(buf) {
+            return (n, proto);
+        }
+    }
+    panic!("nothing came");
+}
+
+#[test]
+fn a_packet_ends_the_wait_and_nothing_to_read_does_not() {
+    let (mut ways, known, other) = at_home();
+    let start = Instant::now();
+    ways.wait(SECOND / 5);
+    assert!(start.elapsed() > SECOND / 10, "{:?}", start.elapsed());
+    std::thread::spawn(move || {
+        std::thread::sleep(SECOND / 10);
+        other.send_to(b"here", known).unwrap();
+    });
+    ways.wait(10 * SECOND);
+    assert!(start.elapsed() < 5 * SECOND, "{:?}", start.elapsed());
+    let mut buf = [0; 2000];
+    assert_eq!(next(&mut ways, &mut buf), (4, Protocol::Udp));
+}
+
+#[test]
+fn a_socket_outlives_a_packet_nobody_took_and_one_that_is_too_long() {
+    let (mut ways, known, other) = at_home();
+    let nobody = UdpSocket::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let mut buf = [0; 2000];
+    for _ in 0..3 {
+        // Windows tells of it at the next `recv_from`, as an error of that.
+        ways.open[0].socket.send_to(b"anybody?", nobody).unwrap();
+    }
+    std::thread::sleep(SECOND / 10);
+    assert!(ways.read(&mut buf).is_none());
+    other.send_to(&[1; 3000], known).unwrap();
+    other.send_to(b"here", known).unwrap();
+    while next(&mut ways, &mut buf).0 != 4 {}
+    assert_eq!(&buf[..4], b"here");
+    assert_eq!(ways.open[0].ip, known.ip(), "it was not given up");
+}
+
+#[test]
+fn a_connection_is_made_while_the_line_goes_on() {
+    let (mut ways, known, _other) = at_home();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut pipe = Pipe::new(known, listener.local_addr().unwrap()).unwrap();
+    pipe.out.extend(b"\0\x04here");
+    ways.pipes.push(pipe);
+    let far = std::thread::spawn(move || {
+        let (mut far, _) = listener.accept().unwrap();
+        let mut came = [0; 6];
+        far.read_exact(&mut came).unwrap();
+        assert_eq!(&came, b"\0\x04here");
+        far.write_all(b"\0\x05there").unwrap(); // and hangs up behind it
+    });
+    let mut buf = [0; 2000];
+    assert_eq!(next(&mut ways, &mut buf), (5, Protocol::Tcp));
+    assert_eq!(&buf[..5], b"there");
+    far.join().unwrap();
+    let late = Instant::now() + 5 * SECOND;
+    while !ways.pipes.is_empty() && Instant::now() < late {
+        ways.wait(SECOND / 100);
+        assert!(ways.read(&mut buf).is_none());
+    }
+    assert!(ways.pipes.is_empty(), "the end of it is seen");
+}
+
+#[test]
+fn a_connection_nobody_takes_makes_room_for_the_next() {
+    let (mut ways, known, _other) = at_home();
+    let nobody = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    // Some systems refuse it at once, Windows after two seconds.
+    ways.pipes.extend(Pipe::new(known, nobody));
+    let late = Instant::now() + 10 * SECOND;
+    while !ways.pipes.is_empty() && Instant::now() < late {
+        ways.wait(SECOND / 100);
+        ways.read(&mut [0; 2000]);
+    }
+    assert!(ways.pipes.is_empty());
+}

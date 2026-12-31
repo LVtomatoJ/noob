@@ -11,13 +11,18 @@ publish = false
 nsh-core = "=0.11.1" # the NSH the app is packaged with: Cargo then takes the other nsh crates of that release too
 # The line of a call, all of it in Rust, so that what was tried on another machine is what runs on the phone.
 # shortcut: str0m from git, as 0.26.0 still needs a C library for the certificate of a call; take the release after it.
-libc = "0.2"
 neteq = { version = "=1.0.4", default-features = false, features = ["ropus"] }
 ropus = "=0.12.18"
 socket2 = "0.6"
 str0m = { git = "https://github.com/algesten/str0m", rev = "c574b804ba7c0566ac461c7fdad9bac62c5a3179", default-features = false }
 str0m-rust-crypto = { git = "https://github.com/algesten/str0m", rev = "c574b804ba7c0566ac461c7fdad9bac62c5a3179" }
 tokio = { version = "1", features = ["sync"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_System_Threading"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 block2 = "0.6"
