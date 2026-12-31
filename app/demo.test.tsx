@@ -188,6 +188,12 @@ describe("ideas in the demo", () => {
     expect([(await last()).task, d.hub.status().tasks.done]).toEqual([task, done + 1]); // once
   });
 
+  test("keeps the model picked for a line, as the servers do", async () => {
+    const d = start(), chosen = d.hub.status().chat!.at(-1)!;
+    await d.post([{ op: "say", line: { id: "test-line-pick", text: "How many are there?", model: chosen.id } }]);
+    expect((await d.get(ID)).lines[0]).toMatchObject({ text: "How many are there?", model: chosen.id });
+  });
+
   test("deletes and brings back, refuses what is not in order, and has no calls", async () => {
     const d = start(), [{ id }] = await d.list();
     await d.post([{ op: "drop" }], id);
@@ -196,7 +202,7 @@ describe("ideas in the demo", () => {
     expect((await d.list()).length).toBe(3);
     for (const ops of [[], "say", [{ op: "said", line: {} }], [{ op: "say", line: { id: "x", text: "" } }]]) expect((await d.post(ops)).status).toBe(400);
     expect((await d.post([{ op: "drop" }], "../x")).status).toBe(400);
-    expect(d.hub.status().ideas).toEqual({ call: false });
+    expect(d.hub.status().ideas).toEqual({ call: false, model: "claude:claude-opus-5-6" });
     await d.post([{ op: "call", call: "call-0001", sdp: "v=0" }], id);
     expect(d.frames.at(-1)!.ops[0].op).toBe("over");
   });

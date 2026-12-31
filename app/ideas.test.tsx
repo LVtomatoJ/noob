@@ -1,7 +1,7 @@
 // Ideas: the page with the talks, the way to it, and what the device keeps of a talk (ideas-store.fixture.tsx has it without a page).
 import { describe, expect, open, test } from "nsh/test";
 import { appMenu, type MenuApp, type MenuChat } from "./app-menu";
-import { applyIdea, headOf, type HostOp, type Idea, type IdeaOp, LINE_MAX, newIdea, type OwnerOp } from "./ideas";
+import { applyIdea, headOf, type HostOp, type Idea, type IdeaOp, LINE_MAX, newIdea, type OwnerOp, type Picked } from "./ideas";
 import { go, hub, status, STORAGE, URL } from "./testing";
 
 const phone = { width: 402, height: 874, platform: "ios" as const, storage: STORAGE, clock: {} };
@@ -209,7 +209,7 @@ async function store(over: { talks?: Idea[]; clock?: object } = {}) {
   return {
     a, posts, net, talks, keep,
     list: () => state<State>("list"), talk: () => state<TalkState>("talk"),
-    act: (what: string, more: { id?: string; text?: string } = {}) => a.host.send("do", { what, ...more }),
+    act: (what: string, more: { id?: string; text?: string; pick?: Picked } = {}) => a.host.send("do", { what, ...more }),
     /** The primary says something: the server keeps it, and this device hears of it unless `silent`. */
     hears: async (ops: HostOp[], o: { id?: string; silent?: boolean } = {}) => {
       const id = o.id ?? T1, was = talks.get(id)?.rev ?? 0, x = keep(id, ops);
@@ -300,6 +300,23 @@ describe("a talk on this device", () => {
     await s.act("again");
     await until(s, () => s.talk().unsent.length === 0);
     expect([s.talk().lines!.at(-1), s.talk().busy]).toEqual(["First", "think"]);
+  });
+
+  test("a line takes the model picked for it along, every part of it, also when it is sent again", async () => {
+    const s = await store(), pick = { model: "claude:claude-sonnet-5-6", effort: "high" } as const;
+    const lines = () => s.posts.flatMap((p) => p.ops).map((o) => o.op === "say" && [o.line.text.length, o.line.model, o.line.effort]);
+    await s.act("show", { id: T1 });
+    await until(s, () => s.talk()?.rev === 2);
+    s.net.up = false;
+    await s.act("say", { text: "z".repeat(LINE_MAX + 5), pick });
+    await until(s, () => !!s.talk().unsent[0]?.endsWith(" failed"));
+    s.net.up = true;
+    await s.act("again");
+    await until(s, () => s.talk().unsent.length === 0);
+    expect(lines()).toEqual([[LINE_MAX, pick.model, "high"], [5, pick.model, "high"]]);
+    await s.act("say", { text: "And?" }); // nothing picked: no such fields at all
+    await until(s, () => lines().length === 3);
+    expect(Object.keys((s.posts.at(-1)!.ops[0] as { line: object }).line).sort()).toEqual(["id", "text"]);
   });
 
   test("a new talk is the same one until something of it has arrived", async () => {

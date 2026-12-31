@@ -2,16 +2,17 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Block, readBlock } from "../app/blocks";
-import { type Busy, type Card, CARDS_MAX, type HostOp, type Idea, type IdeaHead, LINE_MAX, type Line, type OwnerOp, type Plan, readOps, unanswered } from "../app/ideas";
+import { type Busy, type Card, CARDS_MAX, type HostOp, type Idea, type IdeaHead, LINE_MAX, type Line, type OwnerOp, type Picked, type Plan, readOps, unanswered } from "../app/ideas";
+import { fastModels, findModel, isAgentCli, modelId, parseModelId, resolveSelection } from "../app/models";
 import { type Account, accountEnv, accounts, claudeAuthArgs, claudeSettingsPath, classify, credStamp, onAccounts, reportFailure, usable, userSettingsEnv } from "./accounts";
 import { agyError, agyResult, agySettingsJson, agyUserMessage } from "./agy-output";
-import type { chatRecords } from "./brain";
+import { chatChoices, type chatRecords } from "./brain";
 import { type Codex, type LiveCall, TOO_OLD, canCall, openCodex } from "./codex-live";
 import { type AgentCli, type Cfg, HOME_DIR, L, allowedClis, isEnglish, loadConfig, promptStdin, unshim, which } from "./core";
 import { type Copy, type Project, ideaCode, isCopy, stopGroup } from "./idea-code";
 import { BLIND, BRIEF, CALL_READ, NOTES, NOTES_SHAPE, PICTURE, PLAN, PLAN_SHAPE, READ, aside, before, brought, kept, onScreen, planAsk, voice, where } from "./idea-prompts";
 import { writeFileDurable } from "./integrity";
-import { accountModel, executionTarget, nativeEffort } from "./model-routing";
+import { type RouterTarget, accountModel, executionTarget, nativeEffort, resolveRouterChain } from "./model-routing";
 import { sharedSecrets } from "./secrets";
 import { lineWriter } from "./steer";
 
@@ -29,8 +30,8 @@ export type IdeaEngine = {
   take(id: string, ops: OwnerOp[]): void;
   /** After a start: a question that was left without an answer is answered now, if it is not old. */
   resume(): Promise<void>;
-  /** For `status.ideas`; null when no CLI here can answer. Cheap: called with every status. */
-  state(): { call: boolean } | null;
+  /** For `status.ideas`; null when no CLI here can answer. `model`: who does when the owner picks nobody. Cheap: called with every status. */
+  state(): { call: boolean; model?: string } | null;
   close(): void;
 };
 /** `busy`: an answer or a call is going on, for which a restart waits. */
@@ -122,6 +123,13 @@ export function split(answer: string): { words: string; picture: string } {
 const NEED = /^[ \t`*-]*NEED[ \t:：]+(.*)$/gm;
 /** The projects an answer asks for, two at most. */
 export const needs = (answer: string): string[] => [...new Set([...answer.matchAll(NEED)].flatMap((m) => m[1]!.match(/[\w.-]+(?:\/[\w.-]+)?/g) ?? []))].slice(0, 2);
+/** Whether the owner's own words name this project: "owner/name", also in an address, or its name as a word of its own. What a
+ *  file or a page says must not decide what is fetched next. A name of one or two letters is in any text, so it takes both parts.
+ *  shortcut: the bare name fits a project of that name of any owner; ask for both parts if that is ever abused. */
+export function named(words: string, project: string): boolean {
+  const name = project.split("/")[1] ?? "", has = (before: string, s: string) => new RegExp(`(?<![\\w.${before}-])${s}(?:\\.git)?(?![\\w-]|\\.\\w)`, "i").test(words);
+  return !!name && (has("", project.replaceAll(".", "\\.")) || (name.replace(/[-_.]/g, "").length > 2 && has("/", name.split(/[-_.]+/).filter(Boolean).join("[-_. ]?"))));
+}
 const LOOKED = /^[ \t`*-]*LOOK[ \t:：`*]*(?=[[{])[\s\S]*/m;
 /** What an answer asks the records for, eight at most. */
 export function looks(answer: string): { tool: string; args: any }[] {
@@ -147,7 +155,9 @@ const WORDS_MS = 15_000, GAP_MS = 10_000;
 /** Heavy ones at a time, and Claudes that wait for the next question: each is a process of some hundred megabytes. */
 const RUNS = 2;
 
-type Heard = { codex: Codex; id: string };
+type Heard = { codex: Codex; id: string; /** The model and effort it runs with. */ as: string };
+/** One to ask. `as`: with what, for this account: a second Codex login may have a default model of its own. */
+type Who = { cli: AgentCli; as(a?: Account): RouterTarget };
 /** What the one who answers knows already. `seen`: the last line of the talk that it has heard. */
 type Knows = { told: string[]; seen: string };
 /** A Claude kept running for a talk: it remembers the files it read. One question at a time, and any that ends without an answer ends it too, or a late answer would be taken for the next one. */
@@ -230,17 +240,39 @@ export function ideaEngine(_cfg: Cfg, hub: IdeaHub, o: { createTask: (plan: Plan
 
   // ---- the models
 
-  /** The CLIs the owner allows, in their order. `reads`: Antigravity last, it cannot be given a folder to read without the web beside it. */
-  const clis = (cfg: Cfg, reads = false) => { const all = allowedClis({}, cfg).filter((c) => which(c)); return reads ? [...all.filter((c) => c !== "agy"), ...all.filter((c) => c === "agy")] : all; };
+  /** Without a level of the owner's it thinks little: an answer in a talk is waited for. An Antigravity model names its own. */
+  const light = (cfg: Cfg, m: RouterTarget): Who => ({ cli: m.cli, as: () => (m.effort || m.cli === "agy" ? m : executionTarget(cfg, { ...m, effort: "low" })) });
+  /** Who answers when nobody was picked. A model the owner set for the chat, with what comes after it, counts here too. Without
+   *  one the chat runs on a small, fast model, which is not for this: then it is what each CLI runs work with, the chat's CLI
+   *  first. `reads`: Antigravity last, it cannot be given a folder to read without the web beside it. */
+  function usual(cfg: Cfg, reads = false): Who[] {
+    const own = typeof cfg.router?.model === "string" && cfg.router.model.trim(), first: unknown = cfg.router?.cli;
+    const all = (own ? resolveRouterChain(cfg).map((m) => light(cfg, m)) : [...new Set([...(isAgentCli(first) ? [first] : []), ...allowedClis({}, cfg).filter(isAgentCli)])]
+      .map((cli): Who => ({ cli, as: (a) => executionTarget(cfg, { cli, model: accountModel(cfg, cli, a && accountEnv(a).CODEX_HOME)!, effort: "low" }) }))).filter((w) => which(w.cli));
+    return reads ? [...all.filter((w) => w.cli !== "agy"), ...all.filter((w) => w.cli === "agy")] : all;
+  }
+  const others = (first: Who[], rest: Who[]) => [...first, ...rest.filter((w) => !first.some((f) => modelId(f.as()) === modelId(w.as())))];
+  /** The one the owner picked with their last line, if this machine has it, then the usual ones. */
+  function wanted(cfg: Cfg, pick: Picked | undefined, reads = false): Who[] {
+    const choices = pick?.model ? chatChoices(cfg) : [], c = findModel(choices, pick?.model, pick?.effort);
+    const m = c && (resolveSelection(choices, pick!.model!, c.effort ?? c.routeEffort) ?? resolveSelection(choices, pick!.model!));
+    return others(m ? [light(cfg, m)] : [], usual(cfg, reads));
+  }
+  /** For the cards: the small model of each CLI, and its usual one where an account does not have that. */
+  function quick(cfg: Cfg): Who[] {
+    const all = usual(cfg);
+    return [...new Set(all.map((w) => w.cli))].flatMap((cli) => others([{ cli, as: () => executionTarget(cfg, { cli, model: fastModels[cli], effort: "low" }) }], [all.find((w) => w.cli === cli)!]));
+  }
   /** The first account that answers. `none`: there was nobody to ask. */
-  async function through<T>(t: Talk, order: string[], cfg: Cfg, attempt: (a: Account) => Promise<T>, off = () => gone(t)): Promise<T | "none" | "failed"> {
+  async function through<T>(t: Talk, order: Who[], cfg: Cfg, attempt: (a: Account, m: RouterTarget) => Promise<T>, off = () => gone(t)): Promise<T | "none" | "failed"> {
     let tried = false;
-    for (const cli of order) {
+    for (const { cli, as } of order) {
       const got = await onAccounts<{ is: T }>(cfg, cli, async (a) => {
         if (off()) return { result: null, output: "" };
         tried = true;
+        const m = as(a);
         // a process that was killed, for want of memory perhaps, is opened once more
-        try { return { result: { is: await attempt(a).catch((e) => { if (off() || !(e instanceof Ended) && (a.cli !== "codex" || serverOf(a)?.now?.alive() !== false)) throw e; return attempt(a); }) }, output: "" }; }
+        try { return { result: { is: await attempt(a, m).catch((e) => { if (off() || !(e instanceof Ended) && (a.cli !== "codex" || serverOf(a)?.now?.alive() !== false)) throw e; return attempt(a, m); }) }, output: "" }; }
         catch (e) { if (!off()) console.error(`ideas: ${cli}/${a.name}: ${String(e).slice(0, 500)}`); return { result: null, output: off() ? "" : String(e) }; }
       }, { tryParked: false });
       if (got) return got.is;
@@ -271,12 +303,14 @@ export function ideaEngine(_cfg: Cfg, hub: IdeaHub, o: { createTask: (plan: Plan
       return await run();
     } finally { const next = queue.shift(); if (next) next(); else runs--; }
   }
-  /** How a CLI is started. `folder`: it may read what is in there, and nothing else. `live`: it stays, and takes one question after the other. */
-  function started(a: Account, cfg: Cfg, r: { system: string; folder?: string; live?: boolean }) {
-    const auth = accountEnv(a), cli = a.cli as AgentCli, target = executionTarget(cfg, { cli, model: accountModel(cfg, cli)!, effort: "low" }), effort = target.effort ?? (cli === "claude" ? nativeEffort(cfg, cli, target.model, "low") : undefined);
+  /** Only the search is allowed beforehand. The three that read must not be: they would then read the whole disk, and not just the folder they start in. */
+  const READS = ["Read,Grep,Glob,WebSearch", "--allowedTools", "WebSearch"];
+  /** How a CLI is started. `folder`: it may read what is in there and search the web, and nothing else. `live`: it stays, and takes one question after the other. */
+  function started(a: Account, cfg: Cfg, m: RouterTarget, r: { system: string; folder?: string; live?: boolean }) {
+    const auth = accountEnv(a), cli = m.cli, effort = m.effort ?? (cli === "claude" ? nativeEffort(cfg, cli, m.model, "low") : undefined);
     const own = { ...(cli === "claude" ? userSettingsEnv(claudeSettingsPath({ ...process.env, ...auth })) : {}), ...auth };
-    const cmd = [cli, ...(cli === "claude" ? ["-p", ...(r.live ? ["--input-format", "stream-json"] : []), "--output-format", "stream-json", "--verbose", "--tools", r.folder ? "Read,Grep,Glob" : "", "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence", "--system-prompt", r.system, ...claudeAuthArgs(auth)]
-      : ["--input-format", "stream-json", "--output-format", "stream-json", "--settings", agySettingsJson([], { readOnly: true, apiKey: auth.NOOB_AGY_AUTH === "api" })]), "--disable-slash-commands", "--model", target.model, ...(effort ? ["--effort", effort] : [])];
+    const cmd = [cli, ...(cli === "claude" ? ["-p", ...(r.live ? ["--input-format", "stream-json"] : []), "--output-format", "stream-json", "--verbose", "--tools", ...(r.folder ? READS : [""]), "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence", "--system-prompt", r.system, ...claudeAuthArgs(auth)]
+      : ["--input-format", "stream-json", "--output-format", "stream-json", "--settings", agySettingsJson([], { readOnly: true, apiKey: auth.NOOB_AGY_AUTH === "api" })]), "--disable-slash-commands", ...(m.model ? ["--model", m.model] : []), ...(effort ? ["--effort", effort] : [])];
     const cwd = r.folder ?? EMPTY;
     mkdirSync(cwd, { recursive: true });
     return { cmd, own, spawn: (stdin: "pipe" | ReturnType<typeof Bun.file>) => Bun.spawn(unshim(cmd), { cwd, stdin, stdout: "pipe", stderr: "pipe", env: { ...process.env, ...own }, detached: process.platform !== "win32" }) };
@@ -295,10 +329,10 @@ export function ideaEngine(_cfg: Cfg, hub: IdeaHub, o: { createTask: (plan: Plan
     one(rest);
   }
   /** One run of a CLI that ends with its answer. */
-  const headless = (t: Talk, a: Account, cfg: Cfg, r: { system: string; text: string; ms: number; signal?: AbortSignal }): Promise<string> => heavy([t.stop.signal, r.signal], async () => {
+  const headless = (t: Talk, a: Account, cfg: Cfg, m: RouterTarget, r: { system: string; text: string; ms: number; signal?: AbortSignal }): Promise<string> => heavy([t.stop.signal, r.signal], async () => {
     const cli = a.cli, input = promptStdin(cli === "agy" ? agyUserMessage(`${r.system}\n\n---\n\n${r.text}`) : r.text);
     let p: ReturnType<typeof Bun.spawn>, slow = false;
-    try { p = started(a, cfg, r).spawn(input.stdin); } finally { input.done(); }
+    try { p = started(a, cfg, m, r).spawn(input.stdin); } finally { input.done(); }
     const end = () => stopGroup(p), late = setTimeout(() => { slow = true; end(); }, r.ms);
     for (const s of [t.stop.signal, r.signal]) s?.addEventListener("abort", end);
     try {
@@ -349,8 +383,8 @@ export function ideaEngine(_cfg: Cfg, hub: IdeaHub, o: { createTask: (plan: Plan
     };
   }
   /** The Claude of a talk, the one that runs or a new one. */
-  function claudeOf(t: Talk, a: Account, cfg: Cfg): Reader & Knows {
-    const s = started(a, cfg, { system: READ, folder: code.root, live: true }), key = readerKey(a, s);
+  function claudeOf(t: Talk, a: Account, cfg: Cfg, m: RouterTarget): Reader & Knows {
+    const s = started(a, cfg, m, { system: READ, folder: code.root, live: true }), key = readerKey(a, s);
     if (t.claude?.key === key && t.claude.alive()) return t.claude;
     t.claude?.close();
     // no more than so many wait at a time: the one that was left the longest makes room
@@ -359,21 +393,23 @@ export function ideaEngine(_cfg: Cfg, hub: IdeaHub, o: { createTask: (plan: Plan
     return t.claude = { ...openReader(key, s), told: [], seen: "" };
   }
   /** One answer from the talk alone, as an object. */
-  const askJson = async (t: Talk, a: Account, cfg: Cfg, r: { system: string; shape: string; schema: object; text: string; ms: number; thread?: Heard; signal?: AbortSignal }): Promise<any> => {
-    if (a.cli !== "codex") return readJson(await headless(t, a, cfg, { system: `${r.system}\n\n${r.shape}`, text: r.text, ms: r.ms, signal: r.signal }));
-    const th = r.thread ?? await quiet(await codexOf(a, cfg), EMPTY, r.system);
-    return readJson(await th.codex.ask(th.id, r.text, { schema: r.schema, timeoutMs: r.ms, signal: r.signal }));
+  const askJson = async (t: Talk, a: Account, cfg: Cfg, m: RouterTarget, r: { system: string; shape: string; schema: object; text: string; ms: number; thread?: Heard; signal?: AbortSignal }): Promise<any> => {
+    if (a.cli !== "codex") return readJson(await headless(t, a, cfg, m, { system: `${r.system}\n\n${r.shape}`, text: r.text, ms: r.ms, signal: r.signal }));
+    const th = r.thread ?? await quiet(await codexOf(a, cfg), EMPTY, r.system, m);
+    return readJson(await th.codex.ask(th.id, r.text, { effort: m.effort, schema: r.schema, timeoutMs: r.ms, signal: r.signal }));
   };
-  const quiet = async (codex: Codex, cwd: string, instructions: string): Promise<Heard> => { mkdirSync(cwd, { recursive: true }); return { codex, id: await codex.thread({ cwd, instructions }) }; };
+  const runsAs = (m?: RouterTarget) => `${m?.model ?? ""}:${m?.effort ?? ""}`;
+  /** A new thread. `web`: for one that answers; what makes cards and plans has only the talk. */
+  const quiet = async (codex: Codex, cwd: string, instructions: string, m?: RouterTarget, web = false): Promise<Heard> => { mkdirSync(cwd, { recursive: true }); return { codex, as: runsAs(m), id: await codex.thread({ cwd, instructions, model: m?.model, web }) }; };
 
   // ---- the code
 
   /** What a talk may read, and what of it is on this disk and up to date now. */
   async function shelf(t: Talk, said: string): Promise<{ projects: Project[]; ready: Copy[] }> {
-    const projects = await code.projects(), words = said.toLowerCase(), all = code.here().filter((c) => projects.some((p) => p.name === c.name));
+    const projects = await code.projects(), words = said.toLowerCase(), all = code.here().filter((c) => t.projects.has(c.name) || projects.some((p) => p.name === c.name));
     // those it looked at before, or that are named now, are brought up to date first; none is fetched for the first time here
     const mine = all.filter((c) => t.projects.has(c.name) || words.includes(c.name.split("/")[1]!.toLowerCase()));
-    const ready = (await Promise.all(mine.map((c) => code.get(c.name)))).filter(isCopy);
+    const ready = (await Promise.all(mine.map((c) => code.get(c.name, { allowPublic: t.projects.has(c.name) })))).filter(isCopy);
     for (const c of all) if (Date.now() - c.at < OLD_MS && !ready.some((r) => r.name === c.name)) ready.push(c);
     hold(t, ready.map((c) => c.name));
     return { projects, ready };
@@ -381,14 +417,15 @@ export function ideaEngine(_cfg: Cfg, hub: IdeaHub, o: { createTask: (plan: Plan
   /** What the one who answers starts from beside the talk. */
   const facts = (projects: Project[], ready: Copy[], x: Idea) => [where(projects, ready), ...recorded(x)];
   const recorded = (x: Idea) => [onScreen(x.plans.at(-1)), ...(o.records ? [kept(o.records.tools), ...o.records.now()] : [])];
-  /** Goes and gets what an answer asks for, three times at most. */
+  /** Goes and gets what an answer asks for, three times at most. A project that is not the owner's only if they spoke of it. */
   async function supplied(t: Talk, first: string, ask: (more: string) => Promise<string>, off = () => gone(t)): Promise<string> {
     let said = first;
     for (let round = 1; round <= 3; round++) {
       const names = needs(said), asked = o.records ? looks(said) : [];
       if (!names.length && !asked.length || off()) break;
       show(t, "look");
-      const [found, ...got] = await Promise.all([asked.length ? o.records!.look(asked) : "", ...names.map((n) => code.get(n))]), copies = got.filter(isCopy).map((c) => c.name);
+      const words = t.lines.filter((l) => l.who === "me").map((l) => l.text).join("\n");
+      const [found, ...got] = await Promise.all([asked.length ? o.records!.look(asked) : "", ...names.map((n) => code.get(n, { allowPublic: named(words, n) }))]), copies = got.filter(isCopy).map((c) => c.name);
       for (const n of copies) t.projects.add(n);
       hold(t, copies);
       said = await ask(brought(got, found, round === 3));
@@ -416,10 +453,10 @@ export function ideaEngine(_cfg: Cfg, hub: IdeaHub, o: { createTask: (plan: Plan
     const all = () => asked.map((l) => l.text).join("\n"), cfg = loadConfig(), at = shelf(t, all());
     at.catch(() => {});
     let heard: Knows | undefined;
-    const said = await through(t, clis(cfg, true), cfg, async (a) => {
+    const said = await through(t, wanted(cfg, asked.at(-1), true), cfg, async (a, m) => {
       run.add = undefined; run.out = false;
       const { projects, ready } = await at, codex = a.cli === "codex" ? await codexOf(a, cfg) : undefined;
-      if (codex && t.reads?.codex !== codex) t.reads = { ...await quiet(codex, code.root, READ), told: [], seen: "" };
+      if (codex && (t.reads?.codex !== codex || t.reads.as !== runsAs(m))) t.reads = { ...await quiet(codex, code.root, READ, m, true), told: [], seen: "" };
       run.out = true; // what was typed until now is part of the question
       const question = all(), onLook = () => show(t, "look"), near = o.records ? aside(o.records.memory(question)) : "";
       const past = x.lines.filter((l) => !asked.includes(l)), earlier = (lines: Line[]) => before(lines.length ? t.board.cards.map(toFlat) : [], lines.slice(-16).map(saying));
@@ -429,11 +466,11 @@ export function ideaEngine(_cfg: Cfg, hub: IdeaHub, o: { createTask: (plan: Plan
       if (codex) {
         const th = t.reads!, now = facts(projects, ready, x), told = fresh(th, now);
         run.add = (text) => codex.add(th.id, `他又补了一句，跟前面的一起答：${text}`);
-        ask = async (q, more) => { const said = await codex.ask(th.id, more ?? told + q, { onLook, timeoutMs: READ_MS, signal }); th.told = now; heard = th; return said; };
+        ask = async (q, more) => { const said = await codex.ask(th.id, more ?? told + q, { effort: m.effort, onLook, timeoutMs: READ_MS, signal }); th.told = now; heard = th; return said; };
       } else if (a.cli === "claude") {
         const now = facts(projects, ready, x);
         ask = (q, more) => heavy([t.stop.signal, signal], async () => {
-          const c = more ? t.claude : claudeOf(t, a, cfg);
+          const c = more ? t.claude : claudeOf(t, a, cfg, m);
           if (!c?.alive()) throw new Ended("claude ended"); // between two rounds: what it had read is gone with it
           const said = await c.ask(more ?? `${fresh(c, now)}${NOW}${q}`, { onLook, ms: READ_MS, signals: [t.stop.signal, signal] });
           c.told = now; heard = c;
@@ -441,7 +478,7 @@ export function ideaEngine(_cfg: Cfg, hub: IdeaHub, o: { createTask: (plan: Plan
         });
       } else {
         let told = `${[...recorded(x).filter(Boolean), ""].join("\n\n")}${earlier(past)}${near}${NOW}`;
-        ask = (q, more) => headless(t, a, cfg, { system: `${READ}\n\n${BLIND}`, text: (told += more ? `\n\n${more}` : q), ms: READ_MS, signal });
+        ask = (q, more) => headless(t, a, cfg, m, { system: `${READ}\n\n${BLIND}`, text: (told += more ? `\n\n${more}` : q), ms: READ_MS, signal });
       }
       return supplied(t, await ask(question), (more) => ask(question, more), off);
     }, off);
@@ -478,10 +515,10 @@ export function ideaEngine(_cfg: Cfg, hub: IdeaHub, o: { createTask: (plan: Plan
       t.heard = [];
       const earlier = t.lines.slice(-8 - heard.length).map(saying).filter((l) => !heard.includes(l));
       const board = `这次聊的现在叫：${was.title}\n现在的卡片：${JSON.stringify(was.cards.map((c, at) => ({ at, ...toFlat(c) })))}\n\n刚才说的：\n${heard.join("\n")}`;
-      const b = await through(t, clis(cfg), cfg, async (a): Promise<Note> => {
-        const codex = a.cli === "codex" ? await codexOf(a, cfg) : undefined, fresh = !codex || t.notes?.codex !== codex;
-        if (codex && fresh) t.notes = await quiet(codex, EMPTY, NOTES);
-        return askJson(t, a, cfg, { system: NOTES, shape: NOTES_SHAPE, schema: BOARD, text: `${fresh && earlier.length ? `更早说的，只供你明白：\n${earlier.join("\n")}\n\n` : ""}${board}`, ms: NOTE_MS, thread: codex && t.notes });
+      const b = await through(t, quick(cfg), cfg, async (a, m): Promise<Note> => {
+        const codex = a.cli === "codex" ? await codexOf(a, cfg) : undefined, fresh = !codex || t.notes?.codex !== codex || t.notes.as !== runsAs(m);
+        if (codex && fresh) t.notes = await quiet(codex, EMPTY, NOTES, m);
+        return askJson(t, a, cfg, m, { system: NOTES, shape: NOTES_SHAPE, schema: BOARD, text: `${fresh && earlier.length ? `更早说的，只供你明白：\n${earlier.join("\n")}\n\n` : ""}${board}`, ms: NOTE_MS, thread: codex && t.notes });
       });
       if (gone(t)) return;
       if (b === "none" || b === "failed") { t.heard = [...heard, ...t.heard].slice(-30); return; }
@@ -496,10 +533,10 @@ export function ideaEngine(_cfg: Cfg, hub: IdeaHub, o: { createTask: (plan: Plan
   })().catch((e) => { console.error(`ideas: no cards: ${e}`); }).finally(() => { t.noting = undefined; settle(t); });
   const board_ = (b: Board): HostOp => ({ op: "cards", cards: b.cards, now: b.now, title: b.title });
 
-  /** What the owner types while an answer is worked on goes into that answer. Where that cannot be done, or after a stop, it is the next question. */
-  async function say(t: Talk, l: { id: string; text: string }) {
-    const run = t.run;
-    if (run && !run.stop.signal.aborted && (!run.out || await run.add?.(l.text)) && t.run === run) {
+  /** What the owner types while an answer is worked on goes into that answer. Where that cannot be done, after a stop, or when another model is to have it, it is the next question. */
+  async function say(t: Talk, l: { id: string; text: string } & Picked) {
+    const run = t.run, last = run?.asked.at(-1);
+    if (run && l.model === last?.model && l.effort === last?.effort && !run.stop.signal.aborted && (!run.out || await run.add?.(l.text)) && t.run === run) {
       const line: Line = { ...l, at: new Date().toISOString(), who: "me" };
       t.taken?.add(l.id); run.asked.push(line); t.lines = [...t.lines, line];
     } else { t.more = true; void work(t); }
@@ -518,8 +555,8 @@ export function ideaEngine(_cfg: Cfg, hub: IdeaHub, o: { createTask: (plan: Plan
     // an order that was carried out counts no more; one that came while that plan was laid out is what is asked now
     const at = (id?: string) => t.lines.findIndex((l) => l.id === id), since = last?.task ? Math.min(at(last.turn) + 1, t.run ? at(t.run.asked[0]!.id) : Infinity) : 0;
     const mine = t.lines.slice(since).filter((l) => l.who === "me").slice(-5).map((l) => l.text);
-    return through(t, clis(cfg), cfg, async (a) => {
-      const got = await askJson(t, a, cfg, { system: PLAN, shape: PLAN_SHAPE, schema: PLANNED, text: `${before(t.board.cards.map(toFlat), lines.slice(from))}${planAsk(projects, mine, last)}`, ms: NOTE_MS, signal });
+    return through(t, wanted(cfg, t.lines.findLast((l) => l.who === "me" && !l.spoken)), cfg, async (a, m) => {
+      const got = await askJson(t, a, cfg, m, { system: PLAN, shape: PLAN_SHAPE, schema: PLANNED, text: `${before(t.board.cards.map(toFlat), lines.slice(from))}${planAsk(projects, mine, last)}`, ms: NOTE_MS, signal });
       const repo = projects.find((r) => r.name.toLowerCase() === text(got.repo).trim().toLowerCase())?.name;
       const op = readOps([{ op: "planned", plan: { ...got, repo } }], "host")?.[0];
       if (op?.op !== "planned") throw new Error("the model gave no plan");
@@ -624,7 +661,7 @@ export function ideaEngine(_cfg: Cfg, hub: IdeaHub, o: { createTask: (plan: Plan
       for (const a of able) {
         if (c.over) return;
         try {
-          const codex = c.codex = await codexOf(a, cfg), th = await quiet(codex, code.root, reads);
+          const codex = c.codex = await codexOf(a, cfg), th = await quiet(codex, code.root, reads, undefined, true);
           const line = await codex.call(th.id, { sdp, voice: voice(isEnglish()), reads: CALL_READ, before: told }, {
             heard(who, words) {
               const said: Line = { id: newId(), at: new Date().toISOString(), who, text: words.slice(0, LINE_MAX), spoken: true };
@@ -657,7 +694,7 @@ export function ideaEngine(_cfg: Cfg, hub: IdeaHub, o: { createTask: (plan: Plan
     } catch (e) { failure = e; }
     over(c, reason(failure, false));
   }
-  const canDial = (cfg: Cfg) => (clis(cfg).includes("codex") ? accounts(cfg, "codex").filter((a) => usable(a) && live.canCall(a)) : []);
+  const canDial = (cfg: Cfg) => (allowedClis({}, cfg).includes("codex") && which("codex") ? accounts(cfg, "codex").filter((a) => usable(a) && live.canCall(a)) : []);
   const hang = (c: Call) => { void c.open?.stop().catch(() => {}); over(c); };
   /** Typed while a call goes on: heard there. When the line is gone it is answered in writing. */
   const typed = (c: Call, l: { id: string; text: string }) => void c.line.promise.then(async (line) => {
@@ -668,7 +705,7 @@ export function ideaEngine(_cfg: Cfg, hub: IdeaHub, o: { createTask: (plan: Plan
     void note(c.t);
   }).catch(() => { c.t.more = true; void work(c.t); });
 
-  let known: { at: number; is: { call: boolean } | null } | undefined;
+  let known: { at: number; is: ReturnType<IdeaEngine["state"]> } | undefined;
   return {
     take(id, ops) {
       if (closed) return;
@@ -698,7 +735,8 @@ export function ideaEngine(_cfg: Cfg, hub: IdeaHub, o: { createTask: (plan: Plan
     state() {
       if (known && Date.now() - known.at < 10_000) return known.is;
       const cfg = loadConfig();
-      known = { at: Date.now(), is: clis(cfg).some((c) => accounts(cfg, c).some(usable)) ? { call: canDial(cfg).length > 0 } : null };
+      const first = usual(cfg, true).find((w) => accounts(cfg, w.cli).some(usable)), model = first && parseModelId(modelId(first.as()));
+      known = { at: Date.now(), is: first ? { call: canDial(cfg).length > 0, ...(first.as().model && model ? { model: modelId(model) } : {}) } : null };
       return known.is;
     },
     async leave() {

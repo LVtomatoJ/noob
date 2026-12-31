@@ -45,6 +45,17 @@ describe("what each side may send", () => {
     expect((readOps([say("line-0001", "y".repeat(LINE_MAX + 50))], "owner")![0] as { line: { text: string } }).line.text).toHaveLength(LINE_MAX);
   });
 
+  test("a model picked for a line goes along; a bad one is dropped, never the words", () => {
+    const line = (o: object) => readOps([{ op: "say", line: { id: "line-0001", text: "Hi", ...o } }], "owner");
+    const pick = { model: "claude:claude-sonnet-5-6", effort: "high" } as const;
+    expect(line(pick)).toEqual([{ op: "say", line: { id: "line-0001", text: "Hi", ...pick } }]);
+    expect(line({ model: pick.model })).toEqual([{ op: "say", line: { id: "line-0001", text: "Hi", model: pick.model } }]);
+    for (const bad of [{ model: "--flag" }, { model: "claude:--flag" }, { model: "nobody:x" }, { model: 5 }, { model: { id: "x" } }, { model: "claude:a b" }, { effort: "extreme" }, { effort: [] }]) expect(line(bad)).toEqual([say("line-0001", "Hi")]);
+    // kept with the talk, so that a restart answers with the same one
+    expect(talk({ op: "say", line: { id: "line-0001", text: "Hi", ...pick } }).lines).toEqual([{ id: "line-0001", at: AT, who: "me", text: "Hi", ...pick }]);
+    expect(talk(say()).lines[0]).toEqual({ id: "line-0001", at: AT, who: "me", text: "Hello" });
+  });
+
   test("a call: an offer of a sane size", () => {
     const offer = (sdp: unknown, call: unknown = "call-0001") => readOps([{ op: "call", call, sdp }], "owner");
     expect(offer(`v=0${"a".repeat(SDP_MAX - 3)}`)).not.toBeNull();
@@ -213,5 +224,70 @@ describe("the branch a copy follows", () => {
     rmSync(at, { recursive: true });
     expect(await c.read("acme/plain")).toBe("nightly");
     expect(existsSync(join(c.root, "acme/plain", ".git", "index.lock"))).toBe(false);
+  });
+});
+
+describe("a public project that is not the owner's", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ideas-public-")), bin = join(dir, "bin"), LOG = join(dir, "git.log"), real = Bun.which("git")!, was = { ...process.env };
+  const git = (cwd: string, ...a: string[]) => { const r = Bun.spawnSync([real, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd, stderr: "pipe", env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } }); if (r.exitCode) throw new Error(`git ${a.join(" ")}: ${r.stderr}`); };
+  /** Each clone or fetch: what it was started with. */
+  const runs = () => readFileSync(LOG, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { args: string[]; env: Record<string, string> }).filter((r) => r.args.some((a) => ["clone", "fetch", "reset"].includes(a)));
+  function setUp(remote?: (name: string) => string) {
+    rmSync(LOG, { force: true }); mkdirSync(bin, { recursive: true }); mkdirSync(P("channels"), { recursive: true });
+    writeFileSync(P("config.toml"), ""); writeFileSync(P("channels", "public.md"), "---\nname: Projects\ngoal: g\nstatus: active\nrepos: acme/site\n---\n");
+    writeFileSync(join(bin, "git"), `#!${process.execPath}\nconst args = process.argv.slice(2);\nrequire("node:fs").appendFileSync(${JSON.stringify(LOG)}, JSON.stringify({ args, env: process.env }) + "\\n");\nprocess.exit(Bun.spawnSync([${JSON.stringify(real)}, ...args], { stdio: ["inherit", "inherit", "inherit"] }).exitCode);\n`);
+    writeFileSync(join(bin, "gh"), "#!/bin/sh\necho '[]'\n");
+    for (const f of ["git", "gh"]) chmodSync(join(bin, f), 0o755);
+    Object.assign(process.env, { PATH: `${bin}:${was.PATH}`, GIT_SSH_COMMAND: "ssh -i /secret/key", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraHeader", GIT_CONFIG_VALUE_0: "Authorization: secret" });
+    return ideaCode({ root: mkdtempSync(join(dir, "code-")), remote: remote ?? ((name) => `file://${dir}/hub/${name}.git`), install: dir });
+  }
+  for (const name of ["octo/router", "acme/site"]) { const at = join(dir, "hub", `${name}.git`); mkdirSync(at, { recursive: true }); git(at, "init", "-q", "-b", "main"); writeFileSync(join(at, "v.txt"), name); git(at, "add", "-A"); git(at, "commit", "-qm", "x"); }
+  afterAll(() => { for (const k of ["GIT_SSH_COMMAND", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"]) if (was[k] === undefined) delete process.env[k]; else process.env[k] = was[k]; process.env.PATH = was.PATH; for (const f of [dir, P("config.toml"), P("channels", "public.md")]) rmSync(f, { recursive: true, force: true }); });
+
+  test("is fetched by a git that knows nobody: no sign-in, no key, no settings of the owner's", async () => {
+    const c = setUp(), got = await c.get("Octo/Router", { allowPublic: true });
+    if (!isCopy(got)) throw new Error(got.why);
+    expect([got.name, readFileSync(join(got.dir, "v.txt"), "utf8")]).toEqual(["octo/router", "octo/router"]);
+    const old = new Date(Date.now() - 20 * 60_000); utimesSync(join(got.dir, ".git", "noob-fresh"), old, old);
+    await c.get("octo/router", { allowPublic: true });
+    const theirs = runs();
+    expect(theirs.map((r) => ["clone", "fetch", "reset"].find((w) => r.args.includes(w)))).toEqual(["clone", "fetch", "reset"]);
+    for (const { args, env } of theirs) {
+      expect(args).toContain("credential.helper=");
+      expect(args.join(" ")).not.toMatch(/gh auth|ssh\.allow/);
+      for (const flag of ["protocol.allow=never", "core.hooksPath=/dev/null", "core.symlinks=false", "submodule.recurse=false", "filter.lfs.smudge="]) expect(args).toContain(flag);
+      expect(env).toMatchObject({ HOME: c.root, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" });
+      expect(Object.keys(env).filter((k) => /^GIT_(SSH|CONFIG_(COUNT|KEY|VALUE))/.test(k))).toEqual([]);
+    }
+    // the owner's own goes with their sign-in, as before
+    expect(isCopy(await c.get("site", { allowPublic: true }))).toBe(true);
+    const own = runs().at(-1)!;
+    expect(own.args).toContain("credential.https://github.com.helper=!gh auth git-credential");
+    expect(own.env.HOME).toBe(process.env.HOME!);
+  });
+
+  test("goes over https alone, to GitHub", async () => {
+    const c = setUp((name) => `ssh://git@localhost:1/${name}`); // a remote of a test's own may be a file; nothing may be SSH
+    expect(await c.get("octo/router", { allowPublic: true })).toEqual({ name: "octo/router", why: "failed" });
+    expect(runs()[0]!.args.join(" ")).not.toContain("protocol.ssh");
+  });
+
+  test("is out of reach unless it is allowed, by its full name", async () => {
+    const c = setUp();
+    for (const [name, allowPublic] of [["octo/router", false], ["octo/router", undefined], ["router", true], ["-x/router", true], ["octo/..", true], ["octo/router/x", true], ["https://github.com/octo/router", true]] as const) expect(await c.get(name, { allowPublic })).toEqual({ name, why: "unknown" });
+    expect(existsSync(LOG)).toBe(false);
+  });
+
+  test("counts and goes like any other copy", async () => {
+    const c = setUp();
+    await c.get("octo/router", { allowPublic: true });
+    expect(c.here().map((x) => x.name)).toEqual(["octo/router"]);
+    expect(c.lines("octo/router/v.txt", "1")).toMatchObject({ lines: ["octo/router"] });
+    const old = new Date(Date.now() - 15 * 86_400_000), used = join(c.root, "octo/router/.git/noob-used");
+    utimesSync(used, old, old);
+    const free = c.hold(["octo/router"]); utimesSync(used, old, old);
+    await c.tidy(); expect(c.here()).toHaveLength(1); // somebody reads it
+    free();
+    await c.tidy(); expect(c.here()).toEqual([]);
   });
 });

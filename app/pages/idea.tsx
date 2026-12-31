@@ -2,13 +2,16 @@
 import { cleanup, computed, createMotion, effect, type InputRef, type JSX, keyboardFrame, List, type ListRef, platform, reduceMotion, safeArea, signal, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import { createDictation } from "../composer";
+import { boxModel, pickBoxModel } from "../connect";
 import type { Desk } from "../desk";
-import { ideasOn, linkedTasks } from "../hub";
+import { canAsk, ideasOn, linkedTasks } from "../hub";
 import { L } from "../i18n";
 import { BOARD, IdeaCard, IdeaCards } from "../idea-cards";
-import { type Busy, unanswered } from "../ideas";
+import { type Busy, type Picked, unanswered } from "../ideas";
 import type { Talk } from "../ideas-store";
 import { Fold } from "../message";
+import { ModelPicker } from "../model-pick";
+import { findModel, modelChoice } from "../models";
 import { Problem, stateText } from "../parts";
 import { releaseKeyboard } from "../reader";
 import { BarButton, BigKey, Button, Cap, colors, composerLook, controlFont, corner, dense, float, focusRing, H, Icon, IconButton, isDark, isWide, key, Live, press, raise, Ring, Row, Screen, size, T, Tooltip, touch, V, well } from "../ui";
@@ -76,7 +79,7 @@ function Words(props: { desk: Desk; talk: Talk; under: Under; inline: boolean })
   // ---- an answer that did not come
   const again = () => {
     const last = unanswered(idea()?.lines ?? []).at(-1);
-    return last && (() => talk.say(last.text)); // else the plan has its own key
+    return last && (() => talk.say(last.text, picked(desk, talk.id))); // else the plan has its own key
   };
 
   const row = (name: string): JSX.Element => {
@@ -147,6 +150,31 @@ function PlanCard(props: { desk: Desk; talk: Talk; at: number }) {
   );
 }
 
+// ---------------------------------------------------------------- who answers
+
+/** The primary says who answers here, and takes another one for a line. */
+const picks = (d: Desk) => { const s = d.hub.status(); return canAsk(s) ? s!.ideas?.model : undefined; };
+const pinned = (d: Desk, id: string) => (picks(d) ? boxModel(d.hub.status(), d.hub.cfg.url, `idea:${id}`) : undefined);
+/** What goes along with a line. */
+const picked = (d: Desk, id: string): Picked | undefined => untracked(() => { const c = pinned(d, id); return c && { model: c.id, ...(c.effort ? { effort: c.effort } : {}) }; });
+
+/** The model of this talk, on this device. */
+function Model(props: { desk: Desk; id: string }) {
+  const { desk, id } = props, pin = () => pinned(desk, id), pick = (c?: Parameters<typeof pickBoxModel>[2]) => pickBoxModel(desk.hub.cfg.url, `idea:${id}`, c);
+  return (
+    <If when={picks(desk)}>{(usual) => {
+      const main = () => findModel(desk.hub.status()?.chat ?? [], usual()) ?? modelChoice(usual());
+      return (
+        // on a phone the words of the talk pass under it
+        <View style={{ alignSelf: "flex-start", maxWidth: "100%", ...(dense() ? {} : { paddingHorizontal: 8, borderRadius: 22, ...float(true) }) }}>
+          <ModelPicker testID="idea-model" title={L("Model for this talk", "这段想法用的模型")} choices={desk.hub.status()?.chat ?? []} compact defaultId={usual()} selected={pin()?.id} effort={pin()?.effort}
+            inherited={pin() ? undefined : main()} label={pin() ? undefined : main().name} onPick={pick} onReset={() => pick()} resetLabel={L(`Follow default · ${main().name}`, `跟随默认 · ${main().name}`)} />
+        </View>
+      );
+    }}</If>
+  );
+}
+
 // ---------------------------------------------------------------- the field
 
 /** Why nothing can be sent now; "" when it can. */
@@ -165,7 +193,7 @@ function Field(props: { desk: Desk; talk: Talk; focus: boolean; call?: () => voi
   let input: InputRef | undefined, caret: { start: number; end: number } | null = null;
   const speech = createDictation(box, () => caret, (at) => input?.setSelection(at, at)), heard = () => speech.state() !== "off";
   const why = () => cannot(desk), ready = () => !!box.text().trim() && !why();
-  const send = () => { if (!untracked(ready)) return; speech.stop(true); const text = untracked(box.text); desk.boxes.clear(box); talk.say(text); input?.focus(); };
+  const send = () => { if (!untracked(ready)) return; speech.stop(true); const text = untracked(box.text); desk.boxes.clear(box); talk.say(text, picked(desk, talk.id)); input?.focus(); };
   /** With nothing written, the key of a question that is being answered stops it. What is written or being said goes into that answer. */
   const stops = () => !box.text().trim() && !heard() && !!talk.busy() && talk.busy() !== "give" && !talk.unsent().length && !!unanswered(talk.idea()?.lines ?? []).length;
   const line = touch ? 24 : 21, high = () => (dense() ? 44 : 60), knob = () => (dense() ? 32 : 46), edge = () => (high() - knob()) / 2;
@@ -175,6 +203,7 @@ function Field(props: { desk: Desk; talk: Talk; focus: boolean; call?: () => voi
         // on a phone the words of the talk pass under it
         <View role="status" accessibilityLiveRegion="polite" style={{ alignSelf: "center", ...(dense() ? {} : { paddingHorizontal: 16, paddingVertical: 8, borderRadius: 18, ...float(true) }) }}><T testID="idea-why" t="subh" c={dense() ? colors.muted : colors.text} align="center">{text()}</T></View>
       )}</If>
+      <Model desk={desk} id={talk.id} />
       <H gap={10} style={{ alignItems: "flex-end" }}>
         <H style={{ flex: 1, minHeight: high(), alignItems: "flex-end", ...(dense() ? composerLook() : { borderRadius: high() / 2, borderCurve: "continuous", ...raise(), ...(isDark() ? { backgroundColor: colors.raised } : {}) }) }}>
           <Input testID="idea-field" ref={(r) => { input = r; }} multiline autoComplete="off" autoFocus={props.focus} accessibilityLabel={L("Write to Noob", "写给 Noob")} placeholder={heard() ? L("Listening…", "正在听…") : L("Think out loud", "想到什么写什么")}

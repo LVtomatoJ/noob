@@ -1,10 +1,16 @@
 // Ideas ("想法"): a place to think aloud with Noob, by typing or on a call, apart from the chat and its tasks. A talk is its
 // words and its cards, each card one block (app/blocks.ts). This file is the whole of what a talk is and how it changes: the
 // Worker (cloud/src/ideas.ts), the local server (src/idea-store.ts), the demo, the app and the primary's engine
-// (src/ideas.ts) all keep it by these rules. No UI and no runtime imports beyond the blocks. docs/ideas.md has the routes.
+// (src/ideas.ts) all keep it by these rules. No UI and no runtime imports beyond the blocks and models. docs/ideas.md has the routes.
 import { type Block, readBlock } from "./blocks";
+import { chatFields, type Effort } from "./models";
 
-export type Line = { id: string; at: string; who: "me" | "noob"; text: string; /** Said on a call. */ spoken?: true; /** Noob's: the last of the owner's lines that it answers. */ re?: string };
+/** The model the owner picked for a line, "cli:model", and how hard it thinks. Absent: the usual one. */
+export type Picked = { model?: string; effort?: Effort };
+/** What of it is in order. One that is not costs the pick, never the words. */
+const picked = (l: { model?: unknown; effort?: unknown }): Picked => chatFields(undefined, l.model, undefined, l.effort);
+
+export type Line = { id: string; at: string; who: "me" | "noob"; text: string; /** Said on a call. */ spoken?: true; /** Noob's: the last of the owner's lines that it answers. */ re?: string } & Picked;
 /** `turn`: the owner's line it was last drawn for. */
 export type Card = Block & { turn?: string };
 /** What the owner hands over. `repo`: the project it changes, "owner/name". */
@@ -22,7 +28,7 @@ export type IdeaHead = Pick<Idea, "id" | "rev" | "title" | "made" | "at"> & { /*
 
 /** What the owner does. `stop`, `call` and `hang` pass through to the primary and are never kept. */
 export type OwnerOp =
-  | { op: "say"; line: { id: string; text: string } }
+  | { op: "say"; line: { id: string; text: string } & Picked }
   /** Leave the question that is being answered, and take back a plan that is about to be handed over. */
   | { op: "stop" }
   /** Hand the last plan over. The primary waits some seconds before it does (`busy: "give"`). */
@@ -80,7 +86,7 @@ export function readCards(v: unknown): Card[] {
 function readOwner(o: Record<string, unknown>): OwnerOp | null {
   const call = id(o.call);
   switch (o.op) {
-    case "say": { const l = obj(o.line), key = id(l.id), text = str(l.text, LINE_MAX); return key && text ? { op: "say", line: { id: key, text } } : null; }
+    case "say": { const l = obj(o.line), key = id(l.id), text = str(l.text, LINE_MAX); return key && text ? { op: "say", line: { id: key, text, ...picked(l) } } : null; }
     case "stop": case "give": case "drop": case "back": return { op: o.op };
     case "call": return call && typeof o.sdp === "string" && o.sdp.startsWith("v=0") && o.sdp.length <= SDP_MAX ? { op: "call", call, sdp: o.sdp } : null;
     case "hang": return call ? { op: "hang", call } : null;
@@ -92,7 +98,7 @@ function readHost(o: Record<string, unknown>): HostOp | null {
   switch (o.op) {
     case "said": {
       const l = obj(o.line), key = id(l.id), re = id(l.re), text = str(l.text, LINE_MAX), at = str(l.at, 40);
-      return key && text && !Number.isNaN(Date.parse(at)) ? { op: "said", line: { id: key, at, who: l.who === "me" ? "me" : "noob", text, ...(l.spoken === true ? { spoken: true as const } : {}), ...(re ? { re } : {}) } } : null;
+      return key && text && !Number.isNaN(Date.parse(at)) ? { op: "said", line: { id: key, at, who: l.who === "me" ? "me" : "noob", text, ...(l.spoken === true ? { spoken: true as const } : {}), ...(re ? { re } : {}), ...picked(l) } } : null;
     }
     case "cards": {
       const cards = readCards(o.cards), title = str(o.title, 60);
@@ -134,7 +140,7 @@ export function applyIdea(was: Idea, ops: IdeaOp[], at: string): Idea {
     x = { ...x, lines: x.lines.toSpliced(to, 0, line).slice(-LINES_MAX), title: x.title || clip(line.text, 24), failed: undefined };
   };
   for (const o of ops) switch (o.op) {
-    case "say": say({ id: o.line.id, at, who: "me", text: o.line.text }); break;
+    case "say": say({ id: o.line.id, at, who: "me", text: o.line.text, ...picked(o.line) }); break;
     case "said": say(o.line); break;
     case "cards": x = { ...x, cards: o.cards, now: o.now, title: o.title || x.title }; break;
     // one that became a task stays, one that did not makes room for the next

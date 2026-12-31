@@ -2,11 +2,12 @@
 import { describe, expect, open, test } from "nsh/test";
 import type { Scene } from "./idea-page.fixture";
 import type { HostOp } from "./ideas";
+import type { ModelChoice } from "./models";
 import { go } from "./testing";
 
 const PHONE = { platform: "ios", width: 402, height: 874 } as const, WINDOW = { platform: "macos", width: 1440, height: 900 } as const;
 const BOTH = [["phone", PHONE], ["window", WINDOW]] as const;
-type Sent = { op: string; line?: { id: string; text: string } };
+type Sent = { op: string; line?: { id: string; text: string; model?: string; effort?: string } };
 
 async function start(size: { platform: "ios" | "macos"; width: number; height: number }, scene: Scene, over: { reducedMotion?: boolean } = {}) {
   const ops: Sent[] = [], opened: unknown[] = [];
@@ -29,6 +30,10 @@ async function start(size: { platform: "ios" | "macos"; width: number; height: n
   const front = () => Array.from({ length: 12 }, (_, i) => i).find((i) => app.shows(`id:idea-card-${i}`) && Math.abs(box(`idea-card-${i}`).x - 30) < 2);
   return { app, ops, opened, primary, cards, say, box, front };
 }
+const LONG: ModelChoice = { id: "agy:some-very-long-model-name-preview", name: "Some Very Long Model Name With Everything 12.5 Preview (Extended)", deep: true };
+const CHAT: ModelChoice[] = [{ id: "claude:claude-haiku-5-5", name: "Haiku 5.5", fast: true }, { id: "claude:claude-opus-5-6", name: "Opus 5.6", deep: true }, { id: "claude:claude-sonnet-5-6", name: "Sonnet 5.6", deep: true, efforts: ["low", "high"], defaultEffort: "low" }, LONG];
+/** A primary that takes a model with a line; the chat's own usual one is another. */
+const MODELS = { chat: CHAT, ideas: { call: true, model: "claude:claude-opus-5-6" }, hub: { online: true, ideas: true, asks: true, effort: true } };
 const noob = (text: string, id = "line-0100"): HostOp => ({ op: "said", line: { id, at: "2026-01-05T08:01:00Z", who: "noob", text } });
 
 for (const [name, size] of BOTH) describe(`a talk in a ${name}`, () => {
@@ -62,6 +67,37 @@ for (const [name, size] of BOTH) describe(`a talk in a ${name}`, () => {
     await primary(noob("About ten rows a question."));
     expect([app.shows("id:idea-busy"), app.shows("id:idea-failed")]).toEqual([false, false]);
     expect(app.texts("id:idea-answer").at(-1)).toBe("About ten rows a question.");
+  });
+
+  test("who answers can be picked for this talk, goes along with each line, and goes back to the usual one", async () => {
+    const { app, say, primary, ops } = await start(size, { talk: "short", status: MODELS });
+    expect(app.accessibility("id:idea-model")!.label).toBe("Model: Opus 5.6");
+    await say("One"); await primary(noob("Yes."));
+    await app.press("id:idea-model"); await app.press("id:idea-model-claude:claude-sonnet-5-6"); await app.wait(300);
+    expect([app.shows("id:idea-model-panel"), app.accessibility("id:idea-model")!.label]).toEqual([false, "Model: Sonnet 5.6"]);
+    await say("Two"); await primary(noob("Yes.", "line-0101"));
+    await app.press("id:idea-model"); await app.press("id:idea-model-effort"); await app.press("id:idea-model-effort-high"); await app.wait(300);
+    await say("Three"); await primary({ op: "failed", text: "No room left." });
+    await app.press("id:idea-failed >> text:Try again"); // with the same model
+    await app.waitUntil(() => ops.length === 4);
+    await primary(noob("Yes.", "line-0102"));
+    await app.press("id:idea-model");
+    expect(app.texts("id:idea-model-reset").join()).toContain("Follow default · Opus 5.6");
+    await app.press("id:idea-model-reset"); await app.wait(300);
+    await say("Four");
+    await app.waitUntil(() => ops.length === 5);
+    expect(ops.map((o) => [o.line!.text, o.line!.model, o.line!.effort])).toEqual([["One", undefined, undefined], ["Two", "claude:claude-sonnet-5-6", undefined], ["Three", "claude:claude-sonnet-5-6", "high"], ["Three", "claude:claude-sonnet-5-6", "high"], ["Four", undefined, undefined]]);
+  });
+
+  test("the picker has its own line above the field, however long the name, and is not there on an older primary", async () => {
+    const { app, box } = await start(size, { talk: "short", status: { ...MODELS, ideas: { call: true, model: LONG.id } } }), at = box("idea-model"), field = box("idea-field");
+    expect([at.x >= 0, at.x + at.width <= size.width, at.y + at.height <= field.y]).toEqual([true, true, true]);
+    if (size === PHONE) expect(at.height).toBeGreaterThanOrEqual(44);
+    await app.host.send("status", { ideas: { call: true } }); await app.wait(100);
+    expect(app.shows("id:idea-model")).toBe(false);
+    expect(box("idea-field").width).toBe(field.width); // the words have as much room with it as without
+    await app.host.send("status", { ideas: MODELS.ideas, chat: [] }); await app.wait(100);
+    expect(app.shows("id:idea-model")).toBe(false);
   });
 
   test("a miss after the answer asks for nothing by itself: no plan, no line said again", async () => {

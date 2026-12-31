@@ -1,5 +1,5 @@
-// The code Ideas may read: shallow copies of the owner's projects in <home>/ideas/code, fetched when a question needs one
-// (docs/ideas.md). A copy is text to read and nothing else: nothing in it is ever run.
+// The code Ideas may read: shallow copies of the owner's projects, and of public ones they name, in <home>/ideas/code, fetched
+// when a question needs one (docs/ideas.md). A copy is text to read and nothing else: nothing in it is ever run.
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readdir, rm, stat, statfs } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
@@ -11,7 +11,7 @@ import { releaseChannel } from "./release-channel";
 export type Project = { /** "owner/name" */ name: string; /** What the owner calls it, or what it says about itself. */ about?: string };
 /** `at`: when it was last like the project itself. */
 export type Copy = { name: string; dir: string; at: number };
-export type Missing = { name: string; /** Not one of the owner's; no room for it; it could not be fetched. */ why: "unknown" | "full" | "failed" };
+export type Missing = { name: string; /** Not one of the owner's, nor a public one they named; no room for it; it could not be fetched. */ why: "unknown" | "full" | "failed" };
 export const isCopy = (x: Copy | Missing): x is Copy => "dir" in x;
 
 const NAME = /^[A-Za-z0-9][\w-]{0,38}\/(?!\.{1,2}$)[\w.-]{1,100}$/;
@@ -35,12 +35,23 @@ export function ideaCode(o: { root?: string; remote?: (name: string) => string; 
 
   // No hook, filter, watcher, link or submodule of a copy does anything, and nobody is ever asked for a password.
   // The owner's own git may turn an address on GitHub into one over SSH.
-  const SAFE = ["protocol.allow=never", ...(o.remote ? ["file"] : ["https", "ssh"]).map((p) => `protocol.${p}.allow=always`), "core.hooksPath=/dev/null", "core.fsmonitor=false", "core.symlinks=false", "submodule.recurse=false",
-    "filter.lfs.smudge=", "filter.lfs.process=", "filter.lfs.required=false", ...(which("gh") ? ["credential.https://github.com.helper=!gh auth git-credential"] : [])].flatMap((c) => ["-c", c]);
-  /** "" when it worked, else what git said. `tight`: ended as soon as the disk runs low. */
-  async function git(args: string[], cwd: string, ms: number, tight = false): Promise<string> {
-    const p = Bun.spawn(["git", ...SAFE, ...args], { cwd, stdin: "ignore", stdout: "ignore", stderr: "pipe", detached: process.platform !== "win32",
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", SSH_ASKPASS: "", LC_ALL: "C", SSH_ASKPASS_REQUIRE: "never", GCM_INTERACTIVE: "never", GIT_LFS_SKIP_SMUDGE: "1" } });
+  const safe = (...more: string[]) => ["protocol.allow=never", "core.hooksPath=/dev/null", "core.fsmonitor=false", "core.symlinks=false", "submodule.recurse=false",
+    "filter.lfs.smudge=", "filter.lfs.process=", "filter.lfs.required=false", ...more].flatMap((c) => ["-c", c]);
+  const over = (...protocols: string[]) => (o.remote ? ["file"] : protocols).map((p) => `protocol.${p}.allow=always`);
+  const SAFE = safe(...over("https", "ssh"), ...(which("gh") ? ["credential.https://github.com.helper=!gh auth git-credential"] : []));
+  /** What a command prints; "" when it fails. */
+  const run = async (...cmd: string[]) => { try { const p = Bun.spawn(cmd, { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 15_000, env: { ...process.env, GH_PROMPT_DISABLED: "1" } }); return (await new Response(p.stdout).text()).trim(); } catch { return ""; } };
+  /** For a project that is not the owner's, git knows nobody: no helper, no SSH key, and no home, where a `.netrc`, a header or a
+   *  rewritten address would sign in as them. Of their settings only the way out is kept. */
+  async function nobody(): Promise<{ safe: string[]; env: Record<string, string | undefined> }> {
+    const proxy = await run("git", "config", "--get-urlmatch", "http.proxy", "https://github.com/");
+    return { safe: safe(...over("https"), "credential.helper=", ...(proxy ? [`http.proxy=${proxy}`] : [])),
+      env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_(CONFIG|SSH)/i.test(k))), HOME: root, USERPROFILE: root, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } };
+  }
+  /** "" when it worked, else what git said. `as`: how it goes there. `tight`: ended as soon as the disk runs low. */
+  async function git(as: { safe: string[]; env: Record<string, string | undefined> }, args: string[], cwd: string, ms: number, tight = false): Promise<string> {
+    const p = Bun.spawn(["git", ...as.safe, ...args], { cwd, stdin: "ignore", stdout: "ignore", stderr: "pipe", detached: process.platform !== "win32",
+      env: { ...as.env, GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", SSH_ASKPASS: "", LC_ALL: "C", SSH_ASKPASS_REQUIRE: "never", GCM_INTERACTIVE: "never", GIT_LFS_SKIP_SMUDGE: "1" } });
     const late = setTimeout(() => stopGroup(p), ms);
     const low = tight ? setInterval(() => void room().then((free) => { if (free < ROOM / 2) stopGroup(p); }), 2000) : undefined;
     const said = await new Response(p.stderr).text();
@@ -97,7 +108,6 @@ export function ideaCode(o: { root?: string; remote?: (name: string) => string; 
   let own: Promise<string> | undefined;
   /** Noob's own repository, by where this installation came from. GitHub may know it under a newer name than the one in its address. */
   const itself = () => own ??= (async () => {
-    const run = async (...cmd: string[]) => { try { const p = Bun.spawn(cmd, { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 15_000, env: { ...process.env, GH_PROMPT_DISABLED: "1" } }); return (await new Response(p.stdout).text()).trim(); } catch { return ""; } };
     const name = /github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(await run("git", "-C", o.install ?? CODE, "remote", "get-url", "origin"))?.[1] ?? "";
     return (name && which("gh") && await run("gh", "repo", "view", name, "--json", "nameWithOwner", "--jq", ".nameWithOwner") || name).toLowerCase();
   })();
@@ -107,14 +117,15 @@ export function ideaCode(o: { root?: string; remote?: (name: string) => string; 
   const onBranch = async (branch: string, run: (branch: string) => Promise<string>) => { const said = await run(branch); return branch !== "HEAD" && /remote branch \S+ not found|couldn't find remote ref/i.test(said) ? run("HEAD") : said; };
   /** When fetching a newer one failed last: without a network not every question waits for that again. */
   const failed = new Map<string, number>();
-  async function fetchCopy(name: string): Promise<Copy | Missing> {
+  async function fetchCopy(name: string, theirs: boolean): Promise<Copy | Missing> {
     const dir = join(root, name), fresh = mark(dir, "fresh"), copy = () => ({ name, dir, at: when(fresh) }), branch = await branchOf(name);
+    const as = theirs ? { safe: SAFE, env: process.env } : await nobody();
     if (existsSync(fresh)) {
       if (Date.now() - when(fresh) < FRESH_MS && (readIf(mark(dir, "branch")) || "HEAD") === branch || held.get(name) || Date.now() - (failed.get(name) ?? 0) < AGAIN_MS) return copy();
       for (const lock of ["index.lock", "shallow.lock"]) rmSync(join(dir, ".git", lock), { force: true }); // of a git that was ended here
-      if (await onBranch(branch, (b) => git(["fetch", "--depth", "1", "--no-tags", "--no-recurse-submodules", "origin", b === "HEAD" ? b : `refs/heads/${b}`], dir, 12_000))) { failed.set(name, Date.now()); return copy(); } // the old one, with its date
+      if (await onBranch(branch, (b) => git(as, ["fetch", "--depth", "1", "--no-tags", "--no-recurse-submodules", "origin", b === "HEAD" ? b : `refs/heads/${b}`], dir, 12_000))) { failed.set(name, Date.now()); return copy(); } // the old one, with its date
       if (held.get(name)) return copy(); // somebody began to read it meanwhile
-      if (!await git(["reset", "--hard", "--quiet", "FETCH_HEAD"], dir, 30_000)) { writeFileSync(mark(dir, "branch"), branch); writeFileSync(fresh, ""); return copy(); }
+      if (!await git(as, ["reset", "--hard", "--quiet", "FETCH_HEAD"], dir, 30_000)) { writeFileSync(mark(dir, "branch"), branch); writeFileSync(fresh, ""); return copy(); }
       await rm(dir, { recursive: true, force: true }); // half of the old and half of the new is worse than none
     }
     mkdirSync(join(root, dirname(name)), { recursive: true, mode: 0o700 });
@@ -122,7 +133,7 @@ export function ideaCode(o: { root?: string; remote?: (name: string) => string; 
     if (await room() < ROOM) return { name, why: "full" };
     const tmp = join(root, `.new-${crypto.randomUUID()}`);
     try {
-      const said = await onBranch(branch, (b) => git(["clone", "--quiet", "--depth", "1", ...(b === "HEAD" ? [] : ["--branch", b]), "--single-branch", "--no-tags", "--no-recurse-submodules", "--", remote(name), tmp], root, 120_000, true));
+      const said = await onBranch(branch, (b) => git(as, ["clone", "--quiet", "--depth", "1", ...(b === "HEAD" ? [] : ["--branch", b]), "--single-branch", "--no-tags", "--no-recurse-submodules", "--", remote(name), tmp], root, 120_000, true));
       if (said) { console.error(`ideas: no copy of ${name}: ${said}`); return { name, why: "failed" }; }
       writeFileSync(mark(tmp, "branch"), branch);
       for (const what of ["used", "fresh"] as const) writeFileSync(mark(tmp, what), "");
@@ -132,11 +143,13 @@ export function ideaCode(o: { root?: string; remote?: (name: string) => string; 
       return copy();
     } finally { await rm(tmp, { recursive: true, force: true }).catch(() => {}); }
   }
-  /** A copy of the project as it is now, or as it was when it could last be fetched. One git at a time for each. */
-  async function get(asked: string): Promise<Copy | Missing> {
-    const low = asked.toLowerCase(), name = (await projects()).find((p) => p.name.toLowerCase() === low || p.name.toLowerCase().endsWith(`/${low}`))?.name;
+  /** A copy of the project as it is now, or as it was when it could last be fetched. One git at a time for each.
+   *  `allowPublic`: also one that is not the owner's, if everybody may read it. Whoever says so knows that the owner asked for it. */
+  async function get(asked: string, { allowPublic = false } = {}): Promise<Copy | Missing> {
+    const low = asked.toLowerCase(), own = (await projects()).find((p) => p.name.toLowerCase() === low || p.name.toLowerCase().endsWith(`/${low}`))?.name;
+    const name = own ?? (allowPublic && NAME.test(asked) ? low : undefined); // in one spelling, or there would be a copy for each
     if (!name) return { name: asked, why: "unknown" };
-    const now = working.get(name) ?? fetchCopy(name).catch((e): Missing => { console.error(`ideas: no copy of ${name}: ${e}`); return { name, why: "failed" }; }).finally(() => working.delete(name));
+    const now = working.get(name) ?? fetchCopy(name, !!own).catch((e): Missing => { console.error(`ideas: no copy of ${name}: ${e}`); return { name, why: "failed" }; }).finally(() => working.delete(name));
     working.set(name, now);
     return now;
   }
