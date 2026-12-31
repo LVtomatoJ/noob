@@ -124,7 +124,7 @@ export function createDemoIdeas(o: { iso: (agoMin?: number) => string; push: (fr
   function plan(id: string, on: Later, go: boolean) {
     change(id, [{ op: "busy", busy: "plan" }]);
     on(2200, () => {
-      change(id, [say(go ? L("Here is the plan. I am handing it over.", "理好了，这就交出去。") : L("Here is the plan.", "理好了。")), { op: "planned", plan: planOf(talks.get(id), go) }, { op: "busy", busy: "" }]);
+      change(id, [say(go ? L("Here is the plan. I am handing it over: the result will show up in Chat and on the task's page.", "理好了，这就交出去，结果会发在对话和任务页里。") : L("Here is the plan.", "理好了。")), { op: "planned", plan: planOf(talks.get(id), go) }, { op: "busy", busy: "" }]);
       if (go) give(id, on);
     });
   }

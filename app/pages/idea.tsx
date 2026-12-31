@@ -3,12 +3,13 @@ import { cleanup, computed, createMotion, effect, type InputRef, type JSX, keybo
 import { Input } from "nsh/base";
 import { createDictation } from "../composer";
 import type { Desk } from "../desk";
-import { ideasOn } from "../hub";
+import { ideasOn, linkedTasks } from "../hub";
 import { L } from "../i18n";
 import { BOARD, IdeaCard, IdeaCards } from "../idea-cards";
 import { type Busy, unanswered } from "../ideas";
 import type { Talk } from "../ideas-store";
-import { Problem } from "../parts";
+import { Fold } from "../message";
+import { Problem, stateText } from "../parts";
 import { releaseKeyboard } from "../reader";
 import { BarButton, BigKey, Button, Cap, colors, composerLook, controlFont, corner, dense, float, focusRing, H, Icon, IconButton, isDark, isWide, key, Live, press, raise, Ring, Row, Screen, size, T, Tooltip, touch, V, well } from "../ui";
 import type { Calls } from "../route";
@@ -90,7 +91,7 @@ function Words(props: { desk: Desk; talk: Talk; under: Under; inline: boolean })
       <V gap={7} style={{ alignItems: "flex-end" }}>
         {/* a width, not a limit, as in the chat: under a limit alone a long text is measured as wide as the row */}
         <View style={{ width: "84%", alignItems: "flex-end" }}>
-          <View style={{ maxWidth: "100%", paddingHorizontal: dense() ? 14 : 18, paddingVertical: dense() ? 9 : 11, borderRadius: dense() ? 16 : 24, borderCurve: "continuous", ...raise() }}><T select testID="idea-said" label={`${L("You", "你")}: ${l.text}`}>{l.text}</T></View>
+          <View style={{ maxWidth: "100%", paddingHorizontal: dense() ? 14 : 18, paddingVertical: dense() ? 9 : 11, borderRadius: dense() ? 16 : 24, borderCurve: "continuous", ...raise() }}><Fold id={id} text={l.text}><T select testID="idea-said" label={`${L("You", "你")}: ${l.text}`}>{l.text}</T></Fold></View>
         </View>
         <If when={talk.unsent().find((u) => u.id === id)?.failed}><Problem testID="idea-unsent" text={L("Not sent", "没有发出去")} again={() => talk.again(id)} /></If>
       </V>
@@ -117,6 +118,8 @@ function Words(props: { desk: Desk; talk: Talk; under: Under; inline: boolean })
 
 function PlanCard(props: { desk: Desk; talk: Talk; at: number }) {
   const { talk, desk } = props, plans = () => talk.idea()?.plans ?? [], plan = () => plans()[props.at];
+  /** How its task stands; "" once the status no longer names it. */
+  const stands = () => { const t = linkedTasks(desk.hub.status(), undefined, plan()?.task)[0]; return t ? stateText(t.state || "active") : ""; };
   const pad = () => (dense() ? 18 : 22);
   return (
     <View testID="idea-plan" role="group" accessibilityLabel={plan()?.title} style={{ borderRadius: corner.card, borderCurve: "continuous", ...raise() }}>
@@ -138,7 +141,7 @@ function PlanCard(props: { desk: Desk; talk: Talk; at: number }) {
             </H>
           </If>
         </V>
-        <If when={plan()?.task}>{(id) => <Row testID="idea-task" icon="today" title={L(`Handed over as ${id()}`, `已交代：${id()}`)} go onPress={() => desk.open({ name: "task", id: id() })} />}</If>
+        <If when={plan()?.task}>{(id) => <Row testID="idea-task" icon="today" title={L(`Handed over as ${id()}`, `已交代：${id()}`)} sub={stands()} go onPress={() => desk.open({ name: "task", id: id() })} />}</If>
       </View>
     </View>
   );

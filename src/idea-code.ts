@@ -5,7 +5,8 @@ import { readdir, rm, stat, statfs } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import { type Block, readBlock } from "../app/blocks";
 import { channels } from "./channels";
-import { HOME_DIR, readIf, which } from "./core";
+import { CODE, HOME_DIR, readIf, which } from "./core";
+import { releaseChannel } from "./release-channel";
 
 export type Project = { /** "owner/name" */ name: string; /** What the owner calls it, or what it says about itself. */ about?: string };
 /** `at`: when it was last like the project itself. */
@@ -26,10 +27,10 @@ export function stopGroup(p: { pid: number; exitCode: number | null; kill(s?: an
   p.kill("SIGKILL");
 }
 
-/** `remote`: where a project is fetched from, for tests. */
-export function ideaCode(o: { root?: string; remote?: (name: string) => string } = {}) {
+/** `remote`: where a project is fetched from, `install`: where this Noob runs from. Both for tests. */
+export function ideaCode(o: { root?: string; remote?: (name: string) => string; install?: string } = {}) {
   const root = o.root ?? join(HOME_DIR, "ideas", "code"), remote = o.remote ?? ((name: string) => `https://github.com/${name}.git`);
-  const mark = (dir: string, what: "fresh" | "used" | "size") => join(dir, ".git", `noob-${what}`);
+  const mark = (dir: string, what: "fresh" | "used" | "size" | "branch") => join(dir, ".git", `noob-${what}`);
   const when = (f: string) => { try { return statSync(f).mtimeMs; } catch { return 0; } };
 
   // No hook, filter, watcher, link or submodule of a copy does anything, and nobody is ever asked for a password.
@@ -39,7 +40,7 @@ export function ideaCode(o: { root?: string; remote?: (name: string) => string }
   /** "" when it worked, else what git said. `tight`: ended as soon as the disk runs low. */
   async function git(args: string[], cwd: string, ms: number, tight = false): Promise<string> {
     const p = Bun.spawn(["git", ...SAFE, ...args], { cwd, stdin: "ignore", stdout: "ignore", stderr: "pipe", detached: process.platform !== "win32",
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", SSH_ASKPASS: "", SSH_ASKPASS_REQUIRE: "never", GCM_INTERACTIVE: "never", GIT_LFS_SKIP_SMUDGE: "1" } });
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", SSH_ASKPASS: "", LC_ALL: "C", SSH_ASKPASS_REQUIRE: "never", GCM_INTERACTIVE: "never", GIT_LFS_SKIP_SMUDGE: "1" } });
     const late = setTimeout(() => stopGroup(p), ms);
     const low = tight ? setInterval(() => void room().then((free) => { if (free < ROOM / 2) stopGroup(p); }), 2000) : undefined;
     const said = await new Response(p.stderr).text();
@@ -93,16 +94,27 @@ export function ideaCode(o: { root?: string; remote?: (name: string) => string }
     for (const e of await readdir(dir, { withFileTypes: true }).catch(() => [])) n += e.isDirectory() ? await size(join(dir, e.name)) : (await stat(join(dir, e.name)).catch(() => null))?.size ?? 0;
     return n;
   }
+  let own: Promise<string> | undefined;
+  /** Noob's own repository, by where this installation came from. GitHub may know it under a newer name than the one in its address. */
+  const itself = () => own ??= (async () => {
+    const run = async (...cmd: string[]) => { try { const p = Bun.spawn(cmd, { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 15_000, env: { ...process.env, GH_PROMPT_DISABLED: "1" } }); return (await new Response(p.stdout).text()).trim(); } catch { return ""; } };
+    const name = /github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(await run("git", "-C", o.install ?? CODE, "remote", "get-url", "origin"))?.[1] ?? "";
+    return (name && which("gh") && await run("gh", "repo", "view", name, "--json", "nameWithOwner", "--jq", ".nameWithOwner") || name).toLowerCase();
+  })();
+  /** What a copy follows: the project's own first branch, except for Noob itself in a fleet on Nightly. */
+  const branchOf = async (name: string) => (releaseChannel() === "nightly" && await itself() === name.toLowerCase() ? "nightly" : "HEAD");
+  /** Tries that branch, and the first one where there is none of that name. */
+  const onBranch = async (branch: string, run: (branch: string) => Promise<string>) => { const said = await run(branch); return branch !== "HEAD" && /remote branch \S+ not found|couldn't find remote ref/i.test(said) ? run("HEAD") : said; };
   /** When fetching a newer one failed last: without a network not every question waits for that again. */
   const failed = new Map<string, number>();
   async function fetchCopy(name: string): Promise<Copy | Missing> {
-    const dir = join(root, name), fresh = mark(dir, "fresh"), copy = () => ({ name, dir, at: when(fresh) });
+    const dir = join(root, name), fresh = mark(dir, "fresh"), copy = () => ({ name, dir, at: when(fresh) }), branch = await branchOf(name);
     if (existsSync(fresh)) {
-      if (Date.now() - when(fresh) < FRESH_MS || held.get(name) || Date.now() - (failed.get(name) ?? 0) < AGAIN_MS) return copy();
+      if (Date.now() - when(fresh) < FRESH_MS && (readIf(mark(dir, "branch")) || "HEAD") === branch || held.get(name) || Date.now() - (failed.get(name) ?? 0) < AGAIN_MS) return copy();
       for (const lock of ["index.lock", "shallow.lock"]) rmSync(join(dir, ".git", lock), { force: true }); // of a git that was ended here
-      if (await git(["fetch", "--depth", "1", "--no-tags", "--no-recurse-submodules", "origin", "HEAD"], dir, 12_000)) { failed.set(name, Date.now()); return copy(); } // the old one, with its date
+      if (await onBranch(branch, (b) => git(["fetch", "--depth", "1", "--no-tags", "--no-recurse-submodules", "origin", b === "HEAD" ? b : `refs/heads/${b}`], dir, 12_000))) { failed.set(name, Date.now()); return copy(); } // the old one, with its date
       if (held.get(name)) return copy(); // somebody began to read it meanwhile
-      if (!await git(["reset", "--hard", "--quiet", "FETCH_HEAD"], dir, 30_000)) { writeFileSync(fresh, ""); return copy(); }
+      if (!await git(["reset", "--hard", "--quiet", "FETCH_HEAD"], dir, 30_000)) { writeFileSync(mark(dir, "branch"), branch); writeFileSync(fresh, ""); return copy(); }
       await rm(dir, { recursive: true, force: true }); // half of the old and half of the new is worse than none
     }
     mkdirSync(join(root, dirname(name)), { recursive: true, mode: 0o700 });
@@ -110,8 +122,9 @@ export function ideaCode(o: { root?: string; remote?: (name: string) => string }
     if (await room() < ROOM) return { name, why: "full" };
     const tmp = join(root, `.new-${crypto.randomUUID()}`);
     try {
-      const said = await git(["clone", "--quiet", "--depth", "1", "--single-branch", "--no-tags", "--no-recurse-submodules", "--", remote(name), tmp], root, 120_000, true);
+      const said = await onBranch(branch, (b) => git(["clone", "--quiet", "--depth", "1", ...(b === "HEAD" ? [] : ["--branch", b]), "--single-branch", "--no-tags", "--no-recurse-submodules", "--", remote(name), tmp], root, 120_000, true));
       if (said) { console.error(`ideas: no copy of ${name}: ${said}`); return { name, why: "failed" }; }
+      writeFileSync(mark(tmp, "branch"), branch);
       for (const what of ["used", "fresh"] as const) writeFileSync(mark(tmp, what), "");
       await rm(dir, { recursive: true, force: true });
       renameSync(tmp, dir);

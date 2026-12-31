@@ -1,7 +1,7 @@
 // Ideas: the page with the talks, the way to it, and what the device keeps of a talk (ideas-store.fixture.tsx has it without a page).
 import { describe, expect, open, test } from "nsh/test";
 import { appMenu, type MenuApp, type MenuChat } from "./app-menu";
-import { applyIdea, headOf, type HostOp, type Idea, type IdeaOp, newIdea, type OwnerOp } from "./ideas";
+import { applyIdea, headOf, type HostOp, type Idea, type IdeaOp, LINE_MAX, newIdea, type OwnerOp } from "./ideas";
 import { go, hub, status, STORAGE, URL } from "./testing";
 
 const phone = { width: 402, height: 874, platform: "ios" as const, storage: STORAGE, clock: {} };
@@ -260,6 +260,32 @@ describe("a talk on this device", () => {
     expect([s.talk().lines, s.talk().busy, s.reads()]).toEqual([["First", "Second"], "think", 0]);
     await s.hears([line("7", "Yes.")], { id: s.talk().id });
     expect([s.talk().busy, s.talk().lines!.at(-1)]).toEqual(["", "Yes."]);
+  });
+
+  test("a long text is broken where it has an end, into lines the server takes whole", async () => {
+    const s = await store(), said = async (text: string) => {
+      const from = s.posts.length;
+      await s.act("say", { text });
+      await until(s, () => s.posts.length > from && s.talk().unsent.length === 0);
+      const lines = s.posts.slice(from).flatMap((p) => p.ops).map((o) => (o.op === "say" ? o.line.text : ""));
+      expect(s.posts.length).toBe(from + 1); // one request, however many lines
+      expect(lines.filter((l) => !l || l.length > LINE_MAX || l !== l.trim())).toEqual([]);
+      return lines;
+    };
+    await s.act("show", { id: "new" });
+    const words = (n: number) => "word ".repeat(Math.ceil(n / 5)).slice(0, n - 1) + "x", ends = async (text: string) => (await said(text)).map((l) => l.length);
+    // the best end there is, though a lesser one comes later
+    expect(await ends(`${words(3200)}\n\n${words(300)}\n${words(200)}. ${words(3000)}`)).toEqual([3200, 3503]);
+    expect(await ends(`${words(3500)}\n${words(200)}. ${words(3000)}`)).toEqual([3500, 3202]);
+    expect(await ends(`${words(3500)}. ${words(3000)}`)).toEqual([3501, 3000]);
+    expect(await ends(`${"字".repeat(3600)}。”${"字".repeat(3000)}`)).toEqual([3602, 3000]);
+    // a dot in a number is none, and one far back is not looked for
+    expect(await ends(`${words(2000)}\n\n${words(1700)} 0.25 ${"y".repeat(1000)}`)).toEqual([3707, 1000]);
+    // the limit itself is an end; nothing to go by: a cut, but not through a character
+    expect(await ends(`${"z".repeat(LINE_MAX)} end`)).toEqual([LINE_MAX, 3]);
+    expect(await ends(`a${"😀".repeat(2500)}`)).toEqual([3999, 1002]);
+    const text = `${words(3900)}\n\n`.repeat(3);
+    expect((await said(text)).join("\n\n")).toBe(text.trim());
   });
 
   test("a line that did not leave holds the next ones back, and all go with the next try", async () => {

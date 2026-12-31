@@ -61,6 +61,26 @@ const BACK_MS = 6000, LIST_MAX = 100;
 const BATCH = 20;
 const now = () => new Date().toISOString();
 
+/** Where a long text may be broken, the best first: a paragraph, a line, a sentence, a word. A dot inside a number or an address ends nothing. */
+const ENDS = [/\n\s*\n/g, /\n/g, /[。！？；][”’」』）】]*|[.!?;][)\]"'”’]*(?=\s)/g, /\s/g];
+/** So far back from the limit an end is looked for: further, and a long text would become many more lines. */
+const BACK = 1000;
+/** A text as lines the server takes whole: it would cut a longer one. */
+function parted(text: string): string[] {
+  const parts: string[] = [];
+  let rest = text.trim();
+  while (rest.length > LINE_MAX) {
+    const tail = rest.slice(LINE_MAX - BACK, LINE_MAX + 1);
+    let at = -1;
+    for (const end of ENDS) if (at < 0) at = Math.max(-1, ...[...tail.matchAll(end)].map((m) => m.index + m[0].trimEnd().length).filter((n) => n <= BACK));
+    // nowhere: cut, but not through a character
+    const cut = at >= 0 ? LINE_MAX - BACK + at : LINE_MAX - (/[\uD800-\uDBFF]/.test(rest[LINE_MAX - 1]) ? 1 : 0);
+    parts.push(rest.slice(0, cut).trimEnd());
+    rest = rest.slice(cut).trimStart();
+  }
+  return rest ? [...parts, rest] : parts;
+}
+
 /** The server passes on what the primary sent. A card this app cannot draw is left out, and the one to look at stays the same. */
 function tidy<T extends { cards: Card[]; now: number }>(x: T): T {
   const drawn = (Array.isArray(x.cards) ? x.cards : []).map((c) => readCards([c])[0]), cards = drawn.filter((c) => !!c);
@@ -150,8 +170,7 @@ function createTalk(hub: Hub, id: string, known: Idea | null, post: (id: string,
     id, idea, error, busy,
     load: () => { if (stale && !reading) void read(); },
     say: (text) => {
-      const words = text.trim(), parts: string[] = [];
-      for (let i = 0; i < words.length; i += LINE_MAX) parts.push(words.slice(i, i + LINE_MAX)); // the server would cut a longer one
+      const parts = parted(text);
       if (!parts.length) return;
       retry();
       said.update((ls) => [...ls, ...parts.map((part) => ({ id: crypto.randomUUID(), text: part, state: "new" as const }))]);

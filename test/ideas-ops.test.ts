@@ -1,7 +1,12 @@
 // What a talk is and how it changes (app/ideas.ts): the server, the demo, the app and the primary all keep it by these rules.
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Block } from "../app/blocks";
 import { applyIdea, CARDS_MAX, headOf, type HostOp, type Idea, type IdeaOp, isForHost, isKept, LINE_MAX, newIdea, readCards, readOps, SDP_MAX, unanswered } from "../app/ideas";
+import { P } from "../src/core";
+import { ideaCode, isCopy } from "../src/idea-code";
 
 const AT = "2026-01-02T10:00:00.000Z", LATER = "2026-01-02T10:05:00.000Z";
 const say = (id = "line-0001", text = "Hello") => ({ op: "say", line: { id, text } }) as const;
@@ -144,5 +149,69 @@ describe("a change", () => {
     const x = talk(say(), { op: "cards", cards: [flow(1), own, flow(2)], now: 0 });
     expect(headOf(x)).toEqual({ id: "talk-0001", rev: 1, title: "Hello", made: AT, at: AT, kinds: ["flow", "ideas"], waits: true });
     expect(headOf(applyIdea(x, [said(), { op: "planned", plan }, { op: "given", task: "T-0001" }], LATER))).toEqual({ id: "talk-0001", rev: 2, title: "Hello", made: AT, at: LATER, kinds: ["flow", "ideas"], task: "T-0001" });
+  });
+});
+
+describe("the branch a copy follows", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ideas-branch-")), PATH = process.env.PATH;
+  const git = (cwd: string, ...a: string[]) => { const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd, stderr: "pipe", env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } }); if (r.exitCode) throw new Error(`git ${a.join(" ")}: ${r.stderr}`); };
+  const channel = (c: string) => { mkdirSync(P("channels"), { recursive: true }); writeFileSync(P("config.toml"), `[update]\nchannel = "${c}"\n`); };
+  /** A project whose branches say in `v.txt` which one they are. */
+  function project(name: string, ...branches: string[]) {
+    const at = join(dir, "hub", `${name}.git`);
+    mkdirSync(at, { recursive: true });
+    git(at, "init", "-q", "-b", branches[0]!);
+    for (const [i, b] of branches.entries()) { if (i) git(at, "checkout", "-q", "-b", b); writeFileSync(join(at, "v.txt"), b); git(at, "add", "-A"); git(at, "commit", "-qm", b); }
+    git(at, "checkout", "-q", branches[0]!);
+    return at;
+  }
+  /** Noob as it is installed, from this address. `known`: GitHub's own name for it. */
+  function copies(origin: string, known = "") {
+    const install = mkdtempSync(join(dir, "install-")), bin = join(install, "bin");
+    git(install, "init", "-q"); git(install, "remote", "add", "origin", origin);
+    mkdirSync(bin);
+    writeFileSync(join(bin, "gh"), `#!/bin/sh\n[ "$2" = view ] && echo '${known}' || echo '[]'\n`); chmodSync(join(bin, "gh"), 0o755);
+    process.env.PATH = `${bin}:${PATH}`;
+    const code = ideaCode({ root: join(install, "code"), remote: (name) => `file://${dir}/hub/${name}.git`, install });
+    const read = async (name: string) => { const c = await code.get(name); if (!isCopy(c)) throw new Error(c.why); return readFileSync(join(c.dir, "v.txt"), "utf8"); };
+    return { ...code, read, old: (name: string) => { const t = new Date(Date.now() - 20 * 60_000); utimesSync(join(code.root, name, ".git", "noob-fresh"), t, t); } };
+  }
+  const list = () => writeFileSync(P("channels", "branches.md"), "---\nname: Projects\ngoal: g\nstatus: active\nrepos: acme/tool, acme/site, acme/plain\n---\n");
+  afterAll(() => { process.env.PATH = PATH; for (const f of [dir, P("config.toml"), P("channels", "branches.md")]) rmSync(f, { recursive: true, force: true }); });
+
+  test("Noob's own is read as the fleet's channel has it, and changes with the channel; any other project is not", async () => {
+    project("acme/tool", "main", "nightly"); project("acme/site", "main", "nightly");
+    channel("nightly"); list();
+    for (const origin of ["git@github.com:Acme/Tool.git", "https://github.com/acme/tool"]) {
+      channel("nightly");
+      const c = copies(origin);
+      expect([await c.read("acme/tool"), await c.read("acme/site")]).toEqual(["nightly", "main"]);
+      channel("stable"); // at once, though it was fetched a moment ago, but not under somebody who reads it
+      const free = c.hold(["acme/tool"]);
+      expect(await c.read("acme/tool")).toBe("nightly");
+      free();
+      expect(await c.read("acme/tool")).toBe("main");
+      channel("nightly");
+      expect([await c.read("acme/tool"), await c.read("acme/site")]).toEqual(["nightly", "main"]);
+    }
+    // the installation still has the address from before the repository was renamed
+    expect(await copies("git@github.com:acme/old-name.git", "acme/tool").read("acme/tool")).toBe("nightly");
+    expect(await copies("git@github.com:somebody/fork.git").read("acme/tool")).toBe("main");
+  });
+
+  test("without a Nightly branch it is the first one, until there is one; what cannot be reached stays as it was", async () => {
+    const at = project("acme/plain", "main");
+    channel("nightly"); list();
+    const c = copies("https://github.com/acme/plain.git");
+    expect(await c.read("acme/plain")).toBe("main");
+    c.old("acme/plain");
+    expect(await c.read("acme/plain")).toBe("main");
+    git(at, "checkout", "-q", "-b", "nightly"); writeFileSync(join(at, "v.txt"), "nightly"); git(at, "commit", "-qam", "n"); git(at, "checkout", "-q", "main");
+    c.old("acme/plain");
+    expect(await c.read("acme/plain")).toBe("nightly");
+    channel("stable");
+    rmSync(at, { recursive: true });
+    expect(await c.read("acme/plain")).toBe("nightly");
+    expect(existsSync(join(c.root, "acme/plain", ".git", "index.lock"))).toBe(false);
   });
 });

@@ -113,9 +113,32 @@ for (const [name, size] of BOTH) describe(`a talk in a ${name}`, () => {
     await say("And this as well");
     await primary(noob("Here is the plan."), laid("Another one"));
     expect([app.count("id:idea-plan"), app.count("id:idea-task"), app.count("id:idea-give")]).toEqual([2, 1, 1]);
+    // how the task stands, as long as the status names it
+    const row = () => app.texts("id:idea-task"), task = (state: string) => ({ id: "T-0116", title: "Keep the draft", agent: "", state });
+    expect(row()).toEqual(["Handed over as T-0116"]);
+    for (const [status, words] of [[{ active: [task("active")] }, "In progress"], [{ active: [task("inbox")] }, "Queued"], [{ active: [task("parked")] }, "Waiting on external result"], [{ active: [], recent: [task("failed")] }, "Failed"], [{ active: [], recent: [task("done")] }, "Done"], [{ active: [], recent: [] }, ""]] as const) {
+      await app.host.send("status", status);
+      await app.wait(100);
+      expect(row()).toEqual([`Handed over as T-0116${words}`]);
+    }
     await app.press("id:idea-task");
     await app.waitUntil(() => opened.length === 1);
     expect(opened).toEqual([{ name: "task", id: "T-0116" }]);
+  });
+
+  test("a long text of the owner's is folded, and opens and closes", async () => {
+    const { app, primary, box } = await start(size, { talk: "short" }), id = "line-0050";
+    const text = Array.from({ length: 60 }, (_, i) => `Point ${i + 1}: what was said about it in the meeting, and who takes it on.`).join("\n");
+    await primary({ op: "said", line: { id, at: "2026-01-05T08:01:00Z", who: "me", text } }, noob("All of it."));
+    expect(app.count(/* the short one has none */ "text:Show all")).toBe(1);
+    expect(box(`fold-${id}`).height).toBeLessThanOrEqual(320);
+    expect(box(`fold-${id}`).x + box(`fold-${id}`).width).toBeLessThanOrEqual(size.width);
+    await app.press(`id:unfold-${id}`);
+    await app.wait(300);
+    expect(box(`fold-${id}`).height).toBeGreaterThan(1000);
+    await app.press(`id:unfold-${id}`);
+    await app.wait(300);
+    expect(box(`fold-${id}`).height).toBeLessThanOrEqual(320);
   });
 
   test("with an empty field the key stops what is being answered; what is written goes along", async () => {

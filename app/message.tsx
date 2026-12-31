@@ -196,10 +196,10 @@ const FootAct = (props: { testID?: string; label: string; name?: string; onPress
 /** One height whatever stands in it, so nothing moves when a word comes or goes. */
 const Foot = (props: { end?: boolean; children: JSX.Element }) => <H gap={10} style={{ height: 20, justifyContent: props.end ? "flex-end" : "flex-start", ...(props.end ? { paddingHorizontal: 6 } : {}) }}>{props.children}</H>;
 
-/** Long texts that were opened, by message: they stay open while their row is recycled. */
+/** Long texts that were opened, by message or line of a talk: they stay open while their row is recycled. */
 const unfolded = signal<Set<string>>(new Set());
 const isLong = (text: string) => text.length > 1200 || text.split("\n").length > 24;
-function Fold(props: { id: string; text: string; children: JSX.Element }) {
+export function Fold(props: { id: string; text: string; children: JSX.Element }) {
   if (!isLong(props.text)) return props.children;
   const open = () => unfolded().has(props.id);
   return (

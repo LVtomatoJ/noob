@@ -282,8 +282,10 @@ function Arch(props: { block: Of<"arch"> }) {
   }}</Drawn>;
 }
 
-/** A figure belongs to its step, a word is what the step hands on. */
-const isFigure = (v?: string) => !!v && /\d/.test(v);
+/** A quantity: "70%", "~30", "$18", "15 min". Words with a number in them are words. */
+const FIGURE = /^([-+−±~≈<>]?\s?[$€£¥￥]?\s?\d[\d.,]*)\s*([^\d\s]\D*)?$/;
+/** A figure belongs to its step, a word is what the step hands on. The last one hands nothing on: its word stands under it. */
+const isFigure = (v?: string) => !!v && FIGURE.test(v);
 /** Steps side by side where they have room, else one under the other. The last one, where it leads, is dark. */
 function Flow(props: { block: Of<"flow"> }) {
   const b = props.block, count = b.items.length, TILE = 56, last = (i: number) => i === count - 1;
@@ -293,29 +295,30 @@ function Flow(props: { block: Of<"flow"> }) {
       <If when={x.icon} else={<T t="title3" num c={last(i) ? colors.surface : colors.text} grow={GROW}>{String(i + 1)}</T>}><Icon name={iconOf(x.icon!)} size={26} tint={last(i) ? colors.surface : colors.text} /></If>
     </View>
   );
-  const words = (x: typeof b.items[number], align?: "center") => {
-    const [, n, unit] = x.value?.match(/^([-+−±~≈<>]?\s?[\d.,]+)\s*([^\d\s]\D*)$/) ?? [];
+  const words = (x: typeof b.items[number], i: number, align?: "center") => {
+    const [, n, unit = ""] = x.value?.match(FIGURE) ?? [], apart = !!unit && !/^[%‰°]/.test(unit);
     return (
       <>
         <T t="head" align={align} grow={GROW}>{x.label}</T>
         <If when={isFigure(x.value)}>
           <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", justifyContent: align, columnGap: 3 }}>
-            <T t="title2" num grow={GROW}>{n && !/^[%‰°]/.test(unit) ? n : x.value!}</T>
-            <If when={n && !/^[%‰°]/.test(unit)}><T t="subh" w={600} grow={GROW}>{unit}</T></If>
+            <T t="title2" num grow={GROW}>{apart ? n : x.value!}</T>
+            <If when={apart}><T t="subh" w={600} grow={GROW}>{unit}</T></If>
           </View>
         </If>
+        <If when={last(i) && x.value && !isFigure(x.value)}><T testID="flow-end" t="subh" c={colors.muted} align={align} grow={GROW}>{x.value!}</T></If>
       </>
     );
   };
   return <Drawn testID="block-flow" title={b.title} label={label()}>{(width) => {
     const step = Math.min(190, width / count), between = step - TILE - 16, head = measured("head"), subh = measured("subh"), figure = measured("title2");
-    const fits = width >= 560 && b.items.every((x, i) => wordRoom(x.label, head) <= step - 12 && (isFigure(x.value) ? wordRoom(x.value!, figure) <= step - 12 : last(i) || subh.width(x.value ?? "") <= between));
+    const fits = width >= 560 && b.items.every((x, i) => wordRoom(x.label, head) <= step - 12 && (isFigure(x.value) ? wordRoom(x.value!, figure) <= step - 12 : last(i) ? wordRoom(x.value ?? "", subh) <= step - 12 : subh.width(x.value ?? "") <= between));
     if (fits) return (
       <View testID="flow-across" style={{ flexDirection: "row", width: step * count, alignSelf: "center" }}>
         {b.items.map((x, i) => (
           <V gap={8} style={{ width: step, alignItems: "center", paddingHorizontal: 4 }}>
             {tile(x, i)}
-            <V style={{ alignItems: "center", maxWidth: "100%" }}>{words(x, "center")}</V>
+            <V style={{ alignItems: "center", maxWidth: "100%" }}>{words(x, i, "center")}</V>
             <If when={!last(i)}>
               <View style={{ position: "absolute", left: (step + TILE) / 2 + 8, top: 0, width: between, height: TILE }}>
                 <Strokes style={{ position: "absolute", left: 0, top: 0, width: between, height: TILE }} draw={(cx) => straight(cx, [1, TILE / 2], [between, TILE / 2])} />
@@ -335,7 +338,7 @@ function Flow(props: { block: Of<"flow"> }) {
               <If when={!last(i)}><Strokes style={{ flex: 1, minHeight: 36 }} draw={(cx, { height }) => straight(cx, [TILE / 2, 7], [TILE / 2, height - 5])} /></If>
             </View>
             <V style={{ flex: 1 }}>
-              <V style={{ minHeight: TILE, justifyContent: "center" }}>{words(x)}</V>
+              <V style={{ minHeight: TILE, justifyContent: "center" }}>{words(x, i)}</V>
               <If when={!last(i) && x.value && !isFigure(x.value)}><V style={{ minHeight: 36, justifyContent: "center" }}><T t="subh" c={colors.muted} grow={GROW}>{x.value!}</T></V></If>
             </V>
           </H>
