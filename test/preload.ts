@@ -25,6 +25,8 @@ Bun.plugin({
   },
 });
 
+// A run of Noob that starts the suite passes on its own task, model and machine, and tests failed on them that pass anywhere else.
+for (const k of Object.keys(process.env)) if (/^(NOOB|NOOP|HUB)_/.test(k)) delete process.env[k];
 const W = mkdtempSync(join(tmpdir(), "hub-test-"));
 process.env.NOOB_HOME = join(W, "home");
 process.env.HUB_DATA = join(W, "data");

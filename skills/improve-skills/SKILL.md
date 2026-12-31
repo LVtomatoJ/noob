@@ -41,6 +41,8 @@ A skill or a memory entry never loosens a permission. "Usually approved, so go a
   something that happened once, the lesson of that run is enough.
 - Prefer, in this order: remove the line that misled, correct it, merge two skills that overlap, add a line, add a skill. Every
   run reads all descriptions, and two similar ones make it pick the wrong one or none.
+- A lesson that several tasks noted (`3×`) does not need a fourth note: its cause is still there. Look first for the change in
+  code, test setup or a script that makes it unnecessary, and drop the workaround from curated memory once that change is in use.
 - A new skill needs work that recurs, a mistake a capable agent makes without the text, and no neighbour that could take it.
 - The description decides whether a run opens the skill. Say when to use it in the first 150 characters: with many skills on a
   machine the CLI cuts the rest.
