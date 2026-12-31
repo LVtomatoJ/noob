@@ -9,11 +9,11 @@ const PHONE = { platform: "ios", width: 402, height: 874 } as const, WINDOW = { 
 const BOTH = [["phone", PHONE], ["window", WINDOW]] as const;
 type Sent = { op: string; line?: { id: string; text: string; model?: string; effort?: string } };
 
-async function start(size: { platform: "ios" | "macos"; width: number; height: number }, scene: Scene, over: { reducedMotion?: boolean } = {}) {
+async function start(size: { platform: "ios" | "macos"; width: number; height: number }, scene: Scene, over: { reducedMotion?: boolean; line?: boolean } = {}) {
   const ops: Sent[] = [], opened: unknown[] = [];
   const app = await open("./idea-page.fixture.tsx", {
     ...size, ...over, clock: {}, storage: { scene: JSON.stringify(scene) },
-    host: { handlers: { callReady: true, callOffer: () => "v=0 mine", callAnswer: {}, callMute: {}, callEnd: {} } },
+    host: { handlers: { callReady: over.line !== false, callOffer: () => "v=0 mine", callAnswer: {}, callMute: {}, callEnd: {} } },
     network: {
       "POST https://hub.test/ops": (r: { body?: string | null }) => { ops.push(...JSON.parse(r.body!)); return { body: {} }; },
       "POST https://hub.test/open": (r: { body?: string | null }) => { opened.push(JSON.parse(r.body!)); return { body: {} }; },
@@ -269,6 +269,14 @@ for (const [name, size] of BOTH) describe(`a talk in a ${name}`, () => {
     expect([app.shows("id:idea-field"), app.shows("id:call-hang-up")]).toEqual([true, false]);
     const none = await start(size, { talk: "short", call: true, status: { ideas: { call: false } } });
     expect([none.app.shows("id:idea-field"), none.app.shows("id:idea-call")]).toEqual([true, false]);
+  });
+
+  if (size === WINDOW) test("an app without a line opens the talk in the browser, once, and stays on its page", async () => {
+    const { app } = await start(size, { talk: "short" }, { line: false });
+    await app.press("id:idea-call");
+    await app.waitUntil(() => app.openedUrls().length > 0);
+    await app.wait(300);
+    expect([app.openedUrls(), app.shows("id:idea-field"), app.shows("id:call-bubble")]).toEqual([["https://hub.test/?idea=talk-0001&call=1"], true, false]);
   });
 
   test("a talk that is not there says so", async () => {

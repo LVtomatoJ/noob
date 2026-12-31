@@ -166,11 +166,11 @@ export function createOnCall(desk: () => Desk) {
   return {
     now, small, large,
     /** `ask`: it waits for a press. While a call goes on, this leads back to it. */
-    start: (id: string, ask = false) => untracked(() => {
+    start: (talk: Talk, ask = false) => untracked(() => {
       const c = now();
       if (c && !c.off()) return large();
-      if (lineHere()) asked.set({ id, ask });
-      else if (callsHere(desk()) === "web") handOver(desk(), desk().ideas.talk(id));
+      if (lineHere()) asked.set({ id: talk.id, ask });
+      else if (callsHere(desk()) === "web") handOver(desk(), talk);
     }),
     /** Out of the call's page: the call goes on, and one that is over goes. */
     leave: () => untracked(() => {

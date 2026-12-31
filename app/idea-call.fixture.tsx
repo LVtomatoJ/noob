@@ -38,10 +38,10 @@ function App() {
   const shown = () => (desk.call.small() ? null : desk.call.now());
   return (
     <View style={{ flex: 1 }}>
-      <If when={shown()} else={<View style={{ flex: 1, padding: 60, gap: 8 }}><Button testID="call" label="Call" onPress={() => { at.set("talk-0001"); desk.call.start("talk-0001"); }} /><View testID="here"><T>{String(callsHere(desk))}</T></View></View>}>
+      <If when={shown()} else={<View style={{ flex: 1, padding: 60, gap: 8 }}><Button testID="call" label="Call" onPress={() => { at.set("talk-0001"); desk.call.start(talk("talk-0001")); }} /><View testID="here"><T>{String(callsHere(desk))}</T></View></View>}>
         <Each of={[shown()].filter((c) => c !== null)} key={(c) => c}>{(c) => <IdeaCall desk={desk} call={untracked(c)} />}</Each>
       </If>
-      <View style={{ position: "absolute", top: 60, left: 0 }}><Button testID="leave" size="sm" label="Leave" onPress={() => at.set("elsewhere")} /><Button testID="another" size="sm" label="Another" onPress={() => { at.set("talk-0002"); desk.call.start("talk-0002"); }} /></View>
+      <View style={{ position: "absolute", top: 60, left: 0 }}><Button testID="leave" size="sm" label="Leave" onPress={() => at.set("elsewhere")} /><Button testID="another" size="sm" label="Another" onPress={() => { at.set("talk-0002"); desk.call.start(talk("talk-0002")); }} /></View>
       <CallBubble desk={desk} />
     </View>
   );

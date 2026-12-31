@@ -250,7 +250,7 @@ export function callIn(desk: Desk, id: string) {
 export function IdeaPage(props: { desk: Desk; id: string; call?: Calls }): JSX.Element {
   const { desk, id } = props, talk = desk.ideas.talk(id), idea = talk.idea;
   const calls = () => callsHere(desk) !== null, calling = () => { const c = desk.call.now(); return c && c.talk.id === id && !desk.call.small() ? c : null; };
-  effect(() => { if (props.call && !rung.has(id) && calls()) { rung.add(id); const ask = props.call === "ask"; untracked(() => desk.call.start(id, ask)); } }); // the status that says so may still be on its way
+  effect(() => { if (props.call && !rung.has(id) && calls()) { rung.add(id); const ask = props.call === "ask"; untracked(() => desk.call.start(talk, ask)); } }); // the status that says so may still be on its way
   /** A phone shows the words or the cards; a window has both. */
   const deck = signal(false), page = signal(0);
   const cards = () => idea()?.cards ?? [], empty = () => !idea()?.lines.length && !talk.unsent().length;
@@ -258,7 +258,7 @@ export function IdeaPage(props: { desk: Desk; id: string; call?: Calls }): JSX.E
   let focus = false;
   /** Known apart from what it says, or every answer would build the field anew. */
   const known = computed(() => !!idea()), narrow = computed(() => !isWide());
-  const call = () => (calls() ? () => desk.call.start(id) : undefined);
+  const call = () => (calls() ? () => desk.call.start(talk) : undefined);
   const field = () => { const now = focus || untracked(empty); return <Field desk={desk} talk={talk} focus={now} call={call()} />; };
 
   const body = (under: Under, inline: boolean) => (
