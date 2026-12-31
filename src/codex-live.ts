@@ -2,11 +2,12 @@
 import { mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import type { Effort } from "../app/models";
 import { type Account, accountEnv, usesGateway } from "./accounts";
 import { type Cfg, HOME_DIR, L, unshim } from "./core";
 import { lineWriter } from "./steer";
 
-export type Ask = { /** The answer is JSON of this shape. */ schema?: object; /** It has started to look at files. */ onLook?: () => void; /** Given up after this long. */ timeoutMs?: number; signal?: AbortSignal };
+export type Ask = { /** The answer is JSON of this shape. */ schema?: object; /** It has started to look at files or the web. */ onLook?: () => void; /** Given up after this long. */ timeoutMs?: number; signal?: AbortSignal; /** Low when not given. */ effort?: Effort };
 export type LiveCall = {
   /** The other end's description of the line. */
   sdp: string;
@@ -26,8 +27,9 @@ export type CallHears = {
   over(why?: string): void;
 };
 export type Codex = {
-  /** A thread that can read `cwd` and change nothing: no writes, no network, no questions asked. */
-  thread(o: { cwd: string; instructions: string }): Promise<string>;
+  /** A thread that can read `cwd` and change nothing: no writes, no network for its commands, no questions asked.
+   *  `web`: it may search the web, which OpenAI does for it. */
+  thread(o: { cwd: string; instructions: string; model?: string; web?: boolean }): Promise<string>;
   /** One question on a thread, one at a time. Throws what Codex said when it fails, so that `classify` can read it. */
   ask(thread: string, text: string, o?: Ask): Promise<string>;
   /** Adds words to the question that is being answered on a thread. False when there is none, or its answer is out already. */
@@ -122,7 +124,7 @@ export async function openCodex(a: Account, cfg: Cfg, limits: Partial<typeof LIM
     }
     const id = p.turn?.id ?? p.turnId, turn = t.turns.get(id);
     if (!turn) return;
-    if (method === "item/started" && p.item?.type === "commandExecution") { if (!turn.looked) turn.look?.(); turn.looked = true; }
+    if (method === "item/started" && (p.item?.type === "commandExecution" || p.item?.type === "webSearch")) { if (!turn.looked) turn.look?.(); turn.looked = true; }
     // An earlier message can be a remark on the way: only the last one before the end is the answer.
     else if (method === "item/completed" && p.item?.type === "agentMessage" && (p.item.phase ?? "final_answer") === "final_answer") turn.said = p.item.text;
     else if (method === "error" && !p.willRetry) turn.error ??= wrong(p.error);
@@ -177,7 +179,7 @@ export async function openCodex(a: Account, cfg: Cfg, limits: Partial<typeof LIM
     for (let other; (other = [...t.turns.values()].find((x) => !x.over)); ) await other.ended;
     if (dead) throw dead;
     o.signal?.throwIfAborted();
-    const began = request("turn/start", { threadId: id, input: words(text), effort: "low", ...(o.schema ? { outputSchema: o.schema } : {}) }).then((r) => { const turn = turnOf(id, t, r.turn.id); turn.mine = true; return [turn, r.turn.id] as const; });
+    const began = request("turn/start", { threadId: id, input: words(text), effort: o.effort ?? "low", ...(o.schema ? { outputSchema: o.schema } : {}) }).then((r) => { const turn = turnOf(id, t, r.turn.id); turn.mine = true; return [turn, r.turn.id] as const; });
     t.starting = began.catch(() => {});
     const [turn, turnId] = await began;
     const halt = () => stop(id, turnId, turn), late = o.timeoutMs && setTimeout(halt, o.timeoutMs);
@@ -190,11 +192,11 @@ export async function openCodex(a: Account, cfg: Cfg, limits: Partial<typeof LIM
   };
 
   const api: Codex = {
-    async thread({ cwd: folder, instructions }) {
+    async thread({ cwd: folder, instructions, model = codex?.model, web }) {
       const cwd = realpathSync(folder);
       // An empty table on the command line takes no MCP server away: each is switched off by its name, a project's own too.
       const servers = Object.keys((await request("config/read", { cwd, includeLayers: false })).config?.mcp_servers ?? {});
-      const r = await request("thread/start", { cwd, ephemeral: true, developerInstructions: `${instructions}\n\n${NOT_ORDERS}`, config: { default_permissions: SEES, permissions: { [SEES]: { filesystem: { ":minimal": "read", [cwd]: "read", ...(own ? { [own]: "read" } : {}) } } }, mcp_servers: Object.fromEntries(servers.map((s) => [s, { enabled: false }])) }, ...(codex?.model ? { model: codex.model } : {}) });
+      const r = await request("thread/start", { cwd, ephemeral: true, developerInstructions: `${instructions}\n\n${NOT_ORDERS}`, config: { web_search: web ? "cached" : "disabled", default_permissions: SEES, permissions: { [SEES]: { filesystem: { ":minimal": "read", [cwd]: "read", ...(own ? { [own]: "read" } : {}) } } }, mcp_servers: Object.fromEntries(servers.map((s) => [s, { enabled: false }])) }, ...(model ? { model } : {}) });
       // Whatever a version makes of the switches above: a thread that could do more is not used.
       if (r.activePermissionProfile?.id !== SEES) throw new Error(TOO_OLD);
       if (r.sandbox?.type !== "readOnly" || r.sandbox.networkAccess || r.approvalPolicy !== "never" || r.instructionSources?.some((f: string) => dirname(f) !== home)) throw new Error("Codex did not open a read-only thread");

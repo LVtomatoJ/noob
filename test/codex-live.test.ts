@@ -37,6 +37,7 @@ async function on(m) {
       for (let i = 0; i < bytes.length; i += 97) { process.stdout.write(bytes.subarray(i, i + 97)); await Bun.sleep(1); }
     }
     else if (text === "shape") send(said(t, id, JSON.stringify({ schema: p.outputSchema, effort: p.effort })), done(t, id));
+    else if (text === "search") { const l = looks(t, id); l.params.item = { type: "webSearch", id: "w", query: "x" }; send(l, said(t, id, "found"), done(t, id)); }
     else if (text === "limit") send({ method: "error", params: { threadId: t, turnId: id, willRetry: true, error: { message: "once more" } } }, done(t, id, "failed", { message: "No more for now.", codexErrorInfo: "usageLimitExceeded" }));
     else if (text === "signed out") send(done(t, id, "failed", { message: "Sign in.", codexErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: 401 } } }));
     else if (text === "die") { process.stderr.write("\\x1b[31mit broke: 坏了\\x1b[0m"); setTimeout(() => process.exit(3), 20); }
@@ -92,6 +93,18 @@ afterAll(() => { process.env.PATH = path; rmSync(W, { recursive: true, force: tr
 // The fake is a script with a shebang.
 const live = test.skipIf(process.platform === "win32");
 
+live("a thread takes a model and the web of its own, a question its level; the rest stays shut", async () => {
+  const { codex, thread } = await open({}, { clis: { codex: { model: "gpt-x" } } });
+  const web = await codex.thread({ cwd: folder("shop"), instructions: "", model: "gpt-y", web: true });
+  const [plain, other] = sent("thread/start");
+  expect(other).toMatchObject({ model: "gpt-y", config: { web_search: "cached", mcp_servers: { "their own": { enabled: false } } } });
+  expect({ ...other.config, web_search: "disabled" }).toEqual(plain.config);
+  let looks = 0;
+  await codex.ask(web, "search", { effort: "high", onLook: () => looks++ });
+  await codex.ask(thread, "all at once");
+  expect([looks, sent("turn/start").map((t: any) => t.effort)]).toEqual([1, ["high", "low"]]);
+});
+
 live("a thread can read and change nothing, and one that could do more is not used", async () => {
   const { codex, thread } = await open({}, { clis: { codex: { model: "gpt-x", service_tier: "fast" } } });
   expect(thread).toBe("t1");
@@ -99,7 +112,7 @@ live("a thread can read and change nothing, and one that could do more is not us
   expect(home).toBe(HOME);
   for (const c of ['sandbox_mode="read-only"', 'approval_policy="never"', 'web_search="disabled"', "project_doc_max_bytes=0", "service_tier=fast"]) expect(args[args.indexOf(c) - 1]).toBe("-c");
   for (const f of ["apps", "plugins", "hooks", "memories"]) expect(args[args.indexOf(f) - 1]).toBe("--disable");
-  expect(start).toMatchObject({ cwd: folder("shop"), ephemeral: true, model: "gpt-x", config: { mcp_servers: { "their own": { enabled: false } } } });
+  expect(start).toMatchObject({ cwd: folder("shop"), ephemeral: true, model: "gpt-x", config: { web_search: "disabled", mcp_servers: { "their own": { enabled: false } } } });
   // its commands see the system's programs and this folder, not the disk
   expect(start.config.permissions[start.config.default_permissions]).toEqual({ filesystem: { ":minimal": "read", [folder("shop")]: "read" } });
   expect(start.sandbox).toBeUndefined(); // it would write the folder into the owner's config.toml
