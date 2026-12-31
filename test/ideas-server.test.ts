@@ -50,6 +50,15 @@ test("a question is kept, shown to the apps that asked, given to the primary, an
   expect((await w.owner("/api/status")).json.hub.ideas).toBe(true);
 });
 
+test("the model picked for a line reaches the primary and stays with the talk, and the app hears who answers otherwise", async () => {
+  const w = await worker(), pick = { model: "claude:claude-sonnet-5-6", effort: "high" }, line = { op: "say", line: { id: "line-0001", text: "How?", ...pick } };
+  expect((await w.post("owner", A, line)).status).toBe(200);
+  expect((await w.inbox())[0].ops).toEqual([line]);
+  expect((await w.talk()).lines[0]).toMatchObject(pick);
+  await w.machine("/api/host/state", { method: "PUT", body: { status: { ideas: { call: false, model: "claude:claude-opus-5-6" } } } });
+  expect((await w.owner("/api/status")).json.ideas).toEqual({ call: false, model: "claude:claude-opus-5-6" });
+});
+
 test("each side has its own changes, and connectors, guests and strangers have none", async () => {
   const w = await worker();
   await w.post("owner", A, say("line-0001"));

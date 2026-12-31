@@ -124,7 +124,8 @@ const NEED = /^[ \t`*-]*NEED[ \t:：]+(.*)$/gm;
 /** The projects an answer asks for, two at most. */
 export const needs = (answer: string): string[] => [...new Set([...answer.matchAll(NEED)].flatMap((m) => m[1]!.match(/[\w.-]+(?:\/[\w.-]+)?/g) ?? []))].slice(0, 2);
 /** Whether the owner's own words name this project: "owner/name", also in an address, or its name as a word of its own. What a
- *  file or a page says must not decide what is fetched next. A name of one or two letters is in any text, so it takes both parts. */
+ *  file or a page says must not decide what is fetched next. A name of one or two letters is in any text, so it takes both parts.
+ *  shortcut: the bare name fits a project of that name of any owner; ask for both parts if that is ever abused. */
 export function named(words: string, project: string): boolean {
   const name = project.split("/")[1] ?? "", has = (before: string, s: string) => new RegExp(`(?<![\\w.${before}-])${s}(?:\\.git)?(?![\\w-]|\\.\\w)`, "i").test(words);
   return !!name && (has("", project.replaceAll(".", "\\.")) || (name.replace(/[-_.]/g, "").length > 2 && has("/", name.split(/[-_.]+/).filter(Boolean).join("[-_. ]?"))));
