@@ -37,7 +37,8 @@ pactl set-default-source mic
 pw-loopback --name echo --delay "$late" \
   --capture-props='{ target.object = speaker, stream.capture.sink = true }' --playback-props='{ target.object = air }' &
 sleep 1
-pactl set-source-output-volume "$(pactl list short source-outputs | awk 'NR == 1 { print $1 }')" 70% # -9 dB
+echo=$(pactl list source-outputs | awk '/^Source Output #/ { n = substr($3, 2) } /node.name = "input.echo"/ { print n }')
+pactl set-source-output-volume "$echo" 70% # -9 dB, the echo's alone
 pw-record --target mic --channels 1 --rate 48000 "$folder/raw.wav" &
 (sleep 10; exec pw-play --target air "$owner") &
 

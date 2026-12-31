@@ -5,6 +5,7 @@
 use std::{
     io::{Error, ErrorKind, Read},
     os::unix::net::UnixStream,
+    path::Path,
     time::{Duration, Instant},
 };
 
@@ -179,12 +180,15 @@ impl Server {
             seq: 0,
             come: Vec::new(),
         };
-        let cookie = pulseaudio::cookie_path_from_env().and_then(|p| std::fs::read(p).ok());
+        let cookie = std::env::var_os("XDG_CONFIG_HOME") // the crate does not look there
+            .and_then(|dir| std::fs::read(Path::new(&dir).join("pulse/cookie")).ok())
+            .or_else(|| std::fs::read(pulseaudio::cookie_path_from_env()?).ok());
         let auth: AuthReply = server.ask(&Command::Auth(AuthParams {
             version: MAX_VERSION,
             supports_shm: false,
             supports_memfd: false,
-            cookie: cookie.unwrap_or_default(),
+            // PipeWire makes no such file and asks for none, but refuses any other length.
+            cookie: cookie.unwrap_or_else(|| vec![0; 256]),
         }))?;
         server.version = MAX_VERSION.min(auth.version);
         let mut props = Props::new();
