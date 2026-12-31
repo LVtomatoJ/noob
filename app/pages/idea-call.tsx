@@ -1,14 +1,15 @@
 // The call of a talk: the cards, how loud each end is, and mute, keyboard and hang-up. What was said is on the talk's own page.
-import { cleanup, createAnimatedValue, effect, type JSX, keyboardFrame, openUrl, platform, reduceMotion, safeArea, signal, untracked, View } from "nsh";
-import { currentWindow, isAvailable as hasWindow } from "nsh/desktop";
+// The call belongs to the app, not to that page: it goes on while the owner looks at something else, as a small window that leads back.
+import { cleanup, createAnimatedValue, effect, type JSX, keyboardFrame, openUrl, Overlay, type PanEvent, platform, reduceMotion, safeArea, signal, untracked, View, windowSize } from "nsh";
+import { currentWindow, isAvailable as hasWindow, titleBar } from "nsh/desktop";
 import { BigCap, createBlade } from "../big-cap";
-import { type CallLine, lineHere } from "../call";
+import { type CallLine, lineHere, onCall } from "../call";
 import { isDemo } from "../demo";
 import type { Desk } from "../desk";
 import { L } from "../i18n";
 import { IdeaCards } from "../idea-cards";
 import type { Talk } from "../ideas-store";
-import { alpha, BigKey, colors, ground, H, IconButton, Input, isWide, size, T, touch, V } from "../ui";
+import { alpha, BarButton, BigKey, colors, float, focusRing, ground, H, Icon, IconButton, Input, isWide, motion, size, T, tabRoom, touch, V } from "../ui";
 
 /** A desktop app can hand a call to the browser. There a page gets no microphone unless it is https, and the app may open nothing else. */
 const handsOver = (desk: Desk) => !touch && platform.os !== "web" && desk.hub.cfg.url.startsWith("https:");
@@ -53,6 +54,7 @@ function createCall(line: CallLine, talk: Talk, ask: boolean, done: () => void, 
     const call = id;
     id = "";
     current = null;
+    onCall.set(false);
     clearTimeout(timer);
     line.hangUp();
     for (const off of ears) off();
@@ -67,6 +69,7 @@ function createCall(line: CallLine, talk: Talk, ask: boolean, done: () => void, 
     current?.();
     const call = (id = crypto.randomUUID()), on = () => id === call;
     current = hangUp;
+    onCall.set(true);
     sent = undefined;
     state.set("connecting"); muted.set(false);
     const wait = () => { clearTimeout(timer); timer = setTimeout(() => fail(L("No answer. Try again in a moment.", "没有接通，过一会儿再打")), ANSWER_MS); };
@@ -110,34 +113,80 @@ function createCall(line: CallLine, talk: Talk, ask: boolean, done: () => void, 
     const send = (sent = talk.send([{ op: "call", call, sdp }]));
     if (!(await send) && on()) fail(L("Can’t reach Noob. Try again in a moment.", "连不上 Noob，过一会儿再打"));
   }
-  return { state, why, muted, since, me, talks, start, hangUp };
-}
-
-/** The page of a call. It hangs up when it goes: keep it above anything that is built anew when a window is resized. */
-export function IdeaCall(props: { desk: Desk; talk: Talk; /** It waits for a press. */ ask?: boolean; onEnd: () => void }): JSX.Element {
-  const line = untracked(lineHere), talk = props.talk;
-  if (!line) {
-    if (untracked(() => callsHere(props.desk)) === "web") handOver(props.desk, talk);
-    setTimeout(props.onEnd, 0);
-    return null;
-  }
-  const c = createCall(line, talk, !!untracked(() => props.ask), props.onEnd, handsOver(props.desk) ? () => handOver(props.desk, talk) : undefined), typing = signal(false), box = props.desk.boxes.of(`idea:${talk.id}`), words = box.text, now = signal(0);
-  if (untracked(c.state) !== "ready") void untracked(c.start);
-  cleanup(() => c.hangUp());
-  // On macOS a closed window is only hidden and this page stays (app/tray.ts): nobody would see that the microphone is open.
-  if (hasWindow) currentWindow().on("closePress", () => c.hangUp());
+  // On macOS a closed window is only hidden and the app stays (app/tray.ts): nobody would see that the microphone is open.
+  if (hasWindow) currentWindow().on("closePress", () => hangUp());
+  const now = signal(0);
   effect(() => {
-    if (c.state() !== "live") return;
+    if (state() !== "live") return;
     const t = setInterval(() => now.set(Date.now()), 500);
     cleanup(() => clearInterval(t));
   });
-  const live = () => c.state() === "live", off = () => c.state() === "ready" || c.state() === "failed";
-  const cards = () => talk.idea()?.cards ?? [];
-  const status = () => (c.state() === "connecting" ? L("Connecting", "正在接通") : live() && talk.busy() === "look" ? L("Looking it up", "在查") : live() && talk.busy() === "plan" ? L("Laying out the plan", "在理计划") : "");
+  const live = () => state() === "live", off = () => state() === "ready" || state() === "failed";
+  const status = () => (state() === "connecting" ? L("Connecting", "正在接通") : live() && talk.busy() === "look" ? L("Looking it up", "在查") : live() && talk.busy() === "plan" ? L("Laying out the plan", "在理计划") : "");
   const time = () => {
-    const s = Math.max(0, Math.floor((now() - c.since()) / 1000)), two = (n: number) => String(n).padStart(2, "0"), h = Math.floor(s / 3600);
+    const s = Math.max(0, Math.floor((now() - since()) / 1000)), two = (n: number) => String(n).padStart(2, "0"), h = Math.floor(s / 3600);
     return `${h ? `${h}:${two(Math.floor(s / 60) % 60)}` : Math.floor(s / 60)}:${two(s % 60)}`;
   };
+  return { talk, state, live, off, why, muted, me, talks, status, time, start, hangUp, mute: () => line.mute(!untracked(muted)), end: () => { hangUp(); done(); } };
+}
+
+type Call = ReturnType<typeof createCall>;
+export type OnCall = ReturnType<typeof createOnCall>;
+/** The one call of the app. It hangs up when the session ends, not when its page is left: then it gets small. */
+export function createOnCall(desk: () => Desk) {
+  const asked = signal<{ id: string; ask: boolean } | null>(null), now = signal<Call | null>(null), small = signal(false);
+  /** The talk's page was opened for the call alone: the way out of the call is the page below. */
+  let over = false;
+  const here = (c: Call) => { const t = desk().top(); return t.name === "idea" && t.id === c.talk.id; };
+  effect(() => {
+    const a = asked();
+    if (a) untracked(() => { // nothing that is read in here may begin the call anew
+      const line = lineHere();
+      if (!line) return;
+      const d = desk(), talk = d.ideas.talk(a.id); // read as long as the call lasts, also where no page shows it
+      const c = createCall(line, talk, a.ask, () => { if (untracked(asked) === a) asked.set(null); }, handsOver(d) ? () => handOver(d, talk) : undefined);
+      small.set(false); over = false;
+      now.set(c);
+      if (!a.ask) void c.start();
+      cleanup(() => { c.hangUp(); now.set(null); });
+    });
+  });
+  effect(() => {
+    const c = now();
+    if (!c || small() || here(c)) return;
+    if (untracked(c.off)) c.end(); else small.set(true); // the page was left
+  });
+  const large = () => untracked(() => {
+    const c = now();
+    if (!c) return;
+    over = !here(c);
+    if (over) desk().open({ name: "idea", id: c.talk.id });
+    small.set(false);
+  });
+  return {
+    now, small, large,
+    /** `ask`: it waits for a press. While a call goes on, this leads back to it. */
+    start: (talk: Talk, ask = false) => untracked(() => {
+      const c = now();
+      if (c && !c.off()) return large();
+      if (lineHere()) asked.set({ id: talk.id, ask });
+      else if (callsHere(desk()) === "web") handOver(desk(), talk);
+    }),
+    /** Out of the call's page: the call goes on, and one that is over goes. */
+    leave: () => untracked(() => {
+      const c = now();
+      if (!c) return;
+      if (c.off()) c.end(); else small.set(true);
+      if (over) desk().back();
+      over = false;
+    }),
+  };
+}
+
+/** The page of a call. It only shows the call: leaving it ends nothing. */
+export function IdeaCall(props: { desk: Desk; call: Call }): JSX.Element {
+  const c = props.call, { talk, live, off, status, time } = c, typing = signal(false), box = props.desk.boxes.of(`idea:${talk.id}`), words = box.text;
+  const cards = () => talk.idea()?.cards ?? [];
   // The sign is the propeller for Noob and a ring around the microphone for the owner.
   const blade = createBlade(() => c.state() === "connecting" || c.talks()), ring = createAnimatedValue(0);
   effect(() => {
@@ -149,6 +198,7 @@ export function IdeaCall(props: { desk: Desk; talk: Talk; /** It waits for a pre
   return (
     <View testID="idea-call" style={{ flex: 1, minWidth: 0, ...(isWide() ? { backgroundColor: colors.window } : ground()), paddingTop: safeArea().top, paddingBottom: keyboardFrame().height || safeArea().bottom }}>
       <H gap={10} style={{ height: isWide() ? size.bar : 60, flexShrink: 0, justifyContent: "center" }}>
+        <View style={{ position: "absolute", left: isWide() ? 10 : hasWindow ? Math.max(16, titleBar().left + 8) : 16 }}><BarButton testID="call-back" icon="back" label={off() ? L("Back", "返回") : L("Back, the call goes on", "返回，通话不断")} onPress={props.desk.call.leave} /></View>
         <If when={!off()}>
           <BigCap size={26} blade={blade} />
           <View testID="call-status" accessibilityLiveRegion={status() ? "polite" : "none"}><T t="title3" c={colors.muted} num lines={1}>{status() || time()}</T></View>
@@ -174,7 +224,7 @@ export function IdeaCall(props: { desk: Desk; talk: Talk; /** It waits for a pre
       </If>
       <H style={{ width: "100%", maxWidth: 460, alignSelf: "center", justifyContent: off() ? "center" : "space-between", gap: 16, paddingHorizontal: 24, paddingTop: 12, paddingBottom: safeArea().bottom && !keyboardFrame().height ? 8 : 20 }}>
         <If when={!off()} else={<>
-          <BigKey testID="call-type" icon="keyboard" label={L("Type instead", "改成打字")} width={96} onPress={props.onEnd} />
+          <BigKey testID="call-type" icon="keyboard" label={L("Type instead", "改成打字")} width={96} onPress={c.end} />
           <BigKey testID="call-again" icon="call" label={c.why() ? L("Call again", "再打一次") : L("Call", "打电话")} width={96} main onPress={() => void c.start()} />
         </>}>
           <BigKey testID="call-keyboard" icon="keyboard" label={typing() ? L("Hide keyboard", "收起键盘") : L("Type", "打字")} width={64} off={typing()} disabled={!live()} onPress={() => typing.set(!typing())} />
@@ -182,10 +232,41 @@ export function IdeaCall(props: { desk: Desk; talk: Talk; /** It waits for a pre
           <View>
             <View style={{ position: "absolute", left: -5, top: -5, right: -5, bottom: -5, borderRadius: 37, borderWidth: 2.5, borderColor: colors.text, pointerEvents: "none",
               opacity: ring.interpolate({ inputRange: [0, 1], outputRange: [0, 0.7] }), transform: [{ scale: ring.interpolate({ inputRange: [0, 1], outputRange: [0.94, 1.08] }) }] }} />
-            <BigKey testID="call-mute" icon={c.muted() ? "mic-off" : "mic"} label={c.muted() ? L("Unmute", "取消静音") : L("Mute", "静音")} width={64} off={c.muted()} disabled={!live()} onPress={() => line.mute(!c.muted())} />
+            <BigKey testID="call-mute" icon={c.muted() ? "mic-off" : "mic"} label={c.muted() ? L("Unmute", "取消静音") : L("Mute", "静音")} width={64} off={c.muted()} disabled={!live()} onPress={c.mute} />
           </View>
         </If>
       </H>
     </View>
+  );
+}
+
+const BUBBLE = 76, EDGE = 12;
+/** The call while its page is not shown: a press leads back to it, a finger or the mouse moves it out of the way, to either side. */
+export function CallBubble(props: { desk: Desk }): JSX.Element {
+  const on = props.desk.call, left = signal(false), down = signal(0), x = createAnimatedValue(0), y = createAnimatedValue(0);
+  const top = () => safeArea().top + (isWide() ? size.bar : 50) + EDGE;
+  const most = () => Math.max(0, windowSize().height - top() - BUBBLE - EDGE - (keyboardFrame().height || Math.max(tabRoom(), safeArea().bottom)));
+  /** Where it rests; `x` and `y` are how far a finger holds it off that. */
+  const rest = () => ({ x: left() ? EDGE : windowSize().width - EDGE - BUBBLE, y: top() + Math.min(down(), most()) });
+  const drop = (e: PanEvent) => untracked(() => {
+    const was = rest(), at = { x: was.x + e.translation.x, y: was.y + e.translation.y };
+    if (!e.cancelled) { left.set(at.x + BUBBLE / 2 + e.velocity.x * 0.12 < windowSize().width / 2); down.set(Math.max(0, Math.min(most(), at.y - top()))); }
+    const to = rest();
+    for (const [v, off] of [[x, at.x - to.x], [y, at.y - to.y]] as const) if (reduceMotion()) v.set(0); else { v.set(off); void v.spring(0, motion.move); }
+  });
+  return (
+    <If when={on.small() ? on.now() : null}>{(call) => {
+      const c = untracked(call), blade = createBlade(() => c.state() === "connecting" || c.talks()), says = () => (c.off() ? L("Ended", "已断开") : c.live() ? c.time() : L("Calling", "接通中"));
+      return (
+        <Overlay style={{ left: rest().x, top: rest().y }}>
+          <View testID="call-bubble" role="button" accessibilityLabel={`${L("Back to the call", "回到通话")}, ${c.off() ? c.why() : says()}`} accessibilityLiveRegion={c.off() ? "assertive" : "none"} onPress={on.large} focusStyle={focusRing()} activeStyle={{ opacity: 0.8 }}
+            pan={{ x, y }} onPanEnd={drop}
+            style={{ width: BUBBLE, height: BUBBLE, borderRadius: 24, borderCurve: "continuous", alignItems: "center", justifyContent: "center", gap: 5, cursor: "default", ...float(true), transform: [{ translateX: x }, { translateY: y }] }}>
+            <If when={c.off() || c.muted()} else={<BigCap size={30} blade={blade} />}><Icon name={c.off() ? "hang-up" : "mic-off"} size={28} weight={2} tint={c.off() ? colors.warn : colors.text} /></If>
+            <T t="subh" w={600} num lines={1} grow={1}>{says()}</T>
+          </View>
+        </Overlay>
+      );
+    }}</If>
   );
 }

@@ -23,6 +23,7 @@ import { type NotifyRules, notificationFor } from "./notify";
 import { OfflineBar } from "./offline";
 import { AskPanel, closeAsk, openAsk } from "./pages/ask";
 import { optionsNow } from "./pages/card";
+import { CallBubble, createOnCall } from "./pages/idea-call";
 import { PLACE, pageOf } from "./pages";
 import { RelatedTasks } from "./pages/related-tasks";
 import { NoobPage } from "./pages/noob";
@@ -209,7 +210,7 @@ export function Shell(props: { hub: Hub; boxes: Boxes; openRef?: string | null; 
   };
   const desk: Desk = {
     workspace: createWorkspace(hub.cfg.url, channels.list, (failure) => settings.toast.show(failure, "danger")),
-    hub, wide, settings, push, skills, ideas: createIdeas(hub), reads, sender, boxes, next: createFollowUps(hub, sender),
+    hub, wide, settings, push, skills, ideas: createIdeas(hub), call: createOnCall(() => desk), reads, sender, boxes, next: createFollowUps(hub, sender),
     projects: { list: channels.list, error: channels.error, load: channels.load, unread: channels.unread, save: channels.save },
     open, pick, top, show,
     selected: (r) => wide() && sameRoute(pages()[0], r),
@@ -549,6 +550,7 @@ export function Shell(props: { hub: Hub; boxes: Boxes; openRef?: string | null; 
           <View testID="doc-sheet" style={{ flex: 1 }}>{pane()}</View>
         </Sheet>
       </If>
+      <CallBubble desk={desk} />
       <AskPanel desk={desk} />
       <SearchPanel desk={desk} />
       <HelpSheet open={helping()} onClose={() => helping.set(false)} />

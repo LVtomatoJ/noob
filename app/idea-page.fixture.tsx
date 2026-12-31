@@ -10,6 +10,7 @@ import { applyIdea, type HostOp, type Idea, type IdeaFrame, newIdea, type OwnerO
 import { createIdeas } from "./ideas-store";
 import type { Hub } from "./look";
 import { IdeaPage } from "./pages/idea";
+import { CallBubble, createOnCall } from "./pages/idea-call";
 import { Button, colors, Frame, isWide, size } from "./ui";
 
 export type Scene = { talk: "new" | "empty" | "none" | "slow" | "short" | "long" | "planned"; zh?: boolean; offline?: boolean; status?: Partial<Status>; call?: boolean };
@@ -90,12 +91,13 @@ async function start() {
 
   function App() {
     const ideas = createIdeas(hub), id = scene.talk === "new" ? untracked(ideas.fresh) : "talk-0001", there = signal(true);
-    const desk = { hub, ideas, boxes: createBoxes(), wide: isWide, open: (r: unknown) => tell("open", r) } as unknown as Desk;
+    const desk: Desk = { hub, ideas, call: createOnCall(() => desk), top: () => (there() ? { name: "idea", id } : { name: "ideas" }), boxes: createBoxes(), wide: isWide, open: (r: unknown) => tell("open", r) } as unknown as Desk;
     const page = () => <Frame.Provider value={{ back: () => () => there.set(false), top: () => true }}><IdeaPage desk={desk} id={id} call={scene.call ? "now" : undefined} /></Frame.Provider>;
     return (
       <View style={{ flex: 1, flexDirection: "row", backgroundColor: colors.window }}>
         <If when={isWide()}><View style={{ width: size.sidebar, backgroundColor: colors.sidebar, borderRightWidth: 1, borderRightColor: colors.line }} /></If>
         <If when={there()} else={<View style={{ flex: 1, padding: 60 }}><Button testID="return" label="Return" onPress={() => there.set(true)} /></View>}>{page()}</If>
+        <CallBubble desk={desk} />
       </View>
     );
   }
