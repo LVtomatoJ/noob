@@ -147,7 +147,7 @@ The app has these places:
 
 Tell the chat to open a project for something, or to check something every morning at 8, and it sets that up. Only your own word does this.
 
-[Ideas](docs/ideas.md) is for what is not ready yet. You type, or call it from the browser, and cards beside the talk show how something is built, its steps, figures, a comparison or your own ideas. It can look up your tasks and read the code of your repositories, and changes nothing. When you say so, it lays out a plan, and one press or a word makes it a task. Calls need Codex signed in with ChatGPT on the primary; without that you type.
+[Ideas](docs/ideas.md) is for what is not ready yet. You type, or call it, and cards beside the talk show how something is built, its steps, figures, a comparison or your own ideas. It can look up your tasks and read the code of your repositories, and changes nothing. When you say so, it lays out a plan, and one press or a word makes it a task. Calls need Codex signed in with ChatGPT on the primary; without that you type.
 
 On a task's page you can ask about it at any time, and one press hands it what should change. The agent takes that in while it works: Claude Code and Codex at their next step, Antigravity as soon as it has finished what it is doing. A failed task can run again, and a cancelled one can come back. One search finds tasks, projects, reports and what was said.
 

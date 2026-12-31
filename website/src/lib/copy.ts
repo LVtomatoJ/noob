@@ -29,7 +29,7 @@ export const copy = {
     ],
     ideasTitle: 'Think it through first.', ideasIntro: 'Ideas is a place to talk something over, apart from your tasks. You lead, and nothing starts until you say so.',
     ideas: [
-      ['Type or call', 'Write, or call it from the browser. A call needs Codex signed in with ChatGPT on your primary.'],
+      ['Type or call', 'Write, or call it. A call needs Codex signed in with ChatGPT on your primary.'],
       ['Cards beside the talk', 'What you talk about is drawn as you go: how something is built, its steps, figures, a comparison, your own ideas.'],
       ['It knows your work', 'It can look up your tasks and past answers and read the code of your repositories. It changes nothing.'],
       ['Then hand it over', 'When it is ready, say so or press once. The plan becomes a task.'],
@@ -101,7 +101,7 @@ export const copy = {
     ],
     ideasTitle: '先想清楚，再动手', ideasIntro: '「想法」是慢慢聊一件事的地方，和任务分开。你带着聊，没说要做，就什么都不会开始。',
     ideas: [
-      ['打字，或者打电话', '可以写，也可以在浏览器里给它打电话。打电话要先在主控机上用 ChatGPT 账号登录 Codex。'],
+      ['打字，或者打电话', '可以写，也可以给它打电话。打电话要先在主控机上用 ChatGPT 账号登录 Codex。'],
       ['边聊边出卡片', '聊到的东西会画成卡片：怎么搭的、分几步、有哪些数字、两种做法怎么比，还有你自己的想法。'],
       ['了解你的工作', '它能查你的任务和以前的答复，也能读你仓库里的代码，但什么都不会改。'],
       ['想好了就交出去', '说一声，或者按一下，计划就变成任务。'],
