@@ -6,9 +6,10 @@
 //! The offer goes to stdout and the answer is read from stdin, to its end; who carries them is up to the caller. The call
 //! lasts as long as the microphone. After `seconds` its sockets are taken away, as a phone's are that changes its network.
 
+#[cfg(unix)]
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::{
     io::Read,
-    os::fd::{AsRawFd, FromRawFd},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering::*},
@@ -88,7 +89,13 @@ fn main() {
     std::fs::write(&args[1], wav).unwrap();
 }
 
+#[cfg(not(unix))]
+fn other_sockets() -> usize {
+    0 // shortcut: not tried on Windows, whose sockets cannot be put in each other's place
+}
+
 /// Breaks every connection of this process, and puts another UDP socket, with a port of its own, in the place of each.
+#[cfg(unix)]
 fn other_sockets() -> usize {
     let mut n = 0;
     for fd in 3..64 {

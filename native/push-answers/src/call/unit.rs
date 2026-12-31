@@ -6,26 +6,38 @@ use std::{
     mem::size_of,
     ptr::NonNull,
     slice,
-    sync::{Arc, atomic::Ordering::Release},
+    sync::{
+        Arc,
+        atomic::{AtomicU8, Ordering::*},
+    },
 };
 
 use objc2_audio_toolbox::{
     AURenderCallbackStruct, AudioComponentDescription, AudioComponentFindNext,
     AudioComponentInstanceDispose, AudioComponentInstanceNew, AudioOutputUnitStart,
-    AudioOutputUnitStop, AudioUnit, AudioUnitGetProperty, AudioUnitInitialize, AudioUnitRender,
+    AudioOutputUnitStop, AudioUnit, AudioUnitInitialize, AudioUnitRender,
     AudioUnitRenderActionFlags, AudioUnitSetProperty, AudioUnitUninitialize,
-    kAudioOutputUnitProperty_EnableIO, kAudioOutputUnitProperty_IsRunning,
-    kAudioOutputUnitProperty_SetInputCallback, kAudioUnitManufacturer_Apple,
-    kAudioUnitProperty_SetRenderCallback, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Global,
-    kAudioUnitScope_Input, kAudioUnitScope_Output, kAudioUnitSubType_VoiceProcessingIO,
-    kAudioUnitType_Output,
+    kAudioOutputUnitProperty_EnableIO, kAudioOutputUnitProperty_SetInputCallback,
+    kAudioUnitManufacturer_Apple, kAudioUnitProperty_SetRenderCallback,
+    kAudioUnitProperty_StreamFormat, kAudioUnitScope_Global, kAudioUnitScope_Input,
+    kAudioUnitScope_Output, kAudioUnitSubType_VoiceProcessingIO, kAudioUnitType_Output,
 };
+#[cfg(target_os = "macos")]
+use objc2_audio_toolbox::{
+    AUVoiceIOOtherAudioDuckingConfiguration, AUVoiceIOOtherAudioDuckingLevel,
+    kAUVoiceIOProperty_OtherAudioDuckingConfiguration, kAudioUnitProperty_MaximumFramesPerSlice,
+};
+#[cfg(target_os = "ios")]
+use objc2_audio_toolbox::{AudioUnitGetProperty, kAudioOutputUnitProperty_IsRunning};
 use objc2_core_audio_types::{
     AudioBuffer, AudioBufferList, AudioStreamBasicDescription, AudioTimeStamp,
     kAudioFormatFlagIsPacked, kAudioFormatFlagIsSignedInteger, kAudioFormatLinearPCM,
 };
 
 use super::line::{RATE, Sound};
+
+#[cfg(target_os = "macos")]
+pub mod mac;
 
 type Status = i32;
 
@@ -43,10 +55,12 @@ pub struct Unit {
 struct Ear {
     unit: AudioUnit,
     sound: Arc<Sound>,
+    /// Which sides had something since it was last asked: `1 << MIC`, `1 << OUT`.
+    had: AtomicU8,
 }
 
 impl Unit {
-    /// The audio session must be active.
+    /// On the iPhone the audio session must be active. A Mac takes the devices that are chosen now.
     pub fn start(sound: Arc<Sound>) -> Result<Self, Status> {
         let mut what = AudioComponentDescription {
             componentType: kAudioUnitType_Output,
@@ -73,6 +87,7 @@ impl Unit {
             ear: NonNull::from(Box::leak(Box::new(Ear {
                 unit,
                 sound: sound.clone(),
+                had: AtomicU8::new(0),
             }))),
         };
 
@@ -112,7 +127,8 @@ impl Unit {
         this.set(
             kAudioOutputUnitProperty_SetInputCallback,
             kAudioUnitScope_Global,
-            MIC,
+            // Apple's own examples, and what is known to work: one of the unit as a whole on a Mac.
+            if cfg!(target_os = "macos") { 0 } else { MIC },
             &calls(Some(said)),
         )?;
         this.set(
@@ -121,6 +137,27 @@ impl Unit {
             OUT,
             &calls(Some(heard)),
         )?;
+        // The call goes on where the unit refuses one of these.
+        #[cfg(target_os = "macos")]
+        {
+            // Else a Mac turns the sound of every other app far down for the length of the call.
+            let _ = this.set(
+                kAUVoiceIOProperty_OtherAudioDuckingConfiguration,
+                kAudioUnitScope_Global,
+                0,
+                &AUVoiceIOOtherAudioDuckingConfiguration {
+                    mEnableAdvancedDucking: 0,
+                    mDuckingLevel: AUVoiceIOOtherAudioDuckingLevel::Min,
+                },
+            );
+            // What a slow microphone gives at once is several times as much at our rate.
+            let _ = this.set(
+                kAudioUnitProperty_MaximumFramesPerSlice,
+                kAudioUnitScope_Global,
+                0,
+                &4096_u32,
+            );
+        }
         sound.out.skip(); // nobody else takes from it before the unit runs
         // SAFETY: a live unit, set up as the documentation asks.
         unsafe {
@@ -146,7 +183,15 @@ impl Unit {
         })
     }
 
+    /// The microphone gave something and the loudspeaker took something since this was last asked.
+    #[cfg(target_os = "macos")]
+    fn sounds(&self) -> bool {
+        // SAFETY: alive as long as `self` is.
+        unsafe { self.ear.as_ref() }.had.swap(0, Relaxed) == 1 << MIC | 1 << OUT
+    }
+
     /// The system stops it when the hardware changes under it.
+    #[cfg(target_os = "ios")]
     pub fn runs(&self) -> bool {
         let (mut runs, mut size) = (0_u32, size_of::<u32>() as u32);
         // SAFETY: a live unit; it writes one `u32`, the size it is told.
@@ -220,6 +265,7 @@ unsafe extern "C-unwind" fn said(
         ear.sound.mic.push(unsafe {
             slice::from_raw_parts(got.mData.cast(), got.mDataByteSize as usize / 2)
         });
+        ear.had.fetch_or(1 << MIC, Relaxed);
     }
     status
 }
@@ -246,6 +292,7 @@ unsafe extern "C-unwind" fn heard(
         ear.sound
             .out
             .pop(unsafe { slice::from_raw_parts_mut(mData.cast(), mDataByteSize as usize / 2) });
+        ear.had.fetch_or(1 << OUT, Relaxed);
     }
     0
 }
