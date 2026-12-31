@@ -104,6 +104,17 @@ pub struct Sound {
     pub muted: AtomicBool,
 }
 
+impl Sound {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            mic: Ring::new(RATE / 2),
+            out: Ring::new(RATE / 2),
+            on: AtomicBool::new(false),
+            muted: AtomicBool::new(false),
+        })
+    }
+}
+
 /// Hung up when it is dropped.
 pub struct Line {
     answers: Sender<Answer>,
@@ -136,12 +147,7 @@ impl Line {
         pending: Option<SdpPendingOffer>,
         hears: impl Fn(LineEvent) + Send + 'static,
     ) -> Result<Self, &'static str> {
-        let sound = Arc::new(Sound {
-            mic: Ring::new(RATE / 2),
-            out: Ring::new(RATE / 2),
-            on: AtomicBool::new(false),
-            muted: AtomicBool::new(false),
-        });
+        let sound = Sound::new();
         let (answers, answered) = channel();
         let voice = Voice::new(mid).ok_or("codec")?;
         let mut end = End {
