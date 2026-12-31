@@ -4,6 +4,7 @@ config.local.toml
 logs/
 .nsh/
 native/**/target/
+native/**/Cargo.lock
 node_modules/
 .wrangler/
 .claude/
