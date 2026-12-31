@@ -10,6 +10,8 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 mod desktop;
 #[cfg(target_os = "ios")]
 mod ios;
+#[cfg(any(target_os = "macos", test))]
+mod keep;
 pub mod line;
 // The tests of `desktop` have a sound of their own.
 #[cfg(any(target_os = "ios", target_os = "macos"))]
@@ -57,15 +59,14 @@ pub enum LineEvent {
 /// Who listens. One that has gone is taken out at the next event.
 static EARS: Mutex<Vec<UnboundedSender<LineEvent>>> = Mutex::new(Vec::new());
 
-/// False: nobody listens any more.
 #[cfg_attr(
     not(any(target_os = "ios", target_os = "macos", windows, target_os = "linux")),
     allow(dead_code)
 )]
-fn tell(event: LineEvent) -> bool {
-    let mut ears = EARS.lock().unwrap_or_else(PoisonError::into_inner);
-    ears.retain(|ear| ear.send(event.clone()).is_ok());
-    !ears.is_empty()
+fn tell(event: LineEvent) {
+    EARS.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .retain(|ear| ear.send(event.clone()).is_ok());
 }
 
 /// A call with Noob on this device. One at a time.

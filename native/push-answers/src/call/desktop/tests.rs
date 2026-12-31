@@ -12,7 +12,7 @@ use tokio::sync::{
     oneshot,
 };
 
-use crate::call::{EARS, line::Sound};
+use crate::call::line::Sound;
 
 /// What `unit` is on a real one.
 pub mod device {

@@ -27,15 +27,21 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_System_Threading"] }
 
-[target.'cfg(target_os = "ios")'.dependencies]
+[target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
 block2 = "0.6"
-dispatch2 = "0.3"
 log = "0.4"
-nsh-platform-apple = "0.11"
-nsh-platform-ios = { version = "0.11", default-features = false }
 objc2 = "0.6"
 objc2-audio-toolbox = { version = "0.3", default-features = false, features = ["std", "AUComponent", "AudioComponent", "AudioOutputUnit", "AudioUnitProperties", "objc2-core-audio-types"] }
+objc2-core-audio-types = { version = "0.3", default-features = false, features = ["std", "CoreAudioBaseTypes"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-audio = { version = "0.3", default-features = false, features = ["std", "AudioHardware"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSObject", "NSString"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+dispatch2 = "0.3"
+nsh-platform-apple = "0.11"
+nsh-platform-ios = { version = "0.11", default-features = false }
 objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "block2", "AVAudioSession", "AVAudioSessionTypes"] }
 objc2-call-kit = { version = "0.3", default-features = false, features = ["std", "block2", "dispatch2", "objc2-avf-audio", "CXAction", "CXCallAction", "CXCallController", "CXCallUpdate", "CXEndCallAction", "CXHandle", "CXProvider", "CXProviderConfiguration", "CXSetMutedCallAction", "CXStartCallAction"] }
-objc2-core-audio-types = { version = "0.3", default-features = false, features = ["std", "CoreAudioBaseTypes"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSArray", "NSData", "NSDate", "NSDictionary", "NSError", "NSNotification", "NSObject", "NSOperation", "NSSet", "NSString", "NSURL", "NSURLRequest", "NSURLResponse", "NSURLSession", "NSUUID", "NSValue"] }

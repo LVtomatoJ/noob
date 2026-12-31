@@ -10,7 +10,7 @@ use std::sync::{
 use super::unit;
 #[cfg(all(not(test), target_os = "macos"))]
 use super::unit::mac as unit;
-use super::{LineEvent, line::Line, tell};
+use super::{EARS, LineEvent, line::Line, tell};
 #[cfg(test)]
 use tests::device as unit;
 
@@ -126,8 +126,15 @@ fn over(turn: u64, why: Option<String>) {
 /// Tells the app about its call. If the app is gone, the call goes, too: nobody else could hang up.
 fn say(turn: u64, event: LineEvent) {
     let mut phone = phone();
-    if phone.turn == turn && !tell(event) {
-        phone.end();
+    if phone.turn == turn {
+        tell(event);
+        if EARS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_empty()
+        {
+            phone.end();
+        }
     }
 }
 
