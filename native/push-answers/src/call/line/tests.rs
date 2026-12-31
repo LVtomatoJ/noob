@@ -460,8 +460,8 @@ fn a_socket_outlives_a_packet_nobody_took_and_one_that_is_too_long() {
         .unwrap();
     let mut buf = [0; 2000];
     for _ in 0..3 {
-        // Windows tells of it at the next `recv_from`, as an error of that.
-        ways.open[0].socket.send_to(b"anybody?", nobody).unwrap();
+        // Windows tells of it at the next `recv_from`, as an error of that, or of the next `send_to`.
+        let _ = ways.open[0].socket.send_to(b"anybody?", nobody);
     }
     std::thread::sleep(SECOND / 10);
     assert!(ways.read(&mut buf).is_none());
