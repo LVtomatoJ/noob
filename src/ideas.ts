@@ -9,10 +9,11 @@ import type { chatRecords } from "./brain";
 import { type Codex, type LiveCall, TOO_OLD, canCall, openCodex } from "./codex-live";
 import { type AgentCli, type Cfg, HOME_DIR, L, allowedClis, isEnglish, loadConfig, promptStdin, unshim, which } from "./core";
 import { type Copy, type Project, ideaCode, isCopy, stopGroup } from "./idea-code";
-import { BLIND, CALL_READ, NOTES, NOTES_SHAPE, PICTURE, PLAN, PLAN_SHAPE, READ, aside, before, brought, kept, onScreen, planAsk, voice, where } from "./idea-prompts";
+import { BLIND, BRIEF, CALL_READ, NOTES, NOTES_SHAPE, PICTURE, PLAN, PLAN_SHAPE, READ, aside, before, brought, kept, onScreen, planAsk, voice, where } from "./idea-prompts";
 import { writeFileDurable } from "./integrity";
 import { accountModel, executionTarget, nativeEffort } from "./model-routing";
 import { sharedSecrets } from "./secrets";
+import { lineWriter } from "./steer";
 
 /** Where the talks are kept: the Worker (src/cloud.ts) or, without one, this machine (src/idea-store.ts). */
 export type IdeaHub = {
@@ -143,10 +144,16 @@ const READ_MS = 240_000, NOTE_MS = 90_000, IDLE_MS = 10 * 60_000, OLD_MS = 10 * 
 const HOLD_MS = 5000;
 /** On a call: words are kept together this long, and nothing is sent more often than this. */
 const WORDS_MS = 15_000, GAP_MS = 10_000;
-/** Heavy ones at a time: each headless run is a process of some hundred megabytes. */
+/** Heavy ones at a time, and Claudes that wait for the next question: each is a process of some hundred megabytes. */
 const RUNS = 2;
 
 type Heard = { codex: Codex; id: string };
+/** What the one who answers knows already. `seen`: the last line of the talk that it has heard. */
+type Knows = { told: string[]; seen: string };
+/** A Claude kept running for a talk: it remembers the files it read. One question at a time, and any that ends without an answer ends it too, or a late answer would be taken for the next one. */
+type Reader = { key: string; ask(text: string, o: { onLook?: () => void; ms: number; signals: AbortSignal[] }): Promise<string>; alive(): boolean; close(): void };
+/** It ended by itself, not over an account: worth opening once more. */
+class Ended extends Error {}
 type Talk = {
   id: string; stop: AbortController; used: number; busy: Busy;
   /** As last read, with what was added since. */
@@ -162,8 +169,9 @@ type Talk = {
   heard: string[]; /** The owner's last line in it. */ turn?: string;
   /** Projects it looked at, and what lets go of them. */
   projects: Set<string>; holds: (() => void)[];
-  /** Its threads in a Codex that runs. `seen`: the last line that this one has heard. */
-  reads?: Heard & { told: string[]; seen: string }; notes?: Heard;
+  /** Its threads in a Codex that runs. */
+  reads?: Heard & Knows; notes?: Heard;
+  /** Its own Claude. */ claude?: Reader & Knows;
 };
 type Call = { id: string; t: Talk; over: boolean; codex?: Codex; line: PromiseWithResolvers<LiveCall>; open?: LiveCall; words: Line[]; /** What was typed into it, by id. */ typed: string[]; cards: boolean; sent: number; timer?: Timer; due: number };
 /** Answers a question. `more`: what came of its last answer, a NEED. */
@@ -172,6 +180,7 @@ type Given = Record<string, { idea: string; at: string; task?: string }>;
 
 const saying = (l: Pick<Line, "who" | "text">) => `${l.who === "me" ? "人" : "Noob"}：${l.text}`;
 const newId = () => crypto.randomUUID();
+const NOW = `他现在说（第一句就是答案本身，不先交代查了什么；${BRIEF}）：\n`;
 const EMPTY = join(HOME_DIR, "brain"); // the chat's folder with nothing in it
 
 /** `records`: what the chat knows and can look up. `codex` and `code`: stand-ins for tests. */
@@ -194,7 +203,7 @@ export function ideaEngine(_cfg: Cfg, hub: IdeaHub, o: { createTask: (plan: Plan
   /** What nobody used for ten minutes goes: the Codex processes, and the talks out of memory. */
   function sweep() {
     const old = Date.now() - IDLE_MS;
-    for (const t of talks.values()) { if (works(t)) t.used = Date.now(); else if (t.used < old) talks.delete(t.id); }
+    for (const t of talks.values()) { if (works(t)) t.used = Date.now(); else if (t.used < old) { t.claude?.close(); talks.delete(t.id); } }
     const needed = new Set([call?.codex, ...[...talks.values()].filter(works).flatMap((t) => [t.reads?.codex, t.notes?.codex])]);
     for (const [key, s] of servers) if (needed.has(s.now)) s.used = Date.now(); else if (s.used < old) { servers.delete(key); s.now?.close(); }
     if (!talks.size && !servers.size) { clearInterval(sweeping); sweeping = undefined; }
@@ -231,7 +240,7 @@ export function ideaEngine(_cfg: Cfg, hub: IdeaHub, o: { createTask: (plan: Plan
         if (off()) return { result: null, output: "" };
         tried = true;
         // a process that was killed, for want of memory perhaps, is opened once more
-        try { return { result: { is: await attempt(a).catch((e) => { if (a.cli !== "codex" || off() || serverOf(a)?.now?.alive() !== false) throw e; return attempt(a); }) }, output: "" }; }
+        try { return { result: { is: await attempt(a).catch((e) => { if (off() || !(e instanceof Ended) && (a.cli !== "codex" || serverOf(a)?.now?.alive() !== false)) throw e; return attempt(a); }) }, output: "" }; }
         catch (e) { if (!off()) console.error(`ideas: ${cli}/${a.name}: ${String(e).slice(0, 500)}`); return { result: null, output: off() ? "" : String(e) }; }
       }, { tryParked: false });
       if (got) return got.is;
@@ -254,45 +263,100 @@ export function ideaEngine(_cfg: Cfg, hub: IdeaHub, o: { createTask: (plan: Plan
 
   let runs = 0;
   const queue: (() => void)[] = [];
-  /** One run of a CLI that ends with its answer. `folder`: it may read what is in there, and nothing else. */
-  async function headless(t: Talk, a: Account, cfg: Cfg, r: { system: string; text: string; folder?: string; ms: number; onLook?: () => void; signal?: AbortSignal }): Promise<string> {
+  /** Waits for its turn among the heavy ones; `signals` say that nobody wants it any more. */
+  async function heavy<T>(signals: (AbortSignal | undefined)[], run: () => Promise<T>): Promise<T> {
     if (runs >= RUNS) await new Promise<void>((ok) => queue.push(ok)); else runs++;
-    let p: ReturnType<typeof Bun.spawn> | undefined, late: Timer | undefined, slow = false;
-    const end = () => p && stopGroup(p);
     try {
-      if (gone(t) || r.signal?.aborted) throw new Error("stopped");
-      const auth = accountEnv(a), cli = a.cli as AgentCli, target = executionTarget(cfg, { cli, model: accountModel(cfg, cli)!, effort: "low" }), effort = target.effort ?? (cli === "claude" ? nativeEffort(cfg, cli, target.model, "low") : undefined);
-      const env = { ...process.env, ...(cli === "claude" ? userSettingsEnv(claudeSettingsPath({ ...process.env, ...auth })) : {}), ...auth };
-      const cmd = [cli, ...(cli === "claude" ? ["-p", "--output-format", "stream-json", "--verbose", "--tools", r.folder ? "Read,Grep,Glob" : "", "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence", "--system-prompt", r.system, ...claudeAuthArgs(auth)]
-        : ["--input-format", "stream-json", "--output-format", "stream-json", "--settings", agySettingsJson([], { readOnly: true, apiKey: auth.NOOB_AGY_AUTH === "api" })]), "--disable-slash-commands", "--model", target.model, ...(effort ? ["--effort", effort] : [])];
-      const cwd = r.folder ?? EMPTY, input = promptStdin(cli === "agy" ? agyUserMessage(`${r.system}\n\n---\n\n${r.text}`) : r.text);
-      mkdirSync(cwd, { recursive: true });
-      try { p = Bun.spawn(unshim(cmd), { cwd, stdin: input.stdin, stdout: "pipe", stderr: "pipe", env, detached: process.platform !== "win32" }); } finally { input.done(); }
-      for (const s of [t.stop.signal, r.signal]) s?.addEventListener("abort", end);
-      late = setTimeout(() => { slow = true; end(); }, r.ms);
-      const errors = new Response(p.stderr as ReadableStream).text(), dec = new TextDecoder();
-      let rest = "", said: string | undefined, wrong: string | undefined;
-      const hear = (l: string) => {
-        let e: any;
-        try { e = JSON.parse(l); } catch { return; }
-        if (e?.type === "assistant" && Array.isArray(e.message?.content) && e.message.content.some((c: any) => c?.type === "tool_use")) r.onLook?.();
+      if (closed || signals.some((s) => s?.aborted)) throw new Error("stopped");
+      return await run();
+    } finally { const next = queue.shift(); if (next) next(); else runs--; }
+  }
+  /** How a CLI is started. `folder`: it may read what is in there, and nothing else. `live`: it stays, and takes one question after the other. */
+  function started(a: Account, cfg: Cfg, r: { system: string; folder?: string; live?: boolean }) {
+    const auth = accountEnv(a), cli = a.cli as AgentCli, target = executionTarget(cfg, { cli, model: accountModel(cfg, cli)!, effort: "low" }), effort = target.effort ?? (cli === "claude" ? nativeEffort(cfg, cli, target.model, "low") : undefined);
+    const own = { ...(cli === "claude" ? userSettingsEnv(claudeSettingsPath({ ...process.env, ...auth })) : {}), ...auth };
+    const cmd = [cli, ...(cli === "claude" ? ["-p", ...(r.live ? ["--input-format", "stream-json"] : []), "--output-format", "stream-json", "--verbose", "--tools", r.folder ? "Read,Grep,Glob" : "", "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence", "--system-prompt", r.system, ...claudeAuthArgs(auth)]
+      : ["--input-format", "stream-json", "--output-format", "stream-json", "--settings", agySettingsJson([], { readOnly: true, apiKey: auth.NOOB_AGY_AUTH === "api" })]), "--disable-slash-commands", "--model", target.model, ...(effort ? ["--effort", effort] : [])];
+    const cwd = r.folder ?? EMPTY;
+    mkdirSync(cwd, { recursive: true });
+    return { cmd, own, spawn: (stdin: "pipe" | ReturnType<typeof Bun.file>) => Bun.spawn(unshim(cmd), { cwd, stdin, stdout: "pipe", stderr: "pipe", env: { ...process.env, ...own }, detached: process.platform !== "win32" }) };
+  }
+  const uses = (e: any) => e?.type === "assistant" && Array.isArray(e.message?.content) && e.message.content.some((c: any) => c?.type === "tool_use");
+  /** Each JSON line a CLI writes, until it ends or `hear` says that this was enough. */
+  async function events(out: ReadableStream<Uint8Array>, hear: (e: any) => boolean | void) {
+    const dec = new TextDecoder();
+    let rest = "";
+    const one = (l: string) => { let e: any; try { e = JSON.parse(l); } catch { return; } return hear(e); };
+    for await (const chunk of out) {
+      const lines = (rest + dec.decode(chunk, { stream: true })).split("\n");
+      rest = lines.pop()!;
+      if (lines.map(one).includes(true)) return;
+    }
+    one(rest);
+  }
+  /** One run of a CLI that ends with its answer. */
+  const headless = (t: Talk, a: Account, cfg: Cfg, r: { system: string; text: string; ms: number; signal?: AbortSignal }): Promise<string> => heavy([t.stop.signal, r.signal], async () => {
+    const cli = a.cli, input = promptStdin(cli === "agy" ? agyUserMessage(`${r.system}\n\n---\n\n${r.text}`) : r.text);
+    let p: ReturnType<typeof Bun.spawn>, slow = false;
+    try { p = started(a, cfg, r).spawn(input.stdin); } finally { input.done(); }
+    const end = () => stopGroup(p), late = setTimeout(() => { slow = true; end(); }, r.ms);
+    for (const s of [t.stop.signal, r.signal]) s?.addEventListener("abort", end);
+    try {
+      const errors = new Response(p.stderr as ReadableStream).text();
+      let said: string | undefined, wrong: string | undefined;
+      await events(p.stdout as ReadableStream<Uint8Array>, (e) => {
         if (e?.type === "result") { if (e.is_error) wrong = String(e.result ?? e.subtype); else said = String(e.result ?? ""); }
         wrong = agyError(e) ?? wrong; said = agyResult(e) ?? said;
-      };
-      for await (const chunk of p.stdout as ReadableStream<Uint8Array>) {
-        const lines = (rest + dec.decode(chunk, { stream: true })).split("\n");
-        rest = lines.pop()!;
-        lines.forEach(hear);
-        if (said || wrong) break; // it has nothing more to say, and takes its time to end
-      }
-      hear(rest);
+        return !!(said || wrong); // it has nothing more to say, and takes its time to end
+      });
       if (slow) throw new Error("model timeout");
       if (wrong || !said?.trim()) throw new Error(wrong ?? ((await errors).trim().slice(-2000) || `${cli} gave no answer`));
       return said;
-    } finally {
-      clearTimeout(late); for (const s of [t.stop.signal, r.signal]) s?.removeEventListener("abort", end); end();
-      const next = queue.shift(); if (next) next(); else runs--;
-    }
+    } finally { clearTimeout(late); for (const s of [t.stop.signal, r.signal]) s?.removeEventListener("abort", end); end(); }
+  });
+  /** What a Claude is started with: another account, sign-in, model or effort takes another process. */
+  const readerKey = (a: Account, s: ReturnType<typeof started>) => Bun.hash(JSON.stringify([a.name, credStamp(a), s.cmd, s.own])).toString(36);
+  function openReader(key: string, s: ReturnType<typeof started>): Reader {
+    const p = s.spawn("pipe"), errors = new Response(p.stderr as ReadableStream).text().catch(() => "");
+    let over = false, turn: { ok(said: string): void; no(e: Error): void; onLook?: () => void } | undefined;
+    const close = () => { over = true; out.close(); stopGroup(p); turn?.no(new Error("stopped")); };
+    const out = lineWriter(p.stdin as import("bun").FileSink, () => {}); // one that is gone is noticed by its last line
+    void events(p.stdout as ReadableStream<Uint8Array>, (e) => {
+      if (uses(e)) turn?.onLook?.();
+      if (e?.type !== "result") return;
+      const said = String(e.result ?? "");
+      if (e.is_error || !said.trim()) turn?.no(new Error(e.is_error ? String(e.result ?? e.subtype) : "claude gave no answer")); else turn?.ok(said);
+    }).catch(() => {}).then(async () => {
+      over = true;
+      stopGroup(p);
+      const why = (await errors).trim().slice(-2000) || "claude ended";
+      turn?.no(classify(why) ? new Error(why) : new Ended(why));
+    });
+    return {
+      key, close, alive: () => !over && p.exitCode === null,
+      async ask(text, o) {
+        let late: Timer | undefined;
+        try {
+          return await new Promise<string>((ok, no) => {
+            turn = { ok, no, onLook: o.onLook };
+            late = setTimeout(() => no(new Error("model timeout")), o.ms);
+            for (const signal of o.signals) signal.addEventListener("abort", close);
+            out.write(JSON.stringify({ type: "user", message: { role: "user", content: text } }) + "\n");
+          });
+        } catch (e) { turn = undefined; close(); throw e; }
+        finally { turn = undefined; clearTimeout(late); for (const signal of o.signals) signal.removeEventListener("abort", close); }
+      },
+    };
+  }
+  /** The Claude of a talk, the one that runs or a new one. */
+  function claudeOf(t: Talk, a: Account, cfg: Cfg): Reader & Knows {
+    const s = started(a, cfg, { system: READ, folder: code.root, live: true }), key = readerKey(a, s);
+    if (t.claude?.key === key && t.claude.alive()) return t.claude;
+    t.claude?.close();
+    // no more than so many wait at a time: the one that was left the longest makes room
+    const idle = [...talks.values()].filter((x) => x !== t && !x.answering && x.claude?.alive()).sort((x, y) => x.used - y.used);
+    for (const x of idle.slice(0, Math.max(0, idle.length + 1 - RUNS))) x.claude!.close();
+    return t.claude = { ...openReader(key, s), told: [], seen: "" };
   }
   /** One answer from the talk alone, as an object. */
   const askJson = async (t: Talk, a: Account, cfg: Cfg, r: { system: string; shape: string; schema: object; text: string; ms: number; thread?: Heard; signal?: AbortSignal }): Promise<any> => {
@@ -351,7 +415,7 @@ export function ideaEngine(_cfg: Cfg, hub: IdeaHub, o: { createTask: (plan: Plan
     const run: NonNullable<Talk["run"]> = t.run = { asked, stop: new AbortController() }, off = () => gone(t) || run.stop.signal.aborted, signal = run.stop.signal;
     const all = () => asked.map((l) => l.text).join("\n"), cfg = loadConfig(), at = shelf(t, all());
     at.catch(() => {});
-    let heard: Talk["reads"];
+    let heard: Knows | undefined;
     const said = await through(t, clis(cfg, true), cfg, async (a) => {
       run.add = undefined; run.out = false;
       const { projects, ready } = await at, codex = a.cli === "codex" ? await codexOf(a, cfg) : undefined;
@@ -359,16 +423,25 @@ export function ideaEngine(_cfg: Cfg, hub: IdeaHub, o: { createTask: (plan: Plan
       run.out = true; // what was typed until now is part of the question
       const question = all(), onLook = () => show(t, "look"), near = o.records ? aside(o.records.memory(question)) : "";
       const past = x.lines.filter((l) => !asked.includes(l)), earlier = (lines: Line[]) => before(lines.length ? t.board.cards.map(toFlat) : [], lines.slice(-16).map(saying));
+      /** For one that remembers: only what is new to it. */
+      const fresh = (to: Knows, now: string[]) => [...now.filter((f, i) => f && f !== to.told[i]), ""].join("\n\n") + earlier(past.slice(past.findIndex((l) => l.id === to.seen) + 1)) + near;
       let ask: Ask;
       if (codex) {
-        const th = t.reads!, since = past.slice(past.findIndex((l) => l.id === th.seen) + 1);
-        const now = facts(projects, ready, x), told = [...now.filter((f, i) => f && f !== th.told[i]), ""].join("\n\n") + earlier(since) + near;
+        const th = t.reads!, now = facts(projects, ready, x), told = fresh(th, now);
         run.add = (text) => codex.add(th.id, `他又补了一句，跟前面的一起答：${text}`);
         ask = async (q, more) => { const said = await codex.ask(th.id, more ?? told + q, { onLook, timeoutMs: READ_MS, signal }); th.told = now; heard = th; return said; };
+      } else if (a.cli === "claude") {
+        const now = facts(projects, ready, x);
+        ask = (q, more) => heavy([t.stop.signal, signal], async () => {
+          const c = more ? t.claude : claudeOf(t, a, cfg);
+          if (!c?.alive()) throw new Ended("claude ended"); // between two rounds: what it had read is gone with it
+          const said = await c.ask(more ?? `${fresh(c, now)}${NOW}${q}`, { onLook, ms: READ_MS, signals: [t.stop.signal, signal] });
+          c.told = now; heard = c;
+          return said;
+        });
       } else {
-        const sees = a.cli === "claude";
-        let told = `${[...(sees ? facts(projects, ready, x) : recorded(x)).filter(Boolean), ""].join("\n\n")}${earlier(past)}${near}他现在说（第一句就是答案本身，不先交代查了什么；两三句答完）：\n`;
-        ask = (q, more) => headless(t, a, cfg, { system: sees ? READ : `${READ}\n\n${BLIND}`, text: (told += more ? `\n\n${more}` : q), ...(sees ? { folder: code.root } : {}), ms: READ_MS, onLook, signal });
+        let told = `${[...recorded(x).filter(Boolean), ""].join("\n\n")}${earlier(past)}${near}${NOW}`;
+        ask = (q, more) => headless(t, a, cfg, { system: `${READ}\n\n${BLIND}`, text: (told += more ? `\n\n${more}` : q), ms: READ_MS, signal });
       }
       return supplied(t, await ask(question), (more) => ask(question, more), off);
     }, off);
@@ -383,12 +456,16 @@ export function ideaEngine(_cfg: Cfg, hub: IdeaHub, o: { createTask: (plan: Plan
     }
     if (said === "none" || said === "failed" || typeof laid === "string") { t.busy = ""; return void put(t, { op: "failed", text: said === "none" || laid === "none" ? L("No AI account on the main machine can answer right now. Please try again later.", "主力机上现在没有能用的 AI 账号，过一会儿再试。") : order ? L("I could not lay out the plan just now. Please try again.", "刚才没理出来，再试一次。") : L("I could not answer that just now. Please ask again in a moment.", "刚才没答上来，过一会儿再问一次。") }, { op: "busy", busy: "" }); }
     const go = order === "DO" && !!laid?.go;
-    const { words, picture } = laid ? { words: go ? L("Here is the plan. I am handing it over.", "理好了，这就交出去。") : L("Here is the plan.", "理好了。"), picture: "" } : split(said), line: Line = { id: newId(), at: new Date().toISOString(), who: "noob", text: (words || L("Have a look.", "你看看。")).slice(0, LINE_MAX), re: asked.at(-1)!.id };
-    if (heard && !laid) heard.seen = line.id; // it does not know yet what came of its word
+    const { words, picture } = laid ? { words: go ? L("Here is the plan. I am handing it over: the result will show up in Chat and on the task's page.", "理好了，这就交出去，结果会发在对话和任务页里。") : L("Here is the plan.", "理好了。"), picture: "" } : split(said), line: Line = { id: newId(), at: new Date().toISOString(), who: "noob", text: (words || L("Have a look.", "你看看。")).slice(0, LINE_MAX), re: asked.at(-1)!.id };
+    if (heard && !laid) heard.seen = line.id; // after an order it does not know yet what came of its word
     t.lines = [...t.lines, line];
-    if (go) t.busy = "give";
-    void put(t, { op: "said", line }, ...(laid ? [{ op: "planned", plan: laid.plan } as const] : []), ...(go ? [{ op: "busy", busy: "give" } as const] : []));
-    if (go) void give(t);
+    if (laid) { // it says all there is to say: a card beside it would only repeat it
+      t.busy = go ? "give" : "";
+      void put(t, { op: "said", line }, { op: "planned", plan: laid.plan }, { op: "busy", busy: t.busy });
+      if (go) void give(t);
+      return;
+    }
+    void put(t, { op: "said", line });
     t.turn = asked.at(-1)!.id;
     t.heard.push(...asked.map(saying), saying(line), ...(picture ? [`查到：${picture}`] : []));
     void note(t);
@@ -603,7 +680,7 @@ export function ideaEngine(_cfg: Cfg, hub: IdeaHub, o: { createTask: (plan: Plan
         case "call": if (call?.id !== op.call) void dial(t, op.call, op.sdp); break; // the inbox may deliver it twice
         case "hang": if (call?.id === op.call) hang(call); else void put(t, { op: "over", call: op.call }); break;
         case "back": t.more = true; void work(t); break; // a question that dropping it left without an answer
-        case "drop": if (call?.t === t) { hub.pass(id, [{ op: "over", call: call.id }]); hang(call); } t.stop.abort(); t.run?.stop.abort(); t.undo?.(); for (const free of t.holds.splice(0)) free(); talks.delete(id); break;
+        case "drop": if (call?.t === t) { hub.pass(id, [{ op: "over", call: call.id }]); hang(call); } t.stop.abort(); t.claude?.close(); t.run?.stop.abort(); t.undo?.(); for (const free of t.holds.splice(0)) free(); talks.delete(id); break;
       }
     },
     async resume() {
@@ -635,7 +712,7 @@ export function ideaEngine(_cfg: Cfg, hub: IdeaHub, o: { createTask: (plan: Plan
       closed = true;
       if (call) hang(call);
       clearInterval(daily); clearInterval(sweeping);
-      for (const t of talks.values()) t.stop.abort();
+      for (const t of talks.values()) { t.stop.abort(); t.claude?.close(); }
       for (const s of servers.values()) s.now?.close();
     },
     busy: () => [...talks.values()].some(works),

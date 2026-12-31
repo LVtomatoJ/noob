@@ -15,23 +15,32 @@ const dir = mkdtempSync(join(tmpdir(), "ideas-engine-")), bin = join(dir, "bin")
 const sh = (cwd: string, ...cmd: string[]) => { const r = Bun.spawnSync(cmd, { cwd, stderr: "pipe", env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } }); if (r.exitCode) throw new Error(`${cmd.join(" ")}: ${r.stderr}`); };
 
 // A CLI answers with the first rule whose words are all in what it was told, and writes down how it was started.
-type Rule = { cli?: string; account?: string; has?: string[]; out?: string; error?: string; look?: boolean; wait?: string };
+// A Claude whose input stays open answers one line after the other, and is told only what is new.
+type Rule = { cli?: string; account?: string; has?: string[]; out?: string; error?: string; look?: boolean; wait?: string; /** It ends without an answer, and says this. */ dies?: string };
 const fake = (cli: string) => `#!${process.execPath}
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
-const args = process.argv.slice(2), input = await Bun.stdin.text(), dir = ${JSON.stringify(dir)};
-const system = args.includes("--system-prompt") ? args[args.indexOf("--system-prompt") + 1] : "", told = system + "\\n" + (${cli === "agy"} ? JSON.parse(input).message.content : input);
+const args = process.argv.slice(2), dir = ${JSON.stringify(dir)}, live = ${cli === "claude"} && args.includes("--input-format");
+const system = args.includes("--system-prompt") ? args[args.indexOf("--system-prompt") + 1] : "";
 const account = (process.env.CLAUDE_CONFIG_DIR ?? "").split("/").pop();
-appendFileSync(dir + "/calls.jsonl", JSON.stringify({ cli: "${cli}", account, args, told, cwd: process.cwd() }) + "\\n");
+async function turn(input) {
+const told = system + "\\n" + (live || ${cli === "agy"} ? JSON.parse(input).message.content : input);
+appendFileSync(dir + "/calls.jsonl", JSON.stringify({ cli: "${cli}", account, args, told, cwd: process.cwd(), pid: process.pid }) + "\\n");
 const rule = JSON.parse(readFileSync(dir + "/rules.json", "utf8")).find((r) => (!r.cli || r.cli === "${cli}") && (!r.account || r.account === account) && (r.has ?? []).every((w) => told.includes(w))) ?? { error: "no rule" };
 const say = (e) => console.log(JSON.stringify(e));
 if (rule.look) say({ type: "assistant", message: { content: [{ type: "tool_use", name: "Read" }] } });
 while (rule.wait && !existsSync(dir + "/" + rule.wait)) await Bun.sleep(10);
+if (rule.dies !== undefined) { console.error(rule.dies); process.exit(1); }
 if (${cli === "agy"}) say({ event: "result", result: rule.error ? { status: "ERROR", error: rule.error } : { response: rule.out } });
 else say({ type: "result", is_error: !!rule.error, result: rule.error ?? rule.out });
+}
+if (live) for await (const line of console) await turn(line); else await turn(await Bun.stdin.text());
 `;
 const rules = (...r: Rule[]) => writeFileSync(join(dir, "rules.json"), JSON.stringify(r));
 /** Whole lines only: a CLI may be writing its own right now. */
-const calls = (): { cli: string; account: string; args: string[]; told: string; cwd: string }[] => (existsSync(join(dir, "calls.jsonl")) ? readFileSync(join(dir, "calls.jsonl"), "utf8").split("\n").slice(0, -1).map((l) => JSON.parse(l)) : []);
+const calls = (): { cli: string; account: string; args: string[]; told: string; cwd: string; pid: number }[] => (existsSync(join(dir, "calls.jsonl")) ? readFileSync(join(dir, "calls.jsonl"), "utf8").split("\n").slice(0, -1).map((l) => JSON.parse(l)) : []);
+/** What the one who answers was told, without the note-taker and the planner. */
+const answers = () => calls().filter((c) => !c.told.includes(NOTE) && !c.told.includes(PLANS));
+const running = (pid: number) => { try { process.kill(pid, 0); return !readFileSync(`/proc/${pid}/stat`, "utf8").includes(") Z "); } catch (e: any) { return e.code === "ENOENT" && process.platform !== "linux"; } };
 const NOTE = "你在旁听", noted = (cards: object[] = [], o: object = {}) => JSON.stringify({ name: "shop talk", now: -1, cards: cards.map((c) => ({ at: -1, ...c })), ...o });
 const FLOW: Flat = { type: "flow", title: "Checkout", items: [{ label: "cart", icon: "box" }, { label: "pay", icon: "money", value: "12 USD" }] };
 
@@ -92,11 +101,11 @@ test("the words first, then the cards, then rest; what the cards are made from s
   const x = h.talks.get(A)!;
   expect(x.lines.map((l) => [l.who, l.text])).toEqual([["me", "How does checkout work?"], ["noob", "It takes the cart and charges the card."]]);
   expect(x).toMatchObject({ title: "shop talk", now: 0, cards: [{ type: "flow", title: "Checkout" }] });
-  const [answers, notes] = calls();
+  const [reads, notes] = calls();
   expect(notes.told).toContain("查到：the cart goes to pay");
   // it reads files and nothing more: no shell, no network, no settings of its own or of what it reads
-  expect(answers.args.join(" ")).toContain("--tools Read,Grep,Glob --strict-mcp-config --setting-sources  ");
-  expect(answers.cwd).toBe(realpathSync(join(HOME_DIR, "ideas", "code")));
+  expect(reads.args.join(" ")).toContain("--tools Read,Grep,Glob --strict-mcp-config --setting-sources  ");
+  expect(reads.cwd).toBe(realpathSync(join(HOME_DIR, "ideas", "code")));
   expect(notes.args.join(" ")).toContain("--tools  --strict-mcp-config");
   expect(e.busy()).toBe(false);
 });
@@ -113,7 +122,7 @@ test("lines that arrive while it answers go into the next round together", async
   const asked = calls().filter((c) => !c.told.includes(NOTE));
   expect(asked.length).toBe(2);
   expect(asked[1].told.split(/他现在说.*：\n/)[1].trim()).toBe("second\nthird");
-  expect(asked[1].told).toContain("Noob：one"); // and it knows what was said before
+  expect([asked[1].pid, asked[1].told.includes("Noob：one")]).toEqual([asked[0].pid, false]); // the same one, which knows what was said before
   // an end between the two answers: the second question is still answered
   const all = h.talks.get(A)!;
   h.talks.set(B, { ...all, id: B, lines: all.lines.slice(0, 4) });
@@ -121,6 +130,7 @@ test("lines that arrive while it answers go into the next round together", async
   await start(h).resume();
   await until(() => h.talks.get(B)!.lines.length === 5 && !engine!.busy());
   expect(calls().filter((c) => !c.told.includes(NOTE)).at(-1)!.told.split(/他现在说.*：\n/)[1].trim()).toBe("second\nthird");
+  expect(answers().at(-1)!.told).toContain("Noob：one"); // a new one is told
   // sent again after a restart: it has been answered
   h.log.length = 0;
   engine!.close();
@@ -309,7 +319,8 @@ test("said to be done, it is laid out and handed over, once, also after a restar
   e.say(A, "go ahead");
   await until(() => last(h)?.task && !e.busy());
   expect(h.names().filter((n) => n !== "cards").slice(-4)).toEqual(["busy:think", "busy:plan", "said+planned+busy:give", "given"]);
-  expect(h.talks.get(A)!.lines.at(-1)!.text).toBe("Here is the plan. I am handing it over.");
+  expect(h.talks.get(A)!.lines.at(-1)!.text).toBe("Here is the plan. I am handing it over: the result will show up in Chat and on the task's page.");
+  expect(calls().filter((c) => c.told.includes(NOTE)).length).toBe(1); // the plan is no card as well
   expect(last(h)).toEqual({ title: "Add coupons", detail: "They want coupons at checkout.", steps: ["Add a field", "Check the code"], repo: "acme/shop", turn: h.talks.get(A)!.lines[2]!.id, task: "T-0042" });
   expect(calls().find((c) => c.told.includes(PLANS))!.told).toContain("人：I want coupons\nNoob：Good idea.\n人：go ahead");
   // the word of it was lost, and the machine started again
@@ -370,8 +381,8 @@ test("a plan is only laid out where that was asked, where the owner's own words 
   // taken back in time: the plan stays, and can still be handed over
   rules({ has: [PLANS], out: planned({ title: "Third" }) }, { has: [NOTE], out: noted() }, { out: "DO" });
   e.say(A, "do it then");
-  await until(() => h.names().at(-1) === "cards" || h.names().some((n) => n.endsWith("busy:give")));
-  await until(() => !calls().at(-1)!.told.includes(PLANS));
+  await until(() => h.names().some((n) => n.endsWith("busy:give")));
+  await Bun.sleep(50);
   e.take(A, [{ op: "stop" }]);
   await until(() => !e.busy());
   expect([last(h)!.title, last(h)!.task, h.names().at(-1)]).toEqual(["Third", undefined, "busy:"]);
@@ -487,6 +498,76 @@ test("stopped, it says so and nobody else is asked; the next question is answere
   e.say(A, "short");
   await until(() => h.talks.get(A)!.lines.length === 4 && !e.busy());
   expect(h.talks.get(A)!.lines.at(-1)!.text).toBe("yes");
+});
+
+test("a Claude stays with its talk: what comes after carries only what is new, also in a LOOK, and each talk has its own", async () => {
+  const records = { tools: "- get_task: one task", now: () => ["Open tasks: none"], memory: () => [], look: async () => "get_task → done, 3 files" };
+  const h = hub(), e = start(h, { records });
+  rules({ has: [NOTE], out: noted() }, { has: ["done, 3 files"], out: "It is done." }, { has: ["：\nhow is the export?"], out: 'LOOK [{"tool":"get_task","args":{"id":"T-0184"}}]' }, { out: "yes", look: true });
+  e.say(A, "one"); await until(() => h.talks.get(A)!.lines.length === 2 && !e.busy());
+  e.say(A, "how is the export?"); await until(() => h.talks.get(A)!.lines.length === 4 && !e.busy());
+  e.say(A, "three"); await until(() => h.talks.get(A)!.lines.length === 6 && !e.busy());
+  expect(h.talks.get(A)!.lines.at(3)!.text).toBe("It is done.");
+  const [one, ask, look, three] = answers(), system = one.args[one.args.indexOf("--system-prompt") + 1]!, turn = (c: typeof one) => c.told.slice(system.length + 1);
+  expect(new Set(answers().map((c) => c.pid)).size).toBe(1);
+  expect(one.args.join(" ")).toContain("-p --input-format stream-json --output-format stream-json --verbose --tools Read,Grep,Glob --strict-mcp-config --setting-sources  --no-session-persistence");
+  expect(one.args).toContain("--disable-slash-commands");
+  expect(turn(one)).toContain("- acme/shop");
+  for (const c of [ask, look, three]) expect(turn(c)).not.toMatch(/acme\/shop|Open tasks|人：|Noob：/);
+  expect(turn(look)).toStartWith("查到的：\nget_task → done, 3 files");
+  expect(turn(three)).toMatch(/他现在说.*：\nthree$/);
+  e.say(B, "one"); await until(() => h.talks.get(B)!.lines.length === 2 && !e.busy());
+  expect(answers().at(-1)!.pid).not.toBe(one.pid);
+  // two wait at most: a third talk ends the one that was left the longest, which is told everything when it goes on
+  const C = "talk-cccc", second = answers().at(-1)!.pid;
+  e.say(C, "one"); await until(() => h.talks.get(C)!.lines.length === 2 && !e.busy());
+  await until(() => !running(one.pid));
+  expect(running(second)).toBe(true);
+  e.say(A, "four"); await until(() => h.talks.get(A)!.lines.length === 8 && !e.busy());
+  expect(turn(answers().at(-1)!)).toMatch(/- acme\/shop[\s\S]*人：three\nNoob：yes[\s\S]*four$/);
+  // nothing is left running
+  const last = answers().at(-1)!.pid;
+  e.take(A, [{ op: "drop" }]);
+  await until(() => !running(last));
+  const rest = answers().at(-2)!.pid;
+  expect(running(rest)).toBe(true);
+  e.close();
+  await until(() => !running(rest));
+});
+
+test("a Claude that is stopped, fails or ends by itself leaves no answer behind; the next one is told what was said", async () => {
+  const h = hub(), e = start(h), pid = () => answers().at(-1)!.pid;
+  rules({ has: [NOTE], out: noted() }, { has: ["slow"], out: "too late", wait: "go" }, { out: "yes" });
+  e.say(A, "one"); await until(() => h.talks.get(A)!.lines.length === 2 && !e.busy());
+  const first = pid();
+  e.say(A, "slow"); await until(() => answers().length === 2);
+  expect(pid()).toBe(first);
+  e.take(A, [{ op: "stop" }]);
+  await until(() => !e.busy());
+  await until(() => !running(first));
+  writeFileSync(join(dir, "go"), "");
+  rules({ has: [NOTE], out: noted() }, { out: "yes" });
+  e.say(A, "three"); await until(() => h.talks.get(A)!.lines.length === 6 && !e.busy());
+  expect(h.talks.get(A)!.lines.map((l) => l.text)).toEqual(["one", "yes", "slow", "Stopped.", "three", "yes"]);
+  expect(answers().at(-1)!.told).toMatch(/人：one\nNoob：yes\n人：slow\nNoob：Stopped\.[\s\S]*three$/);
+  // killed while nobody asked it anything
+  const idle = pid();
+  process.kill(idle, "SIGKILL");
+  await until(() => !running(idle));
+  e.say(A, "four"); await until(() => h.talks.get(A)!.lines.length === 8 && !e.busy());
+  expect([pid() !== idle, h.talks.get(A)!.lines.at(-1)!.text, answers().length]).toEqual([true, "yes", 4]);
+  // in the middle of an answer: once more, from the beginning
+  rules({ has: [NOTE], out: noted() }, { has: ["人：four"], out: "again" }, { has: ["five"], dies: "out of memory" });
+  e.say(A, "five"); await until(() => h.talks.get(A)!.lines.length === 10 && !e.busy());
+  expect([h.talks.get(A)!.lines.at(-1)!.text, answers().length]).toEqual(["again", 6]);
+  // over and over: twice, and it is said
+  rules({ has: [NOTE], out: noted() }, { dies: "out of memory" });
+  e.say(A, "six"); await until(() => h.talks.get(A)!.failed && !e.busy());
+  expect(answers().length).toBe(8);
+  // over its account: nobody opens it again
+  rules({ has: [NOTE], out: noted() }, { dies: "Claude AI usage limit reached" });
+  e.say(A, "seven"); await until(() => answers().length === 9 && !e.busy());
+  expect(h.names().at(-1)).toBe("failed+busy:");
 });
 
 test("said on a call, it is handed over at once and the voice hears what came of it", async () => {

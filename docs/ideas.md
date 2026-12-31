@@ -27,9 +27,13 @@ On their word it takes two models. The one that answers says `DO` (or `PLAN`, wh
 
 What a repository says is read by a model, so it may try to give orders. The model has nothing to carry them out with: Codex runs with a permission profile that shows its commands the system's programs, Codex's own and the folder of the copies, without a network and without writing, and a thread that does not report this profile is not used (an old Codex has none: the next CLI answers, and a call says so). Claude gets the three tools that read, in that folder. Neither sees the owner's sign-ins or Noob's keys.
 
+Whoever answers a talk stays: Codex as a thread in its server, Claude as a process of its own with its input left open. The next question carries only what is new, and what was read before is still known. A Claude is ended with the talk's drop, after ten minutes without a word, when another account, sign-in or model answers, and with every question that ends without an answer (stopped, too late, an error): its answer could otherwise come as the next one's. The one after it is told everything again. One that ends by itself is opened once more for the same question. No more than two wait at a time, because each takes some hundred megabytes: the one left the longest makes room. Cards and plans are written by runs that end with their answer.
+
+A copy follows the project's first branch. Noob's own repository, known by where this installation came from, follows `nightly` in a fleet on that channel (`src/release-channel.ts`), if there is such a branch; when the channel changes, so does the copy.
+
 Antigravity cannot be given a folder to read without the web beside it, so it answers from the talk and the records, without code, and comes after the other CLIs.
 
-A card carries `turn`, the owner's line it was last drawn for: on the page of a talk it stands under that line, also when it arrives after the next question.
+A card carries `turn`, the owner's line it was last drawn for: on the page of a talk it stands under that line, also when it arrives after the next question. An order draws none: its plan stands there. Once handed over, the plan says how its task stands for as long as the status names it.
 
 ## Routes
 
@@ -39,7 +43,7 @@ The three implementations of the app's API (Worker, `src/server.ts`, `app/demo.t
 - `GET /api/ideas/get?id=` → `Idea`, or 404.
 - `POST /api/ideas` `{ id, ops }` → `{ ok: true, rev }`. An owner session sends `OwnerOp`s, the machine key `HostOp`s; neither may send the other's, and a connector's session (`mcp`) none. The first `say` or `call` makes the talk. Everything else on a talk that is not there is a 404. 400 when one op is not in order: then none is taken.
 
-The same line id twice changes nothing, so a request can be sent again. What is typed before a model has the question is part of it. After that it goes into the answer that is worked on (`turn/steer` in Codex), or is the next question where that cannot be done. `stop` leaves the question: Noob says so in one word, which is its answer.
+The same line id twice changes nothing, so a request can be sent again. A line has at most 4,000 characters: the app sends a longer text as several, broken where a paragraph, a line, a sentence or a word ends. What is typed before a model has the question is part of it. After that it goes into the answer that is worked on (`turn/steer` in Codex), or is the next question where that cannot be done. `stop` leaves the question: Noob says so in one word, which is its answer.
 
 `drop` hides a talk, stops what the primary does for it and hangs up. `back` shows it again and goes to the primary too: a question the drop left without an answer is answered then. One dropped a week ago is deleted with the next drop.
 
