@@ -1,5 +1,6 @@
 // The call of a talk: the cards, how loud each end is, and mute, keyboard and hang-up. What was said is on the talk's own page.
 import { cleanup, createAnimatedValue, effect, type JSX, keyboardFrame, openUrl, platform, reduceMotion, safeArea, signal, untracked, View } from "nsh";
+import { currentWindow, isAvailable as hasWindow } from "nsh/desktop";
 import { BigCap, createBlade } from "../big-cap";
 import { type CallLine, lineHere } from "../call";
 import { isDemo } from "../demo";
@@ -9,14 +10,15 @@ import { IdeaCards } from "../idea-cards";
 import type { Talk } from "../ideas-store";
 import { alpha, BigKey, colors, ground, H, IconButton, Input, isWide, size, T, touch, V } from "../ui";
 
-/**
- * `null` where this device can make no call at all. "web": it opens the talk in the browser, where it can. There a page
- * gets no microphone unless it is https, and the app may open nothing else.
- */
+/** A desktop app can hand a call to the browser. There a page gets no microphone unless it is https, and the app may open nothing else. */
+const handsOver = (desk: Desk) => !touch && platform.os !== "web" && desk.hub.cfg.url.startsWith("https:");
+/** A talk nothing was said in is not on the server yet: the browser starts one of its own. */
+const handOver = (desk: Desk, talk: Talk) => void openUrl(`${desk.hub.cfg.url}/?idea=${untracked(talk.idea)?.rev ? talk.id : ""}&call=1`).catch(() => {});
+
+/** `null` where this device can make no call at all. "web": it opens the talk in the browser, where it can. */
 export const callsHere = (desk: Desk): "here" | "web" | null => {
-  const { url } = desk.hub.cfg;
-  if (isDemo(url) || !desk.hub.status()?.ideas?.call) return null;
-  return lineHere() ? "here" : !touch && platform.os !== "web" && url.startsWith("https:") ? "web" : null;
+  if (isDemo(desk.hub.cfg.url) || !desk.hub.status()?.ideas?.call) return null;
+  return lineHere() ? "here" : handsOver(desk) ? "web" : null;
 };
 
 /** So long the other end has to answer, and then the line to open. */
@@ -31,7 +33,8 @@ const UNHEARD = 600, UNHEARD_MS = 180_000;
 /** Ends the call that goes on: there is never a second one. */
 let current: (() => void) | null = null;
 
-function createCall(line: CallLine, talk: Talk, ask: boolean, done: () => void) {
+/** `busy`: what to do where the sound cannot be had, if there is anything. */
+function createCall(line: CallLine, talk: Talk, ask: boolean, done: () => void, busy?: () => void) {
   const state = signal<"ready" | "connecting" | "live" | "failed">(ask ? "ready" : "connecting"), why = signal(""), muted = signal(false), since = signal(0);
   const me = signal(0), talks = signal(false);
   /** This call's id, "" once it is over. */
@@ -87,10 +90,12 @@ function createCall(line: CallLine, talk: Talk, ask: boolean, done: () => void) 
     let sdp: string;
     try { sdp = await line.offer(untracked(talk.idea)?.title || "Noob"); } catch (e) {
       const said = (e as Error).message;
-      if (said === "over") return on() ? hangUp() : undefined; // on the system's own screen, before the line was there
-      return void (on() && fail(said === "denied" ? L("Noob can’t use the microphone. Allow it in the settings, then call again.", "没有麦克风权限，在设置里允许后再打一次")
+      if (!on()) return;
+      if (said === "over") return hangUp(); // on the system's own screen, before the line was there
+      if (said === "busy" && busy) { hangUp(); return busy(); }
+      return fail(said === "denied" ? L("Noob can’t use the microphone. Allow it in the settings, then call again.", "没有麦克风权限，在设置里允许后再打一次")
         : said === "missing" ? L("No microphone found.", "找不到麦克风")
-        : said === "network" ? L("No connection. Try again in a moment.", "没有网络，过一会儿再打") : L("The microphone can’t be used right now.", "现在用不了麦克风")));
+        : said === "network" ? L("No connection. Try again in a moment.", "没有网络，过一会儿再打") : L("The microphone can’t be used right now.", "现在用不了麦克风"));
     }
     if (!on()) return void (current || line.hangUp()); // hung up while the owner was still being asked
     wait();
@@ -104,14 +109,15 @@ function createCall(line: CallLine, talk: Talk, ask: boolean, done: () => void) 
 export function IdeaCall(props: { desk: Desk; talk: Talk; /** It waits for a press. */ ask?: boolean; onEnd: () => void }): JSX.Element {
   const line = untracked(lineHere), talk = props.talk;
   if (!line) {
-    // A talk nothing was said in is not on the server yet: the browser starts one of its own.
-    if (untracked(() => callsHere(props.desk)) === "web") void openUrl(`${props.desk.hub.cfg.url}/?idea=${untracked(talk.idea)?.rev ? talk.id : ""}&call=1`).catch(() => {});
+    if (untracked(() => callsHere(props.desk)) === "web") handOver(props.desk, talk);
     setTimeout(props.onEnd, 0);
     return null;
   }
-  const c = createCall(line, talk, !!untracked(() => props.ask), props.onEnd), typing = signal(false), box = props.desk.boxes.of(`idea:${talk.id}`), words = box.text, now = signal(0);
+  const c = createCall(line, talk, !!untracked(() => props.ask), props.onEnd, handsOver(props.desk) ? () => handOver(props.desk, talk) : undefined), typing = signal(false), box = props.desk.boxes.of(`idea:${talk.id}`), words = box.text, now = signal(0);
   if (untracked(c.state) !== "ready") void untracked(c.start);
   cleanup(() => c.hangUp());
+  // On macOS a closed window is only hidden and this page stays (app/tray.ts): nobody would see that the microphone is open.
+  if (hasWindow) currentWindow().on("closePress", () => c.hangUp());
   effect(() => {
     if (c.state() !== "live") return;
     const t = setInterval(() => now.set(Date.now()), 500);

@@ -12,6 +12,7 @@ bash test/e2e.sh          # offline: a fake agent CLI and the Worker's code over
 bash test/skills-e2e.sh   # two machines and a whole Worker on a local port
 nsh check                 # the client's types, from the repository root
 nsh test [--filter text]  # the client's tests, headless; also takes a file: nsh test app/demo.test.tsx
+cargo test --manifest-path native/push-answers/Cargo.toml   # our own crate: the line of a call
 ```
 
 - In a fresh clone or git worktree, run `bun install --frozen-lockfile` before `bunx tsc --noEmit` (otherwise `tsc` fails with `TS2688: Cannot find type definition file for 'bun'`).
@@ -83,7 +84,8 @@ The repository was `LVtomatoJ/noop` until 2026-12-25. GitHub forwards the old ad
 - The secrets `NSH_PACKAGE_KEY` and `NSH_PACKAGE_CERT` hold the release key and its certificate. The root key is kept by the owner, outside every repository. The certificate ends on 2027-12-23: certify the release key again before then (`nsh certify --root root.secret --key release.pub --apps dev.noop.app -o release.cert`) and replace the secret.
 - The iPhone app is `com.lvtomatoj.noop`: TestFlight for the owner and, once Apple has approved it, the App Store in every country but mainland China. Its listing is `store/`. A tag only uploads the build to TestFlight; putting it in the store takes a new version with that build in App Store Connect, and submitting it for review needs the owner's word. The same tag builds it: `ios` compiles without secrets and `testflight` signs and uploads (`scripts/release-ios-testflight.sh`). A failure there does not hold back the desktop release. Rerun the failed job only if Apple has not taken the upload yet: it takes a build number once, so after that, tag the next version. It has no `updater`: every change reaches the phone as a new TestFlight build, and a build expires after 90 days.
 - GitHub's Intel runner has iOS SDK 26, so these jobs set `IOS_SDK_MIN=26`.
-- Pushes to the iPhone (`cloud/src/apns.ts`, `docs/ios-push.md`) are switched on for that build alone by `scripts/prepare-client-release.py`: nsh-extra's `push` and the crate `native/push-answers`. In `nsh.json` either would change every desktop build and stop the update packages.
+- `scripts/prepare-client-release.py` links our own crate, `native/push-answers`, into the iPhone app (buttons on a push, the watch, calls) and the Mac, Windows and Linux apps (calls), not into the web client. nsh-extra's `push` (`cloud/src/apns.ts`, `docs/ios-push.md`) is the iPhone's alone: in `nsh.json` it would stop the update packages.
+- A change in the crate, or anything else native, reaches installed desktop apps only as a whole app: NSH's update window offers it soon after the start and once a day, and Settings › Version keeps offering it. The same release's package comes first, and one package serves every app, with the crate, with an older one and without. So nothing but the iPhone build may import the crate: `app/native-call.ts` loads it as the app runs. A package does not name an app's own crate among its needs, so newer code must work with an older one.
 - The `testflight` environment gives its secrets only to `v*` tags: the distribution certificate and profile, which end on 2027-12-23, and an App Store Connect key with the Developer role. The owner keeps the originals. `IOS_APP_ID` there is a variable, the app's numeric Apple ID.
 - `scripts/release-ios-app-store.sh`, `scripts/release-mac-app-store.sh`, the `store` channel and the store IDs in `nsh.json` belong to upstream's accounts. Nothing here can publish with them.
 

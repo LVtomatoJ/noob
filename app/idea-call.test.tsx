@@ -3,19 +3,21 @@ import { describe, expect, open, test } from "nsh/test";
 import { hub, status, STORAGE, URL } from "./testing";
 
 const SIZES = [["phone", { platform: "ios", width: 402, height: 874 }], ["window", { platform: "web", width: 1440, height: 900 }]] as const;
+const DESKTOPS = ["macos", "windows", "linux"] as const, desktop = (platform: (typeof DESKTOPS)[number]) => ({ platform, width: 1200, height: 800 });
 type Op = { op: string; call: string; sdp?: string };
-type Over = { offer?: () => unknown; arrives?: () => boolean; size?: (typeof SIZES)[number][1] };
+type Over = { offer?: () => unknown; arrives?: () => boolean; size?: (typeof SIZES)[number][1] | ReturnType<typeof desktop>; /** The app has a line of its own, and no page to make one. */ native?: boolean };
 
 async function start(over: Over = {}) {
   const ops: Op[] = [], said: string[] = [];
   const app = await open("./idea-call.fixture.tsx", {
     ...(over.size ?? SIZES[0][1]), clock: {},
-    host: { handlers: { callReady: true, callOffer: over.offer ?? (() => "v=0 mine"), callAnswer: {}, callMute: {}, callEnd: {} } },
+    host: { handlers: { callReady: !over.native, callOffer: over.offer ?? (() => "v=0 mine"), callAnswer: {}, callMute: {}, callEnd: {} } },
     network: {
       "POST https://hub.test/ops": (r: { body?: string | null }) => { if (over.arrives && !over.arrives()) return { status: 503, body: {} }; ops.push(...JSON.parse(r.body!)); return { body: {} }; },
       "POST https://hub.test/say": (r: { body?: string | null }) => { said.push(JSON.parse(r.body!)); return { body: {} }; },
     },
   });
+  if (over.native) await app.host.send("native");
   await app.waitFor("id:here >> text:here");
   const count = (name: string) => [...app.host.calls(), ...app.host.posts()].filter((c) => c.name === name).length;
   const line = (e: object) => app.host.send("call", e);
@@ -235,6 +237,44 @@ test("the real app: the browser it was handed to calls after a press, never by i
   await app.press("id:call-hang-up");
   await app.waitUntil(() => ops.some((o) => o.op === "hang"));
   await app.waitFor("id:idea");
+});
+
+describe("a desktop app with a line of its own", () => {
+  for (const platform of DESKTOPS) test(`calls in its window (${platform}), and closing that ends the call`, async () => {
+    const t = await start({ native: true, size: desktop(platform) });
+    const call = await t.connect();
+    expect(t.app.host.calls().find((c) => c.name === "callOffer")!.data).toEqual({ title: "Reading list" });
+    await t.app.waitFor("id:call-status >> text:/0:0/");
+    expect([t.app.openedUrls(), t.count("callEnd")]).toEqual([[], 0]);
+    await t.app.window("main").pressClose(); // on macOS the app goes on without a window
+    await t.app.waitUntil(() => t.count("callEnd") === 1);
+    if (platform !== "macos") return;
+    await t.app.waitUntil(() => t.ops.length === 2);
+    expect(t.ops[1]).toEqual({ op: "hang", call });
+  });
+
+  test("the browser takes over where the sound cannot be had, and the talk hears of one call only", async () => {
+    const t = await start({ native: true, size: desktop("macos"), offer: () => { throw new Error("busy"); } });
+    await t.app.press("id:call");
+    await t.app.waitUntil(() => t.app.openedUrls().length === 1);
+    expect(t.app.openedUrls()).toEqual(["https://hub.test/?idea=talk-0001&call=1"]);
+    await t.app.waitFor("id:call");
+    expect([t.app.shows("id:idea-call"), t.count("callEnd"), t.ops.length]).toEqual([false, 1, 0]);
+  });
+
+  for (const [why, words] of [["denied", "can’t use the microphone"], ["missing", "No microphone found"], ["network", "No connection"]]) test(`${why} is said here`, async () => {
+    const t = await start({ native: true, size: desktop("windows"), offer: () => { throw new Error(why); } });
+    await t.app.press("id:call");
+    await t.app.waitFor(`id:call-says >> text:/${words}/`);
+    expect(t.app.openedUrls()).toEqual([]);
+  });
+});
+
+test("an iPhone that is on another call says so and opens no browser", async () => {
+  const t = await start({ native: true, offer: () => { throw new Error("busy"); } });
+  await t.app.press("id:call");
+  await t.app.waitFor("id:call-says >> text:/can’t be used right now/");
+  expect(t.app.openedUrls()).toEqual([]);
 });
 
 test("a desktop app without a line hands the call to the browser", async () => {

@@ -82,6 +82,17 @@ jobs:
       - name: Verify release metadata
         run: python3 scripts/test-prepare-client-release.py
 
+      # The desktop apps have a crate of their own (native/push-answers), and an app with one builds in its checkout: this
+      # keeps it in the cache of setup-nsh.
+      - if: matrix.target != 'web'
+        run: |
+          dir="$HOME/.nsh/target"
+          [ "$RUNNER_OS" != Windows ] || dir="$(cygpath -m "$dir")"
+          echo "CARGO_TARGET_DIR=$dir" >> "$GITHUB_ENV"
+      - name: Test our own crate
+        if: matrix.target != 'web'
+        run: cargo test --manifest-path native/push-answers/Cargo.toml
+
       - name: Package
         env:
           CHANNEL: ${{ matrix.channel || 'direct' }}
@@ -122,7 +133,10 @@ jobs:
           [ "$TARGET" != macos ] || args+=(--arch arm64 --sign -)
           nsh package --target "$TARGET" -o "$out" "${args[@]}"
           case "$TARGET" in
-            linux) mv "$out/Noop.tar.gz" "assets/$ASSET"; mv "$out"/Noop-*.tar.gz assets/ ;;
+            linux)
+              # The packaged app itself: it starts without WebKitGTK and without a sound server, neither of which is here.
+              TMPDIR="$RUNNER_TEMP" bash scripts/check-linux-runtime.sh "$out/Noop/Noop"
+              mv "$out/Noop.tar.gz" "assets/$ASSET"; mv "$out"/Noop-*.tar.gz assets/ ;;
             windows)
               if [ "$CHANNEL" = store ]; then mv "$out/Noop.msix" "assets/$ASSET"
               else mv "$out/Noop.zip" "assets/$ASSET"; mv "$out"/Noop-*.zip assets/; fi ;;

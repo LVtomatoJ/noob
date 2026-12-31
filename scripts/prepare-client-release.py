@@ -15,6 +15,8 @@ parser.add_argument('--channel', choices=['direct', 'store', 'testflight'], defa
 args = parser.parse_args()
 if not re.fullmatch(r'\d+\.\d+\.\d+', args.version) or args.build < 3:
     parser.error('use a stable semantic version and a build greater than the existing Store build 2')
+# What the system says when it asks for the microphone.
+MICROPHONE = 'Noob hears you during a call with it and while you dictate.'
 path = args.config
 config = json.loads(path.read_text())
 config.update(id='dev.noop.app', version=args.version, build=args.build)
@@ -24,6 +26,11 @@ config['updater']['url'] = 'https://noop.lvtomatoj.stream/api/updates/direct/lat
 # Keep the desktop ID, update keys and the installation paths other platforms already use.
 if args.channel == 'direct' and args.target == 'macos':
     config['name'] = 'Noob'
+    config['macos']['infoPlist']['NSMicrophoneUsageDescription'] = MICROPHONE
+# Our own crate, for calls: app/native-call.ts loads it where it is. Not in nsh.json: the web client has no use for it,
+# and `nsh check`, `nsh test` and `nsh publish` would build it each time.
+if args.channel == 'direct' and args.target in ('linux', 'windows', 'macos'):
+    config['rust'] = 'native/push-answers'
 if args.channel == 'store':
     config['id'] = 'dev.huacnlee.noop'
     del config['updater']['channels'], config['updater']['packages']['source']  # Nightly is the direct app
@@ -49,9 +56,9 @@ elif args.channel == 'testflight':
     # Calls (native/push-answers/src/call): the sound goes on while the phone is locked ("audio"), and the system takes
     # calls only from an app that says it makes them ("voip"). NSH adds its own modes to these.
     plist['UIBackgroundModes'] = ['audio', 'voip']
-    plist['NSMicrophoneUsageDescription'] = 'Noob hears you during a call with it and while you dictate.'
-    # Pushes from Apple: nsh-extra's `Push`, and our crate for the buttons on them, the watch and calls. Only here: a
-    # crate or a part more in nsh.json changes every desktop build, and the installed apps would refuse the update package.
+    plist['NSMicrophoneUsageDescription'] = MICROPHONE
+    # Pushes from Apple: nsh-extra's `Push`, and our crate for the buttons on them, the watch and calls. Only here: with
+    # a part more in nsh.json, or one of these imports in the repository, installed desktop apps would refuse the update package.
     config['dependencies']['nsh-extra']['features'].append('push')
     config['rust'] = 'native/push-answers'
     source, none = args.app / 'native-push.ts', 'export const Push: NativePush | null = null;'
@@ -64,11 +71,11 @@ elif args.channel == 'testflight':
     if none not in text:
         parser.error(f'{watch} has no line "{none}"')
     watch.write_text(text.replace(none, 'import { Watch as native } from "noob-push-answers";\nexport const Watch: NativeWatch | null = native;'))
-    call, none = args.app / 'native-call.ts', 'export const Call: CallLine | null = null;'
+    call, none = args.app / 'native-call.ts', 'export const Call = signal<CallLine | null>(null);'
     text = call.read_text()
     if none not in text:
         parser.error(f'{call} has no line "{none}"')
-    call.write_text(text.replace(none, 'import { Call as native } from "noob-push-answers";\nexport const Call: CallLine | null = native;'))
+    call.write_text(text.replace(none, 'import { Call as native } from "noob-push-answers";\nexport const Call = signal<CallLine | null>(native);'))
 # The Linux package goes without WebKitGTK, which NSH links in as soon as the app can make a web view: there an agent's
 # page is opened as a file. Installed Linux apps also run the update package, where `WebView.available()` says no.
 if args.target == 'linux':

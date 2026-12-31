@@ -1,6 +1,6 @@
 // A call with Noob inside a talk of Ideas. The sound goes straight between this device and OpenAI (WebRTC); the server only
 // carries the two descriptions of the line (app/ideas.ts `call` and `answer`). A browser makes the line in its page's host
-// (app/host.js), the iPhone app with the system's own calls (app/native-call.ts). No UI in this file.
+// (app/host.js), the iPhone and desktop apps in Rust (app/native-call.ts). No UI in this file.
 import { host, signal } from "nsh";
 import { Call } from "./native-call";
 
@@ -15,7 +15,7 @@ export type LineEvent =
   | { type: "level"; me: number; noob: number };
 /** One line at a time. */
 export type CallLine = {
-  /** Asks for the microphone and describes this end. Throws "denied" when the owner refuses it, "missing" when there is none, "network" without one, "over" when it was hung up meanwhile. `title`: what the system's call screen shows. */
+  /** Asks for the microphone and describes this end. Throws "denied" when the owner refuses it, "missing" when there is none, "network" without one, "over" when it was hung up meanwhile, "busy" when the sound cannot be had now. `title`: what the system's call screen shows. */
   offer(title: string): Promise<string>;
   /** The other end's description: the line opens. */
   answer(sdp: string): Promise<void>;
@@ -35,4 +35,4 @@ const browser: CallLine = {
   on: (hears) => host.on<LineEvent>("call", hears),
 };
 /** What a call goes over on this device, null where it can make none. */
-export const lineHere = (): CallLine | null => Call ?? (inPage() ? browser : null);
+export const lineHere = (): CallLine | null => Call() ?? (inPage() ? browser : null);

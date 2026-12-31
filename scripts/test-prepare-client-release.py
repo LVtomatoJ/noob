@@ -52,7 +52,9 @@ class ReleaseMetadataTest(unittest.TestCase):
                 self.assertEqual(config['updater'], original['updater'])
                 self.assertEqual(config['capabilities'], original['capabilities'])
                 self.assertEqual(config['dependencies'], original['dependencies'])
-                self.assertNotIn('rust', config)
+                # calls: our crate in the desktop apps, not in the web client
+                self.assertEqual(config.get('rust'), None if target == 'web' else 'native/push-answers')
+                self.assertEqual('call' in config['macos']['infoPlist'].get('NSMicrophoneUsageDescription', ''), target == 'macos')
                 # WebKitGTK is no part of the Linux package; every name the app imports is still there
                 self.assertEqual('WebView' in page.read_text(), target != 'linux')
                 for name in ('showsPages', 'WebPage'):
@@ -77,7 +79,7 @@ class ReleaseMetadataTest(unittest.TestCase):
             self.assertTrue((CONFIG.parent / config['rust'] / 'Cargo.toml').is_file())
             self.assertIn('Push: NativePush | null = native;', (app / 'native-push.ts').read_text())
             self.assertIn('Watch: NativeWatch | null = native;', (app / 'native-watch.ts').read_text())
-            self.assertIn('Call: CallLine | null = native;', (app / 'native-call.ts').read_text())
+            self.assertIn('Call = signal<CallLine | null>(native);', (app / 'native-call.ts').read_text())
             self.assertEqual(config['ios']['infoPlist']['UIBackgroundModes'], ['audio', 'voip'])
             self.assertIn('call', config['ios']['infoPlist']['NSMicrophoneUsageDescription'])
 
