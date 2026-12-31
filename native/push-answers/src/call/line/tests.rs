@@ -5,9 +5,16 @@ use super::*;
 use std::net::TcpListener;
 use str0m::change::SdpOffer;
 
+/// A machine with much else to do lets the line's thread wait now and then. The voice has a gap then, and is late for some
+/// seconds: the tests wait that long for what must come.
+const PATIENCE: Duration = Duration::from_secs(20);
+
 impl Line {
     /// The other end of `offer`, and its answer.
-    fn take(offer: &str, hears: impl Fn(LineEvent) + Send + 'static) -> (Self, String) {
+    pub(in crate::call) fn take(
+        offer: &str,
+        hears: impl Fn(LineEvent) + Send + 'static,
+    ) -> (Self, String) {
         let (mut rtc, ways) = this_end().unwrap();
         let answer = rtc
             .sdp_api()
@@ -45,8 +52,42 @@ fn share(sound: &[i16], hz: f32) -> f32 {
     2. * (re * re + im * im) / (sound.len() as f32 * all)
 }
 
+/// Has the tone, but for a click.
+fn is_tone(sound: &[i16]) -> bool {
+    let parts = sound.chunks_exact(FRAME);
+    parts.len() > 0
+        && 10 * parts.clone().filter(|p| share(p, 440.) > 0.9).count() >= 9 * parts.len()
+}
+
+/// Keeps time as the system's own audio thread does. Any other thread on a busy Mac may sleep 70 ms instead of 10, and that
+/// empties the loudspeaker whatever the line does.
+fn as_a_device() {
+    #[cfg(target_vendor = "apple")]
+    #[allow(deprecated)] // libc would rather have another crate for these
+    // SAFETY: both structures live through the calls, and it names the calling thread alone.
+    unsafe {
+        let mut clock = libc::mach_timebase_info { numer: 1, denom: 1 };
+        libc::mach_timebase_info(&mut clock);
+        let ms = 1_000_000 * clock.denom / clock.numer;
+        let mut policy = libc::thread_time_constraint_policy {
+            period: 10 * ms,
+            computation: ms,
+            constraint: 5 * ms,
+            preemptible: 1,
+        };
+        let set = libc::thread_policy_set(
+            libc::mach_thread_self(),
+            libc::THREAD_TIME_CONSTRAINT_POLICY as _,
+            (&raw mut policy).cast(),
+            libc::THREAD_TIME_CONSTRAINT_POLICY_COUNT,
+        );
+        assert_eq!(set, 0);
+    }
+}
+
 /// Plays the sound of a device: `ms` in real time, speaking a tone where `speaks`. What was heard.
 fn device(sound: &Sound, at: &mut usize, ms: usize, speaks: bool) -> Vec<i16> {
+    as_a_device();
     let (mut heard, start) = (Vec::new(), Instant::now());
     for n in 0..ms / 10 {
         let mut part = [0; RATE / 100];
@@ -238,21 +279,25 @@ fn a_whole_call_between_two_ends() {
     }
 
     let (mut a, mut b) = (0, 0);
-    let both = |a: &mut usize, b: &mut usize, ms| {
+    // Until half a second is as it should be. What came back meanwhile.
+    let mut until = |what: &str, is: fn(&[i16]) -> bool| {
         for sound in [&line.sound, &other.sound] {
             sound.on.store(true, Release);
         }
-        std::thread::scope(|s| {
-            let far = s.spawn(|| device(&other.sound, b, ms, false));
-            (device(&line.sound, a, ms, true), far.join().unwrap())
-        })
+        let (late, mut mine) = (Instant::now() + PATIENCE, Vec::new());
+        loop {
+            let theirs = std::thread::scope(|s| {
+                let far = s.spawn(|| device(&other.sound, &mut b, 500, false));
+                mine.extend(device(&line.sound, &mut a, 500, true));
+                far.join().unwrap()
+            });
+            if is(&theirs) {
+                return mine;
+            }
+            assert!(Instant::now() < late, "{what}");
+        }
     };
-    let (mine, theirs) = both(&mut a, &mut b, 1500);
-    assert!(
-        share(&theirs[RATE..], 440.) > 0.9,
-        "the tone arrives: {}",
-        share(&theirs[RATE..], 440.)
-    );
+    let mine = until("the tone arrives", is_tone);
     assert!(peak(&mine) < 50, "and does not come back: {}", peak(&mine));
     let loudest = |hears: &Receiver<LineEvent>| {
         hears.try_iter().fold((0., 0.), |m: (f64, f64), e| {
@@ -267,23 +312,13 @@ fn a_whole_call_between_two_ends() {
     assert!(me > 0.25 && noob < 0.01 && far > 0.2, "{me} {noob} {far}");
 
     line.sound.muted.store(true, Relaxed);
-    let (_, theirs) = both(&mut a, &mut b, 1000);
-    assert!(
-        peak(&theirs[RATE / 2..]) < 50,
-        "muted is silent: {}",
-        peak(&theirs[RATE / 2..])
-    );
+    until("muted is silent", |theirs| peak(theirs) < 50);
 
     // The microphone is taken away for a while, as by another call, and comes back.
     line.sound.on.store(false, Release);
-    device(&other.sound, &mut b, 1000, false);
+    device(&other.sound, &mut 0, 1000, false);
     line.sound.muted.store(false, Relaxed);
-    let (_, theirs) = both(&mut a, &mut b, 1500);
-    assert!(
-        share(&theirs[RATE..], 440.) > 0.9,
-        "it is heard again: {}",
-        share(&theirs[RATE..], 440.)
-    );
+    until("it is heard again", is_tone);
 
     loudest(&here);
     drop(line);
@@ -337,27 +372,25 @@ fn a_call_where_no_udp_gets_out_and_whose_connection_breaks() {
     );
 
     let (mut a, mut b) = (0, 0);
+    for sound in [&line.sound, &other.sound] {
+        sound.on.store(true, Release);
+    }
     let mut heard = |ms| {
-        line.sound.on.store(true, Release);
-        other.sound.on.store(true, Release);
         std::thread::scope(|s| {
             s.spawn(|| device(&line.sound, &mut a, ms, true));
             device(&other.sound, &mut b, ms, false)
         })
     };
-    let first = heard(1500);
-    assert!(
-        share(&first[RATE..], 440.) > 0.9,
-        "{}",
-        share(&first[RATE..], 440.)
-    );
+    let mut until = |what: &str| {
+        heard(1000); // what was on its way before does not count
+        let late = Instant::now() + PATIENCE;
+        while !is_tone(&heard(500)) {
+            assert!(Instant::now() < late, "{what}");
+        }
+    };
+    until("the tone arrives");
     bell.send(()).unwrap();
-    let then = heard(6000);
-    let back = then
-        .chunks_exact(RATE / 2)
-        .map(|p| share(p, 440.))
-        .collect::<Vec<_>>();
-    assert!(back[11] > 0.9, "it goes on over a new connection: {back:?}");
+    until("it goes on over a new connection");
 
     // And when the network does not come back, it ends and says why.
     drop(bell);
@@ -370,7 +403,7 @@ fn a_call_where_no_udp_gets_out_and_whose_connection_breaks() {
             why: Some("network".to_owned())
         })
     );
-    assert!(gone.elapsed() < LOST + 2 * SECOND, "{:?}", gone.elapsed());
+    assert!(gone.elapsed() < LOST + PATIENCE / 2, "{:?}", gone.elapsed());
 }
 
 #[test]
@@ -382,7 +415,10 @@ fn an_answer_that_is_none_or_comes_too_late() {
     line.answer(&answer).unwrap();
     // Twice is a mistake that ends it.
     line.answer(&answer).unwrap();
-    std::thread::sleep(Duration::from_millis(100));
+    let late = Instant::now() + PATIENCE;
+    while line.answer(&answer).is_ok() && Instant::now() < late {
+        std::thread::sleep(SECOND / 100);
+    }
     assert_eq!(line.answer(&answer), Err("over"));
     drop(other);
 }
@@ -401,4 +437,113 @@ fn a_change_of_network_takes_a_new_socket_under_the_old_name() {
     assert!(!ways.look(&mut rtc), "no new way for the other end");
     assert_ne!(ways.open[0].socket.local_addr().unwrap().port(), port);
     assert_eq!(ways.open[0].known, known);
+}
+
+/// One way out that goes no further than this machine, and another socket there.
+fn at_home() -> (Ways, SocketAddr, UdpSocket) {
+    let [socket, other] = [(); 2].map(|()| UdpSocket::bind("127.0.0.1:0").unwrap());
+    socket.set_nonblocking(true).unwrap();
+    let known = socket.local_addr().unwrap();
+    let way = Way {
+        socket,
+        ip: known.ip(),
+        known,
+    };
+    let ways = Ways {
+        open: vec![way],
+        pipes: Vec::new(),
+    };
+    (ways, known, other)
+}
+
+/// The next packet, waited for as the line does.
+fn next(ways: &mut Ways, buf: &mut [u8]) -> (usize, Protocol) {
+    let late = Instant::now() + 5 * SECOND;
+    while Instant::now() < late {
+        ways.wait(SECOND);
+        if let Some((n, proto, ..)) = ways.read(buf) {
+            return (n, proto);
+        }
+    }
+    panic!("nothing came");
+}
+
+#[test]
+fn a_packet_ends_the_wait_and_nothing_to_read_does_not() {
+    let (mut ways, known, other) = at_home();
+    let start = Instant::now();
+    ways.wait(SECOND / 5);
+    assert!(start.elapsed() > SECOND / 10, "{:?}", start.elapsed());
+    std::thread::spawn(move || {
+        std::thread::sleep(SECOND / 10);
+        other.send_to(b"here", known).unwrap();
+    });
+    ways.wait(10 * SECOND);
+    assert!(start.elapsed() < 5 * SECOND, "{:?}", start.elapsed());
+    let mut buf = [0; 2000];
+    assert_eq!(next(&mut ways, &mut buf), (4, Protocol::Udp));
+}
+
+#[test]
+fn a_socket_outlives_a_packet_nobody_took_and_one_that_is_too_long() {
+    let (mut ways, known, other) = at_home();
+    let nobody = UdpSocket::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let mut buf = [0; 2000];
+    for _ in 0..3 {
+        // Windows tells of it at the next `recv_from`, as an error of that, or of the next `send_to`.
+        let _ = ways.open[0].socket.send_to(b"anybody?", nobody);
+    }
+    std::thread::sleep(SECOND / 10);
+    assert!(ways.read(&mut buf).is_none());
+    other.send_to(&[1; 3000], known).unwrap();
+    other.send_to(b"here", known).unwrap();
+    while next(&mut ways, &mut buf).0 != 4 {}
+    assert_eq!(&buf[..4], b"here");
+    assert_eq!(ways.open[0].ip, known.ip(), "it was not given up");
+}
+
+#[test]
+fn a_connection_is_made_while_the_line_goes_on() {
+    let (mut ways, known, _other) = at_home();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut pipe = Pipe::new(known, listener.local_addr().unwrap()).unwrap();
+    pipe.out.extend(b"\0\x04here");
+    ways.pipes.push(pipe);
+    let far = std::thread::spawn(move || {
+        let (mut far, _) = listener.accept().unwrap();
+        let mut came = [0; 6];
+        far.read_exact(&mut came).unwrap();
+        assert_eq!(&came, b"\0\x04here");
+        far.write_all(b"\0\x05there").unwrap(); // and hangs up behind it
+    });
+    let mut buf = [0; 2000];
+    assert_eq!(next(&mut ways, &mut buf), (5, Protocol::Tcp));
+    assert_eq!(&buf[..5], b"there");
+    far.join().unwrap();
+    let late = Instant::now() + 5 * SECOND;
+    while !ways.pipes.is_empty() && Instant::now() < late {
+        ways.wait(SECOND / 100);
+        assert!(ways.read(&mut buf).is_none());
+    }
+    assert!(ways.pipes.is_empty(), "the end of it is seen");
+}
+
+#[test]
+fn a_connection_nobody_takes_makes_room_for_the_next() {
+    let (mut ways, known, _other) = at_home();
+    let nobody = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    // Some systems refuse it at once, Windows after two seconds.
+    ways.pipes.extend(Pipe::new(known, nobody));
+    let late = Instant::now() + 10 * SECOND;
+    while !ways.pipes.is_empty() && Instant::now() < late {
+        ways.wait(SECOND / 100);
+        ways.read(&mut [0; 2000]);
+    }
+    assert!(ways.pipes.is_empty());
 }

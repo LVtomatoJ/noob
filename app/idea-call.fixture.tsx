@@ -5,11 +5,20 @@ import type { Desk } from "./desk";
 import { type Busy, type HostOp, type Idea, newIdea } from "./ideas";
 import type { Talk } from "./ideas-store";
 import { lang } from "./i18n";
+import { Call } from "./native-call";
 import { callsHere, IdeaCall } from "./pages/idea-call";
 import { Button, T } from "./ui";
 
 const URL = "https://hub.test";
 const post = (path: string, body: unknown) => fetch(`${URL}/${path}`, { method: "POST", body: JSON.stringify(body) });
+
+/** The app has a line of its own from here on: the crate itself is not in a test. */
+host.on("native", () => Call.set({
+  offer: (title) => host.call<string>("callOffer", { title }),
+  answer: async (sdp) => { await host.call("callAnswer", { sdp }); },
+  mute: (on) => host.post("callMute", { on }), hangUp: () => host.post("callEnd"),
+  on: (hears) => host.on("call", hears),
+}));
 
 function App() {
   const idea = signal<Idea>({ ...newIdea("talk-0001", "2026-01-01T00:00:00Z"), rev: 3, title: "Reading list" }), busy = signal<Busy>(""), calling = signal(false), second = signal(false);

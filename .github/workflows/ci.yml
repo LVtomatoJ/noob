@@ -47,3 +47,10 @@ jobs:
           target: linux
       - run: nsh check
       - run: nsh test
+      # What app/native-call.ts counts on: the crate is loaded as the app runs, by a name NSH can read. An `import … from`
+      # would stop every app installed without the crate, and a name it cannot read brings WebKitGTK into the Linux app.
+      - name: The app loads our own crate only where it is
+        run: |
+          nsh build --release app/App.tsx -o "$RUNNER_TEMP/bundle"
+          grep -q 'import(`noob-push-answers`)' "$RUNNER_TEMP/bundle/bundle.js"
+          ! grep -qE 'from ?[`"'"'"']noob-push-answers' "$RUNNER_TEMP/bundle/bundle.js"

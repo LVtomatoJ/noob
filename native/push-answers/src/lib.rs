@@ -1,6 +1,6 @@
-//! What NSH does not do for the iPhone app: the buttons on a card's push notification (cloud/src/apns.ts), the session for
-//! the paired watch, and calls. A press answers that one card with the token that came in the push, while the app stays
-//! closed: no JS and no session. Nothing outside iOS.
+//! What NSH does not do. For the iPhone app: the buttons on a card's push notification (cloud/src/apns.ts) and the session
+//! for the paired watch. For it and for the apps on a computer: calls. A press on a push answers that one card with the token
+//! that came in it, while the app stays closed: no JS and no session.
 
 use nsh_core::prelude::*;
 

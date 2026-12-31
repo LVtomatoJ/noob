@@ -15,7 +15,7 @@ What a talk is and how it changes stands in one file, `app/ideas.ts`. The Worker
 | Answers, cards and plans | `src/ideas.ts`, with the prompts in `src/idea-prompts.ts` and the code it may read in `src/idea-code.ts` |
 | Codex kept running, and the line of a call | `src/codex-live.ts` |
 | The app | `app/ideas-store.ts`, `app/pages/ideas.tsx`, `app/pages/idea.tsx`, `app/idea-cards.tsx`, `app/pages/idea-call.tsx` |
-| A line for a call | `app/call.ts`: `app/host.js` in a browser, `native/push-answers` on the iPhone |
+| A line for a call | `app/call.ts`: `app/host.js` in a browser, `native/push-answers` in the iPhone and desktop apps (`app/native-call.ts`) |
 
 It runs on the primary alone. The other machines have no part in it and hear nothing of it. The code it reads is a copy the primary fetches with its own `gh` or git login, kept in `ideas/code` of its Noob home. What it cannot fetch it says plainly, and draws nothing of it.
 
@@ -61,7 +61,7 @@ Codex cannot hang up: the line is open until the device closes it. So every end 
 
 - **iPhone**: a system call (CallKit), with the sound in the Rust crate `native/push-answers`. It is on the lock screen and in the island, and goes on in the background.
 - **Browser**: `app/host.js`, over https only, for the microphone.
-- **Mac, Windows, Linux app**: opens the web client in the browser at `/?idea=<id>&call=1`. A link opens the page and no more: the microphone waits for a press on the call key, because anyone can send a link.
+- **Mac, Windows, Linux app**: in its window, with the same crate. Closing the window hangs up, also on the Mac, where the app goes on without one. The call opens the web client in the browser instead, at `/?idea=<id>&call=1`, where the installed app is from before it had the crate, or where the sound cannot be had (`busy`). A link opens the page and no more: the microphone waits for a press on the call key, because anyone can send a link.
 
 ## Budget
 

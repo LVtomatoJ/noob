@@ -20,6 +20,10 @@ executable=$(plutil -extract CFBundleExecutable raw -o - "$plist")
 find "$app/Contents/MacOS" -type f -exec file {} +
 lipo "$app/Contents/MacOS/$executable" -verify_arch "$arch"
 codesign --verify --deep --strict --verbose=4 "$app"
+# Without the first the crate refuses every call; without the second a hardened app hears nothing. nsh-extra's `speech` brings
+# the entitlement, and nothing else would tell if it stopped.
+plutil -extract NSMicrophoneUsageDescription raw -o - "$plist"
+codesign -d --entitlements - --xml "$app" | python3 -c 'import plistlib, sys; sys.exit(plistlib.loads(sys.stdin.buffer.read()).get("com.apple.security.device.audio-input") is not True)'
 
 # A full update also installs Noob.app. The update manifest is generated later from these exact bytes.
 version=$(plutil -extract CFBundleShortVersionString raw -o - "$plist")

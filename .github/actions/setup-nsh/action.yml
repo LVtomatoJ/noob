@@ -143,7 +143,7 @@ runs:
           ~/.nsh/nshms
           ~/.nsh/builds
           ~/.nsh/target
-        key: nsh-app-rust-${{ runner.os }}-${{ runner.arch }}${{ steps.image.outputs.key }}-${{ inputs.target }}-${{ steps.ref.outputs.sha }}-${{ hashFiles('nsh.lock') }}
+        key: nsh-app-rust-${{ runner.os }}-${{ runner.arch }}${{ steps.image.outputs.key }}-${{ inputs.target }}-${{ steps.ref.outputs.sha }}-${{ hashFiles('nsh.lock', 'native/**') }}
         restore-keys: |
           nsh-app-rust-${{ runner.os }}-${{ runner.arch }}${{ steps.image.outputs.key }}-${{ inputs.target }}-
     # On the web nsh-extra calls the browser through wasm-bindgen, whose CLI must be the version the app links. Since

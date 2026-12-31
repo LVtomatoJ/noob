@@ -1,10 +1,10 @@
-//! The line of a call: WebRTC straight to the other end, with one voice each way. Nothing of Apple's in it, so that it can
-//! be tried on any machine (examples/call.rs). `ios.rs` brings the microphone, the loudspeaker and the system's call.
+//! The line of a call: WebRTC straight to the other end, with one voice each way. Nothing of the device's sound in it, so
+//! that it can be tried on any machine (examples/call.rs). `unit` brings the microphone and the loudspeaker, `ios.rs` and
+//! `desktop.rs` the call.
 
 use std::{
     io::{ErrorKind, Read, Write},
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, UdpSocket},
-    os::fd::AsRawFd,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicI16, AtomicUsize, Ordering::*},
@@ -22,6 +22,7 @@ use str0m::{
     net::{Protocol, Receive, TcpType, Transmit},
     rtp::RtpWrite,
 };
+use system::*;
 
 /// Samples a second, one channel, in both directions.
 pub const RATE: usize = 48_000;
@@ -104,6 +105,17 @@ pub struct Sound {
     pub muted: AtomicBool,
 }
 
+impl Sound {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            mic: Ring::new(RATE / 2),
+            out: Ring::new(RATE / 2),
+            on: AtomicBool::new(false),
+            muted: AtomicBool::new(false),
+        })
+    }
+}
+
 /// Hung up when it is dropped.
 pub struct Line {
     answers: Sender<Answer>,
@@ -136,12 +148,7 @@ impl Line {
         pending: Option<SdpPendingOffer>,
         hears: impl Fn(LineEvent) + Send + 'static,
     ) -> Result<Self, &'static str> {
-        let sound = Arc::new(Sound {
-            mic: Ring::new(RATE / 2),
-            out: Ring::new(RATE / 2),
-            on: AtomicBool::new(false),
-            muted: AtomicBool::new(false),
-        });
+        let sound = Sound::new();
         let (answers, answered) = channel();
         let voice = Voice::new(mid).ok_or("codec")?;
         let mut end = End {
@@ -597,7 +604,7 @@ impl Ways {
 
     /// Until something has arrived, at most this long.
     fn wait(&mut self, at_most: Duration) {
-        let one = |fd, events| libc::pollfd {
+        let one = |fd, events| pollfd {
             fd,
             events,
             revents: 0,
@@ -605,32 +612,25 @@ impl Ways {
         let mut fds: Vec<_> = self
             .open
             .iter()
-            .map(|w| one(w.socket.as_raw_fd(), libc::POLLIN))
+            .map(|w| one(fd(&w.socket), POLLIN))
             .collect();
         fds.extend(self.pipes.iter().map(|p| {
             one(
-                p.socket.as_raw_fd(),
+                fd(&p.socket),
                 if p.out.is_empty() {
-                    libc::POLLIN
+                    POLLIN
                 } else {
-                    libc::POLLIN | libc::POLLOUT
+                    POLLIN | POLLOUT
                 },
             )
         }));
-        // SAFETY: `fds` holds as many entries as it is said to, of sockets that stay open meanwhile.
-        unsafe {
-            libc::poll(
-                fds.as_mut_ptr(),
-                fds.len() as libc::nfds_t,
-                at_most.as_micros().div_ceil(1000) as i32,
-            )
-        };
+        poll(&mut fds, at_most);
         let mut seen = fds[self.open.len()..].iter().map(|f| f.revents);
         self.pipes.retain_mut(|p| {
             let seen = seen.next().unwrap_or(0);
             // Something to read comes first, though it was hung up behind it.
-            (seen & libc::POLLIN != 0
-                || seen & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) == 0)
+            (seen & POLLIN != 0
+                || seen & (POLLERR | POLLHUP | POLLNVAL) == 0 && !refused(&p.socket))
                 && p.flush()
         });
     }
@@ -642,7 +642,7 @@ impl Ways {
                     Ok((n, from)) => return Some((n, Protocol::Udp, from, w.known)),
                     Err(e) if e.kind() == ErrorKind::WouldBlock => break,
                     // Something sent earlier did not arrive: no reason to stop listening.
-                    Err(e) if e.kind() == ErrorKind::ConnectionRefused => {}
+                    Err(e) if of_a_packet(&e) => {}
                     Err(_) => {
                         // The system took it away. `look` brings another.
                         w.ip = Ipv4Addr::UNSPECIFIED.into();
@@ -717,7 +717,7 @@ impl Pipe {
         socket.set_nonblocking(true)?;
         socket.set_tcp_nodelay(true)?;
         match socket.connect(&to.into()) {
-            Err(e) if e.raw_os_error() != Some(libc::EINPROGRESS) => return Err(e),
+            Err(e) if e.raw_os_error() != Some(CONNECTING) => return Err(e),
             _ => {}
         }
         Ok(Self {
@@ -796,6 +796,98 @@ fn on_time() {
     #[cfg(target_vendor = "apple")]
     unsafe {
         libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0);
+    }
+    // Its waits still end up to 16 ms late there, as Windows counts time in such steps: `AHEAD` covers that.
+    // SAFETY: as above.
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::Threading::*;
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+    }
+}
+
+/// What sockets are like on this system.
+#[cfg(unix)]
+mod system {
+    use std::{
+        io::{Error, ErrorKind},
+        net::TcpStream,
+        os::fd::{AsRawFd, RawFd},
+        time::Duration,
+    };
+
+    pub use libc::{
+        EINPROGRESS as CONNECTING, POLLERR, POLLHUP, POLLIN, POLLNVAL, POLLOUT, pollfd,
+    };
+
+    pub fn fd(socket: &impl AsRawFd) -> RawFd {
+        socket.as_raw_fd()
+    }
+
+    pub fn poll(fds: &mut [pollfd], at_most: Duration) {
+        // SAFETY: `fds` holds as many entries as it is said to, of sockets that stay open meanwhile.
+        unsafe {
+            libc::poll(
+                fds.as_mut_ptr(),
+                fds.len() as libc::nfds_t,
+                at_most.as_micros().div_ceil(1000) as i32,
+            )
+        };
+    }
+
+    /// An error about one packet: the socket is still good.
+    pub fn of_a_packet(e: &Error) -> bool {
+        e.kind() == ErrorKind::ConnectionRefused
+    }
+
+    /// `poll` has told already.
+    pub fn refused(_: &TcpStream) -> bool {
+        false
+    }
+}
+
+#[cfg(windows)]
+mod system {
+    use std::{io::Error, net::TcpStream, os::windows::io::AsRawSocket, time::Duration};
+
+    pub use windows_sys::Win32::Networking::WinSock::{
+        POLLERR, POLLHUP, POLLIN, POLLNVAL, POLLOUT, WSAEWOULDBLOCK as CONNECTING,
+        WSAPOLLFD as pollfd,
+    };
+    use windows_sys::Win32::Networking::WinSock::{
+        SOCKET, SOCKET_ERROR, WSAECONNRESET, WSAEMSGSIZE, WSAENETRESET, WSAPoll,
+    };
+
+    pub fn fd(socket: &impl AsRawSocket) -> SOCKET {
+        socket.as_raw_socket() as SOCKET
+    }
+
+    pub fn poll(fds: &mut [pollfd], at_most: Duration) {
+        // SAFETY: `fds` holds as many entries as it is said to, of sockets that stay open meanwhile.
+        let n = unsafe {
+            WSAPoll(
+                fds.as_mut_ptr(),
+                fds.len() as u32,
+                at_most.as_micros().div_ceil(1000) as i32,
+            )
+        };
+        if n == SOCKET_ERROR {
+            std::thread::sleep(at_most); // it did not wait
+        }
+    }
+
+    /// An error about one packet: the socket is still good. One of ours did not arrive, or one that came is longer than any
+    /// of theirs, which is cut without a word elsewhere.
+    pub fn of_a_packet(e: &Error) -> bool {
+        matches!(
+            e.raw_os_error(),
+            Some(WSAECONNRESET | WSAENETRESET | WSAEMSGSIZE)
+        )
+    }
+
+    /// Before its version 2004, Windows 10 does not tell `poll` that a connection came to nothing.
+    pub fn refused(socket: &TcpStream) -> bool {
+        !matches!(socket.take_error(), Ok(None))
     }
 }
 
