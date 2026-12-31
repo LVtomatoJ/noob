@@ -20,7 +20,7 @@ mod unit;
 #[cfg(any(windows, target_os = "linux"))]
 #[cfg_attr(test, allow(dead_code))]
 #[path = "call/unit_pc.rs"]
-mod unit;
+pub mod unit; // examples/sound.rs
 
 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 use desktop as phone;

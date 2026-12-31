@@ -24,7 +24,15 @@ tokio = { version = "1", features = ["rt"] }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# The sound of a call on Windows and Linux: Chrome's echo canceller in Rust, and devices that need no library.
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+sonora = "=0.3.0"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+pulseaudio = "0.3"
+
 [target.'cfg(windows)'.dependencies]
+wasapi = "0.29"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_System_Threading"] }
 
 [target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
