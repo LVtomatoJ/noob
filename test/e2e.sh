@@ -44,7 +44,8 @@ elif [[ $p =~ (^|$'\n')#\ Task\ T-[0-9]+:\ LATER ]]; then
 elif [[ $p =~ (^|$'\n')#\ Task\ T-[0-9]+:\ ASKME ]]; then
   printf '```json\n{"status":"needs_decision","summary":"prepared","question":"Ship it?","options":["A: yes","B: no"],"recommendation":"A","lessons":["owner likes options"]}\n```\n'
 else
-  printf '```json\n{"status":"done","summary":"did it","followups":[{"title":"child task"}]}\n```\n'
+  f="$(mktemp -d)/result.txt"; echo ok > "$f"
+  printf '```json\n{"status":"done","summary":"did it","attachments":["%s"],"followups":[{"title":"child task"}]}\n```\n' "$f"
 fi
 F
 chmod +x "$W/fake-agent"
@@ -87,6 +88,7 @@ tick_until "test -f tasks/done/T-0001.md && grep -qs held: decisions/open/D-0001
 [ "$(uname)" != Linux ] || test -d "$W/tmp/T-0001" # its own temp folder, not /tmp
 hub status
 test -f tasks/done/T-0001.md || { echo "FAIL: T-0001 should be done"; exit 1; }
+grep -qx "Attachments: result.txt" tasks/done/T-0001.md # by name, not by a path of this machine
 test -f tasks/blocked/T-0002.md && test -f decisions/open/D-0001.md
 grep -q held: decisions/open/D-0001.md
 ls tasks/*/T-0004.md >/dev/null  # follow-up created

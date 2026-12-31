@@ -32,7 +32,11 @@ const CHAT_REQUESTS = Math.ceil(50 * 32 / 20);
 /** An Apple Watch: the count on its face is read once each half hour, and looking at the app 100 times a day costs two reads
  *  each (docs/watch.md). Neither writes a row. */
 const WATCH_REQUESTS = 48 + 100 * 2;
-const OTHER_REQUESTS = WATCH_REQUESTS + SKILL_REQUESTS + CHANNEL_REQUESTS + CHAT_REQUESTS + (HOSTS.length * TASKS_PER_HOST * 2 + 96) + 50 * 3 + Math.ceil(DAY_MIN / 20) + 50;
+/** The primary reads the Worker's feed only for somebody who looks (`cloudFeedSync` in src/cloud.ts): before each of 50 chat turns and
+ *  in each lookup round of the longest kind of turn, for 60 typed questions in Ideas, and each half minute of two hours on calls. No row
+ *  written, and nothing while nobody asks (test/cloud-feed.test.ts). */
+const FEED_REQUESTS = 50 * 12 + 60 + 2 * 60 * 2;
+const OTHER_REQUESTS = FEED_REQUESTS + WATCH_REQUESTS + SKILL_REQUESTS + CHANNEL_REQUESTS + CHAT_REQUESTS + (HOSTS.length * TASKS_PER_HOST * 2 + 96) + 50 * 3 + Math.ceil(DAY_MIN / 20) + 50;
 /** Three guest workers running as services all day (src/guest.ts): one request per idle ask, and the Worker rewrites
  *  each guest's last_seen (no index on it) at most once a minute, so at most one row per ask. */
 const GUESTS = 3, GUEST_ASKS = GUESTS * Math.ceil(DAY_MIN * 60_000 / GUEST_IDLE_MS);

@@ -93,7 +93,7 @@ export async function warmLines(root = DATA, file = LINES()): Promise<number> {
 }
 
 type LocalFeed = () => { ts: string; [k: string]: any }[];
-type ChatStore = ToolStore & { chatStatus?: ToolStore["status"]; chatFeed?: LocalFeed; revision?: (path: string) => string | undefined };
+type ChatStore = ToolStore & { chatStatus?: ToolStore["status"]; chatFeed?: LocalFeed; revision?: (path: string) => string | undefined; /** Brings the feed up to date before it is looked at. */ syncFeed?: () => Promise<void> };
 const feedAccess = (feed: LocalFeed) => ({
   events: (after: number, limit: number) => {
     const cursor = Math.max(0, Math.floor(after));
@@ -102,7 +102,7 @@ const feedAccess = (feed: LocalFeed) => ({
   lastSeq: () => feed().length,
 });
 
-export function localStore(o: { acts: Acts; status: () => any; feed: LocalFeed; chatStatus?: ToolStore["status"]; root?: string; github?: ToolStore["github"] }): ChatStore {
+export function localStore(o: { acts: Acts; status: () => any; feed: LocalFeed; chatStatus?: ToolStore["status"]; root?: string; github?: ToolStore["github"]; syncFeed?: ChatStore["syncFeed"] }): ChatStore {
   const root = o.root ?? DATA;
   // Read when asked for: who lists a folder often wants a few of its files (the last days of two thousand journals)
   const row = (abs: string): FileRow => {
@@ -130,6 +130,7 @@ export function localStore(o: { acts: Acts; status: () => any; feed: LocalFeed; 
     },
     chatStatus: o.chatStatus,
     chatFeed: o.feed,
+    syncFeed: o.syncFeed,
     ...feedAccess(o.feed),
     github: o.github,
     skills: async (p) => (await skillStore(p))?.json ?? null,
@@ -974,6 +975,7 @@ function lookupSummary(reads: { tool: string; args: any }[]): ChatLookup | undef
 /** Share a feed and heartbeat snapshot for this round only. A later turn can see new activity.
  *  Limit simultaneous external reads, preserving the model's order and leaving writes to the final turn. */
 async function readBatch(st: ChatStore, calls: { tool: string; args: any }[], session?: ChatTurn) {
+  if (calls.some((c) => c.tool === "get_task" || c.tool === "get_feed")) await st.syncFeed?.();
   const feed = st.chatFeed;
   let events: ReturnType<LocalFeed> | undefined, live: any;
   const tasks = {

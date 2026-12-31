@@ -161,11 +161,23 @@ export function appendEvent(e: Omit<Event, "id" | "ts"> & Partial<Pick<Event, "i
   return ev;
 }
 
+/** What another machine told the Worker, kept in this feed too (`cloudFeedSync` in src/cloud.ts); returns the new ones. Written to
+ *  disk only: the Worker has them and has shown them. The owner's own words are left out: the inbox brings those (src/cloud.ts). */
+export function keepEvents(events: Event[]): Event[] {
+  const known = new Set(feed("", Infinity).map((e) => e.id));
+  const fresh = events.filter((e) => typeof e?.id === "string" && typeof e.text === "string" && Number.isFinite(Date.parse(e.ts)) && e.from !== "owner" && !known.has(e.id) && known.add(e.id));
+  if (!fresh.length) return fresh;
+  mkdirSync(FEED_DIR, { recursive: true });
+  appendFileSync(join(FEED_DIR, `${today()}.jsonl`), fresh.map((e) => JSON.stringify(e) + "\n").join(""));
+  return fresh;
+}
+
 export function feed(since?: string, limit = 300): Event[] {
   if (!existsSync(FEED_DIR)) return [];
   const files = readdirSync(FEED_DIR).sort().slice(-7);
   const evs = files.flatMap((f) => readFileSync(join(FEED_DIR, f), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Event));
-  return evs.filter((e) => !since || e.ts > since).slice(-limit);
+  // by time: what `keepEvents` fetched stands behind what was said here since
+  return evs.filter((e) => !since || e.ts > since).sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0)).slice(-limit);
 }
 
 /** What the owner and Noob said to each other reaches the chat model whole and for a day, up to this many characters: a
@@ -190,11 +202,12 @@ export function recentChatRows(text = "", opts: ChatWindow = {}) {
   let evs = opts.thread ? all : opts.channel ? channelDigest(all, channelRefs(st, opts.channel)?.refs ?? [], opts.channel, 200) : all.filter((e) => !e.channel);
   const last = evs.at(-1);
   if (!opts.message && last?.from === "owner" && last.text.trim() === text.trim()) evs = evs.slice(0, -1);
-  // another machine sends its results to the Worker, never to this feed: the finished task has them. One the owner closed names no
-  // machine: it said what it had to before. In the main chat only what they asked for, or a busy fleet hides the conversation
+  // another machine sends its results to the Worker, and `cloudFeedSync` brings them here. While the Worker cannot be reached, or when it
+  // dropped one, the finished task has them. One the owner closed names no machine: it said what it had to before. In the main chat only
+  // what they asked for, or a busy fleet hides the conversation. A minute's grace: `finished` is that machine's clock, `ts` the Worker's
   const me = hostName(loadConfig());
   const far = opts.thread ? [] : taskHistory(st, { limit: 100, channel: opts.channel }).tasks.filter((t) => t.host && t.host !== me && (t.state === "done" || (t.state === "failed" && /^owner/.test(t.source ?? ""))) && t.finished && Date.parse(t.finished) > Date.parse(since) && t.summary && !t.quiet
-    && (opts.channel || /^owner/.test(t.source ?? "")) && !all.some((e) => e.ref === t.id && e.from !== "owner" && Date.parse(e.ts) >= Date.parse(t.finished!)));
+    && (opts.channel || /^owner/.test(t.source ?? "")) && !all.some((e) => e.ref === t.id && e.from !== "owner" && Date.parse(e.ts) >= Date.parse(t.finished!) - 60_000));
   let room = TALK_CHARS;
   const said = evs.filter(talk).slice(-30).reverse().filter((e) => (room -= Math.min(e.text.length, TALK_LINE)) >= 0);
   const kept = new Set([...said, ...evs.filter((e) => !talk(e) && e.ts > since).slice(-12)]);
@@ -363,7 +376,7 @@ export function chatStatus() {
   const active = list(P("tasks", "active"), /^T-.*\.md$/).flatMap((path) => {
     try {
       const { id, claimed_by: host, started } = parsedTask(path).meta;
-      return [{ id, ...activeProgress({ id, host, started }, hosts) }];
+      return [{ id, host, started, ...activeProgress({ id, host, started }, hosts) }];
     } catch { return []; } // it finished while we were listing the active tasks
   });
   return { hosts: hosts.map(({ host }) => ({ host })), active };

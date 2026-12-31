@@ -51,7 +51,7 @@ import { releaseChannel } from "./release-channel";
 import { ensureWebClient } from "./webclient";
 import { addFollowUp, hasFollowUp, isAck, pickedModel, type Model, hearsWhileRunning, reopenTask, replyWhileRunning, routeWithoutModel, type BrainOut, createChatModel, closeChatSpares, chatRecords, systemPrompt, dataActs, localStore, githubItem, logBrain, think, warmLines } from "./brain";
 import { TASK_ID, isWrite, parseTaskBody, readRunLog, restoreTarget, runLogPath, runTool, type ToolStore } from "../cloud/src/tools";
-import { cloudDeploy, cloudIdeas, lastDeployError, startCloudBridge } from "./cloud";
+import { cloudDeploy, cloudFeedSync, cloudIdeas, lastDeployError, startCloudBridge } from "./cloud";
 import { ideaEngine } from "./ideas";
 import type { Plan } from "../app/ideas";
 import { adoptCloudUrl, clockSkewMs, readHubToml } from "./sync";
@@ -471,7 +471,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   if (!reported) journal(host, L(`⚠ ${meta.id}: ${left.length} followups not created (${notCreated(capped, menu)}): ${titles("; ")}`,
     `⚠ ${meta.id} 的 ${left.length} 条 followups 未建（${capped ? "已到跟进深度上限" : menu ? "卡片上已经列了要选的事" : "超过每次 8 条"}）：${titles("；")}`));
   if (res.blocks_dropped) journal(host, L(`⚠ ${meta.id}: ${res.blocks_dropped} blocks could not be drawn and were left out`, `⚠ ${meta.id} 有 ${res.blocks_dropped} 个内容块读不懂，没有显示`));
-  const runNote = `\n\n## Run ${now()} · ${host} · ${cli}\n**${res.status}** — ${res.summary}\n${skills.used.size ? `Skills: ${[...skills.used].join(", ")}\n` : ""}${reported ? "" : dropped}`;
+  const runNote = `\n\n## Run ${now()} · ${host} · ${cli}\n**${res.status}** — ${res.summary}\n${skills.used.size ? `Skills: ${[...skills.used].join(", ")}\n` : ""}${attachmentNote(res.attachments)}${reported ? "" : dropped}`;
   if (existsSync(path)) unlinkSync(path);
   const parked = delegated && children.length; // waits for its children, then wakes up to consolidate: with what the owner added, if anything
   const rerun = async () => {
@@ -654,6 +654,13 @@ const notCreated = (capped: boolean, menu: boolean) => capped ? "follow-up depth
 export const droppedFollowups = (dropped: NonNullable<Result["followups"]>, capped: boolean, menu = false): string =>
   dropped.length ? `\n### Followups not created (${notCreated(capped, menu)})\n` +
     dropped.map((f) => `- **${f.title.replace(/\n/g, " ")}**${f.body ? `\n  ${String(f.body).trim().replace(/\n/g, "\n  ")}` : ""}`).join("\n") + "\n" : "";
+
+/** The files a run handed over, for its note in the task: names only, since a path means nothing on another machine. */
+export function attachmentNote(files: unknown): string {
+  const names = (Array.isArray(files) ? files : []).filter((f): f is string => typeof f === "string" && (f.startsWith("/media/") || existsSync(f)))
+    .map((f) => (f.startsWith("/media/") ? f : basename(f)).replace(/\s+/g, " "));
+  return names.length ? `Attachments: ${names.slice(0, 20).join(", ")}${names.length > 20 ? `, +${names.length - 20}` : ""}\n` : "";
+}
 
 /** A run section without that record, so a long one cannot push the summary out of what consolidation reads;
  *  notes after it (waiting on, closed by the supervisor) stay. */
@@ -1885,8 +1892,9 @@ async function daemon(cfg: Cfg) {
     planNewWork(host);
     return { ok: true, id, ...(prevFile ? { follows: prev } : {}) };
   });
+  const syncFeed = cloudFeedSync(cfg);
   const store = localStore({
-    status: hubStatus, chatStatus, feed: () => beforeTurn(feed("", 2000), chatNow.getStore()?.message), github: githubItem,
+    syncFeed, status: hubStatus, chatStatus, feed: () => beforeTurn(feed("", 2000), chatNow.getStore()?.message), github: githubItem,
     acts: {
       ...dataActs(host),
       // said on a task's page: it stays in that conversation, however the model read it
@@ -1973,6 +1981,7 @@ async function daemon(cfg: Cfg) {
     };
     onStage("preparing");
     const room = channel ? channels().find((c) => c.slug === channel) : undefined;
+    await syncFeed();
     const events = recentChatRows(text, { channel, message, thread: thread ? reply : undefined });
     const m = { text, replyTo: reply, answered, mode, onStage, chat: events.map(e => e.line), sentAt, ...(room ? { channel: { slug: room.slug, name: room.name, goal: room.goal, ...(room.due ? { due: room.due } : {}) } } : {}) };
     // "hub" + "system" is what the app draws as a small grey note. An answer reads like one; about a task it stays a note
