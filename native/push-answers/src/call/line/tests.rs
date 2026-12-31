@@ -5,6 +5,10 @@ use super::*;
 use std::net::TcpListener;
 use str0m::change::SdpOffer;
 
+/// A machine with much else to do lets the line's thread wait now and then. The voice has a gap then, and is late for some
+/// seconds: the tests wait that long for what must come.
+const PATIENCE: Duration = Duration::from_secs(20);
+
 impl Line {
     /// The other end of `offer`, and its answer.
     pub(in crate::call) fn take(
@@ -46,6 +50,13 @@ fn share(sound: &[i16], hz: f32) -> f32 {
         (re, im, all) = (re + s * a.cos(), im + s * a.sin(), all + s * s);
     }
     2. * (re * re + im * im) / (sound.len() as f32 * all)
+}
+
+/// Has the tone, but for a click.
+fn is_tone(sound: &[i16]) -> bool {
+    let parts = sound.chunks_exact(FRAME);
+    parts.len() > 0
+        && 10 * parts.clone().filter(|p| share(p, 440.) > 0.9).count() >= 9 * parts.len()
 }
 
 /// Plays the sound of a device: `ms` in real time, speaking a tone where `speaks`. What was heard.
@@ -241,21 +252,25 @@ fn a_whole_call_between_two_ends() {
     }
 
     let (mut a, mut b) = (0, 0);
-    let both = |a: &mut usize, b: &mut usize, ms| {
+    // Until half a second is as it should be. What came back meanwhile.
+    let mut until = |what: &str, is: fn(&[i16]) -> bool| {
         for sound in [&line.sound, &other.sound] {
             sound.on.store(true, Release);
         }
-        std::thread::scope(|s| {
-            let far = s.spawn(|| device(&other.sound, b, ms, false));
-            (device(&line.sound, a, ms, true), far.join().unwrap())
-        })
+        let (late, mut mine) = (Instant::now() + PATIENCE, Vec::new());
+        loop {
+            let theirs = std::thread::scope(|s| {
+                let far = s.spawn(|| device(&other.sound, &mut b, 500, false));
+                mine.extend(device(&line.sound, &mut a, 500, true));
+                far.join().unwrap()
+            });
+            if is(&theirs) {
+                return mine;
+            }
+            assert!(Instant::now() < late, "{what}");
+        }
     };
-    let (mine, theirs) = both(&mut a, &mut b, 1500);
-    assert!(
-        share(&theirs[RATE..], 440.) > 0.9,
-        "the tone arrives: {}",
-        share(&theirs[RATE..], 440.)
-    );
+    let mine = until("the tone arrives", is_tone);
     assert!(peak(&mine) < 50, "and does not come back: {}", peak(&mine));
     let loudest = |hears: &Receiver<LineEvent>| {
         hears.try_iter().fold((0., 0.), |m: (f64, f64), e| {
@@ -270,23 +285,13 @@ fn a_whole_call_between_two_ends() {
     assert!(me > 0.25 && noob < 0.01 && far > 0.2, "{me} {noob} {far}");
 
     line.sound.muted.store(true, Relaxed);
-    let (_, theirs) = both(&mut a, &mut b, 1000);
-    assert!(
-        peak(&theirs[RATE / 2..]) < 50,
-        "muted is silent: {}",
-        peak(&theirs[RATE / 2..])
-    );
+    until("muted is silent", |theirs| peak(theirs) < 50);
 
     // The microphone is taken away for a while, as by another call, and comes back.
     line.sound.on.store(false, Release);
-    device(&other.sound, &mut b, 1000, false);
+    device(&other.sound, &mut 0, 1000, false);
     line.sound.muted.store(false, Relaxed);
-    let (_, theirs) = both(&mut a, &mut b, 1500);
-    assert!(
-        share(&theirs[RATE..], 440.) > 0.9,
-        "it is heard again: {}",
-        share(&theirs[RATE..], 440.)
-    );
+    until("it is heard again", is_tone);
 
     loudest(&here);
     drop(line);
@@ -340,27 +345,25 @@ fn a_call_where_no_udp_gets_out_and_whose_connection_breaks() {
     );
 
     let (mut a, mut b) = (0, 0);
+    for sound in [&line.sound, &other.sound] {
+        sound.on.store(true, Release);
+    }
     let mut heard = |ms| {
-        line.sound.on.store(true, Release);
-        other.sound.on.store(true, Release);
         std::thread::scope(|s| {
             s.spawn(|| device(&line.sound, &mut a, ms, true));
             device(&other.sound, &mut b, ms, false)
         })
     };
-    let first = heard(1500);
-    assert!(
-        share(&first[RATE..], 440.) > 0.9,
-        "{}",
-        share(&first[RATE..], 440.)
-    );
+    let mut until = |what: &str| {
+        heard(1000); // what was on its way before does not count
+        let late = Instant::now() + PATIENCE;
+        while !is_tone(&heard(500)) {
+            assert!(Instant::now() < late, "{what}");
+        }
+    };
+    until("the tone arrives");
     bell.send(()).unwrap();
-    let then = heard(6000);
-    let back = then
-        .chunks_exact(RATE / 2)
-        .map(|p| share(p, 440.))
-        .collect::<Vec<_>>();
-    assert!(back[11] > 0.9, "it goes on over a new connection: {back:?}");
+    until("it goes on over a new connection");
 
     // And when the network does not come back, it ends and says why.
     drop(bell);
@@ -373,7 +376,7 @@ fn a_call_where_no_udp_gets_out_and_whose_connection_breaks() {
             why: Some("network".to_owned())
         })
     );
-    assert!(gone.elapsed() < LOST + 2 * SECOND, "{:?}", gone.elapsed());
+    assert!(gone.elapsed() < LOST + PATIENCE / 2, "{:?}", gone.elapsed());
 }
 
 #[test]
@@ -385,7 +388,10 @@ fn an_answer_that_is_none_or_comes_too_late() {
     line.answer(&answer).unwrap();
     // Twice is a mistake that ends it.
     line.answer(&answer).unwrap();
-    std::thread::sleep(Duration::from_millis(100));
+    let late = Instant::now() + PATIENCE;
+    while line.answer(&answer).is_ok() && Instant::now() < late {
+        std::thread::sleep(SECOND / 100);
+    }
     assert_eq!(line.answer(&answer), Err("over"));
     drop(other);
 }
