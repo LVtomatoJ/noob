@@ -18,7 +18,8 @@ number of days: that overwrites the shared `fleet/metrics.json`.
 ## More freedom for the fleet
 Autonomy grows one area at a time, the way one trusts a colleague; the global level comes last. You propose with the numbers, the
 owner decides. Say what they would grant: from `assisted` on, the judge answers cards that a precedent clearly covers instead of only
-noting what it would have said. For one area that is all; whether self-started work waits for approval follows the global level.
+noting what it would have said, and work Noob starts by itself no longer waits for approval (follow-ups still do where
+`assisted_approve_followups` is true). A level for one area grants both, in that area only.
 - One area to `assisted` (`[autonomy.areas]`): `shadow_judge_by_area` shows accuracy of at least 0.9 over 10 or more `scored`
   answers, and the owner took this area's recommendation in at least 80% of its cards. The metrics count only the accepted ones;
   count the area's cards in `decisions/closed`.
