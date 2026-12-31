@@ -1,5 +1,6 @@
 // Cloud bridge: connects the fleet to the owner's own Cloudflare Worker (cloud/). Outbound HTTPS only.
 //   primary: mirrors every feed event up, pulls the owner's messages/settings down, pushes status + settings snapshots.
+//     What other machines posted there is read back only when somebody looks (`cloudFeedSync`).
 //   workers: forward events/media straight to the Worker (cfg.server.url points there).
 // `noob cloud deploy` deploys the Worker into the owner's Cloudflare account (wrangler login once) and records the URL.
 import { $ } from "bun";
@@ -18,7 +19,7 @@ import { discordStatus } from "./discord";
 import { acceptRule } from "./guard";
 import { type HostOp, IDEA_ID, readOps } from "../app/ideas";
 import type { IdeaHub } from "./ideas";
-import { type Event, MEDIA, appendEvent, applyOp, handleOwnerMessage, saveSettings, setMirror, setChatMirror, settingsView, status, cancelTask, restoreTask, retryTask, setHostAuth, updateFleet, runRoutineNow, resumeIdeas, tellIdeas } from "./server";
+import { type Event, MEDIA, appendEvent, applyOp, handleOwnerMessage, keepEvents, saveSettings, setMirror, setChatMirror, settingsView, status, cancelTask, restoreTask, retryTask, setHostAuth, updateFleet, runRoutineNow, resumeIdeas, tellIdeas } from "./server";
 
 /** Inbox item types this primary handles beyond the baseline set, reported on PUT /api/host/state so a newer Worker can
  *  tell whether the primary understands a new button (and answer 404 instead of silently dropping it on an older machine). */
@@ -38,6 +39,31 @@ export async function cloudMedia(cfg: Cfg, path: string): Promise<Uint8Array | n
   if (!/^\/media\/[\w.\-]+$/.test(path)) return null;
   const r = await fetch(base(cfg) + path, { headers: { Authorization: `Bearer ${cfg.server?.token}` }, signal: AbortSignal.timeout(60_000) }).catch(() => null);
   return r?.ok ? new Uint8Array(await r.arrayBuffer()) : null;
+}
+
+/** Other machines post their results to the Worker, past this one. The function this returns reads them into the feed here, for whoever
+ *  is about to look: the chat before a turn, the chat and Ideas before `get_task` and `get_feed`. Never call it on a timer
+ *  (cloud/src/budget.ts): an idle fleet asks nothing, a busy chat once per `cooldownMs`, and the Worker writes no row for it. */
+export function cloudFeedSync(cfg: Cfg, { cooldownMs = 10_000, timeoutMs = 4_000, now = Date.now } = {}): () => Promise<void> {
+  let newest = 0, next = 0, running: Promise<void> | undefined;
+  const sync = async () => {
+    try {
+      // The feed here is read seven days back (`feed`): what is older cannot be told from what it has. A minute twice, for equal times
+      const since = new Date(Math.max(newest - 60_000, now() - 6 * 86_400_000)).toISOString();
+      // shortcut: the Worker gives the newest 300; let it page by seq if a fleet says more than that between two looks
+      const events: Event[] | undefined = (await call(cfg, `/api/feed?since=${encodeURIComponent(since)}`, {}, timeoutMs))?.events;
+      if (!Array.isArray(events)) return;
+      const fresh = new Set(keepEvents(events));
+      // only what the Worker stamped moves the cursor: this machine's own events carry its clock, which may be ahead
+      for (const e of events) if (fresh.has(e) || e?.from === "owner") newest = Math.max(newest, Date.parse(e.ts) || 0);
+    } catch (e) { console.error(`cloud feed: ${e}`); } // the turn goes on with what is here
+    finally { next = now() + cooldownMs; running = undefined; } // after a failure too, or a dead Worker holds up every lookup
+  };
+  return async () => {
+    if (!base(cfg) || !cfg.server?.token) return;
+    if (!running && now() < next) return;
+    await (running ??= sync());
+  };
 }
 
 /** The bridge's socket to the Worker while it is open. */

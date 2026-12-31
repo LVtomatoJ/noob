@@ -630,8 +630,11 @@ export async function runTool(st: ToolStore, name: string, a: any, base = ""): P
         .filter((e) => e.ref === id || String(e.text ?? "").includes(id)).slice(-20);
       // A running agent writes nothing to its task file until the run ends: its sign of life is the heartbeat's
       // activity. Without it a busy hour-long run read as "no update since it started".
-      const activity = t.state === "active" ? (st.status()?.active ?? []).find((x: any) => x.id === id)?.activity : undefined;
-      return ok({ ...t, ...(activity ? { activity } : {}), events });
+      const live = ["active", "inbox", "waiting"].includes(t.state) ? (st.status()?.active ?? []).find((x: any) => x.id === id) : undefined;
+      // A claim still on its way here leaves the file in the queue. The run that file knows of is over, though: it was queued again or waits
+      const claimed = live && t.state !== "active" && (!t.meta.started || Date.parse(live.started) > Date.parse(t.meta.started));
+      const activity = claimed || t.state === "active" ? live?.activity : undefined;
+      return ok({ ...t, ...(claimed ? { state: "active", host: live.host ?? t.host, started: live.started } : {}), ...(activity ? { activity } : {}), events });
     }
     case "list_decisions": return ok({ decisions: listDecisions(st, a.which === "closed" ? "closed" : "open", Number(a.limit) || 30) });
     case "get_feed": return ok(feedView(st, a.cursor === undefined || a.cursor === null ? undefined : Number(a.cursor), Number(a.limit) || 50));
