@@ -41,8 +41,8 @@ struct Phone {
 struct Current {
     /// The sound goes on until this is gone.
     _until: Sender<()>,
-    /// Whether the sound runs. It says no more when the sound is gone.
-    runs: watch::Receiver<bool>,
+    /// Whether the sound runs.
+    runs: watch::Sender<bool>,
     line: Line,
 }
 
@@ -57,6 +57,11 @@ impl Phone {
         self.turn += 1;
         self.turn
     }
+
+    /// The call with this number, if it still goes on.
+    fn call(&self, turn: u64) -> Option<&Current> {
+        self.call.as_ref().filter(|_| self.turn == turn)
+    }
 }
 
 pub async fn offer(_: String) -> Result<String, String> {
@@ -70,34 +75,35 @@ pub async fn offer(_: String) -> Result<String, String> {
     if phone.turn != turn {
         return Err("over".to_owned()); // hung up while the owner was still being asked
     }
-    let ((until, ended), (run, runs)) = (channel(), watch::channel(false));
+    let (until, ended) = channel();
     let sound = line.sound.clone();
     std::thread::Builder::new()
         .name("noob-sound".to_owned())
-        .spawn(move || run_sound(turn, sound, &run, &ended))
+        .spawn(move || run_sound(turn, sound, &ended))
         .map_err(|_| "busy")?;
     phone.call = Some(Current {
         _until: until,
-        runs,
+        runs: watch::Sender::new(false),
         line,
     });
     Ok(sdp)
 }
 
 /// The line gets it when the sound runs, so that it is live with both. If it opened before that, what the other end says
-/// would wait in the line and be played late.
+/// would wait in its jitter buffer and be played late.
+/// shortcut: when the sound is slower than the answer, the line opens only after it, which takes some tenths of a second
+/// more. If that is felt, let the line open and empty the buffer in `End::talk` when the sound comes on, on the iPhone, too.
 pub async fn answer(sdp: String) -> Result<(), &'static str> {
     let (turn, mut runs) = {
         let phone = phone();
         let call = phone.call.as_ref().ok_or("over")?;
-        (phone.turn, call.runs.clone())
+        (phone.turn, call.runs.subscribe())
     };
+    // An error: it was hung up.
     runs.wait_for(|runs| *runs).await.map_err(|_| "over")?;
-    let phone = phone();
-    match &phone.call {
-        Some(call) if phone.turn == turn => call.line.answer(&sdp),
-        _ => Err("over"),
-    }
+    phone()
+        .call(turn)
+        .map_or(Err("over"), |call| call.line.answer(&sdp))
 }
 
 pub fn mute(on: bool) {
@@ -114,7 +120,7 @@ pub fn hang_up() {
 
 /// The sound of a call, from the offer to the end. On a thread of its own: starting it can take seconds, and the other end
 /// takes its time to answer as well.
-fn run_sound(turn: u64, sound: Arc<Sound>, runs: &watch::Sender<bool>, ended: &Receiver<()>) {
+fn run_sound(turn: u64, sound: Arc<Sound>, ended: &Receiver<()>) {
     /// There is one microphone.
     static ONE: Mutex<()> = Mutex::new(());
 
@@ -126,7 +132,9 @@ fn run_sound(turn: u64, sound: Arc<Sound>, runs: &watch::Sender<bool>, ended: &R
         Ok(unit) => unit,
         Err(why) => return over(turn, Some(why.to_owned())),
     };
-    runs.send_replace(true);
+    if let Some(call) = phone().call(turn) {
+        call.runs.send_replace(true);
+    }
     // Nothing is sent: it is cut when the call is over.
     while ended.recv_timeout(LOOK) == Err(RecvTimeoutError::Timeout) {
         let gone = EARS
@@ -152,10 +160,8 @@ fn over(turn: u64, why: Option<String>) {
 /// Tells the app about its call.
 fn say(turn: u64, event: LineEvent) {
     let phone = phone();
-    if phone.turn != turn {
-        return;
-    }
-    if let (LineEvent::Live, Some(call)) = (&event, &phone.call) {
+    let Some(call) = phone.call(turn) else { return };
+    if event == LineEvent::Live {
         // What it heard before stays here. This is the thread that takes from it.
         call.line.sound.mic.skip();
     }

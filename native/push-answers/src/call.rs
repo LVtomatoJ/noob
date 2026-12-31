@@ -82,7 +82,8 @@ impl Call {
         phone::offer(title).await.map_err(JsError::Error)
     }
 
-    /// The other end's description: the line opens.
+    /// The other end's description: the line opens. On a computer once the sound runs, and until then this does not return:
+    /// "over" when it was hung up meanwhile.
     pub async fn answer(sdp: String) -> Result<(), JsError> {
         phone::answer(sdp)
             .await

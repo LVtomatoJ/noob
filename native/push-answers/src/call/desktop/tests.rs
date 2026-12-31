@@ -325,10 +325,10 @@ fn hung_up_before_it_was_a_call() {
     let answering = call.answering();
     until("the sound starts", || device::device().asked);
     hang_up();
+    assert_eq!(answering.join().unwrap(), Err("over"), "at once");
     drop(sound_starts);
     until("it still started", || device::device().ever == ever + 1);
     call.is_gone();
-    assert_eq!(answering.join().unwrap(), Err("over"));
     test.hears_nothing();
 }
 
