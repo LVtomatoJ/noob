@@ -134,7 +134,7 @@ jobs:
           nsh package --target "$TARGET" -o "$out" "${args[@]}"
           case "$TARGET" in
             linux)
-              # The packaged app itself: it starts without WebKitGTK and without a sound server, neither of which is here.
+              # The packaged app itself has to start without a sound server, and without WebKitGTK (setup-linux-deps.sh leaves it out).
               TMPDIR="$RUNNER_TEMP" bash scripts/check-linux-runtime.sh "$out/Noop/Noop"
               mv "$out/Noop.tar.gz" "assets/$ASSET"; mv "$out"/Noop-*.tar.gz assets/ ;;
             windows)
