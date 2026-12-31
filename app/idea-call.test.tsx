@@ -262,6 +262,41 @@ describe("a desktop app with a line of its own", () => {
     expect([t.app.shows("id:idea-call"), t.count("callEnd"), t.ops.length]).toEqual([false, 1, 0]);
   });
 
+  /** Up to where the other end has answered: a computer starts its sound only then. */
+  const opening = async (platform: (typeof DESKTOPS)[number]) => {
+    const t = await start({ native: true, size: desktop(platform) });
+    await t.app.press("id:call");
+    await t.app.waitUntil(() => t.ops.length === 1);
+    await t.primary({ op: "answer", call: t.ops[0].call, sdp: "v=0 theirs" });
+    return t;
+  };
+
+  test("the browser also takes over where the sound does not start once the line is open, and the call here is hung up", async () => {
+    const t = await opening("macos");
+    await t.line({ type: "over", why: "busy" });
+    await t.app.waitUntil(() => t.app.openedUrls().length === 1 && t.ops.length === 2);
+    expect([t.app.openedUrls(), t.ops[1], t.count("callEnd")]).toEqual([["https://hub.test/?idea=talk-0001&call=1"], { op: "hang", call: t.ops[0].call }, 1]);
+    await t.app.waitFor("id:call");
+  });
+
+  test("a call that was live opens no browser: the line dropped, or the microphone is gone", async () => {
+    const t = await start({ native: true, size: desktop("windows") });
+    for (const [why, words] of [["busy", "The line dropped"], ["missing", "No microphone found"]]) {
+      await t.connect();
+      await t.line({ type: "over", why });
+      await t.app.waitFor(`id:call-says >> text:/${words}/`);
+      await t.app.press("id:call-type");
+    }
+    expect(t.app.openedUrls()).toEqual([]);
+  });
+
+  test("a microphone that is gone when the sound starts is said here", async () => {
+    const t = await opening("linux");
+    await t.line({ type: "over", why: "missing" });
+    await t.app.waitFor("id:call-says >> text:/No microphone found/");
+    expect(t.app.openedUrls()).toEqual([]);
+  });
+
   for (const [why, words] of [["denied", "can’t use the microphone"], ["missing", "No microphone found"], ["network", "No connection"]]) test(`${why} is said here`, async () => {
     const t = await start({ native: true, size: desktop("windows"), offer: () => { throw new Error(why); } });
     await t.app.press("id:call");

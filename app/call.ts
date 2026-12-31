@@ -7,7 +7,7 @@ import { Call } from "./native-call";
 export type LineEvent =
   /** Both ends hear each other. */
   | { type: "live" }
-  /** It ended: by the owner on the system's own screen, by the other end, or because the network went. `why` only for the last. */
+  /** It ended: by the owner on the system's own screen, by the other end, or because it broke. `why` only for the last: "busy" and "missing" are the sound's, as below, any other the network's. */
   | { type: "over"; why?: string }
   /** Muted or not, also when it was done on the system's own screen. */
   | { type: "muted"; on: boolean }

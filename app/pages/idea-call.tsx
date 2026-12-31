@@ -30,6 +30,10 @@ const SILENT_MS = 12 * 60_000, LONG_MS = 125 * 60_000;
 /** What Noob says stands in the talk once it has said it all, and seconds later. So much of its voice, in tenths of a second, for so long without a sign of the primary: that is gone, and the voice alone goes on. */
 const UNHEARD = 600, UNHEARD_MS = 180_000;
 
+/** Why there is no microphone, "" where the reason is another. */
+const noMicrophone = (why: string) => why === "denied" ? L("Noob can’t use the microphone. Allow it in the settings, then call again.", "没有麦克风权限，在设置里允许后再打一次")
+  : why === "missing" ? L("No microphone found.", "找不到麦克风") : "";
+
 /** Ends the call that goes on: there is never a second one. */
 let current: (() => void) | null = null;
 
@@ -57,6 +61,7 @@ function createCall(line: CallLine, talk: Talk, ask: boolean, done: () => void, 
   }
   const fail = (words: string, tell = true) => { if (!id) return; stop(tell); why.set(words); state.set("failed"); };
   const hangUp = (tell = true) => { if (!id) return; stop(tell); done(); };
+  const noSound = () => { if (!busy) return fail(L("The microphone can’t be used right now.", "现在用不了麦克风")); hangUp(); busy(); };
 
   async function start() {
     current?.();
@@ -70,7 +75,11 @@ function createCall(line: CallLine, talk: Talk, ask: boolean, done: () => void, 
         if (!on()) return;
         if (e.type === "live") { clearTimeout(timer); since.set((sound = Date.now())); signOf(); state.set("live"); }
         else if (e.type === "muted") muted.set(e.on);
-        else if (e.type === "over") { if (e.why) fail(L("The line dropped.", "通话断了")); else hangUp(); }
+        else if (e.type === "over") {
+          if (!e.why) hangUp();
+          else if (e.why === "busy" && untracked(state) !== "live") noSound(); // a computer starts the sound once the line is open
+          else fail(noMicrophone(e.why) || L("The line dropped.", "通话断了"));
+        }
         else if (untracked(state) === "live") { // one of the line before may still come
           const now = Date.now();
           if (e.noob > LOUD) { spoke = now; unheard++; }
@@ -92,10 +101,8 @@ function createCall(line: CallLine, talk: Talk, ask: boolean, done: () => void, 
       const said = (e as Error).message;
       if (!on()) return;
       if (said === "over") return hangUp(); // on the system's own screen, before the line was there
-      if (said === "busy" && busy) { hangUp(); return busy(); }
-      return fail(said === "denied" ? L("Noob can’t use the microphone. Allow it in the settings, then call again.", "没有麦克风权限，在设置里允许后再打一次")
-        : said === "missing" ? L("No microphone found.", "找不到麦克风")
-        : said === "network" ? L("No connection. Try again in a moment.", "没有网络，过一会儿再打") : L("The microphone can’t be used right now.", "现在用不了麦克风"));
+      const words = noMicrophone(said) || (said === "network" ? L("No connection. Try again in a moment.", "没有网络，过一会儿再打") : "");
+      return words ? fail(words) : noSound();
     }
     if (!on()) return void (current || line.hangUp()); // hung up while the owner was still being asked
     wait();
