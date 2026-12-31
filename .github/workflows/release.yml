@@ -94,9 +94,12 @@ jobs:
         run: cargo test --manifest-path native/push-answers/Cargo.toml -- --test-threads=1 --skip a_whole_call_between_two_ends --skip a_call_where_no_udp_gets_out
       # Two calls in real time, which a busy runner can fail: they are tried and shown, and hold back no release.
       - name: Try two whole calls
+        id: calls
         if: matrix.target != 'web'
         continue-on-error: true
         run: cargo test --manifest-path native/push-answers/Cargo.toml -- --test-threads=1 a_whole_call_between_two_ends a_call_where_no_udp_gets_out
+      - if: steps.calls.outcome == 'failure'
+        run: echo "::warning::A whole call failed on $RUNNER_OS. Read the step before it is released."
 
       - name: Package
         env:

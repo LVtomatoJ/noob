@@ -59,8 +59,35 @@ fn is_tone(sound: &[i16]) -> bool {
         && 10 * parts.clone().filter(|p| share(p, 440.) > 0.9).count() >= 9 * parts.len()
 }
 
+/// Keeps time as the system's own audio thread does. Any other thread on a busy Mac may sleep 70 ms instead of 10, and that
+/// empties the loudspeaker whatever the line does.
+fn as_a_device() {
+    #[cfg(target_vendor = "apple")]
+    #[allow(deprecated)] // libc would rather have another crate for these
+    // SAFETY: both structures live through the calls, and it names the calling thread alone.
+    unsafe {
+        let mut clock = libc::mach_timebase_info { numer: 1, denom: 1 };
+        libc::mach_timebase_info(&mut clock);
+        let ms = 1_000_000 * clock.denom / clock.numer;
+        let mut policy = libc::thread_time_constraint_policy {
+            period: 10 * ms,
+            computation: ms,
+            constraint: 5 * ms,
+            preemptible: 1,
+        };
+        let set = libc::thread_policy_set(
+            libc::mach_thread_self(),
+            libc::THREAD_TIME_CONSTRAINT_POLICY as _,
+            (&raw mut policy).cast(),
+            libc::THREAD_TIME_CONSTRAINT_POLICY_COUNT,
+        );
+        assert_eq!(set, 0);
+    }
+}
+
 /// Plays the sound of a device: `ms` in real time, speaking a tone where `speaks`. What was heard.
 fn device(sound: &Sound, at: &mut usize, ms: usize, speaks: bool) -> Vec<i16> {
+    as_a_device();
     let (mut heard, start) = (Vec::new(), Instant::now());
     for n in 0..ms / 10 {
         let mut part = [0; RATE / 100];
