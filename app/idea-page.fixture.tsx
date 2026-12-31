@@ -69,7 +69,7 @@ async function start() {
   const scene = JSON.parse((await Storage.getItem("scene")) ?? "{\"talk\":\"long\"}") as Scene;
   lang.set(scene.zh ? "zh" : "en");
   let kept = scene.talk === "new" ? null : talk(scene.talk), refuses = false;
-  const offline = signal(!!scene.offline), status = signal({ ideas: { call: true }, hub: { online: true, ideas: true }, ...scene.status } as Status);
+  const offline = signal(!!scene.offline), status = signal({ active: [], ideas: { call: true }, hub: { online: true, ideas: true }, ...scene.status } as Status);
   const ideaFrames = new Set<(f: IdeaFrame) => void>(), opened = signal(0);
   const tell = (path: string, body: unknown) => void fetch(`${URL}/${path}`, { method: "POST", body: JSON.stringify(body) }).catch(() => {});
   const api = async (method: string, path: string, body?: { id: string; ops: OwnerOp[] }) => {
