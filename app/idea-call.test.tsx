@@ -5,13 +5,13 @@ import { hub, status, STORAGE, URL } from "./testing";
 const SIZES = [["phone", { platform: "ios", width: 402, height: 874 }], ["window", { platform: "web", width: 1440, height: 900 }]] as const;
 const DESKTOPS = ["macos", "windows", "linux"] as const, desktop = (platform: (typeof DESKTOPS)[number]) => ({ platform, width: 1200, height: 800 });
 type Op = { op: string; call: string; sdp?: string };
-type Over = { offer?: () => unknown; arrives?: () => boolean; size?: (typeof SIZES)[number][1] | ReturnType<typeof desktop>; /** The app has a line of its own, and no page to make one. */ native?: boolean };
+type Over = { offer?: () => unknown; answer?: () => unknown; arrives?: () => boolean; size?: (typeof SIZES)[number][1] | ReturnType<typeof desktop>; /** The app has a line of its own, and no page to make one. */ native?: boolean };
 
 async function start(over: Over = {}) {
   const ops: Op[] = [], said: string[] = [];
   const app = await open("./idea-call.fixture.tsx", {
     ...(over.size ?? SIZES[0][1]), clock: {},
-    host: { handlers: { callReady: !over.native, callOffer: over.offer ?? (() => "v=0 mine"), callAnswer: {}, callMute: {}, callEnd: {} } },
+    host: { handlers: { callReady: !over.native, callOffer: over.offer ?? (() => "v=0 mine"), callAnswer: over.answer ?? {}, callMute: {}, callEnd: {} } },
     network: {
       "POST https://hub.test/ops": (r: { body?: string | null }) => { if (over.arrives && !over.arrives()) return { status: 503, body: {} }; ops.push(...JSON.parse(r.body!)); return { body: {} }; },
       "POST https://hub.test/say": (r: { body?: string | null }) => { said.push(JSON.parse(r.body!)); return { body: {} }; },
@@ -262,16 +262,16 @@ describe("a desktop app with a line of its own", () => {
     expect([t.app.shows("id:idea-call"), t.count("callEnd"), t.ops.length]).toEqual([false, 1, 0]);
   });
 
-  /** Up to where the other end has answered: a computer starts its sound only then. */
+  /** Up to where the other end has answered. The sound does not start: the crate then refuses the answer, and says why in an event. */
   const opening = async (platform: (typeof DESKTOPS)[number]) => {
-    const t = await start({ native: true, size: desktop(platform) });
+    const t = await start({ native: true, size: desktop(platform), answer: () => { throw new Error("over"); } });
     await t.app.press("id:call");
     await t.app.waitUntil(() => t.ops.length === 1);
     await t.primary({ op: "answer", call: t.ops[0].call, sdp: "v=0 theirs" });
     return t;
   };
 
-  test("the browser also takes over where the sound does not start once the line is open, and the call here is hung up", async () => {
+  test("the browser also takes over where the sound does not start while it connects, and the call here is hung up", async () => {
     const t = await opening("macos");
     await t.line({ type: "over", why: "busy" });
     await t.app.waitUntil(() => t.app.openedUrls().length === 1 && t.ops.length === 2);

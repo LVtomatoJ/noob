@@ -77,7 +77,7 @@ function createCall(line: CallLine, talk: Talk, ask: boolean, done: () => void, 
         else if (e.type === "muted") muted.set(e.on);
         else if (e.type === "over") {
           if (!e.why) hangUp();
-          else if (e.why === "busy" && untracked(state) !== "live") noSound(); // a computer starts the sound once the line is open
+          else if (e.why === "busy" && untracked(state) !== "live") noSound(); // a computer starts the sound while it connects
           else fail(noMicrophone(e.why) || L("The line dropped.", "通话断了"));
         }
         else if (untracked(state) === "live") { // one of the line before may still come
@@ -93,7 +93,8 @@ function createCall(line: CallLine, talk: Talk, ask: boolean, done: () => void, 
         signOf();
         if (!on() || !("call" in op) || op.call !== call) return;
         if (op.op === "over") { if (op.why) fail(op.why, false); else hangUp(false); }
-        else if (op.op === "answer") { wait(); line.answer(op.sdp).catch(() => fail(L("The line could not be opened.", "线路没有接通"))); }
+        // "over": the event says why
+        else if (op.op === "answer") { wait(); line.answer(op.sdp).catch((e: Error) => { if (e.message !== "over") fail(L("The line could not be opened.", "线路没有接通")); }); }
       }),
     ];
     let sdp: string;
