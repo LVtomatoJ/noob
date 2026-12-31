@@ -209,4 +209,4 @@ Some things keep the old name so that existing installs go on working: the relea
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). What the apps contain of others for calls has notices of its own: [NOTICE](native/push-answers/NOTICE).
