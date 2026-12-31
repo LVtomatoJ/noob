@@ -1,6 +1,6 @@
-# The buttons on a card's push notification, the watch's session and calls. Only the iPhone build links it
-# (scripts/prepare-client-release.py), so CI is where all of it is compiled. Elsewhere: `cargo test` tries the line of a
-# call, `cargo check --target aarch64-apple-ios` the types of the rest.
+# The buttons on a card's push notification, the watch's session and calls. scripts/prepare-client-release.py says which
+# builds link it, so CI is where all of it is compiled. Here: `cargo test` tries the line and the control of a call,
+# `cargo check --target` with aarch64-apple-ios, aarch64-apple-darwin or x86_64-pc-windows-msvc the types of the rest.
 [package]
 name = "noob-push-answers"
 version = "0.1.0"
@@ -17,6 +17,9 @@ socket2 = "0.6"
 str0m = { git = "https://github.com/algesten/str0m", rev = "c574b804ba7c0566ac461c7fdad9bac62c5a3179", default-features = false }
 str0m-rust-crypto = { git = "https://github.com/algesten/str0m", rev = "c574b804ba7c0566ac461c7fdad9bac62c5a3179" }
 tokio = { version = "1", features = ["sync"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

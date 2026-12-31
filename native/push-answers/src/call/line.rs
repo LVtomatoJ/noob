@@ -1,5 +1,6 @@
-//! The line of a call: WebRTC straight to the other end, with one voice each way. Nothing of Apple's in it, so that it can
-//! be tried on any machine (examples/call.rs). `ios.rs` brings the microphone, the loudspeaker and the system's call.
+//! The line of a call: WebRTC straight to the other end, with one voice each way. Nothing of the device's sound in it, so
+//! that it can be tried on any machine (examples/call.rs). `unit` brings the microphone and the loudspeaker, `ios.rs` and
+//! `desktop.rs` the call.
 
 use std::{
     io::{ErrorKind, Read, Write},

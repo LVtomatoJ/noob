@@ -7,7 +7,10 @@ use str0m::change::SdpOffer;
 
 impl Line {
     /// The other end of `offer`, and its answer.
-    fn take(offer: &str, hears: impl Fn(LineEvent) + Send + 'static) -> (Self, String) {
+    pub(in crate::call) fn take(
+        offer: &str,
+        hears: impl Fn(LineEvent) + Send + 'static,
+    ) -> (Self, String) {
         let (mut rtc, ways) = this_end().unwrap();
         let answer = rtc
             .sdp_api()
