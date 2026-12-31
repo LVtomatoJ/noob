@@ -3,7 +3,7 @@
 import { cleanup, effect, lifecycle, signal, untracked } from "nsh";
 import type { Block } from "./blocks";
 import { L } from "./i18n";
-import { applyIdea, type Busy, type Card, headOf, type HostOp, type Idea, type IdeaFrame, type IdeaHead, isKept, type Line, LINE_MAX, newIdea, type OwnerOp, readCards, unanswered } from "./ideas";
+import { applyIdea, type Busy, type Card, headOf, type HostOp, type Idea, type IdeaFrame, type IdeaHead, isKept, type Line, LINE_MAX, newIdea, type OwnerOp, type Picked, readCards, unanswered } from "./ideas";
 import type { Hub } from "./look";
 import { failure } from "./parts";
 
@@ -17,8 +17,8 @@ export type Talk = {
   load: () => void;
   /** What Noob is doing for it now: "think" from the moment the owner spoke until the answer. */
   busy: () => Busy;
-  /** Shows at once and leaves at once. */
-  say: (text: string) => void;
+  /** Shows at once and leaves at once. `pick`: who is to answer, if not the usual model. */
+  say: (text: string, pick?: Picked) => void;
   /** Said, but not with the server yet. */
   unsent: () => { id: string; text: string; failed: boolean }[];
   again: (id: string) => void;
@@ -53,7 +53,7 @@ export type Ideas = {
 };
 
 type Timer = ReturnType<typeof setTimeout>;
-type Said = { id: string; text: string; /** "there": the server has it, the talk as it is known here does not yet. */ state: "new" | "going" | "there" | "failed" };
+type Said = { id: string; text: string; pick?: Picked; /** "there": the server has it, the talk as it is known here does not yet. */ state: "new" | "going" | "there" | "failed" };
 /** An answer that takes longer than this does not come any more. */
 const BUSY_MS = 5 * 60_000;
 const BACK_MS = 6000, LIST_MAX = 100;
@@ -147,7 +147,7 @@ function createTalk(hub: Hub, id: string, known: Idea | null, post: (id: string,
     if (closed || !next.length || all.some((l) => l.state === "going")) return;
     const ids = new Set(next.map((l) => l.id));
     said.set(all.map((l) => (ids.has(l.id) ? { ...l, state: "going" } : l)));
-    sending = send(next.map((l) => ({ op: "say", line: { id: l.id, text: l.text } }))).then((ok) => {
+    sending = send(next.map((l) => ({ op: "say", line: { id: l.id, text: l.text, ...l.pick } }))).then((ok) => {
       if (closed || !untracked(said).some((l) => ids.has(l.id))) return leaves();
       said.update((ls) => ls.map((l) => (ids.has(l.id) ? { ...l, state: ok ? "there" : "failed" } : !ok && l.state === "new" ? { ...l, state: "failed" } : l)));
       if (ok) leaves(); else if (!waits(untracked(idea))) rest();
@@ -169,11 +169,11 @@ function createTalk(hub: Hub, id: string, known: Idea | null, post: (id: string,
   const talk: Talk = {
     id, idea, error, busy,
     load: () => { if (stale && !reading) void read(); },
-    say: (text) => {
+    say: (text, pick) => {
       const parts = parted(text);
       if (!parts.length) return;
       retry();
-      said.update((ls) => [...ls, ...parts.map((part) => ({ id: crypto.randomUUID(), text: part, state: "new" as const }))]);
+      said.update((ls) => [...ls, ...parts.map((part) => ({ id: crypto.randomUUID(), text: part, pick, state: "new" as const }))]);
       work("think");
       leaves();
     },

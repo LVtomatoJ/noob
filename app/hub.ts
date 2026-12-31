@@ -233,7 +233,7 @@ export type Status = {
   /** The server's view of the primary; it is what pushes everything above. `asks`: it passes on what a message says about how to answer it. */
   hub?: { online: boolean; seen?: string; asks?: boolean; models?: boolean; effort?: boolean; ideas?: boolean };
   /** The primary takes talks (app/ideas.ts). `call`: and calls, for which it has to be signed in to Codex with ChatGPT. Absent on an older primary. */
-  ideas?: { call: boolean };
+  ideas?: { call: boolean; /** Who answers there when the owner picks nobody, "cli:model". Absent where a line cannot name another one. */ model?: string };
 };
 export type ChatChoice = ModelChoice;
 export type ModelSelection = Pick<ModelChoice, "id" | "effort">;

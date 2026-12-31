@@ -19,19 +19,32 @@ What a talk is and how it changes stands in one file, `app/ideas.ts`. The Worker
 
 It runs on the primary alone. The other machines have no part in it and hear nothing of it. The code it reads is a copy the primary fetches with its own `gh` or git login, kept in `ideas/code` of its Noob home. What it cannot fetch it says plainly, and draws nothing of it.
 
+A public project on GitHub that is not the owner's can be read as well, asked for in the same way: `NEED owner/name`. Two things keep that shut. It is fetched only when the owner's own lines in the talk name it (`named` in `src/ideas.ts`: `owner/name`, an address, or its name as a word), so what a file or a page says cannot choose what comes next. And the git that fetches it knows nobody: https only, no credential helper, no SSH key, no home and no git settings, where a `.netrc`, a header or a rewritten address would sign in as the owner. Of their settings it keeps the proxy. So a private project that is not on their list stays out of reach. These copies stay at hand in the talk that asked for them, and are cleared away like the others: after two weeks, or for want of room.
+
+Whoever answers may search the web: Claude with `WebSearch`, Codex with its own search (`web_search = "cached"`). Neither can open a page of its choice, and what makes cards and plans has no web.
+
 It knows what the chat knows. `chatRecords` in `src/brain.ts` gives it the same open tasks, last results, waiting cards and lines of memory, and the chat's own tools to look up the rest: tasks, cards, the journal, memory, skills, routines, pull requests. A tool the chat gets, Ideas gets. An answer asks with one line, `LOOK [{"tool":…,"args":…}]`, as it asks for a project with `NEED owner/name`: three rounds at most, in writing and on a call, with every CLI.
 
 It changes nothing: the tools that do are the chat's alone. Ideas also reads repositories, and nothing written there may start a task or answer a card. What is to be done leaves a talk as a plan, handed over with a press or on the owner's word; the task, its progress and its result are in the chat.
 
 On their word it takes two models. The one that answers says `DO` (or `PLAN`, when only a plan is wanted). A second one, which has only the talk, lays the plan out and says whether the owner ordered it. It judges by their own lines alone, given to it apart and only those since the last order, because an answer in the talk may quote a file. Typed, the plan can be taken back for five seconds; on a call it is handed over at once, and the voice says so afterwards.
 
-What a repository says is read by a model, so it may try to give orders. The model has nothing to carry them out with: Codex runs with a permission profile that shows its commands the system's programs, Codex's own and the folder of the copies, without a network and without writing, and a thread that does not report this profile is not used (an old Codex has none: the next CLI answers, and a call says so). Claude gets the three tools that read, in that folder. Neither sees the owner's sign-ins or Noob's keys.
+What a repository says is read by a model, so it may try to give orders. The model has nothing to carry them out with: Codex runs with a permission profile that shows its commands the system's programs, Codex's own and the folder of the copies, without a network and without writing, and a thread that does not report this profile is not used (an old Codex has none: the next CLI answers, and a call says so). Claude gets the three tools that read, in that folder, and the search. Only the search is allowed beforehand (`--allowedTools`): a tool that reads and is on that list reads the whole disk, not just the folder. Neither sees the owner's sign-ins or Noob's keys.
 
-Whoever answers a talk stays: Codex as a thread in its server, Claude as a process of its own with its input left open. The next question carries only what is new, and what was read before is still known. A Claude is ended with the talk's drop, after ten minutes without a word, when another account, sign-in or model answers, and with every question that ends without an answer (stopped, too late, an error): its answer could otherwise come as the next one's. The one after it is told everything again. One that ends by itself is opened once more for the same question. No more than two wait at a time, because each takes some hundred megabytes: the one left the longest makes room. Cards and plans are written by runs that end with their answer.
+Whoever answers a talk stays: Codex as a thread in its server, Claude as a process of its own with its input left open. The next question carries only what is new, and what was read before is still known. A Claude is ended with the talk's drop, after ten minutes without a word, when another account, sign-in, model or effort answers, and with every question that ends without an answer (stopped, too late, an error): its answer could otherwise come as the next one's. The one after it is told everything again. One that ends by itself is opened once more for the same question. No more than two wait at a time, because each takes some hundred megabytes: the one left the longest makes room. Cards and plans are written by runs that end with their answer.
 
 A copy follows the project's first branch. Noob's own repository, known by where this installation came from, follows `nightly` in a fleet on that channel (`src/release-channel.ts`), if there is such a branch; when the channel changes, so does the copy.
 
-Antigravity cannot be given a folder to read without the web beside it, so it answers from the talk and the records, without code, and comes after the other CLIs.
+Antigravity cannot be given a folder to read without the web beside it, so it answers from the talk and the records, without code or web, and comes after the other CLIs unless the owner picked it.
+
+## Which model
+
+- **Answers**: the model picked with the line, if the primary has it (`chatChoices`), then the usual ones. Those are the chat's own order when `[router] model` is set. When it is not, the chat runs on a small, fast model, which is not for this: then each CLI answers with the model it runs work with, `[router] cli` first, at low effort because an answer in a talk is waited for. There is no order of its own in the settings.
+- **Cards**: the small model of the same CLIs (`fastModels`), and the usual one where an account does not have it.
+- **Plans**: the one that answers.
+- **Calls**: the voice is Codex's; what it reads with is Codex's usual model.
+
+`status.ideas.model` (`cli:model`) names who answers when nobody was picked. With it the app shows a picker above the field. The pick belongs to the talk, on that device, and goes along with each line as `model` and `effort`. A line for another model does not go into an answer that is worked on: it is the next question.
 
 A card carries `turn`, the owner's line it was last drawn for: on the page of a talk it stands under that line, also when it arrives after the next question. An order draws none: its plan stands there. Once handed over, the plan says how its task stands for as long as the status names it.
 
@@ -43,13 +56,15 @@ The three implementations of the app's API (Worker, `src/server.ts`, `app/demo.t
 - `GET /api/ideas/get?id=` → `Idea`, or 404.
 - `POST /api/ideas` `{ id, ops }` → `{ ok: true, rev }`. An owner session sends `OwnerOp`s, the machine key `HostOp`s; neither may send the other's, and a connector's session (`mcp`) none. The first `say` or `call` makes the talk. Everything else on a talk that is not there is a 404. 400 when one op is not in order: then none is taken.
 
-The same line id twice changes nothing, so a request can be sent again. A line has at most 4,000 characters: the app sends a longer text as several, broken where a paragraph, a line, a sentence or a word ends. What is typed before a model has the question is part of it. After that it goes into the answer that is worked on (`turn/steer` in Codex), or is the next question where that cannot be done. `stop` leaves the question: Noob says so in one word, which is its answer.
+`say.line` may carry `model` and `effort`. They are kept with the line; one that is not in order is dropped, the words are not. A Worker from before this drops them all, and the usual model answers.
+
+The same line id twice changes nothing, so a request can be sent again. A line has at most 4,000 characters: the app sends a longer text as several, broken where a paragraph, a line, a sentence or a word ends. What is typed before a model has the question is part of it. After that it goes into the answer that is worked on (`turn/steer` in Codex), or is the next question where that cannot be done or another model is to have it. `stop` leaves the question: Noob says so in one word, which is its answer.
 
 `drop` hides a talk, stops what the primary does for it and hangs up. `back` shows it again and goes to the primary too: a question the drop left without an answer is answered then. One dropped a week ago is deleted with the next drop.
 
 Sockets that ask for them (`/api/stream?…&ideas=1`) get `{ "$idea": IdeaFrame }` for every change. An app that has the talk at `rev - 1` applies the ops, any other reads the talk again. The primary may send passing ops (`busy`) as `{ "$idea": { id, ops } }` on its own socket; the Worker passes those on and keeps nothing.
 
-`status.ideas` is there when the primary takes talks, `status.ideas.call` when it is signed in to Codex with ChatGPT, `status.hub.ideas` when the Worker does. The app shows the place only with all of them (`ideasOn`).
+`status.ideas` is there when the primary takes talks, `status.ideas.model` when it also takes a model with a line, `status.ideas.call` when it is signed in to Codex with ChatGPT, `status.hub.ideas` when the Worker does. The app shows the place only with all of them (`ideasOn`).
 
 ## To the primary
 

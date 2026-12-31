@@ -406,8 +406,14 @@ show();
       hosts: [host("studio", "macos", "arm64", ["claude", "codex", "agy"], true), host("linux-box", "linux", "x64", ["claude", "codex"], false)],
       channel: (settingsView.current.update as { channel?: UpdateChannel } | undefined)?.channel ?? "stable",
       update, skills: skills.status(), chat: chat(), taskModels: modelCatalog(routing()), taskOrders: routing().orders,
-      ideas: { call: false }, hub: { online: true, seen: iso(0), asks: true, models: true, effort: true, ideas: true },
+      ideas: { call: false, model: ideasModel() }, hub: { online: true, seen: iso(0), asks: true, models: true, effort: true, ideas: true },
     };
+  }
+
+  /** As the primary does it: what the chat's CLI runs work with, not the chat's small model. */
+  function ideasModel() {
+    const first = chat()[0]?.id, cli = parseModelId(first)?.cli, model = cli && routing().defaults[cli];
+    return model ? `${cli}:${model}` : first;
   }
 
   function channelsView(): { channels: Channel[] } {
