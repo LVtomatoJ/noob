@@ -139,14 +139,17 @@ export function createOnCall(desk: () => Desk) {
   let over = false;
   const here = (c: Call) => { const t = desk().top(); return t.name === "idea" && t.id === c.talk.id; };
   effect(() => {
-    const a = asked(), line = untracked(lineHere);
-    if (!a || !line) return;
-    const d = desk(), talk = d.ideas.talk(a.id); // read as long as the call lasts, also where no page shows it
-    const c = untracked(() => createCall(line, talk, a.ask, () => { if (untracked(asked) === a) asked.set(null); }, handsOver(d) ? () => handOver(d, talk) : undefined));
-    small.set(false); over = false;
-    now.set(c);
-    if (!a.ask) void untracked(c.start);
-    cleanup(() => { c.hangUp(); now.set(null); });
+    const a = asked();
+    if (a) untracked(() => { // nothing that is read in here may begin the call anew
+      const line = lineHere();
+      if (!line) return;
+      const d = desk(), talk = d.ideas.talk(a.id); // read as long as the call lasts, also where no page shows it
+      const c = createCall(line, talk, a.ask, () => { if (untracked(asked) === a) asked.set(null); }, handsOver(d) ? () => handOver(d, talk) : undefined);
+      small.set(false); over = false;
+      now.set(c);
+      if (!a.ask) void c.start();
+      cleanup(() => { c.hangUp(); now.set(null); });
+    });
   });
   effect(() => {
     const c = now();

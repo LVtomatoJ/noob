@@ -241,7 +241,11 @@ function Field(props: { desk: Desk; talk: Talk; focus: boolean; call?: () => voi
 // shortcut: a second route that asks for a call in the same talk shows its words only, and nothing opens one today; take `call` out of a route that has started its call to tell them apart.
 const rung = new Set<string>();
 /** Opens a talk to call in: also one where a call has been before. */
-export function callIn(desk: Desk, id: string) { rung.delete(id); desk.open({ name: "idea", id, call: "now" }); }
+export function callIn(desk: Desk, id: string) {
+  const c = untracked(desk.call.now);
+  if (c && !untracked(c.off)) return desk.call.large(); // the one that goes on, not a second one
+  rung.delete(id); desk.open({ name: "idea", id, call: "now" });
+}
 
 export function IdeaPage(props: { desk: Desk; id: string; call?: Calls }): JSX.Element {
   const { desk, id } = props, talk = desk.ideas.talk(id), idea = talk.idea;
