@@ -1,7 +1,10 @@
 //! A room, made up: the far voice comes back into the microphone late, reflected, quieter and a little distorted, and the
 //! owner speaks into it. `examples/sound.rs` does the same with real devices.
 
-use std::f32::consts::{PI, TAU};
+use std::{
+    f32::consts::{PI, TAU},
+    ops::Range,
+};
 
 use super::*;
 
@@ -78,12 +81,15 @@ struct Case {
     drift: f64,
     /// Samples the loudspeaker takes at once.
     takes: usize,
+    /// What the microphone never gives, in pieces of 10 ms.
+    loses: Range<usize>,
 }
 
 const PLAIN: Case = Case {
     late: |_| 60.,
     drift: 0.,
     takes: TEN,
+    loses: 0..0,
 };
 
 fn int(s: f32) -> i16 {
@@ -95,6 +101,8 @@ fn call(case: &Case, far: &[f32], echo: &[f32], near: &[f32]) -> Vec<f32> {
     let mut ear = Ear::new(Sound::new());
     let (mut dice, mut played, mut line) = (Dice(77), 0, Vec::new());
     let clock = 1. + case.drift * 1e-6;
+    let start = Instant::now();
+    let time = |samples: usize| start + Duration::from_secs_f64(samples as f64 / RATE as f64);
     let mut ten = [0; TEN];
     for from in (0..far.len()).step_by(TEN) {
         // The loudspeaker has a clock of its own, and takes what it needs until then.
@@ -103,8 +111,11 @@ fn call(case: &Case, far: &[f32], echo: &[f32], near: &[f32]) -> Vec<f32> {
             let end = far.len().min(played + case.takes);
             let next: Vec<_> = far[played.min(end)..end].iter().map(|s| int(*s)).collect();
             ear.sound.out.push(&next);
-            ear.heard(&mut out);
+            ear.heard(&mut out, time(played));
             played += case.takes;
+        }
+        if case.loses.contains(&(from / TEN)) {
+            continue;
         }
         for (n, s) in ten.iter_mut().enumerate() {
             let n = from + n;
@@ -119,7 +130,7 @@ fn call(case: &Case, far: &[f32], echo: &[f32], near: &[f32]) -> Vec<f32> {
             };
             *s = int(back + near[n] + 0.0008 * dice.roll());
         }
-        ear.said(&ten);
+        ear.said(&ten, time(from + TEN));
         ear.sound.mic.pop(&mut ten);
         line.extend(ten.iter().map(|s| f32::from(*s) / 32768.));
     }
@@ -208,11 +219,66 @@ fn clocks_that_differ_and_another_way_back_are_learned() {
         late: |t| if t < 8. { 60. } else { 150. },
         drift: 100.,
         takes: 2 * TEN,
+        ..PLAIN
     };
     let line = call(&case, &far, &room(&far, 0.5), &vec![0.; far.len()]);
     let (first, then) = (&line[2 * RATE..8 * RATE], &line[11 * RATE..]);
-    println!("at worst {:.0} dB, then {:.0} dB", loudest(first), loudest(then));
+    println!(
+        "at worst {:.0} dB, then {:.0} dB",
+        loudest(first),
+        loudest(then)
+    );
     assert!(loudest(first) < -40. && loudest(then) < -40.);
+}
+
+/// This voice comes back at -35 dB if it is not noticed.
+#[test]
+fn what_a_device_loses_does_not_bring_the_far_voice_back() {
+    let far = voice(9, 120., 9);
+    let case = Case {
+        takes: 512,
+        loses: 510..514,
+        ..PLAIN
+    };
+    let line = call(&case, &far, &room(&far, 0.5), &vec![0.; far.len()]);
+    let worst = loudest(&line[5 * RATE..]);
+    println!("at worst {worst:.0} dB after 40 ms were lost");
+    assert!(worst < -45.);
+}
+
+/// Whatever the devices take and give at once, with clocks that differ, and with a thread that is a little late.
+#[test]
+fn only_a_loss_counts_as_one() {
+    for takes in [441, 480, 512, 1024, 2048] {
+        for gives in [128, 441, 480, 1024, 2048] {
+            let (start, mut dice) = (Instant::now(), Dice(7));
+            let (mut step, mut lost, mut gone) = (Step::default(), Vec::new(), false);
+            // When each comes next, in seconds.
+            let (mut out, mut mic) = (0., 0.005);
+            while mic < 200. {
+                let (samples, at) = if out < mic {
+                    let at = out;
+                    out += takes as f64 / RATE as f64 / 1.0001;
+                    (takes as f64, at)
+                } else {
+                    let at = mic;
+                    mic += gives as f64 / RATE as f64;
+                    if mic > 100. && !gone {
+                        gone = true;
+                        mic += takes.max(gives) as f64 / RATE as f64; // these never come
+                    }
+                    (-(gives as f64), at)
+                };
+                let late = f64::from(dice.roll() + 1.) / 2000.;
+                if step.add(samples, start + Duration::from_secs_f64(at + late)) {
+                    step = Step::default();
+                    lost.push(at);
+                }
+            }
+            println!("takes {takes}, gives {gives}: {lost:?}");
+            assert!(matches!(lost[..], [at] if (100. ..100.5).contains(&at)));
+        }
+    }
 }
 
 /// With devices or without: it says so, and nothing hangs.

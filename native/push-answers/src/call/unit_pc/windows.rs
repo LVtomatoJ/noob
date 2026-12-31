@@ -80,15 +80,17 @@ impl Devices {
             self.samples.clear();
             self.samples.extend(
                 self.bytes[..n as usize * 2]
-                    .chunks_exact(2)
-                    .map(|b| i16::from_le_bytes([b[0], b[1]])),
+                    .as_chunks()
+                    .0
+                    .iter()
+                    .map(|b| i16::from_le_bytes(*b)),
             );
-            ear.said(&self.samples);
+            ear.said(&self.samples, Instant::now());
         }
         let more = AHEAD.saturating_sub(self.out.get_current_padding()? as usize);
         if more > 0 {
             self.samples.resize(more, 0);
-            ear.heard(&mut self.samples);
+            ear.heard(&mut self.samples, Instant::now());
             self.bytes.clear();
             self.bytes
                 .extend(self.samples.iter().flat_map(|s| s.to_le_bytes()));

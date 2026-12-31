@@ -2,7 +2,7 @@
 //! and plays from the loudspeaker, and what the line would get from the microphone is written to another. Both 48 kHz, one
 //! channel, 16 bits: `ffmpeg -i any.wav -ar 48000 -ac 1 noob.wav`.
 //!
-//!     cargo run --example sound -- noob.wav heard.wav
+//!     cargo run --release --example sound -- noob.wav heard.wav
 //!
 //! Speak over it, or say nothing: then `heard.wav` is to be silent. On Linux without a microphone and a loudspeaker,
 //! `examples/sound.sh` makes a room of its own.
@@ -22,8 +22,10 @@ fn main() {
     let wav = std::fs::read(&args[0]).unwrap();
     let data = wav.windows(4).position(|w| w == b"data").expect("a WAV") + 8;
     let noob: Vec<_> = wav[data..]
-        .chunks_exact(2)
-        .map(|b| i16::from_le_bytes([b[0], b[1]]))
+        .as_chunks()
+        .0
+        .iter()
+        .map(|b| i16::from_le_bytes(*b))
         .collect();
 
     let runtime = tokio::runtime::Builder::new_current_thread().build();

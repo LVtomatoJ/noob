@@ -123,7 +123,7 @@ fn run(mut devices: Devices, ear: &mut Ear, stop: &AtomicBool) -> Result<(), &'s
                 Err(_) => thread::sleep(Duration::from_millis(200)),
             }
         };
-        ear.sound.out.skip();
+        ear.anew();
     }
 }
 
@@ -133,46 +133,39 @@ struct Ear {
     voices: AudioProcessing,
     heard: Part,
     said: Part,
+    step: Step,
     /// When the microphone last gave something.
     last: Instant,
 }
 
 impl Ear {
     fn new(sound: Arc<Sound>) -> Self {
-        // These three as in the WebRTC library that Linux ships (1.3). With the crate's own values more of a real voice came
-        // back in the first ten seconds, and once as loud as it went in.
-        let mut echo = EchoCanceller3Config::default();
-        echo.filter.coarse_reset_hangover_blocks = 0;
-        echo.ep_strength.use_conservative_tail_frequency_response = false;
-        echo.suppressor
-            .dominant_nearend_detection
-            .use_unbounded_echo_spectrum = false;
-        let voices = AudioProcessing::builder()
-            .config(Config {
-                pipeline: Pipeline {
-                    maximum_internal_processing_rate: MaxProcessingRate::Rate48kHz,
-                    ..Default::default()
-                },
-                echo_canceller: Some(EchoCanceller::default()),
-                high_pass_filter: Some(HighPassFilter::default()),
-                noise_suppression: Some(NoiseSuppression::default()),
-                ..Default::default()
-            })
-            .echo_canceller3_config(echo)
-            .capture_config(StreamConfig::new(RATE as u32, 1))
-            .render_config(StreamConfig::new(RATE as u32, 1))
-            .build();
         Self {
             sound,
-            voices,
+            voices: voices(),
             heard: Part::default(),
             said: Part::default(),
+            step: Step::default(),
             last: Instant::now(),
         }
     }
 
+    /// The echo now comes another way. Learned anew it is gone at once; corrected, it would be heard for a second or two. An
+    /// owner who speaks over Noob just then is some 10 dB quieter for a second.
+    fn anew(&mut self) {
+        self.voices = voices();
+        self.step = Step::default();
+    }
+
+    fn count(&mut self, samples: f64, now: Instant) {
+        if self.step.add(samples, now) {
+            self.anew();
+        }
+    }
+
     /// The loudspeaker wants something.
-    fn heard(&mut self, out: &mut [i16]) {
+    fn heard(&mut self, out: &mut [i16], now: Instant) {
+        self.count(out.len() as f64, now);
         self.sound.out.pop(out);
         self.heard.add(out, |ten| {
             let _ = self.voices.process_render_i16(ten, &mut [0; TEN]); // fails for another length alone
@@ -180,13 +173,83 @@ impl Ear {
     }
 
     /// The microphone has something.
-    fn said(&mut self, got: &[i16]) {
-        self.last = Instant::now();
+    fn said(&mut self, got: &[i16], now: Instant) {
+        self.last = now;
+        self.count(-(got.len() as f64), now);
         self.said.add(got, |ten| {
             let mut clean = [0; TEN];
             let _ = self.voices.process_capture_i16(ten, &mut clean);
             self.sound.mic.push(&clean);
         });
+    }
+}
+
+/// Takes the far voice out of the near one, and the noise of the room.
+fn voices() -> AudioProcessing {
+    // These three as in the WebRTC library that Linux ships (1.3). With the crate's own values more of a real voice came back
+    // in the first ten seconds, and once as loud as it went in.
+    let mut echo = EchoCanceller3Config::default();
+    echo.filter.coarse_reset_hangover_blocks = 0;
+    echo.ep_strength.use_conservative_tail_frequency_response = false;
+    echo.suppressor
+        .dominant_nearend_detection
+        .use_unbounded_echo_spectrum = false;
+    AudioProcessing::builder()
+        .config(Config {
+            pipeline: Pipeline {
+                maximum_internal_processing_rate: MaxProcessingRate::Rate48kHz,
+                ..Default::default()
+            },
+            echo_canceller: Some(EchoCanceller::default()),
+            high_pass_filter: Some(HighPassFilter::default()),
+            noise_suppression: Some(NoiseSuppression::default()),
+            ..Default::default()
+        })
+        .echo_canceller3_config(echo)
+        .capture_config(StreamConfig::new(RATE as u32, 1))
+        .render_config(StreamConfig::new(RATE as u32, 1))
+        .build()
+}
+
+/// Notices when a device has lost something, as on a busy machine: from then on the echo comes just that much earlier or
+/// later.
+#[derive(Default)]
+struct Step {
+    /// By how many samples the loudspeaker is ahead of the microphone. It swings, as each takes several at once, and with
+    /// clocks that differ they change places. So what counts is the mean over a tenth of a second.
+    ahead: f64,
+    sum: f64,
+    /// The most that came at once.
+    most: f64,
+    /// When that tenth began, and when the last samples came.
+    time: Option<(Instant, Instant)>,
+    /// The mean of the last two tenths. The next is held against the older one: in the other the loss may have begun.
+    usual: [Option<f64>; 2],
+    off: bool,
+}
+
+impl Step {
+    /// The loudspeaker took so many, or the microphone gave them: then it is less than nothing. True after a loss.
+    fn add(&mut self, samples: f64, now: Instant) -> bool {
+        let (from, last) = self.time.unwrap_or((now, now));
+        self.sum += self.ahead * (now - last).as_secs_f64();
+        self.ahead += samples;
+        self.most = self.most.max(samples.abs());
+        self.time = Some((from, now));
+        let time = (now - from).as_secs_f64();
+        if time < 0.1 {
+            return false;
+        }
+        let mean = self.sum / time;
+        // 3 ms. What comes in large pieces is lost in such, and its mean is less exact.
+        let much = (self.most / 4.).max(150.);
+        (self.sum, self.most, self.time) = (0., 0., Some((now, now)));
+        // Once is this thread being late, and nothing is lost.
+        if self.usual[0].is_some_and(|usual| (mean - usual).abs() > much) {
+            return std::mem::replace(&mut self.off, true);
+        }
+        (self.usual, self.off) = ([self.usual[1], Some(mean)], false);
+        false
     }
 }
 

@@ -1,6 +1,6 @@
 //! The devices on Linux: those of a PulseAudio server, or of PipeWire, which answers as one. Spoken to over its socket, so
-//! that the app needs no sound library to start. The server brings any rate and any number of channels to ours, and moves a
-//! call to the new default device.
+//! that the app needs no sound library to start. The server brings any rate and any number of channels to ours, and tells
+//! when it moves a call to a new default device.
 
 use std::{
     io::{Error, ErrorKind, Read},
@@ -107,7 +107,7 @@ impl Devices {
     pub fn serve(&mut self, ear: &mut Ear) -> Result<(), ProtocolError> {
         if self.wanted > 1 {
             self.samples.resize(self.wanted / 2, 0);
-            ear.heard(&mut self.samples);
+            ear.heard(&mut self.samples, Instant::now());
             self.bytes.clear();
             self.bytes
                 .extend(self.samples.iter().flat_map(|s| s.to_le_bytes()));
@@ -122,20 +122,23 @@ impl Devices {
             self.samples.clear();
             self.samples.extend(
                 message[DESCRIPTOR_SIZE..]
-                    .chunks_exact(2)
-                    .map(|b| i16::from_le_bytes([b[0], b[1]])),
+                    .as_chunks()
+                    .0
+                    .iter()
+                    .map(|b| i16::from_le_bytes(*b)),
             );
-            ear.said(&self.samples);
+            ear.said(&self.samples, Instant::now());
         } else if channel == COMMANDS {
             match read_command_message(&mut &message[..], self.server.version) {
                 Ok((_, Command::Request(more))) if more.channel == self.out => {
                     self.wanted += more.length as usize;
                 }
-                // Begun anew after a move of the microphone, too: what it was moved to may be no microphone at all.
+                // Begun anew after a move, too: the echo is another, and what it was moved to may be no microphone at all.
                 Ok((
                     _,
                     Command::PlaybackStreamKilled(_)
                     | Command::RecordStreamKilled(_)
+                    | Command::PlaybackStreamMoved(_)
                     | Command::RecordStreamMoved(_),
                 )) => return Err(ProtocolError::ServerError(PulseError::Killed)),
                 _ => {}
