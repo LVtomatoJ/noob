@@ -1,6 +1,6 @@
 // A call in a talk, with a line and a talk that the test plays (idea-call.fixture.tsx). The browser's own line is in app/host.js.
 import { describe, expect, open, test } from "nsh/test";
-import { hub, status, STORAGE, URL } from "./testing";
+import { go, hub, status, STORAGE, ts, URL } from "./testing";
 
 const SIZES = [["phone", { platform: "ios", width: 402, height: 874 }], ["window", { platform: "web", width: 1440, height: 900 }]] as const;
 const DESKTOPS = ["macos", "windows", "linux"] as const, desktop = (platform: (typeof DESKTOPS)[number]) => ({ platform, width: 1200, height: 800 });
@@ -184,32 +184,126 @@ describe("the end of a call", () => {
     expect(t.count("callEnd")).toBe(2);
   });
 
-  test("there is never a second one: another call ends it first", async () => {
+  test("there is never a second one: another call leads back to it, and once it is over replaces it", async () => {
     const t = await start(), first = await t.connect();
+    await t.app.press("id:leave");
+    await t.app.waitFor("id:call-bubble");
     await t.app.press("id:another");
-    await t.app.waitUntil(() => t.ops.length === 3);
-    expect(t.ops.find((o) => o.op === "hang")!.call).toBe(first);
-    const second = t.ops.filter((o) => o.op === "call")[1].call;
-    expect([t.count("callOffer"), t.count("callEnd"), second === first]).toEqual([2, 1, false]);
+    await t.app.waitFor("id:call-hang-up");
+    expect([t.count("callOffer"), t.count("callEnd"), t.ops.length]).toEqual([1, 0, 1]);
+    await t.line({ type: "over", why: "network" });
+    await t.app.waitFor("id:call-says >> text:The line dropped.");
+    await t.app.press("id:another");
+    await t.app.waitUntil(() => t.ops.filter((o) => o.op === "call").length === 2);
     await t.primary({ op: "over", call: first }); // the first one's end is not the second one's
     expect(t.app.shows("id:call-status >> text:Connecting")).toBe(true);
   });
 
-  test("the page is left: the microphone is free, also when it was still being asked for", async () => {
+  test("the session ends: the microphone is free, also when it was still being asked for", async () => {
     const t = await start(), call = await t.connect();
     await t.app.press("id:leave");
+    await t.app.press("id:sign-out");
     await t.app.waitUntil(() => t.ops.length === 2);
     expect([t.count("callEnd"), t.ops[1]]).toEqual([1, { op: "hang", call }]);
 
     let allow = (_: string) => {};
     const slow = await start({ offer: () => new Promise((ok) => { allow = ok; }) });
     await slow.app.press("id:call");
-    await slow.app.press("id:leave");
+    await slow.app.press("id:sign-out");
     const ended = slow.count("callEnd");
     allow("v=0 late");
     await slow.app.waitUntil(() => slow.count("callEnd") > ended);
     expect(slow.ops).toEqual([]);
   });
+});
+
+for (const [name, size] of SIZES) describe(`a call that got small in a ${name}`, () => {
+  test("goes on with its time, shows that it is muted, and a press leads back", async () => {
+    const t = await start({ size });
+    await t.connect();
+    await t.app.press("id:call-back");
+    await t.app.waitFor("id:call-bubble");
+    expect(t.app.shows("id:idea-call")).toBe(false);
+    await t.app.clock!.runFor(65_000);
+    expect(t.app.shows("id:call-bubble >> text:/^1:0/")).toBe(true);
+    await t.line({ type: "muted", on: true });
+    await t.app.press("id:call-bubble");
+    await t.app.waitFor("id:call-status >> text:/^1:0/");
+    expect([t.app.shows("Unmute"), t.app.shows("id:call-bubble"), t.count("callOffer"), t.count("callEnd"), t.ops.length]).toEqual([true, false, 1, 0, 1]);
+  });
+
+  test("goes where it is dragged, to the nearer side and never off the screen, and that is no press", async () => {
+    const t = await start({ size });
+    await t.connect();
+    await t.app.press("id:leave");
+    const at = async () => { await t.app.waitFor("id:call-bubble"); await t.app.clock!.runFor(2000); return t.app.layout("id:call-bubble")!; };
+    const first = await at();
+    expect(Math.round(size.width - first.x - first.width)).toBe(12);
+    await t.app.drag("id:call-bubble", { x: -size.width * 0.7, y: 3000 });
+    const then = await at();
+    expect([Math.round(then.x), then.y > first.y, then.y + then.height <= size.height, t.app.shows("id:idea-call")]).toEqual([12, true, true, false]);
+  });
+
+  test("goes when the other end hangs up; a line that drops stays to say so, and a press says why", async () => {
+    const t = await start({ size }), call = await t.connect();
+    await t.app.press("id:leave");
+    await t.primary({ op: "over", call });
+    await t.app.waitUntil(() => !t.app.shows("id:call-bubble"));
+    await t.connect();
+    await t.app.press("id:call-back");
+    await t.line({ type: "over", why: "network" });
+    await t.app.waitFor("id:call-bubble >> text:Ended");
+    await t.app.press("id:call-bubble");
+    await t.app.waitFor("id:call-says >> text:The line dropped.");
+    await t.app.press("id:call-back");
+    await t.app.waitUntil(() => !t.app.shows("id:idea-call") && !t.app.shows("id:call-bubble"));
+  });
+});
+
+for (const [name, size] of SIZES) test(`the real app, a ${name}: during a call a task is searched for and read, and the call is still the same one`, async () => {
+  const ops: Op[] = [];
+  const app = await open("./App.tsx", {
+    ...size, storage: STORAGE, clock: {},
+    host: { handlers: { page: { origin: URL }, callReady: true, callOffer: () => "v=0 mine", callAnswer: {}, callMute: {}, callEnd: {} } },
+    network: { ...hub([]),
+      [`GET ${URL}/api/status`]: { body: { ...status, ideas: { call: true }, hub: { online: true, asks: true, ideas: true } } },
+      [`GET ${URL}/api/ideas`]: { body: { ideas: [] } },
+      [`POST ${URL}/api/ideas`]: (r: { body?: string | null }) => { ops.push(...JSON.parse(r.body!).ops); return { body: { ok: true, rev: 1 } }; },
+      [`GET ${URL}/api/tasks?*`]: { body: { tasks: [{ id: "T-0412", title: "The shop opens slowly", state: "done", updated: ts(2), summary: "It is fast now" }], total: 1 } },
+      [`GET ${URL}/api/tasks/get?*`]: { body: { id: "T-0412", title: "The shop opens slowly", state: "done", updated: ts(2), summary: "It is fast now" } },
+      [`GET ${URL}/api/search?*`]: { body: { messages: [], reports: [] } },
+      [`GET ${URL}/api/files/search?*`]: { body: { files: [] } },
+    },
+  });
+  const goesOn = () => [...app.host.calls(), ...app.host.posts()].filter((c) => c.name === "callOffer" || c.name === "callEnd").map((c) => c.name).join() === "callOffer" && ops.map((o) => o.op).join() === "call";
+  await go(app, "ideas");
+  await app.press("id:idea-call");
+  await app.waitUntil(() => ops.length === 1);
+  await app.host.send("call", { type: "live" });
+  await app.waitFor("id:call-status >> text:/0:0/");
+  await app.press("id:call-back");
+  await app.waitFor("id:idea-field"); // the words of the talk
+  expect([app.shows("id:call-bubble"), app.shows("id:idea-dictate"), goesOn()]).toEqual([true, false, true]);
+  await go(app, "today");
+  await app.press("id:search");
+  await app.type("id:search-field", "shop");
+  await app.clock!.runFor(1000);
+  await app.press("id:hit-T-0412");
+  await app.clock!.runFor(60_000);
+  await app.waitFor("It is fast now");
+  await app.waitFor("id:call-bubble >> text:/^1:0/");
+  await app.press("id:call-bubble");
+  await app.waitFor("id:call-status >> text:/^1:0/");
+  expect(goesOn()).toBe(true);
+  await app.press("id:call-back"); // to where the owner was
+  await app.clock!.runFor(1000);
+  await app.waitFor("It is fast now");
+  expect([app.shows("id:idea-call"), app.shows("id:call-bubble"), goesOn()]).toEqual([false, true, true]);
+  await app.press("id:call-bubble");
+  await app.press("id:call-hang-up");
+  await app.waitUntil(() => ops.length === 2);
+  await app.waitFor("id:idea");
+  expect([ops[1].op, app.shows("id:call-bubble")]).toEqual(["hang", false]);
 });
 
 test("the real app: the browser it was handed to calls after a press, never by itself, and a window made narrow and wide again keeps the call", async () => {

@@ -1,4 +1,4 @@
-// One talk of Ideas: what was said, its cards and the field; a call stands in the place of all of it while it lasts.
+// One talk of Ideas: what was said, its cards and the field; a call stands in the place of all of it while it is looked at.
 import { cleanup, computed, createMotion, effect, type InputRef, type JSX, keyboardFrame, List, type ListRef, platform, reduceMotion, safeArea, signal, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import { createDictation } from "../composer";
@@ -245,8 +245,8 @@ export function callIn(desk: Desk, id: string) { rung.delete(id); desk.open({ na
 
 export function IdeaPage(props: { desk: Desk; id: string; call?: Calls }): JSX.Element {
   const { desk, id } = props, talk = desk.ideas.talk(id), idea = talk.idea;
-  const calling = signal<Calls | null>(null), calls = () => callsHere(desk) !== null;
-  effect(() => { if (props.call && !rung.has(id) && calls()) { rung.add(id); calling.set(props.call); } }); // the status that says so may still be on its way
+  const calls = () => callsHere(desk) !== null, calling = () => { const c = desk.call.now(); return c && c.talk.id === id && !desk.call.small() ? c : null; };
+  effect(() => { if (props.call && !rung.has(id) && calls()) { rung.add(id); const ask = props.call === "ask"; untracked(() => desk.call.start(id, ask)); } }); // the status that says so may still be on its way
   /** A phone shows the words or the cards; a window has both. */
   const deck = signal(false), page = signal(0);
   const cards = () => idea()?.cards ?? [], empty = () => !idea()?.lines.length && !talk.unsent().length;
@@ -254,7 +254,7 @@ export function IdeaPage(props: { desk: Desk; id: string; call?: Calls }): JSX.E
   let focus = false;
   /** Known apart from what it says, or every answer would build the field anew. */
   const known = computed(() => !!idea()), narrow = computed(() => !isWide());
-  const call = () => (calls() ? () => calling.set("now") : undefined);
+  const call = () => (calls() ? () => desk.call.start(id) : undefined);
   const field = () => { const now = focus || untracked(empty); return <Field desk={desk} talk={talk} focus={now} call={call()} />; };
 
   const body = (under: Under, inline: boolean) => (
@@ -294,7 +294,7 @@ export function IdeaPage(props: { desk: Desk; id: string; call?: Calls }): JSX.E
           </If>
         )} />
     }>
-      <IdeaCall desk={desk} talk={talk} ask={untracked(calling) === "ask"} onEnd={() => calling.set(null)} />
+      <Each of={[calling()].filter((c) => c !== null)} key={(c) => c}>{(c) => <IdeaCall desk={desk} call={untracked(c)} />}</Each>
     </If>
   );
 }

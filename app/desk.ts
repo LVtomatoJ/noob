@@ -5,6 +5,7 @@ import type { Boxes } from "./composer";
 import type { HubEvent } from "./hub";
 import { L } from "./i18n";
 import type { Ideas } from "./ideas-store";
+import type { OnCall } from "./pages/idea-call";
 import type { Hub } from "./look";
 import type { Push } from "./push";
 import type { FollowUps, MessageReads } from "./reads";
@@ -51,6 +52,8 @@ export type Desk = {
   skills: Skills;
   /** Talks to think something through, apart from the chat. */
   ideas: Ideas;
+  /** The call that goes on, whatever page is open. */
+  call: OnCall;
   reads: MessageReads;
   /** What the owner sends: messages and answers on their way. */
   sender: Sender;

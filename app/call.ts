@@ -34,5 +34,7 @@ const browser: CallLine = {
   hangUp: () => host.post("callEnd"),
   on: (hears) => host.on<LineEvent>("call", hears),
 };
+/** A call goes on, or is being made: the microphone is its own. */
+export const onCall = signal(false);
 /** What a call goes over on this device, null where it can make none. */
 export const lineHere = (): CallLine | null => Call() ?? (inPage() ? browser : null);

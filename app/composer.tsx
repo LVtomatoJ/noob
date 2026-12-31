@@ -6,6 +6,7 @@ import {
 } from "nsh";
 import { Dialog, Input } from "nsh/base";
 import { Speech, type SpeechSession } from "nsh-extra";
+import { onCall } from "./call";
 import { KEYS } from "./connect";
 import type { Desk } from "./desk";
 import {
@@ -173,8 +174,8 @@ const speechError = (e: string) =>
  * on the web. Its words land in the box where the caret was (or at the end), live as they are heard; nothing is sent.
  */
 export function createDictation(box: Box, caret: () => { start: number; end: number } | null, setCaret: (at: number) => void) {
-  const can = signal(false), state = signal<"off" | "on" | "stopping">("off");
-  void Speech.available().catch(() => false).then((ok) => can.set(ok));
+  const there = signal(false), can = () => there() && !onCall(), state = signal<"off" | "on" | "stopping">("off");
+  void Speech.available().catch(() => false).then((ok) => there.set(ok));
   let session: SpeechSession | null = null;
   let before = "", after = "", dictated = ""; // `dictated`: the text as dictation last left it: anything else is the owner typing
   /** The recognizer's language: the device's Chinese, else Mandarin (Noob is written to in Chinese). */
