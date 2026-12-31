@@ -22,6 +22,9 @@
   project fact in `projects.md` or `knowledge/`, a method in a skill.
 - An entry that no decision or task has confirmed for 60 days moves to the archive. Exceptions: approvals, hard limits and what the
   owner told you to do always. Age does not end those, only a later word from the owner does.
+- An entry about code or a tool holds only until that changes. In a review of 30 days, compare such entries with the version in
+  use, those on what changed most first. A file or function that still exists proves nothing: read what it does now. Rewrite what
+  is wrong and move the old wording to the archive; where only a path moved, correct the path.
 - When two entries disagree, the owner's newer statement wins.
 - Work the owner declined shows what is unwanted now. Record it with its scope and date. One "no" is not a standing ban, and one
   "yes" covers only what it named.
