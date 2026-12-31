@@ -1,18 +1,30 @@
 //! A call on a computer: the line and the sound, with no call of the system's around them.
 
-use std::sync::{
-    Mutex, MutexGuard, PoisonError,
-    atomic::Ordering::Relaxed,
-    mpsc::{Sender, channel},
+use std::{
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::Ordering::Relaxed,
+        mpsc::{Receiver, RecvTimeoutError, Sender, channel},
+    },
+    time::Duration,
 };
+
+use tokio::sync::watch;
 
 #[cfg(all(not(test), any(windows, target_os = "linux")))]
 use super::unit;
 #[cfg(all(not(test), target_os = "macos"))]
 use super::unit::mac as unit;
-use super::{EARS, LineEvent, line::Line, tell};
+use super::{
+    EARS, LineEvent,
+    line::{Line, Sound},
+    tell,
+};
 #[cfg(test)]
 use tests::device as unit;
+
+/// How often it is looked whether the app is still there.
+const LOOK: Duration = Duration::from_millis(100);
 
 static PHONE: Mutex<Phone> = Mutex::new(Phone {
     turn: 0,
@@ -28,7 +40,9 @@ struct Phone {
 /// Hung up when it is dropped: first the sound, then the line. Waits for neither.
 struct Current {
     /// The sound goes on until this is gone.
-    sound: Option<Sender<()>>,
+    _until: Sender<()>,
+    /// Whether the sound runs. It says no more when the sound is gone.
+    runs: watch::Receiver<bool>,
     line: Line,
 }
 
@@ -49,7 +63,6 @@ pub async fn offer(_: String) -> Result<String, String> {
     let turn = phone().end();
     unit::ready().await?;
     let (line, sdp) = Line::open(move |event| match event {
-        LineEvent::Live => live(turn),
         LineEvent::Over { why } => over(turn, why),
         other => say(turn, other),
     })?;
@@ -57,15 +70,34 @@ pub async fn offer(_: String) -> Result<String, String> {
     if phone.turn != turn {
         return Err("over".to_owned()); // hung up while the owner was still being asked
     }
-    phone.call = Some(Current { sound: None, line });
+    let ((until, ended), (run, runs)) = (channel(), watch::channel(false));
+    let sound = line.sound.clone();
+    std::thread::Builder::new()
+        .name("noob-sound".to_owned())
+        .spawn(move || run_sound(turn, sound, &run, &ended))
+        .map_err(|_| "busy")?;
+    phone.call = Some(Current {
+        _until: until,
+        runs,
+        line,
+    });
     Ok(sdp)
 }
 
+/// The line gets it when the sound runs, so that it is live with both. If it opened before that, what the other end says
+/// would wait in the line and be played late.
 pub async fn answer(sdp: String) -> Result<(), &'static str> {
-    phone()
-        .call
-        .as_ref()
-        .map_or(Err("over"), |call| call.line.answer(&sdp))
+    let (turn, mut runs) = {
+        let phone = phone();
+        let call = phone.call.as_ref().ok_or("over")?;
+        (phone.turn, call.runs.clone())
+    };
+    runs.wait_for(|runs| *runs).await.map_err(|_| "over")?;
+    let phone = phone();
+    match &phone.call {
+        Some(call) if phone.turn == turn => call.line.answer(&sdp),
+        _ => Err("over"),
+    }
 }
 
 pub fn mute(on: bool) {
@@ -80,37 +112,31 @@ pub fn hang_up() {
     phone().end();
 }
 
-/// The line is open: now the sound, on a thread of its own, as starting it takes tenths of a second.
-fn live(turn: u64) {
+/// The sound of a call, from the offer to the end. On a thread of its own: starting it can take seconds, and the other end
+/// takes its time to answer as well.
+fn run_sound(turn: u64, sound: Arc<Sound>, runs: &watch::Sender<bool>, ended: &Receiver<()>) {
     /// There is one microphone.
     static ONE: Mutex<()> = Mutex::new(());
 
-    let mut phone = phone();
-    if phone.turn != turn {
-        return;
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    if phone().turn != turn {
+        return; // hung up while the call before still let go of it
     }
-    let Some(call) = &mut phone.call else { return };
-    let (until, ended) = channel();
-    call.sound = Some(until);
-    let sound = call.line.sound.clone();
-    drop(phone);
-    let started = std::thread::Builder::new()
-        .name("noob-sound".to_owned())
-        .spawn(move || {
-            let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
-            if self::phone().turn != turn {
-                return; // hung up while the call before still let go of it
-            }
-            match unit::Unit::start(sound, move |why| over(turn, Some(why.to_owned()))) {
-                Ok(_unit) => {
-                    say(turn, LineEvent::Live);
-                    let _ = ended.recv(); // nothing is sent: it returns when the call is over
-                }
-                Err(why) => over(turn, Some(why.to_owned())),
-            }
-        });
-    if started.is_err() {
-        over(turn, Some("busy".to_owned()));
+    let _unit = match unit::Unit::start(sound, move |why| over(turn, Some(why.to_owned()))) {
+        Ok(unit) => unit,
+        Err(why) => return over(turn, Some(why.to_owned())),
+    };
+    runs.send_replace(true);
+    // Nothing is sent: it is cut when the call is over.
+    while ended.recv_timeout(LOOK) == Err(RecvTimeoutError::Timeout) {
+        let gone = EARS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .all(|ear| ear.is_closed());
+        if gone {
+            over(turn, None); // the app is gone: nobody else could hang up
+        }
     }
 }
 
@@ -123,19 +149,17 @@ fn over(turn: u64, why: Option<String>) {
     }
 }
 
-/// Tells the app about its call. If the app is gone, the call goes, too: nobody else could hang up.
+/// Tells the app about its call.
 fn say(turn: u64, event: LineEvent) {
-    let mut phone = phone();
-    if phone.turn == turn {
-        tell(event);
-        if EARS
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_empty()
-        {
-            phone.end();
-        }
+    let phone = phone();
+    if phone.turn != turn {
+        return;
     }
+    if let (LineEvent::Live, Some(call)) = (&event, &phone.call) {
+        // What it heard before stays here. This is the thread that takes from it.
+        call.line.sound.mic.skip();
+    }
+    tell(event);
 }
 
 #[cfg(test)]

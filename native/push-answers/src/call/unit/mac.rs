@@ -109,8 +109,6 @@ fn devices() -> [AudioObjectID; 2] {
 }
 
 /// Runs from `start` until it is dropped.
-/// shortcut: started when the line is open, and the first unit of a process can take 3 s (Firefox measured it on macOS 14).
-/// If that is felt, make it while the line still opens and only start it then.
 pub struct Unit {
     /// Taken away, the thread stops.
     on: Option<Sender<()>>,
@@ -118,7 +116,8 @@ pub struct Unit {
 }
 
 impl Unit {
-    /// `broke` is called once if the sound stops for good. Fails with "missing" or "busy".
+    /// `broke` is called once if the sound stops for good. Fails with "missing" or "busy". The first one of a process can
+    /// take 3 s (Firefox measured it on macOS 14).
     pub fn start(
         sound: Arc<Sound>,
         broke: impl Fn(&'static str) + Send + 'static,

@@ -3,8 +3,9 @@
 use super::*;
 
 use std::{
-    sync::{Arc, Weak, atomic::Ordering::Acquire},
-    time::{Duration, Instant},
+    sync::{Weak, atomic::Ordering::Acquire},
+    thread::JoinHandle,
+    time::Instant,
 };
 
 use tokio::sync::{
@@ -12,7 +13,7 @@ use tokio::sync::{
     oneshot,
 };
 
-use crate::call::line::Sound;
+use crate::call::line::RATE;
 
 /// What `unit` is on a real one.
 pub mod device {
@@ -24,9 +25,9 @@ pub mod device {
         /// What it says before a call, and what it waits for until then: the owner is asked.
         pub ready: Option<&'static str>,
         pub asks: Option<oneshot::Receiver<()>>,
-        /// What it says when it is to start, and how long that takes.
+        /// What it says when it is to start, and what it waits for until then.
         pub starts: Option<&'static str>,
-        pub slow: Duration,
+        pub slow: Option<Receiver<()>>,
         pub asked: bool,
         /// How many run now, and how many ever did.
         pub open: usize,
@@ -39,7 +40,7 @@ pub mod device {
             ready: None,
             asks: None,
             starts: None,
-            slow: Duration::ZERO,
+            slow: None,
             asked: false,
             open: 0,
             ever: 0,
@@ -69,9 +70,11 @@ pub mod device {
             let slow = {
                 let mut device = device();
                 device.asked = true;
-                device.slow
+                device.slow.take()
             };
-            std::thread::sleep(slow);
+            if let Some(slow) = slow {
+                let _ = slow.recv();
+            }
             let mut device = device();
             if let Some(why) = device.starts {
                 return Err(why);
@@ -127,6 +130,13 @@ fn run<T>(f: impl Future<Output = T>) -> T {
         .block_on(f)
 }
 
+/// The sound takes until this is dropped to start.
+fn slow() -> Sender<()> {
+    let (until, slow) = channel();
+    device::device().slow = Some(slow);
+    until
+}
+
 /// A call that was offered, its sound, and what became of it at the other end.
 struct Offered {
     sound: Weak<Sound>,
@@ -154,16 +164,27 @@ impl Offered {
         self
     }
 
-    /// The microphone is let go, and the line's thread is gone with its sockets: each of them held the sound.
+    /// Answered on another thread, as that waits for the sound.
+    fn answering(&self) -> JoinHandle<Result<(), &'static str>> {
+        let sdp = self.answer.clone();
+        std::thread::spawn(|| run(answer(sdp)))
+    }
+
+    fn far_is_live(&self) {
+        assert_eq!(
+            self.far_hears.recv_timeout(Duration::from_secs(10)),
+            Ok(LineEvent::Live)
+        );
+    }
+
+    /// Its line's thread is gone with its sockets, and its sound: each of them held this.
     fn lets_go(&self) {
-        until("the microphone is let go", || device::device().open == 0);
-        until("nothing is left of the line", || {
-            self.sound.strong_count() == 0
-        });
+        until("nothing is left of it", || self.sound.strong_count() == 0);
     }
 
     fn is_gone(&self) {
         self.lets_go();
+        assert_eq!(device::device().open, 0, "the microphone is let go");
         assert!(phone().call.is_none());
         assert_eq!(run(answer(self.answer.clone())), Err("over"));
     }
@@ -198,7 +219,10 @@ impl Test {
 fn a_call_with_its_sound_from_the_offer_to_the_end() {
     let mut test = test();
     let call = offered();
-    assert_eq!(device::device().ever, 0, "no microphone before it is live");
+    until("the sound does not wait for the answer", || {
+        device::device().open == 1
+    });
+    test.hears_nothing();
     let call = call.answered();
     assert_eq!(test.next(), LineEvent::Live);
     assert_eq!(device::device().open, 1);
@@ -220,6 +244,54 @@ fn a_call_with_its_sound_from_the_offer_to_the_end() {
     let far = std::iter::from_fn(|| call.far_hears.recv_timeout(Duration::from_secs(5)).ok())
         .find(|e| matches!(e, LineEvent::Over { .. }));
     assert_eq!(far, Some(LineEvent::Over { why: None }), "it was told");
+}
+
+#[test]
+fn a_sound_slower_than_the_answer() {
+    let mut test = test();
+    let sound_starts = slow();
+    let call = offered();
+    let answering = call.answering();
+    until("the sound starts", || device::device().asked);
+    test.hears_nothing();
+    // It would speak, and be heard late.
+    assert!(call.far_hears.try_recv().is_err(), "the line is not open");
+    assert!(!answering.is_finished());
+
+    drop(sound_starts);
+    assert_eq!(answering.join().unwrap(), Ok(()));
+    assert_eq!(test.next(), LineEvent::Live);
+    assert_eq!(device::device().open, 1);
+    call.far_is_live();
+}
+
+#[test]
+fn what_the_microphone_heard_before_it_was_live_stays_here() {
+    let mut test = test();
+    let call = offered();
+    until("the sound runs", || device::device().open == 1);
+    let sound = call.sound.upgrade().unwrap();
+    // It ends within a packet, the rest of which comes when the line is open.
+    for _ in 0..50 {
+        sound.mic.push(&[10_000; RATE / 100 + 1]);
+        until("it is taken", || sound.mic.len() < RATE / 50);
+    }
+    assert!(!sound.mic.is_empty());
+    let call = call.answered();
+    assert_eq!(test.next(), LineEvent::Live);
+    call.far_is_live();
+    let far = call.far.take().unwrap();
+    far.sound
+        .on
+        .store(true, std::sync::atomic::Ordering::Release);
+    let (mut heard, mut part) = (0, [0; RATE / 100]);
+    for _ in 0..100 {
+        sound.mic.push(&[0; RATE / 100]);
+        far.sound.out.pop(&mut part);
+        heard = heard.max(part.iter().map(|s| s.unsigned_abs()).max().unwrap());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(heard < 50, "{heard}");
 }
 
 #[test]
@@ -245,13 +317,18 @@ fn hung_up_before_it_was_a_call() {
     hang_up();
     call.is_gone();
 
-    // While the sound starts.
-    device::device().slow = Duration::from_millis(500);
-    let call = offered().answered();
-    until("it is live", || device::device().asked);
+    // While the sound starts, with the answer there.
+    let sound_starts = slow();
+    device::device().asked = false;
+    let ever = device::device().ever;
+    let call = offered();
+    let answering = call.answering();
+    until("the sound starts", || device::device().asked);
     hang_up();
-    until("it still started", || device::device().ever == 1);
+    drop(sound_starts);
+    until("it still started", || device::device().ever == ever + 1);
     call.is_gone();
+    assert_eq!(answering.join().unwrap(), Err("over"));
     test.hears_nothing();
 }
 
@@ -265,8 +342,23 @@ fn no_microphone_and_no_sound() {
     }
     device::device().ready = None;
     device::device().starts = Some("busy");
-    let call = offered().answered();
+    let sound_starts = slow();
+    let call = offered();
+    let answering = call.answering();
+    drop(sound_starts);
     let why = Some("busy".to_owned());
+    assert_eq!(test.next(), LineEvent::Over { why });
+    call.is_gone();
+    assert_eq!(answering.join().unwrap(), Err("over"));
+    test.hears_nothing();
+
+    // It ran, and stops before the other end answered.
+    device::device().starts = None;
+    let call = offered();
+    until("the sound runs", || device::device().open == 1);
+    let broke = device::device().broke.take().unwrap();
+    broke("missing");
+    let why = Some("missing".to_owned());
     assert_eq!(test.next(), LineEvent::Over { why });
     call.is_gone();
     test.hears_nothing();
@@ -297,10 +389,9 @@ fn the_other_end_hangs_up_and_the_device_goes() {
     let mut test = test();
     let call = offered().answered();
     assert_eq!(test.next(), LineEvent::Live);
-    // One that ends while its data channel still opens is "network" to the line.
-    std::thread::sleep(Duration::from_millis(500));
     call.far.take();
-    assert_eq!(test.next(), LineEvent::Over { why: None });
+    // To the line it is "network" if its data channel was still opening.
+    assert!(matches!(test.next(), LineEvent::Over { .. }));
     call.is_gone();
 
     let call = offered().answered();
@@ -316,9 +407,15 @@ fn the_other_end_hangs_up_and_the_device_goes() {
 
 #[test]
 fn nobody_is_left_to_hang_up() {
-    let mut test = test();
-    let call = offered().answered();
-    assert_eq!(test.next(), LineEvent::Live);
-    test.events.close(); // the app is gone, or begins anew
-    call.is_gone();
+    for answered in [false, true] {
+        let mut test = test();
+        let mut call = offered();
+        until("the sound runs", || device::device().open == 1);
+        if answered {
+            call = call.answered();
+            assert_eq!(test.next(), LineEvent::Live);
+        }
+        test.events.close(); // the app is gone, or begins anew
+        call.is_gone();
+    }
 }
