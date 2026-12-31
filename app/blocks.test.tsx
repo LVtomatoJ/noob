@@ -97,6 +97,19 @@ for (const [width, height, platform] of [[1280, 900, "macos"], [402, 874, "ios"]
     expect(app.texts("id:code-lines")).toEqual([code.lines.join("\n")]);
   });
 
+  test("only a quantity stands large in a flow, and the word of the last step is there", async () => {
+    const steps = (...values: string[]) => ({ type: "flow", items: values.map((value, i) => ({ label: `Step ${i + 1}`, value })) });
+    const app = await open("./App.tsx", { storage: STORAGE, network: hub([], [said("b1", [steps("70%", "15 min", "$18", "0.25", "~30", "+1,200 rows")]), said("b2", [steps("Share 0.25", "约 12 张", "v2 draft", "Mean of 3 runs")], { ts: ts(21) })]), width, height, platform });
+    await go(app, "chat");
+    await app.waitFor("id:blocks-b2");
+    const high = (id: string, t: string) => app.layout(`id:blocks-${id} >> text:${t}`)!.height, large = high("b1", "70%");
+    expect(["15", "$18", "0.25", "~30", "+1,200"].map((t) => high("b1", t))).toEqual(Array(5).fill(large));
+    for (const t of ["Share 0.25", "约 12 张", "v2 draft", "Mean of 3 runs"]) expect([t, high("b2", t) < large, app.count(`id:blocks-b2 >> text:${t}`), within(app, "id:blocks-b2", `id:blocks-b2 >> text:${t}`)]).toEqual([t, true, 1, true]);
+    expect(app.texts("id:flow-end")).toEqual(["Mean of 3 runs"]);
+    const [label, end] = ["text:Step 4", "id:flow-end"].map((x) => app.layout(`id:blocks-b2 >> ${x}`)!);
+    expect(end.y).toBeGreaterThanOrEqual(label.y + label.height);
+  });
+
   test("the head of a comparison says which side was chosen, if one was", async () => {
     const app = await open("./App.tsx", { storage: zh, network: hub([], [said("b1", [{ ...compare, pick: "from" }]), said("b2", [compare], { ts: ts(21) })]), width, height, platform });
     await go(app, "chat");
@@ -154,6 +167,19 @@ for (const [width, height, platform] of [[1280, 900, "macos"], [402, 874, "ios"]
       await app.waitFor("id:task-page >> id:block-arch");
       expect([at, within(app, "id:block-flow", `id:flow-${side}`)]).toEqual([at, true]);
       for (let i = 0; i < arch.parts.length; i++) expect([at, i, within(app, "id:block-arch", `id:arch-part >> nth=${i}`)]).toEqual([at, i, true]);
+    }
+  });
+
+  test("the last step's word is under it side by side as well; one with no room for it puts the steps below each other", async () => {
+    if (platform !== "macos") return;
+    for (const [value, side] of [["a short note", "across"], ["Wwwwwwwwwwwwwwww", "down"]] as const) {
+      const steps = { type: "flow", items: ["One", "Two", "Three", "Four", "Five", "Six"].map((label, i) => ({ label, value: i === 5 ? value : undefined })) };
+      const network = { ...hub([]), [`GET ${URL}/api/tasks/get?*`]: { body: { ...status.recent[0], decisions: [], events: [said("result", [steps])] } } };
+      const app = await open("./App.tsx", { storage: STORAGE, network, width: 1500, height: 1500, platform });
+      await app.press("id:today-done");
+      await app.press("id:done-T-0005");
+      await app.waitFor("id:task-page >> id:block-flow");
+      expect([value, app.shows(`id:flow-${side}`), app.texts("id:flow-end"), within(app, "id:block-flow", "id:flow-end")]).toEqual([value, true, [value], true]);
     }
   });
 
