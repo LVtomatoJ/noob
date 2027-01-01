@@ -136,7 +136,7 @@ token = "isolated"
   const preload = join(root, "pause.ts");
   writeFileSync(preload, `
 import { mock } from "bun:test";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, renameSync, writeFileSync } from "node:fs";
 mock.module(${JSON.stringify(join(import.meta.dir, "../src/awake.ts"))}, () => ({
   bridgeRestart() {}, stayAwake() { console.log("daemon fixture ready"); void overMcp(); return new Promise(() => {}); }
 }));
@@ -146,7 +146,9 @@ async function overMcp() {
   while (!existsSync(op)) await Bun.sleep(20);
   const { applyOp } = await import(${JSON.stringify(join(import.meta.dir, "../src/server.ts"))});
   const done = await applyOp(await Bun.file(op).json()).catch(String);
-  writeFileSync(process.env.HOME + "/op-done.json", JSON.stringify(done));
+  // The test reads the answer as soon as the file exists.
+  writeFileSync(process.env.HOME + "/op-done.tmp", JSON.stringify(done));
+  renameSync(process.env.HOME + "/op-done.tmp", process.env.HOME + "/op-done.json");
 }
 globalThis.fetch = async () => { throw new Error("offline fixture"); };
 `);
