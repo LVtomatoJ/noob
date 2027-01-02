@@ -231,6 +231,27 @@ export function closeDecision(id: string, answer: string, by: string, note = "")
   return true;
 }
 
+/** How long a card stays with the owner before a run may take it back. */
+const WITHDRAW_AFTER_HOURS = 12;
+const WITHDRAWN = "withdrawn without an answer";
+/** A closed card that was taken back, not answered. */
+export const isWithdrawn = (meta: { answer?: string; answered_by?: string }) => meta.answered_by === "system" && !!meta.answer?.startsWith(WITHDRAWN);
+
+/** Take back a card the owner left unanswered, so that the task behind it checks its work again and asks anew. The task
+ *  itself asks: a second task with a card for the same work left both cards open, one yes to each approved it twice.
+ *  Nothing is approved, scored or learned. Returns why not, or "" once the card is back. */
+export function withdrawDecision(id: string, why: string): string {
+  const src = P("decisions", "open", `${id}.md`);
+  if (!existsSync(src)) return "it is not open: look at its answer and at its task";
+  const { meta } = readDoc(src);
+  if (meta.kind || meta.proposals || meta.supervisor_cause || cardTasks(meta).length !== 1) return "only a card that one task asked can be taken back, no menu, batch or stall card";
+  const hours = (Date.now() - Date.parse(meta.held || meta.created)) / 3_600_000;
+  if (!(hours >= WITHDRAW_AFTER_HOURS)) return `the owner has had it for less than ${WITHDRAW_AFTER_HOURS} hours`;
+  if (!existsSync(P("tasks", "blocked", `${cardTasks(meta)[0]}.md`))) return "no task waits for it, so nothing would ask again";
+  closeDecision(id, `${WITHDRAWN}: ${why}. Nothing is approved. Check the work again as it stands today, then ask with a new card that names ${id}`, "system");
+  return "";
+}
+
 /** A menu task resumed by the owner's own pick: its followups are the items the owner chose, not new proposals.
  *  A skipped card (ignored) leaves the choice to the agent, so it does not count. */
 export function ownerPickedMenu(task: Record<string, string>): boolean {

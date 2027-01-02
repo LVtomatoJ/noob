@@ -98,6 +98,20 @@ grep -q '"text":"D-0001 A"' "$W"/feed/*.jsonl
 tick_until "test -f tasks/done/T-0002.md"
 test -f tasks/done/T-0002.md && test -f decisions/closed/D-0001.md
 grep -q "owner likes options" memory/experience/general.md
+# a card left unanswered: a run may take it back after 12 hours, its own task goes on without approval, a late yes is told so
+AK=$(hub add "ASKME and nobody answers" | tail -1)
+card() { grep -ls "^task: $AK$" decisions/open/*.md; }
+tick_until 'grep -qs ^held: $(card) /dev/null'
+CARD=$(basename "$(card)" .md)
+NOOB_TASK=T-9999 hub withdraw "$CARD" "nobody answered" && exit 1 # the owner has only just got it
+sed -i.bak 's/^held: .*/held: 2000-01-01T00:00:00Z/' "decisions/open/$CARD.md" && rm "decisions/open/$CARD.md.bak"
+NOOB_TASK=T-9999 hub withdraw "$CARD" "nobody answered"
+grep -q "^answered_by: system" "decisions/closed/$CARD.md"
+test -f "tasks/inbox/$AK.md"; grep -q "^gate_override: D" "tasks/inbox/$AK.md" && exit 1
+printf '[{"id":"%s","answer":"A","source":"chat"}]' "$CARD" > "$W/inbound.json"
+tick_until "test -f tasks/done/$AK.md"
+grep -q "$CARD 在你回答之前已经撤回" "$W"/feed/*.jsonl
+grep -q "^answered_by: system" "decisions/closed/$CARD.md"
 test "$(bun -e "import {Database} from 'bun:sqlite'; console.log(new Database('$W/worker.sqlite').query('SELECT COUNT(DISTINCT ts) AS n FROM history').get().n)")" -gt 5
 # onboarding: self-generated (routine) work waits for approval; owner-derived follow-ups do not
 # Earlier tasks can leave a follow-up approval batch open. Close it before creating

@@ -16,7 +16,7 @@ import {
   onlineWorkers, optText, pickTask, pull, readDoc, runningRev, setApprovalGate, setBeforeSync, setIdTag, setUpdateState,
   unrunnableReason, updateState, which, whyUnservable, workerDisabled, writeDoc,
 } from "./core";
-import { amendDecision, closeDecision, IGNORE, ignoreDecision, judge, nameOptions, openDecision, overrideJudge, ownerPickedMenu, recentJudgeIds, routeDecision } from "./decisions";
+import { amendDecision, closeDecision, IGNORE, ignoreDecision, isWithdrawn, judge, nameOptions, openDecision, overrideJudge, ownerPickedMenu, recentJudgeIds, routeDecision, withdrawDecision } from "./decisions";
 import { notify, openDecisionIds, pollReplies } from "./notify";
 import { type Brief, briefFor } from "./briefing";
 import { startScopes, stopScopes } from "./scope";
@@ -731,6 +731,11 @@ async function answerReplies(cfg: Cfg, host: string, queued: ReturnType<typeof p
       journal(host, L(`↩️ ${r.id} was already answered; the owner's words went to the chat assistant`, `↩️ ${r.id} 已经答过；这段话交给聊天助手处理`));
       await handleOwnerMessage(`${r.id} ${r.answer}`, undefined, true, room);
     } else if (r.id.startsWith("D-") && existsSync(P("decisions", "closed", `${r.id}.md`)) && !/^override\b/i.test(r.answer)) {
+      if (isWithdrawn(readDoc(P("decisions", "closed", `${r.id}.md`)).meta)) { // their tap must not vanish
+        journal(host, `↩️ ${r.id} was withdrawn before the owner's answer arrived: ${r.answer}`);
+        await notify(L(`${r.id} was withdrawn before your answer arrived, so nothing was done with it. Its task checks the work again and sends a new card; please answer that one.`, `${r.id} 在你回答之前已经撤回，这个回答没有生效。原任务会重新核对再发一张新卡，请回答那一张。`), cfg, room);
+        continue;
+      }
       // the same answer again (a second tap): nothing new to do
       journal(host, L(`↩️ ${r.id} was already answered, this duplicate reply is ignored`, `↩️ ${r.id} 已经答过，这次的重复回复被忽略`));
     } else if (/^override\b/i.test(r.answer) && overrideJudge(r.id, r.answer.replace(/^override[\s:：]*/i, ""), r.source, host)) {
@@ -2250,6 +2255,7 @@ const HELP = `Noob — an AI agent that works on your own machines and asks you 
   (-w exclusive: starts only on an idle host and nothing else starts there while it runs; -r bench: one per host, beside other tasks)
   noob bench [--max 20] -- <cmd>  run one measurement with the other agents on this host paused (resumed after)
   noob decide D-0001 "A"      answer a decision from the terminal
+  noob withdraw D-0001 "why"  take back a card left unanswered for 12 hours; its own task checks the work again and sends a new one
   noob learn [--full] [--dry]  learn the owner from local Claude/Codex/Antigravity sessions (digest stays local; principles go to memory)
   noob skill …                the fleet's shared skills: list · show · propose · rollback (noob skill --help)
   noob recall "words"         what memory, past lessons and your answers say about something
@@ -2356,6 +2362,19 @@ async function main() {
       } else journal(host, `✔ ${id} owner answered via cli: ${ans.join(" ")}`);
       await commitPush(`[${host}] decide ${id}`);
       return void (await echo());
+    }
+    case "withdraw": { // for runs too: it approves nothing
+      const [id, ...why] = rest;
+      if (!id || !why.length) { console.error('usage: noob withdraw <D-id> "<why>"'); process.exitCode = 2; return; }
+      const no = await locked(async () => {
+        if (!(await _pull())) return "the hub cannot be reached, so an answer may be on its way";
+        const no = withdrawDecision(id, why.join(" "));
+        if (no) return no;
+        journal(host, `↩️ ${id} withdrawn unanswered${process.env.NOOB_TASK ? ` by ${process.env.NOOB_TASK}` : ""}: ${why.join(" ")}`);
+        return (await _commitPush(`[${host}] withdraw ${id}`)) ? "" : "the hub did not take it, perhaps the owner just answered: look at the card again";
+      });
+      if (no) { console.error(`${id} not withdrawn: ${no}`); process.exitCode = 1; return; }
+      return console.log(`${id} withdrawn; its task is back in the queue and asks again`);
     }
     case "status": return void (await status(cfg, rest.includes("--brief")));
     case "learn": {
