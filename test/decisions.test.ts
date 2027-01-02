@@ -515,3 +515,36 @@ test("long options get a short name for the owner to press, and the card keeps t
   expect((await route(ask([`A: Merge tonight — ${a}`, "B: Wait"]))).options).toEqual([`A: Merge tonight — ${a}`, "B: Wait"]);
   expect(namesAsked).toBe(0);
 });
+
+test("a card left unanswered is taken back: one card, asked again by the same task, and nothing approved", () => {
+  const task = { id: "T-0950", agent: "noob" }, blocked = core.P("tasks", "blocked", "T-0950.md"), inbox = core.P("tasks", "inbox", "T-0950.md");
+  const ask = () => dec.openDecision(task, { status: "needs_decision", summary: "ctx", question: "Merge a/b#1?", recommendation: "A", options: ["A: merge", "B: wait"] } as any, "h");
+  const card = (id: string) => core.P("decisions", "open", `${id}.md`);
+  const age = (id: string, hours: number, extra = {}) => { const { meta, body } = core.readDoc(card(id)); core.writeDoc(card(id), { ...meta, held: new Date(Date.now() - hours * 3_600_000).toISOString(), ...extra }, body); };
+  const id = ask();
+  age(id, 13);
+  expect(dec.withdrawDecision(id, "old")).toContain("no task"); // nothing would ask again
+  core.writeDoc(blocked, { id: task.id, decision: id, status: "needs_decision" }, "goal");
+  age(id, 11);
+  expect(dec.withdrawDecision(id, "old")).toContain("12 hours");
+  for (const extra of [{ kind: "menu" }, { supervisor_cause: "x" }, { tasks: "T-0950,T-0951" }]) { age(id, 13, extra); expect(dec.withdrawDecision(id, "old")).toContain("menu"); }
+  age(id, 13, { kind: undefined, supervisor_cause: undefined, tasks: undefined });
+  const before = lessons();
+  expect(dec.withdrawDecision(id, "A day went by")).toBe("");
+  expect(dec.isWithdrawn(closed(id))).toBe(true);
+  expect(dec.isWithdrawn({ answer: "superseded (refreshed)", answered_by: "system" })).toBe(false);
+  expect(closed(id).shadow_agree).toBeUndefined();
+  expect(lessons()).toBe(before);
+  expect(core.precedents()).not.toContain(id);
+  expect(existsSync(blocked)).toBe(false);
+  const back = core.readDoc(inbox);
+  expect(back.meta.gate_override).toBeUndefined();
+  expect(back.body).toContain("Nothing is approved");
+  expect(back.body).not.toContain("Chosen option");
+  expect(dec.closeDecision(id, "A", "owner(chat)")).toBe(false); // a late yes to the old card approves nothing
+  expect(dec.withdrawDecision(id, "again")).toContain("not open");
+  const next = ask();
+  expect(next).not.toBe(id);
+  expect(core.list(core.P("decisions", "open")).map((p) => core.readDoc(p).meta).filter((m) => m.task === task.id).map((m) => m.id)).toEqual([next]);
+  for (const f of [card(next), inbox]) rmSync(f, { force: true });
+});
