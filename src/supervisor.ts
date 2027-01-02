@@ -284,8 +284,10 @@ export function supervise(cfg: Cfg, host: string, t = Date.now(), readPrState = 
     if (task.meta.children) continue;
     const signature = prs.slice().sort().join(",");
     // Second wait after the merge wake (T-10748: T-10690 waited 3h+ for an extra screenshot after gpui-fast#177 merged):
-    // the PR is done, so extra checks become a recorded verification gap instead of another wait.
+    // the PR is done, so extra checks become a recorded verification gap instead of another wait. A wait with its own
+    // check, or for a person, is work the merge did not finish (a job still running): it keeps its own wake-up.
     if (task.meta.supervisor_merged_prs === signature) {
+      if (task.meta.wait_check || task.meta.wait_kind === "human") continue;
       const gap = task.meta.waiting_on ? ` Unfinished verification recorded as a gap: ${task.meta.waiting_on}` : "";
       const pulls = applyLearnedPulls(task.meta.pulls, prs.map((r) => [r, "MERGED"] as [string, string]));
       writeDoc(P("tasks", "done", `${task.meta.id}.md`), { ...task.meta, ...(pulls !== undefined ? { pulls } : {}), status: "done", finished: new Date(t).toISOString(), wake_at: undefined, wait_kind: undefined, claimed_by: undefined, verification_gap: task.meta.waiting_on },
@@ -305,7 +307,7 @@ export function supervise(cfg: Cfg, host: string, t = Date.now(), readPrState = 
       continue;
     }
     writeDoc(P("tasks", "inbox", `${task.meta.id}.md`), { ...task.meta, ...(pulls !== undefined ? { pulls } : {}), status: undefined, finished: undefined, resumed: "yes", supervisor_merged_prs: signature, wake_at: undefined, wait_kind: undefined, claimed_by: undefined },
-      `${task.body ?? ""}\n\n> Supervisor (${now()}): ${prs.join(", ")} merged while this task waited. Check remaining acceptance criteria and follow-ups; return done if the goal is met, otherwise continue the unfinished work. Do not wait for these PRs to merge again. After a merge only acceptance prerequisites remain: record any extra verification you cannot finish now (screenshots, device checks) as a verification gap in the summary and return done; returning waiting again closes this task automatically.\n`);
+      `${task.body ?? ""}\n\n> Supervisor (${now()}): ${prs.join(", ")} merged while this task waited. Check remaining acceptance criteria and follow-ups; return done if the goal is met, otherwise continue the unfinished work. Do not wait for these PRs to merge again. After a merge only acceptance prerequisites remain: record any extra verification you cannot finish now (screenshots, device checks) as a verification gap in the summary and return done; returning waiting again with neither a wait_check nor wait_kind human closes this task automatically.\n`);
     unlinkSync(task.path);
     tasks.splice(tasks.indexOf(task), 1);
     journal(host, L(`🧭 supervisor: ${task.meta.id} resumed, ${prs.join(", ")} already merged`, `🧭 supervisor: ${task.meta.id} 唤醒核对收尾，${prs.join("、")} 已合并`)); merged++;

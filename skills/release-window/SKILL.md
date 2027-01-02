@@ -42,8 +42,8 @@ One card covers the whole path, and this one task merges, tags, publishes and ch
 
 ## Order
 
-- Long waits (CI, a quiet hour) come before the first merge. Once every PR linked in the task text or in `waiting_on` is merged, Noob wakes the task one time, and closes it as done if it waits again, with the tag or the live check still open. So from the merge on, stay in the run and look at the workflow every few minutes: a run without output for 20 minutes is stopped.
-- If the workflow outlasts the run, park on it once. That one wake can come within half an hour, before the workflow is done. If the task text already has the note that the PRs merged while it waited, the wake is used up: give the read-only live check to a follow-up, which PRs merged before its creation do not close. A tag or publish still open at that point needs a new card.
+- Long waits (CI, a quiet hour) come before the first merge. Once every PR linked in the task text or in `waiting_on` is merged, Noob wakes the task one time, and closes it as done if it waits again without a `wait_check`, with the tag or the live check still open. So from the merge on, stay in the run and look at the workflow every few minutes: a run without output for 20 minutes is stopped.
+- If the workflow outlasts the run, park on it with a `wait_check`. That one wake can come within half an hour, before the workflow is done: park again with the same check. The owner's approval survives both waits.
 - Hardest to undo goes last: draft, artifacts, check of the artifacts, then the pointer users follow (update manifest, `latest` tag, tap formula, store rollout). A formula needs the checksum of the published file, so it cannot travel with the version bump.
 - Rehearse a one-off production step (migration, backfill) on a copy before asking, and put its duration on the card.
 - Push one tag by name. `git push --tags` sends every local tag, also those fetched from an upstream, and each may start a release.

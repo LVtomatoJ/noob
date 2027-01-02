@@ -49,8 +49,8 @@ test "$(date +%s)" -ge <epoch>
 ## Pull requests
 
 - CI held for "Approve and run" never starts by itself. `gh run list` shows `waiting` or `action_required`, and `gh pr checks` shows nothing. Use kind `human` and say in `waiting_on` that the owner has to approve the run, with the PR link.
-- Noob watches the full PR links in the task text and in `waiting_on`. Within half an hour after all are merged it wakes the task once to finish, and closes it as done if it waits again. So after the merge of the PR a task exists for, return `done` and name what is unverified. No further wait and no followups for extra screenshots or device checks.
-- A go-live that continues after the merge meets the same rule: a wait there is cut short, so stay in the run. What outlasts it is a followup. PRs merged before a task was created do not close it.
+- Noob watches the full PR links in the task text and in `waiting_on`. Within half an hour after all are merged it wakes the task once to finish, and closes it as done if it waits again with neither a `wait_check` nor `wait_kind: human`. So after the merge of the PR a task exists for, return `done` and name what is unverified. No further wait and no followups for extra screenshots or device checks; wait again only for work of the task that is still running, with a check.
+- A go-live that continues after the merge meets the same rule: that one wake can cut a wait there short. Stay in the run, or wait again with a `wait_check`. PRs merged before a task was created do not close it.
 - A PR that is only background goes into `waiting_on` as `owner/repo#12`, not as a link. Only links are watched.
 - The owner's approval survives a wait. It ends with the task, a new card or `delegated`, so do the approved step here, not in a followup.
 
