@@ -422,6 +422,12 @@ test("merged PRs wake a task once for acceptance checks; waiting again afterward
     expect(resumed.meta.resumed).toBe("yes");
     expect(resumed.body).toContain("Check remaining acceptance criteria");
     rmSync(inbox);
+    // Work the merge did not finish, a running job or a person's step, goes on waiting.
+    for (const left of [{ wait_kind: "ci", wait_check: "test -f /data/backfill.exit" }, { wait_kind: "human" }]) {
+      writeDoc(waiting, { ...resumed.meta, waiting_on: "the backfill", ...left }, resumed.body!);
+      supervise({}, "test", NOW, () => { throw new Error("Must not recheck a handled merge"); }, () => false);
+      expect([existsSync(waiting), existsSync(inbox), existsSync(done)]).toEqual([true, false, false]);
+    }
     writeDoc(waiting, { ...resumed.meta, waiting_on: "Need screenshot", wait_kind: "ci" }, resumed.body!);
     supervise({}, "test", NOW, () => { throw new Error("Must not recheck a handled merge"); }, () => false);
     expect(existsSync(waiting)).toBe(false);

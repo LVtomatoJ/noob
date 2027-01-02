@@ -67,6 +67,6 @@ If the policy in your prompt asks for a review, that settles it.
   `gh pr checks` exit 0; `noob pr merge` refuses such a PR. The github-ops skill shows how to tell.
 - If you depend on an unmerged PR, build on its branch and say so.
 - Once the PR is merged, return `done` with any unverified part named, without followups for extra checks. Go on only with
-  work the task itself asks for; Noob closes a task that waits again on a merged PR.
+  work the task itself asks for; Noob closes a task that waits again on a merged PR without a `wait_check`.
 - If merging is next, open the decision-card skill. Where your prompt lists the repository for `noob pr merge <url>`, the
   merge itself needs no card, but the command refuses a draft; the policy decides who marks it ready.
